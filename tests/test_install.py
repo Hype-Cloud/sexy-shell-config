@@ -169,11 +169,12 @@ class InstallerTests(unittest.TestCase):
             "install.py", "--skip-deps"
         ]), mock.patch("sys.stdin.isatty", return_value=True), mock.patch(
             "sys.stdout.isatty", return_value=True
-        ), mock.patch("builtins.input", return_value="2") as prompt:
+        ), mock.patch("builtins.input", side_effect=["", "2"]) as prompt:
             installer.main()
-            prompt.assert_not_called()
+            prompt.assert_called_once_with("Force Nano? [Y/n] (Ctrl+C to cancel): ")
             installer.main()
-            prompt.assert_called_once()
+            self.assertEqual(prompt.call_count, 2)
+            self.assertEqual(prompt.call_args.args, ("Your choice [1/2]: ",))
         self.assertFalse((self.home / ".zshrc").exists())
 
     def test_interactive_menu_lists_controls_and_ctrl_c_cancels(self):
@@ -251,7 +252,8 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse((self.home / "data/hype-dotfiles/state.json").exists())
 
     def test_shell_start_with_local_override(self):
-        self.execute()
+        self.execute("--no-force-nano")
+        self.execute("update")
         env = {key: value for key, value in self.env.items()
                if key not in ("EDITOR", "VISUAL", "GIT_EDITOR")}
         subprocess.run(["zsh", "-lic", """
@@ -266,6 +268,18 @@ class InstallerTests(unittest.TestCase):
             [[ $EDITOR == 'printf %s' ]] &&
             [[ $(_dotfiles_edit 'file with spaces') == 'file with spaces' ]]
         """], env=env, check=True, capture_output=True)
+
+    def test_force_nano_can_be_toggled(self):
+        self.execute("--yes")
+        (self.home / ".zshrc.local").write_text("export EDITOR=vim VISUAL=vim\n")
+        subprocess.run(["zsh", "-lic", """
+            [[ $EDITOR == nano && $VISUAL == nano && $SUDO_EDITOR == nano &&
+               $GIT_EDITOR == nano && $GIT_SEQUENCE_EDITOR == nano ]] &&
+            [[ $(git -c core.editor=vim var GIT_EDITOR) == nano ]]
+        """], env=self.env, check=True, capture_output=True)
+        self.execute("update", "--no-force-nano")
+        subprocess.run(["zsh", "-lic", "[[ $EDITOR == vim && $VISUAL == vim ]]"],
+                       env=self.env, check=True, capture_output=True)
 
 
 if __name__ == "__main__":

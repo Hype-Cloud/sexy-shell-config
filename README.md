@@ -46,17 +46,23 @@ password manager. The `myip` helper queries api.ipify.org when invoked.
 
 ### Choose your editor
 
-GNU Nano is the fallback editor for interactive Zsh and the bundled editor
-shortcuts. Existing `EDITOR` and `VISUAL` values are respected. To use Vim
-for your shell and shortcuts, add this to `~/.zshrc.local` and open a new
-terminal tab:
+The installer defaults to **Force Nano**. This overrides editor preferences
+for interactive Zsh, Git commits and rebases, `sudoedit`, and the bundled
+editor shortcuts. Answer **No** at the installer prompt or pass
+`./install.sh install --no-force-nano` to keep your preferred editor.
+The installer remembers your choice across updates. To change it later,
+run `./install.sh update --no-force-nano` or `./install.sh update --force-nano`,
+then open a new terminal tab.
+
+With Force Nano disabled, you can choose Vim for your shell and shortcuts
+by adding the following to `~/.zshrc.local`:
 
 ```zsh
 export EDITOR=vim
 export VISUAL=vim
 ```
 
-Git keeps its own editor settings, including `core.editor` for commit messages
+In this mode, Git keeps its own editor settings, including `core.editor` for commit messages
 and `sequence.editor` for interactive rebase. `sudoedit` also respects a
 configured `SUDO_EDITOR`.
 

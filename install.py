@@ -306,7 +306,19 @@ def choose_action():
     return {"1": "update", "2": "restore"}.get(choice)
 
 
-def build_plan(home, previous, backups, command, allow_restore_edits=False):
+def choose_nano():
+    print("By default, dotfiles use Nano instead of your configured editor in Zsh, Git, and sudoedit.")
+    while True:
+        try:
+            answer = input("Force Nano? [Y/n] (Ctrl+C to cancel): ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return None
+        if answer in ("", "y", "yes", "n", "no"):
+            return answer in ("", "y", "yes")
+        print("Enter Y or N.")
+
+
+def build_plan(home, previous, backups, command, allow_restore_edits=False, force_nano=True):
     changes = []
     updated = {}
     originals = {}
@@ -328,11 +340,19 @@ def build_plan(home, previous, backups, command, allow_restore_edits=False):
             if previous[target]["original"] and after is None:
                 raise ValueError(f"Original backup missing for {target}.")
         else:
-            after = ((ROOT / "config" / source).read_bytes(), before[1] if before else 0o644)
+            content = (ROOT / "config" / source).read_bytes()
+            if target == ".zshrc" and not force_nano:
+                marker = b"\n_dotfiles_force_nano=yes\n"
+                if content.count(marker) != 1:
+                    raise ValueError("Cannot configure the editor preference in zshrc.")
+                content = content.replace(marker, b"\n_dotfiles_force_nano=no\n")
+            after = (content, before[1] if before else 0o644)
             if not previous and before:
                 changes.append((backup, snapshot(backup), before))
             updated[target] = {"sha256": digest(after[0]),
                                "original": previous[target]["original"] if previous else bool(before)}
+            if target == ".zshrc":
+                updated[target]["force_nano"] = force_nano
         if before != after:
             changes.append((path, before, after))
     return changes, updated, originals
@@ -348,6 +368,8 @@ def main():
     parser.add_argument("--with-tools", action="store_true",
                         help="Install and update general-purpose tools and shell dependencies.")
     parser.add_argument("--yes", action="store_true", help="Allow backing up and replacing existing files.")
+    parser.add_argument("--force-nano", action=argparse.BooleanOptionalAction,
+                        help="Force Nano in Zsh, Git, and sudoedit (default on for new installations).")
     args = parser.parse_args()
     if (args.skip_deps or args.command in ("uninstall", "restore", "recover")) and (args.install_homebrew or args.with_tools):
         parser.error("--install-homebrew and --with-tools require dependency installation")
@@ -393,8 +415,22 @@ def main():
         args.command = "uninstall" if restoring else (args.command or "install")
         if args.command == "update" and not manifest:
             raise ValueError("Run install before update.")
+        force_nano = args.force_nano
+        if args.command != "uninstall":
+            if force_nano is None:
+                if not previous and not args.yes and not args.dry_run and sys.stdin.isatty() and sys.stdout.isatty():
+                    force_nano = choose_nano()
+                    if force_nano is None:
+                        print("Canceled.")
+                        return
+                else:
+                    force_nano = previous.get(".zshrc", {}).get("force_nano", True)
+            if force_nano:
+                print("Nano will override editor preferences in Zsh, Git, and sudoedit. Use --no-force-nano to keep them.")
+            else:
+                print("Existing editor preferences will take precedence over Nano.")
         changes, updated, originals = build_plan(
-            home, previous, data / "original", args.command, restoring and args.yes
+            home, previous, data / "original", args.command, restoring and args.yes, force_nano
         )
         managed_paths = {home / target for target in FILES}
         managed_changes = [(path, before) for path, before, _ in changes if path in managed_paths]

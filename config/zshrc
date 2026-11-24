@@ -6,6 +6,7 @@ fi
 
 source "${ZDOTDIR:-$HOME}/.dotfiles-brew.zsh"
 export EDITOR="${EDITOR:-${VISUAL:-nano}}"
+_dotfiles_force_nano=yes
 
 _dotfiles_platform=$(uname -s)
 if [[ $_dotfiles_platform == Linux ]]; then
@@ -94,6 +95,11 @@ alias softreload='source ~/.zshrc && echo "ZSH config reloaded from ~/.zshrc"'
 alias neo='neowofetch'
 
 [[ ! -r $HOME/.zshrc.local ]] || source "$HOME/.zshrc.local"
+
+if [[ $_dotfiles_force_nano == yes ]]; then
+  export EDITOR=nano VISUAL=nano GIT_EDITOR=nano GIT_SEQUENCE_EDITOR=nano SUDO_EDITOR=nano
+fi
+unset _dotfiles_force_nano
 
 myip() {
   local local_ip public_ip
