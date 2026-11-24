@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shlex
 import shutil
 import stat
 import subprocess
@@ -167,22 +168,39 @@ def lock(data, dry_run):
         yield
 
 
-def build_plan(home, manifest, backups, command):
+def save_recovery_copy(home, originals):
+    folder = home / "Dotfiles Backups"
+    if folder.is_symlink():
+        raise ValueError("Dotfiles Backups must be a local directory, not a symlink.")
+    folder.mkdir(mode=0o700, exist_ok=True)
+    backup = Path(tempfile.mkdtemp(prefix="zsh-", dir=folder))
+    inventory = {}
+    for target, original in originals.items():
+        inventory[target] = None if original is None else {"mode": f"{original[1]:04o}"}
+        if original is not None:
+            write(backup / target, (original[0], 0o600))
+    write(backup / "backup.json", (json.dumps(inventory, indent=2).encode() + b"\n", 0o600))
+    print(f"Configuration backup: {backup}", flush=True)
+
+
+def build_plan(home, manifest, backups, command, allow_restore_edits=False):
     previous = json.loads(manifest[0]) if manifest else {}
     if manifest and set(previous) != set(FILES):
         raise ValueError("Managed file manifest does not match this installer.")
     changes = []
     updated = {}
+    originals = {}
     for target, source in FILES.items():
         path = home / target
         for parent in path.relative_to(home).parents:
             if (home / parent).is_symlink():
                 raise ValueError(f"Refusing to write through a symlink: {parent}")
         before = snapshot(path)
+        originals[target] = before
         backup = backups / source
         if manifest:
-            if not before or digest(before[0]) != previous[target]["sha256"]:
-                raise ValueError(f"Managed file changed: {target}. Save or revert your edits before retrying.")
+            if not allow_restore_edits and (not before or digest(before[0]) != previous[target]["sha256"]):
+                raise ValueError(f"Managed file changed: {target}. To restore and back up your edits, run ./install.sh restore --yes.")
         elif command == "uninstall":
             continue
         if command == "uninstall":
@@ -197,12 +215,12 @@ def build_plan(home, manifest, backups, command):
                                "original": previous[target]["original"] if manifest else bool(before)}
         if before != after:
             changes.append((path, before, after))
-    return changes, updated
+    return changes, updated, originals
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("install", "update", "uninstall"), nargs="?", default="install")
+    parser.add_argument("command", choices=("install", "update", "restore", "uninstall"), nargs="?", default="install")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-deps", action="store_true", help="Use existing dependencies.")
     parser.add_argument("--install-homebrew", action="store_true",
@@ -211,6 +229,9 @@ def main():
                         help="Install and update general-purpose tools and shell dependencies.")
     parser.add_argument("--yes", action="store_true", help="Allow backing up and replacing existing files.")
     args = parser.parse_args()
+    restoring = args.command == "restore"
+    if restoring:
+        args.command = "uninstall"
     if (args.skip_deps or args.command == "uninstall") and (args.install_homebrew or args.with_tools):
         parser.error("--install-homebrew and --with-tools require dependency installation")
     print(detect_platform())
@@ -226,7 +247,14 @@ def main():
         manifest = snapshot(state)
         if args.command == "update" and not manifest:
             raise ValueError("Run install before update.")
-        changes, updated = build_plan(home, manifest, data / "original", args.command)
+        changes, updated, originals = build_plan(
+            home, manifest, data / "original", args.command, restoring and args.yes
+        )
+        managed_paths = {home / target for target in FILES}
+        managed_changes = [(path, before) for path, before, _ in changes if path in managed_paths]
+        make_backup = bool(managed_changes) or (not manifest and args.command == "install")
+        if args.dry_run and make_backup:
+            print(f"Would create a configuration backup under {home / 'Dotfiles Backups'}")
         if args.dry_run:
             for path, _, after in changes:
                 print(f"{'write' if after else 'remove'} {path}")
@@ -239,11 +267,12 @@ def main():
                     print("Refresh Homebrew metadata and install or upgrade:", ", ".join(TOOLS))
                     print("Docker Desktop on macOS, Docker CLI and Compose on Linux.")
             return
-        replacing = [path.name for path, before, _ in changes if before and path.is_relative_to(home)
-                     and not path.is_relative_to(data)]
+        replacing = [path.name for path, before in managed_changes if before is not None]
         if replacing and not manifest and not args.yes:
             raise ValueError("Existing files would be backed up and replaced: " +
                              ", ".join(replacing) + ". Review --dry-run and rerun with --yes.")
+        if make_backup:
+            save_recovery_copy(home, originals)
         if args.command != "uninstall" and not args.skip_deps:
             install_dependencies(data, args.install_homebrew, args.with_tools)
         after_state = (json.dumps(updated).encode(), 0o600) if updated else None
@@ -261,6 +290,10 @@ def main():
                 write(path, before)
             raise
     print("Done.")
+    if args.command != "uninstall":
+        print(f"Restore your original shell: {shlex.quote(str(ROOT / 'install.sh'))} restore")
+    elif restoring and manifest:
+        print("Open a new terminal tab to load your restored configuration.")
 
 
 if __name__ == "__main__":

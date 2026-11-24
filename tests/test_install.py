@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -99,6 +100,44 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(rc.read_text(), "# existing settings\n")
         self.assertEqual(rc.stat().st_mode & 0o777, 0o640)
         self.assertEqual(local.read_text(), "# local settings\n")
+
+    def test_restore_saves_edits_and_restores_pre_install_state(self):
+        rc = self.home / ".zshrc"
+        rc.write_text("# original\n")
+        rc.chmod(0o640)
+        result = self.execute("--yes")
+        folder = self.home / "Dotfiles Backups"
+        original, = list(folder.iterdir())
+        self.assertIn(str(original), result.stdout)
+        self.assertEqual((original / ".zshrc").read_text(), "# original\n")
+        self.assertEqual((original / ".zshrc").stat().st_mode & 0o777, 0o600)
+        self.assertIsNone(json.loads((original / "backup.json").read_text())[".zprofile"])
+        rc.write_text("# later edits\n")
+        self.execute("restore", success=False)
+        result = self.execute("restore", "--yes")
+        edited, = set(folder.iterdir()) - {original}
+        self.assertIn(str(edited), result.stdout)
+        self.assertEqual((edited / ".zshrc").read_text(), "# later edits\n")
+        self.assertEqual(rc.read_text(), "# original\n")
+        self.assertEqual(rc.stat().st_mode & 0o777, 0o640)
+        self.assertFalse((self.home / ".zprofile").exists())
+
+    def test_backup_exists_before_dependencies_run(self):
+        rc = self.home / ".zshrc"
+        rc.write_text("# original\n")
+
+        def fail_dependencies(*args):
+            backup, = list((self.home / "Dotfiles Backups").iterdir())
+            self.assertEqual((backup / ".zshrc").read_bytes(), rc.read_bytes())
+            raise OSError("simulated dependency failure")
+
+        with mock.patch.dict(os.environ, self.env), mock.patch("sys.argv", [
+            "install.py", "--yes"
+        ]), mock.patch.object(installer, "install_dependencies", side_effect=fail_dependencies):
+            with self.assertRaisesRegex(OSError, "simulated dependency failure"):
+                installer.main()
+        self.assertEqual(rc.read_text(), "# original\n")
+        self.assertFalse((self.home / ".zprofile").exists())
 
     def test_update_and_conflict(self):
         self.execute()

@@ -49,12 +49,23 @@ An existing Docker Desktop installation outside Homebrew stays in place.
 ## Update and uninstall
 
 Download and extract the new release, then run `./install.sh update` from it.
-Run `./install.sh uninstall` to remove managed configuration and restore
-backed-up files. The installer stops if a managed file differs from the installed
-version. Move customizations to `~/.zshrc.local` before retrying. Package-manager
-dependencies and the pinned Oh My Zsh checkout stay available after uninstall.
-Installer state and original backups are in
-`${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles`.
+Run `./install.sh restore` (or `./install.sh uninstall`) to restore the shell
+configuration from before the first install, including original file permissions.
+Open a fresh terminal tab to load it. If you edited a managed file and still
+want to revert, run `./install.sh restore --yes` to save those edits first and
+then restore the original. Your `~/.zshrc.local` stays in place.
+
+Before changing configuration or installing dependencies on the first run, the
+installer creates a private copy in `~/Dotfiles Backups` and prints its full path.
+Updates and restores that change managed files also save a copy of the previous
+configuration there. Use Finder's Go to Folder or your Linux file manager to open
+it. `backup.json` records which files originally existed and their permissions.
+Keep the installer's data directory for automatic restore
+(`${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles`).
+
+Restore covers shell configuration and removes files created by the installer
+where no original exists. Homebrew, installed or upgraded packages, Docker, and
+the Oh My Zsh checkout stay installed.
 
 Use `--skip-deps` when providing dependencies yourself. The shell handles missing
 optional integrations. The Oh My Zsh checkout, if provided separately, should be
