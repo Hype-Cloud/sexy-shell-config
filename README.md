@@ -91,8 +91,11 @@ and `SHA256SUMS`. Verify downloads using `shasum -a 256 -c SHA256SUMS` on macOS
 or `sha256sum -c SHA256SUMS` on Linux.
 
 The installer lifecycle has been tested on Apple Silicon macOS. Ubuntu and
-Debian container jobs exercise the APT installation path. Release v0.1.0 was
-smoke-tested on WSL2 with `--skip-deps`. The APT path still needs a native WSL2 test.
+Debian container jobs exercise the APT installation path. The v0.1.1 release archive was also tested on
+Ubuntu 26.04.1 LTS (x86-64) under WSL2 with dependency installation enabled.
+Using a temporary home directory on an existing Ubuntu installation, the test
+verified installation, repeat installation, the update command, shell startup,
+Fastfetch status output, and restoration of the original configuration.
 
 Project code is MIT licensed. The Powerlevel10k configuration derives from its
 MIT-licensed template. See `LICENSE-powerlevel10k`. Oh My Zsh is MIT licensed.
