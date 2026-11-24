@@ -311,7 +311,7 @@ def choose_nano():
     while True:
         try:
             answer = input(
-                "Force Nano? [Y/n] (Nano is a simple terminal text editor. "
+                "Force Nano? [Y/n] (Nano is a terminal text editor so simple even your grandma can quit it. "
                 "If you're unsure, choose Y or press Enter.) (Ctrl+C to cancel): "
             ).strip().lower()
         except (EOFError, KeyboardInterrupt):
