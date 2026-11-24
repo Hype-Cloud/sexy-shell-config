@@ -24,8 +24,8 @@ If managed paths already contain configuration, review the dry run and rerun wit
 `--yes` to authorize backups and replacement. The installer leaves your login
 shell setting alone. Run `zsh -l` to start a session.
 
-For Powerlevel10k icons, install all four [MesloLGS NF font styles][meslo] on
-the computer running your terminal:
+For Powerlevel10k icons, open and install the four `.ttf` files in
+[`fonts/meslo/`](fonts/meslo/) on the computer running your terminal:
 
 - **WSL in Windows Terminal:** Install the fonts in Windows, then open
   **Settings → Profiles → Ubuntu (or Debian) → Appearance → Font face** and
@@ -33,8 +33,6 @@ the computer running your terminal:
 - **WSL over SSH from macOS:** Select **MesloLGS NF** in the iTerm2 profile
   used for the SSH session. For the bundled profile, copy `config/iterm2.json`
   into iTerm2's DynamicProfiles directory.
-
-[meslo]: https://github.com/romkatv/powerlevel10k/blob/master/font.md#manual-font-installation
 
 Screenshots of the Fastfetch title can reveal the live machine's username and
 hostname.
@@ -113,3 +111,14 @@ Project code is MIT licensed. The Powerlevel10k configuration derives from its
 MIT-licensed template. See `LICENSE-powerlevel10k`. Oh My Zsh is MIT licensed.
 Dependency code is installed independently from upstream, including the
 GPL-3.0-only zsh-you-should-use plugin. See upstream projects for their licenses.
+
+## Font credits
+
+[MesloLGS NF](https://github.com/romkatv/powerlevel10k/blob/master/font.md) is
+based on Jim Lyles's Bitstream typeface and his adaptation for Apple, with
+further work by André Berg. Roman Perepelitsa patched the font for
+Powerlevel10k using tools originally developed by Ryan L McIntyre and the
+Nerd Fonts contributors. The four unmodified font files come from
+[Powerlevel10k Media](https://github.com/romkatv/powerlevel10k-media/tree/145eb9fbc2f42ee408dacd9b22d8e6e0e553f83d)
+and are distributed under [Apache 2.0](fonts/meslo/LICENSE). See the
+[upstream copyright notice](fonts/meslo/UPSTREAM-NOTICE.txt).
