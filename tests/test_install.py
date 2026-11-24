@@ -34,8 +34,30 @@ class InstallerTests(unittest.TestCase):
         return result
 
     def test_dry_run_writes_nothing(self):
-        self.execute("--dry-run")
+        result = self.execute("--dry-run")
         self.assertEqual(list(self.home.iterdir()), [])
+        self.assertNotIn("Dotfiles aliases", result.stdout)
+
+    def test_alias_summary_after_install_only(self):
+        result = self.execute("install")
+        self.assertIn("Dotfiles aliases", result.stdout)
+        self.assertIn("Show system information", result.stdout)
+        self.assertIn("docker ps", result.stdout)
+        self.assertNotIn("\033[", result.stdout)
+        result = self.execute("restore")
+        self.assertNotIn("Dotfiles aliases", result.stdout)
+
+    def test_alias_summary_colors_and_platform_commands(self):
+        for mac, command in [(True, "ifconfig"), (False, "ip address")]:
+            output = io.StringIO()
+            with mock.patch("sys.stdout", output), mock.patch.object(output, "isatty", return_value=True), \
+                    mock.patch.dict(os.environ, {"TERM": "xterm-256color"}, clear=True):
+                installer.show_shortcuts(mac)
+            screen = output.getvalue()
+            self.assertIn("\033[36mipconfig", screen)
+            self.assertIn("\033[32mShow local network", screen)
+            self.assertIn("\033[33m" + command, screen)
+            self.assertEqual("convhtml" in screen, mac)
 
     def test_bootstrap_and_tools_dry_run_writes_nothing(self):
         result = subprocess.run([

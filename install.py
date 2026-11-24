@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
+from itertools import zip_longest
 import os
 from pathlib import Path
 import platform
@@ -13,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from textwrap import wrap
 
 ROOT = Path(__file__).resolve().parent
 FILES = {
@@ -321,6 +323,45 @@ def choose_nano():
         print("Enter Y or N.")
 
 
+def show_shortcuts(mac):
+    rows = [
+        ("browse", "Open a URL in Chrome", 'open -a "Google Chrome"') if mac else None,
+        ("cd", "Jump by folder name (zoxide)", "z"),
+        ("convhtml", "Convert a file to HTML", "textutil -convert html") if mac else None,
+        ("d", "Run Docker", "docker"),
+        ("docs", "Go to Documents", "cd ~/Documents"),
+        ("dps", "List running containers", "docker ps"),
+        ("ec", "Edit your Zsh settings", "zshconfig"),
+        ("gp", "Stage everything, commit and push", 'git add . && git commit --allow-empty-message -m "" && git push'),
+        ("ipconfig", "Show local network interfaces", "ifconfig" if mac else "ip address"),
+        ("lg", "Open LazyGit", "lazygit"),
+        ("ls", "List files with icons (eza)", "eza --icons=always"),
+        ("neo", "Show system info with Neowofetch", "neowofetch"),
+        ("o", "Open a file or URL", "open" if mac else "xdg-open"),
+        ("ohmyzsh", "Open the Oh My Zsh startup file", '_dotfiles_edit "$ZSH/oh-my-zsh.sh"'),
+        ("publicip", "Look up your public IP", "dig -4 TXT +short o-o.myaddr.l.google.com @ns1.google.com"),
+        ("reload", "Restart Zsh", "exec zsh -l"),
+        ("softreload", "Reload Zsh settings in place", 'source ~/.zshrc && echo "ZSH config reloaded from ~/.zshrc"'),
+        ("status", "Show system information", "fastfetch" if mac else "_dotfiles_status"),
+        ("upgrade", "Update and clean up Homebrew", "brew update && brew upgrade && brew cleanup") if mac else None,
+        ("zshconfig", "Edit your Zsh settings", '_dotfiles_edit "${ZDOTDIR:-$HOME}/.zshrc"'),
+    ]
+    color = sys.stdout.isatty() and os.environ.get("TERM") != "dumb" and "NO_COLOR" not in os.environ
+    alias_color, description_color, command_color, reset = (
+        ("\033[36m", "\033[32m", "\033[33m", "\033[0m") if color else ("", "", "", "")
+    )
+    command_width = max(16, shutil.get_terminal_size().columns - 39)
+    print("\nDotfiles aliases")
+    for name, description, command in [("Alias", "Description", "Command"), *(row for row in rows if row)]:
+        for first, second, third in zip_longest(
+            [name], wrap(description, 26), wrap(command, command_width), fillvalue=""
+        ):
+            print(f"{alias_color}{first:<11}{reset} "
+                  f"{description_color}{second:<26}{reset} {command_color}{third}{reset}")
+    print("Some aliases require additional tools. Oh My Zsh and your local settings may add more aliases.")
+    print("File shortcuts (.md, .json, .cs, .ts, .html) open the file in your configured editor.")
+
+
 def build_plan(home, previous, backups, command, allow_restore_edits=False, force_nano=True):
     changes = []
     updated = {}
@@ -484,6 +525,8 @@ def main():
             write(pending, None)
     print("Done.")
     if args.command != "uninstall":
+        show_shortcuts(mac)
+        print()
         print(f"Restore your original shell: {shlex.quote(str(ROOT / 'install.sh'))} restore")
     elif restoring and manifest:
         print("Open a new terminal tab to load your restored configuration.")
