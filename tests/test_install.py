@@ -253,7 +253,12 @@ class InstallerTests(unittest.TestCase):
     def test_shell_start_with_local_override(self):
         self.execute()
         (self.home / ".zshrc.local").write_text("alias local_smoke='true'\n")
-        subprocess.run(["zsh", "-lic", "alias local_smoke >/dev/null && alias reload >/dev/null"],
+        subprocess.run(["zsh", "-lic", """
+            alias local_smoke >/dev/null && alias reload >/dev/null &&
+            [[ $EDITOR == nano && $VISUAL == nano && $SUDO_EDITOR == nano &&
+               $GIT_EDITOR == nano && $GIT_SEQUENCE_EDITOR == nano ]] &&
+            [[ $(git -c core.editor=vim var GIT_EDITOR) == nano ]]
+        """],
                        env=self.env, check=True, capture_output=True)
 
 

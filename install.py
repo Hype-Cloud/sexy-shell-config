@@ -23,13 +23,13 @@ FILES = {
     ".config/fastfetch/compact.jsonc": "fastfetch/compact.jsonc",
 }
 FORMULAE = (
-    "zsh", "git", "curl", "eza", "fastfetch", "fzf", "zoxide",
+    "zsh", "git", "curl", "nano", "eza", "fastfetch", "fzf", "zoxide",
     "powerlevel10k", "zsh-autosuggestions", "zsh-syntax-highlighting",
     "zsh-you-should-use",
 )
 TOOLS = ("python", "toilet", "jq", "ripgrep", "fd", "bat", "lazygit")
 APT_PACKAGES = (
-    "zsh", "git", "curl", "ca-certificates", "eza", "fzf", "zoxide",
+    "zsh", "git", "curl", "ca-certificates", "nano", "eza", "fzf", "zoxide",
     "zsh-autosuggestions", "zsh-syntax-highlighting",
 )
 APT_TOOLS = ("python3", "toilet", "jq", "ripgrep", "fd-find", "bat", "lazygit")

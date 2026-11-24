@@ -30,9 +30,12 @@ For Powerlevel10k icons, open and install the four `.ttf` files in
 - **WSL in Windows Terminal:** Install the fonts in Windows, then open
   **Settings → Profiles → Ubuntu (or Debian) → Appearance → Font face** and
   select **MesloLGS NF**. Save and open a new tab with that profile.
-- **WSL over SSH from macOS:** Select **MesloLGS NF** in the iTerm2 profile
-  used for the SSH session. For the bundled profile, copy `config/iterm2.json`
-  into iTerm2's DynamicProfiles directory.
+- **macOS Terminal:** Install the fonts with Font Book, then select
+  **Terminal → Settings → Profiles → Text → Font → Change** and choose
+  **MesloLGS NF** in the profile you use. This also applies to SSH sessions.
+- **iTerm2:** Select **MesloLGS NF** in your profile's text settings.
+  For the bundled profile, copy `config/iterm2.json` into iTerm2's
+  DynamicProfiles directory.
 
 Screenshots of the Fastfetch title can reveal the live machine's username and
 hostname.
@@ -40,6 +43,10 @@ hostname.
 Keep machine-specific aliases in `~/.zshrc.local` with mode `600`. Start from
 `.zshrc.local.example`. Keep credentials in your operating system keychain or
 password manager. The `myip` helper queries api.ipify.org when invoked.
+
+Interactive Zsh sessions use GNU Nano by default for Git messages and rebase
+instructions, `sudoedit`, and the bundled editor shortcuts. Tools with their
+own editor settings may require a separate change.
 
 ## Homebrew and general-purpose tools
 
