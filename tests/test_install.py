@@ -39,7 +39,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_bootstrap_and_tools_dry_run_writes_nothing(self):
         result = subprocess.run([
-            self.repo / "install.sh", "--dry-run", "--with-tools", "--install-homebrew"
+            self.repo / "install.sh", "--dry-run", "--with-tools"
         ], env=self.env, check=True, capture_output=True, text=True)
         self.assertIn("toilet", result.stdout)
         self.assertEqual(list(self.home.iterdir()), [])
@@ -49,10 +49,10 @@ class InstallerTests(unittest.TestCase):
             installer, "bootstrap_brew"
         ) as bootstrap:
             with self.assertRaisesRegex(ValueError, "--install-homebrew"):
-                installer.install_dependencies(self.home, False, False)
+                installer.install_brew_dependencies(False, False)
             bootstrap.assert_not_called()
 
-    def test_opted_in_bootstrap_and_scoped_linux_upgrades(self):
+    def test_opted_in_bootstrap_and_scoped_macos_upgrades(self):
         (self.home / "oh-my-zsh").mkdir()
 
         def packages(command, **kwargs):
@@ -60,6 +60,8 @@ class InstallerTests(unittest.TestCase):
                 ("list", "--formula"): "python unrelated",
                 ("outdated", "--formula", "--quiet"): "python unrelated",
                 ("--prefix", "git"): "/testbrew/opt/git",
+                ("list", "--cask"): "docker-desktop",
+                ("outdated", "--cask", "--greedy", "--quiet"): "",
             }
             if command[0] == "brew":
                 return listings[tuple(command[1:])]
@@ -67,21 +69,38 @@ class InstallerTests(unittest.TestCase):
 
         with mock.patch.object(installer, "find_brew", return_value=None), mock.patch.object(
             installer, "bootstrap_brew", return_value="brew"
-        ) as bootstrap, mock.patch.object(installer.platform, "system", return_value="Linux"), mock.patch.object(
+        ) as bootstrap, mock.patch.object(
             installer.subprocess, "check_output", side_effect=packages
-        ) as query, mock.patch.object(installer.shutil, "which", return_value=None), mock.patch.object(
+        ), mock.patch.object(installer.shutil, "which", return_value=None), mock.patch.object(
             installer.subprocess, "run"
         ) as run:
-            installer.install_dependencies(self.home, True, True)
+            git = installer.install_brew_dependencies(True, True)
 
         bootstrap.assert_called_once()
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(commands[0], ["brew", "update"])
         self.assertIn("git", commands[1])
-        self.assertIn("docker-compose", commands[1])
         self.assertIn("toilet", commands[1])
         self.assertEqual(commands[2], ["brew", "upgrade", "python"])
-        self.assertEqual(query.call_args.args[0][0], Path("/testbrew/opt/git/bin/git"))
+        self.assertEqual(git, Path("/testbrew/opt/git/bin/git"))
+
+    def test_linux_installs_missing_apt_packages_and_skips_unavailable_fastfetch(self):
+        def command(args, **kwargs):
+            if args[0] == "dpkg-query":
+                return subprocess.CompletedProcess(args, 0, "install ok installed" if args[-1] == "git" else "")
+            if args[0] == "apt-cache":
+                return subprocess.CompletedProcess(args, 100)
+            return subprocess.CompletedProcess(args, 0)
+
+        with mock.patch.object(installer.os, "geteuid", return_value=1000), mock.patch.object(
+            installer.shutil, "which", side_effect=lambda name: "/usr/bin/sudo" if name == "sudo" else None
+        ), mock.patch.object(installer.subprocess, "run", side_effect=command) as run:
+            installer.install_apt_dependencies(False)
+
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertIn(["sudo", "apt-get", "update"], commands)
+        self.assertEqual(commands[-1], ["sudo", "apt-get", "install", "-y",
+                         "--no-install-recommends", *[p for p in installer.APT_PACKAGES if p != "git"]])
 
     def test_clean_install_reinstall_and_uninstall(self):
         self.execute()

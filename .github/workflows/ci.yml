@@ -47,15 +47,30 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
-        image: [ubuntu:24.04, debian:13]
+        image: [ubuntu:24.04, ubuntu:26.04, debian:13]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - run: |
           docker run --rm -v "$PWD:/source:ro" -w /source "${{ matrix.image }}" sh -ec '
+            export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
-            apt-get install -y -qq python3 zsh
+            apt-get install -y -qq --no-install-recommends python3
+            export HOME="$(mktemp -d)" TERM=xterm-256color
+            printf "# original\n" > "$HOME/.zshrc"
+            ./install.sh install --yes
+            zsh -lic "$1"
+            ./install.sh restore
+            grep -qx "# original" "$HOME/.zshrc"
+            test ! -e "$HOME/.p10k.zsh"
             python3 tests/test_install.py
-          '
+          ' sh '
+            (( $+functions[p10k] )) || { echo "Powerlevel10k did not load"; exit 1; }
+            (( $+functions[z] || $+aliases[z] )) || { echo "zoxide did not load"; exit 1; }
+            (( $+widgets[fzf-file-widget] )) || { echo "fzf bindings did not load"; exit 1; }
+            (( $+functions[_zsh_autosuggest_start] )) || { echo "autosuggestions did not load"; exit 1; }
+            (( $+functions[_zsh_highlight] )) || { echo "syntax highlighting did not load"; exit 1; }
+            [[ -r "$ZSH/oh-my-zsh.sh" ]]'

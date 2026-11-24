@@ -5,9 +5,13 @@ A Zsh setup built around Powerlevel10k, Oh My Zsh, Fastfetch, eza, zoxide, and f
 ## Install
 
 Use Bash and a system Python 3.9+. The installer detects Apple Silicon macOS
-and x86-64 Ubuntu or Debian, including WSL. It uses Homebrew across platforms.
-For a fresh Linux or WSL system, install the [Homebrew system prerequisites](https://docs.brew.sh/Homebrew-on-Linux)
-and Python 3 from the distribution first.
+and x86-64 Ubuntu or Debian, including WSL2. macOS uses Homebrew. Linux uses
+the distribution's APT repositories, with pinned upstream checkouts for Oh My
+Zsh and Powerlevel10k. Older APT versions of fzf use pinned shell integration
+scripts from upstream. Run the installer as your normal user. On Linux it uses
+sudo for APT when packages are needed. Install Python 3 first if it is missing.
+Fastfetch is installed when available, including on Ubuntu 26.04 and Debian 13.
+On Ubuntu 24.04 the greeting is skipped unless Fastfetch is already available.
 
 Download and extract a release, or clone this repository. From its directory run:
 
@@ -38,13 +42,13 @@ apply. When Homebrew already exists, the bootstrap is skipped.
 ./install.sh install --install-homebrew --with-tools
 ```
 
-`--with-tools` refreshes Homebrew's package metadata and installs or upgrades
-the shell dependencies and selected general-purpose tools to their current
-Homebrew versions. It includes Python, toilet, jq, ripgrep, fd, bat, and lazygit.
-It also installs Docker Desktop on macOS, or the Docker CLI and Compose on Linux.
-Launch Docker Desktop once to finish its setup. On Linux and WSL, provide a Docker
-Engine separately. In WSL you can also use Docker Desktop's WSL integration.
-An existing Docker Desktop installation outside Homebrew stays in place.
+`--with-tools` adds Python, toilet, jq, ripgrep, fd, bat, lazygit, and Docker.
+On macOS it installs or upgrades selected Homebrew packages and Docker Desktop.
+Launch Docker Desktop once to finish its setup. On Linux it installs missing
+APT packages and selects a Compose package when available. A working Docker
+CLI, including one provided by Docker Desktop's WSL integration, is reused.
+On Ubuntu and Debian, omit `--install-homebrew`. Use the distribution's normal
+upgrade process for APT packages.
 
 ## Update and uninstall
 
@@ -87,7 +91,8 @@ and `SHA256SUMS`. Verify downloads using `shasum -a 256 -c SHA256SUMS` on macOS
 or `sha256sum -c SHA256SUMS` on Linux.
 
 The installer lifecycle has been tested on Apple Silicon macOS. Ubuntu and
-Debian container jobs are configured in CI. WSL2 still needs a native verification run.
+Debian container jobs exercise the APT installation path. Release v0.1.0 was
+smoke-tested on WSL2 with `--skip-deps`. The APT path still needs a native WSL2 test.
 
 Project code is MIT licensed. The Powerlevel10k configuration derives from its
 MIT-licensed template. See `LICENSE-powerlevel10k`. Oh My Zsh is MIT licensed.
