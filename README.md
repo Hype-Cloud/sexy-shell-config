@@ -7,7 +7,8 @@ A Zsh setup built around Powerlevel10k, Oh My Zsh, Fastfetch, eza, zoxide, and f
 Use Bash and a system Python 3.9+. The installer detects Apple Silicon macOS
 and x86-64 Ubuntu or Debian, including WSL2. macOS uses Homebrew. Linux uses
 the distribution's APT repositories, with pinned upstream checkouts for Oh My
-Zsh and Powerlevel10k. Run the installer as your normal user. On Linux it uses
+Zsh and Powerlevel10k. Older APT versions of fzf use pinned shell integration
+scripts from upstream. Run the installer as your normal user. On Linux it uses
 sudo for APT when packages are needed. Install Python 3 first if it is missing.
 Fastfetch is installed when available, including on Ubuntu 26.04 and Debian 13.
 On Ubuntu 24.04 the greeting is skipped unless Fastfetch is already available.

@@ -98,10 +98,12 @@ myip() {
 }
 # fzf — fuzzy history search, files and directories
 if command -v fzf >/dev/null 2>&1; then
-  if _dotfiles_fzf=$(fzf --zsh 2>/dev/null); then
+  if _dotfiles_fzf=$(fzf --zsh 2>/dev/null) && [[ -n $_dotfiles_fzf ]]; then
     source /dev/stdin <<< "$_dotfiles_fzf"
   elif [[ $_dotfiles_platform == Linux ]]; then
-    for _dotfiles_plugin in /usr/share/doc/fzf/examples/{completion,key-bindings}.zsh; do
+    _dotfiles_fzf="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles/fzf-legacy/shell"
+    [[ -r $_dotfiles_fzf/key-bindings.zsh ]] || _dotfiles_fzf=/usr/share/doc/fzf/examples
+    for _dotfiles_plugin in "$_dotfiles_fzf"/{completion,key-bindings}.zsh; do
       [[ ! -r $_dotfiles_plugin ]] || source "$_dotfiles_plugin"
     done
   fi

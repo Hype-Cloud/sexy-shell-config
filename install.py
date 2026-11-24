@@ -33,6 +33,7 @@ APT_PACKAGES = (
     "zsh-autosuggestions", "zsh-syntax-highlighting",
 )
 APT_TOOLS = ("python3", "toilet", "jq", "ripgrep", "fd-find", "bat", "lazygit")
+FZF_LEGACY_VERSION = "d7d2ac39513f2068f70fbe717d212c9bce8750ed"
 P10K_VERSION = "35833ea15f14b71dbcebc7e54c104d8d56ca5268"
 BREW_INSTALLER = "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
 OMZ_VERSION = "d745fbf3bd49a5038e089d7d343ca89db0cbaaff"
@@ -160,6 +161,10 @@ def install_dependencies(data, allow_bootstrap, with_tools):
     else:
         install_apt_dependencies(with_tools)
         git = "git"
+        fzf = subprocess.run(["/usr/bin/fzf", "--zsh"], capture_output=True)
+        if fzf.returncode or not fzf.stdout:
+            install_checkout(data / "fzf-legacy", git,
+                             "https://github.com/junegunn/fzf.git", FZF_LEGACY_VERSION)
         install_checkout(data / "powerlevel10k", git,
                          "https://github.com/romkatv/powerlevel10k.git", P10K_VERSION)
     install_checkout(data / "oh-my-zsh", git, "https://github.com/ohmyzsh/ohmyzsh.git", OMZ_VERSION)
