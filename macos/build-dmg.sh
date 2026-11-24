@@ -32,15 +32,15 @@ codesign --verify --deep --strict "$stage/iterm/iTerm.app"
 ditto "$stage/iterm/iTerm.app" "$volume/iTerm.app"
 ln -s /Applications "$volume/Applications"
 
-hdiutil create -volname 'Hype Dotfiles' -format UDZO -srcfolder "$volume" "$output"
+hdiutil create -volname 'Hype Dotfiles' -fs HFS+ -format UDZO -srcfolder "$volume" "$output"
 hdiutil verify "$output"
 mountpoint="$stage/mount"
 mkdir "$mountpoint"
-hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "$output"
-trap 'hdiutil detach "$mountpoint" || true; rm -rf -- "$stage"' EXIT
+hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mountpoint" "$output"
+trap 'hdiutil detach -force "$mountpoint" || true; rm -rf -- "$stage"' EXIT
 test -x "$mountpoint/Install Dotfiles.command"
 test -x "$mountpoint/Restore Dotfiles.command"
 test -f "$mountpoint/Dotfiles/fonts/meslo/MesloLGS NF Regular.ttf"
 codesign --verify --deep --strict "$mountpoint/iTerm.app"
-hdiutil detach "$mountpoint"
+hdiutil detach -force "$mountpoint"
 trap 'rm -rf -- "$stage"' EXIT
