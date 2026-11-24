@@ -47,15 +47,26 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
-        image: [ubuntu:24.04, debian:13]
+        image: [ubuntu:24.04, ubuntu:26.04, debian:13]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - run: |
           docker run --rm -v "$PWD:/source:ro" -w /source "${{ matrix.image }}" sh -ec '
+            export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
-            apt-get install -y -qq python3 zsh
+            apt-get install -y -qq --no-install-recommends python3
+            export HOME="$(mktemp -d)" TERM=xterm-256color
+            printf "# original\n" > "$HOME/.zshrc"
+            ./install.sh install --yes
+            zsh -lic "$1"
+            ./install.sh restore
+            grep -qx "# original" "$HOME/.zshrc"
+            test ! -e "$HOME/.p10k.zsh"
             python3 tests/test_install.py
-          '
+          ' sh '(( $+functions[p10k] && $+functions[z] && $+widgets[fzf-file-widget] )) &&
+            (( $+functions[_zsh_autosuggest_start] && $+functions[_zsh_highlight] )) &&
+            [[ -r "$ZSH/oh-my-zsh.sh" ]]'

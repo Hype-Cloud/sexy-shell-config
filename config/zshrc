@@ -23,10 +23,12 @@ plugins=(git web-search sudo dirhistory jsontools zsh-interactive-cd pip pipenv 
 [[ $_dotfiles_platform != Darwin ]] || plugins+=(macos)
 [[ ! -r $ZSH/oh-my-zsh.sh ]] || source "$ZSH/oh-my-zsh.sh"
 
-if [[ -n ${HOMEBREW_PREFIX:-} ]]; then
+if [[ $_dotfiles_platform == Darwin && -n ${HOMEBREW_PREFIX:-} ]]; then
   for _dotfiles_plugin in zsh-autosuggestions/zsh-autosuggestions.zsh zsh-you-should-use/you-should-use.plugin.zsh; do
     [[ ! -r $HOMEBREW_PREFIX/share/$_dotfiles_plugin ]] || source "$HOMEBREW_PREFIX/share/$_dotfiles_plugin"
   done
+elif [[ -r /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
+  source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
 fi
 
 alias zshconfig='${EDITOR:-vi} "$HOME/.zshrc"'
@@ -56,7 +58,7 @@ else
   alias o=xdg-open
   alias ipconfig='ip address'
 fi
-alias upgrade='brew update && brew upgrade && brew cleanup'
+[[ $_dotfiles_platform != Darwin ]] || alias upgrade='brew update && brew upgrade && brew cleanup'
 alias -s md=code
 
 # JSON files
@@ -65,8 +67,13 @@ alias -s json=code
 # bulk association
 alias -s {cs,ts,html}=code
 
-if [[ -r ${HOMEBREW_PREFIX:-}/share/powerlevel10k/powerlevel10k.zsh-theme ]]; then
-  source "$HOMEBREW_PREFIX/share/powerlevel10k/powerlevel10k.zsh-theme"
+if [[ $_dotfiles_platform == Darwin ]]; then
+  _dotfiles_theme="${HOMEBREW_PREFIX:-}/share/powerlevel10k/powerlevel10k.zsh-theme"
+else
+  _dotfiles_theme="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles/powerlevel10k/powerlevel10k.zsh-theme"
+fi
+if [[ -r $_dotfiles_theme ]]; then
+  source "$_dotfiles_theme"
   [[ ! -r ${ZDOTDIR:-$HOME}/.p10k.zsh ]] || source "${ZDOTDIR:-$HOME}/.p10k.zsh"
 fi
 alias softreload='source ~/.zshrc && echo "ZSH config reloaded from ~/.zshrc"'
@@ -91,11 +98,19 @@ myip() {
 }
 # fzf — fuzzy history search, files and directories
 if command -v fzf >/dev/null 2>&1; then
-  source <(fzf --zsh)
+  if _dotfiles_fzf=$(fzf --zsh 2>/dev/null); then
+    source /dev/stdin <<< "$_dotfiles_fzf"
+  elif [[ $_dotfiles_platform == Linux ]]; then
+    for _dotfiles_plugin in /usr/share/doc/fzf/examples/{completion,key-bindings}.zsh; do
+      [[ ! -r $_dotfiles_plugin ]] || source "$_dotfiles_plugin"
+    done
+  fi
 fi
 alias lg='lazygit'
 
-if [[ -r ${HOMEBREW_PREFIX:-}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
+if [[ $_dotfiles_platform == Darwin && -r ${HOMEBREW_PREFIX:-}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
   source "$HOMEBREW_PREFIX/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
+elif [[ -r /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
+  source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
 fi
-unset _dotfiles_plugin
+unset _dotfiles_plugin _dotfiles_fzf _dotfiles_theme

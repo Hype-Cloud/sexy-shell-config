@@ -28,6 +28,12 @@ FORMULAE = (
     "zsh-you-should-use",
 )
 TOOLS = ("python", "toilet", "jq", "ripgrep", "fd", "bat", "lazygit")
+APT_PACKAGES = (
+    "zsh", "git", "curl", "ca-certificates", "eza", "fzf", "zoxide",
+    "zsh-autosuggestions", "zsh-syntax-highlighting",
+)
+APT_TOOLS = ("python3", "toilet", "jq", "ripgrep", "fd-find", "bat", "lazygit")
+P10K_VERSION = "35833ea15f14b71dbcebc7e54c104d8d56ca5268"
 BREW_INSTALLER = "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
 OMZ_VERSION = "d745fbf3bd49a5038e089d7d343ca89db0cbaaff"
 
@@ -48,8 +54,6 @@ def find_brew():
     candidates = (
         shutil.which("brew"),
         "/opt/homebrew/bin/brew",
-        "/home/linuxbrew/.linuxbrew/bin/brew",
-        Path.home() / ".linuxbrew/bin/brew",
     )
     return next((str(item) for item in candidates if item and os.access(item, os.X_OK)), None)
 
@@ -68,7 +72,7 @@ def bootstrap_brew():
     return brew
 
 
-def install_dependencies(data, allow_bootstrap, with_tools):
+def install_brew_dependencies(allow_bootstrap, with_tools):
     brew = find_brew()
     if not brew:
         if not allow_bootstrap:
@@ -84,13 +88,11 @@ def install_dependencies(data, allow_bootstrap, with_tools):
     def list_packages(*args):
         return set(subprocess.check_output([brew, *args], text=True, env=env).split())
 
-    mac = platform.system() == "Darwin"
-    tools = TOOLS if mac else (*TOOLS, "docker", "docker-compose")
     if with_tools:
         run("update")
 
     installed = list_packages("list", "--formula")
-    selected = (*FORMULAE, *tools) if with_tools else FORMULAE
+    selected = (*FORMULAE, *TOOLS) if with_tools else FORMULAE
     missing = [
         formula for formula in selected
         if formula not in installed
@@ -104,30 +106,78 @@ def install_dependencies(data, allow_bootstrap, with_tools):
         upgrades = [formula for formula in selected if formula in installed and formula in outdated]
         if upgrades:
             run("upgrade", *upgrades)
-        if mac:
-            casks = list_packages("list", "--cask")
-            if "docker-desktop" in casks:
-                if "docker-desktop" in list_packages("outdated", "--cask", "--greedy", "--quiet"):
-                    run("upgrade", "--cask", "--greedy", "docker-desktop")
-            elif not Path("/Applications/Docker.app").exists() and not (Path.home() / "Applications/Docker.app").exists():
-                run("install", "--cask", "docker-desktop")
-    omz = data / "oh-my-zsh"
+        casks = list_packages("list", "--cask")
+        if "docker-desktop" in casks:
+            if "docker-desktop" in list_packages("outdated", "--cask", "--greedy", "--quiet"):
+                run("upgrade", "--cask", "--greedy", "docker-desktop")
+        elif not Path("/Applications/Docker.app").exists() and not (Path.home() / "Applications/Docker.app").exists():
+            run("install", "--cask", "docker-desktop")
     git = shutil.which("git")
     if not git:
         prefix = subprocess.check_output([brew, "--prefix", "git"], text=True, env=env).strip()
         git = Path(prefix) / "bin/git"
-    if os.path.lexists(omz):
-        version = subprocess.check_output([git, "-C", omz, "rev-parse", "HEAD"], text=True).strip()
-        if version != OMZ_VERSION:
-            raise ValueError("Existing managed Oh My Zsh checkout differs from the pinned revision.")
+    return git
+
+
+def install_apt_dependencies(with_tools):
+    required = (*APT_PACKAGES, *APT_TOOLS) if with_tools else APT_PACKAGES
+    if with_tools and not shutil.which("docker"):
+        required = (*required, "docker.io")
+    optional = ("fastfetch", "docker-compose-v2", "docker-compose") if with_tools else ("fastfetch",)
+
+    def installed(package):
+        result = subprocess.run(["dpkg-query", "-W", "-f=${Status}", package],
+                                capture_output=True, text=True)
+        return result.returncode == 0 and result.stdout == "install ok installed"
+
+    missing = [package for package in required if not installed(package)]
+    if not missing and not with_tools and shutil.which("fastfetch"):
         return
-    with tempfile.TemporaryDirectory(dir=data) as temp:
+    prefix = [] if os.geteuid() == 0 else ["sudo"]
+    if prefix and not shutil.which("sudo"):
+        raise ValueError("Install APT dependencies as root or make sudo available.")
+    subprocess.run([*prefix, "apt-get", "update"], check=True)
+    available = {
+        package for package in optional
+        if subprocess.run(["apt-cache", "show", package], capture_output=True).returncode == 0
+    }
+    if "fastfetch" in available and not shutil.which("fastfetch"):
+        missing.append("fastfetch")
+    if with_tools:
+        compose = next((package for package in optional[1:] if package in available), None)
+        if compose and not any(installed(package) for package in optional[1:]):
+            missing.append(compose)
+    if missing:
+        subprocess.run([*prefix, "apt-get", "install", "-y", "--no-install-recommends", *missing],
+                       check=True)
+    if "fastfetch" not in available and not shutil.which("fastfetch"):
+        print("Fastfetch is unavailable in the configured APT repositories. Skipping it.")
+
+
+def install_dependencies(data, allow_bootstrap, with_tools):
+    if platform.system() == "Darwin":
+        git = install_brew_dependencies(allow_bootstrap, with_tools)
+    else:
+        install_apt_dependencies(with_tools)
+        git = "git"
+        install_checkout(data / "powerlevel10k", git,
+                         "https://github.com/romkatv/powerlevel10k.git", P10K_VERSION)
+    install_checkout(data / "oh-my-zsh", git, "https://github.com/ohmyzsh/ohmyzsh.git", OMZ_VERSION)
+
+
+def install_checkout(destination, git, upstream, revision):
+    if os.path.lexists(destination):
+        version = subprocess.check_output([git, "-C", destination, "rev-parse", "HEAD"], text=True).strip()
+        if version != revision:
+            raise ValueError(f"Existing managed checkout differs from the pinned revision: {destination.name}")
+        return
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         checkout = Path(temp) / "checkout"
         subprocess.run([git, "init", "-q", checkout], check=True)
         subprocess.run([git, "-C", checkout, "fetch", "--depth=1",
-                        "https://github.com/ohmyzsh/ohmyzsh.git", OMZ_VERSION], check=True)
+                        upstream, revision], check=True)
         subprocess.run([git, "-C", checkout, "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
-        checkout.rename(omz)
+        checkout.rename(destination)
 
 
 def digest(content):
@@ -297,6 +347,9 @@ def main():
     if (args.skip_deps or args.command in ("uninstall", "restore", "recover")) and (args.install_homebrew or args.with_tools):
         parser.error("--install-homebrew and --with-tools require dependency installation")
     print(detect_platform())
+    mac = platform.system() == "Darwin"
+    if args.install_homebrew and not mac:
+        parser.error("--install-homebrew is for macOS. Ubuntu and Debian use APT.")
     home = Path.home().resolve()
     if os.environ.get("ZDOTDIR") and Path(os.environ["ZDOTDIR"]).expanduser().resolve() != home:
         raise ValueError("Unset ZDOTDIR or use HOME as ZDOTDIR before installing.")
@@ -347,13 +400,15 @@ def main():
             for path, _, after in changes:
                 print(f"{'write' if after else 'remove'} {path}")
             if args.command != "uninstall" and not args.skip_deps:
-                if not find_brew():
+                if mac and not find_brew():
                     print("Run the official Homebrew installer." if args.install_homebrew
                           else "Homebrew is missing. Use --install-homebrew to enable bootstrap.")
-                print("Check Homebrew shell dependencies and pinned Oh My Zsh checkout.")
+                print("Check Homebrew shell dependencies." if mac else
+                      "Install missing APT shell dependencies and pinned Powerlevel10k.")
+                print("Check pinned Oh My Zsh checkout.")
                 if args.with_tools:
-                    print("Refresh Homebrew metadata and install or upgrade:", ", ".join(TOOLS))
-                    print("Docker Desktop on macOS, Docker CLI and Compose on Linux.")
+                    print("Optional packages:", ", ".join(TOOLS if mac else APT_TOOLS))
+                    print("Docker Desktop." if mac else "Install available Docker Compose package.")
             return
         replacing = [path.name for path, before in managed_changes if before is not None]
         if replacing and not manifest and not args.yes:
