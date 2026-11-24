@@ -59,6 +59,7 @@ class InstallerTests(unittest.TestCase):
             listings = {
                 ("list", "--formula"): "python unrelated",
                 ("outdated", "--formula", "--quiet"): "python unrelated",
+                ("--prefix", "git"): "/testbrew/opt/git",
             }
             if command[0] == "brew":
                 return listings[tuple(command[1:])]
@@ -68,15 +69,19 @@ class InstallerTests(unittest.TestCase):
             installer, "bootstrap_brew", return_value="brew"
         ) as bootstrap, mock.patch.object(installer.platform, "system", return_value="Linux"), mock.patch.object(
             installer.subprocess, "check_output", side_effect=packages
-        ), mock.patch.object(installer.subprocess, "run") as run:
+        ) as query, mock.patch.object(installer.shutil, "which", return_value=None), mock.patch.object(
+            installer.subprocess, "run"
+        ) as run:
             installer.install_dependencies(self.home, True, True)
 
         bootstrap.assert_called_once()
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(commands[0], ["brew", "update"])
+        self.assertIn("git", commands[1])
         self.assertIn("docker-compose", commands[1])
         self.assertIn("toilet", commands[1])
         self.assertEqual(commands[2], ["brew", "upgrade", "python"])
+        self.assertEqual(query.call_args.args[0][0], Path("/testbrew/opt/git/bin/git"))
 
     def test_clean_install_reinstall_and_uninstall(self):
         self.execute()
