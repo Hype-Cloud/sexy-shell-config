@@ -39,10 +39,15 @@ class InstallerTests(unittest.TestCase):
         self.assertNotIn("Dotfiles aliases", result.stdout)
 
     def test_alias_summary_after_install_only(self):
+        config = self.repo / "config" / "zshrc"
+        with config.open("a") as file:
+            file.write("\nalias example='printf test' # Example shortcut\n")
         result = self.execute("install")
         self.assertIn("Dotfiles aliases", result.stdout)
         self.assertIn("Show system information", result.stdout)
         self.assertIn("docker ps", result.stdout)
+        self.assertIn("Example shortcut", result.stdout)
+        self.assertIn("printf test", result.stdout)
         self.assertNotIn("\033[", result.stdout)
         result = self.execute("restore")
         self.assertNotIn("Dotfiles aliases", result.stdout)
@@ -52,7 +57,7 @@ class InstallerTests(unittest.TestCase):
             output = io.StringIO()
             with mock.patch("sys.stdout", output), mock.patch.object(output, "isatty", return_value=True), \
                     mock.patch.dict(os.environ, {"TERM": "xterm-256color"}, clear=True):
-                installer.show_shortcuts(mac)
+                installer.show_shortcuts(installer.shortcut_rows(mac))
             screen = output.getvalue()
             self.assertIn("\033[36mipconfig", screen)
             self.assertIn("\033[32mShow local network", screen)
