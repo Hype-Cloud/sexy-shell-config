@@ -25,6 +25,8 @@ FORMULAE = (
     "powerlevel10k", "zsh-autosuggestions", "zsh-syntax-highlighting",
     "zsh-you-should-use",
 )
+TOOLS = ("python", "toilet", "jq", "ripgrep", "fd", "bat", "lazygit")
+BREW_INSTALLER = "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
 OMZ_VERSION = "d745fbf3bd49a5038e089d7d343ca89db0cbaaff"
 
 
@@ -40,25 +42,73 @@ def detect_platform():
     raise ValueError("Supported platforms are macOS ARM64 and Ubuntu/Debian x86-64.")
 
 
-def install_dependencies(data):
-    candidates = [
+def find_brew():
+    candidates = (
         shutil.which("brew"),
         "/opt/homebrew/bin/brew",
         "/home/linuxbrew/.linuxbrew/bin/brew",
         Path.home() / ".linuxbrew/bin/brew",
-    ]
-    brew = next((str(item) for item in candidates if item and os.access(item, os.X_OK)), None)
+    )
+    return next((str(item) for item in candidates if item and os.access(item, os.X_OK)), None)
+
+
+def bootstrap_brew():
+    with tempfile.TemporaryDirectory(prefix="dotfiles-brew-") as temp:
+        installer = Path(temp) / "install.sh"
+        subprocess.run([
+            "curl", "--fail", "--silent", "--show-error", "--location",
+            "--proto", "=https", "--proto-redir", "=https", "--output", installer, BREW_INSTALLER,
+        ], check=True)
+        subprocess.run(["/bin/bash", installer], check=True)
+    brew = find_brew()
     if not brew:
-        raise ValueError("Install Homebrew from https://brew.sh first, then retry.")
-    env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1")
-    installed = subprocess.check_output([brew, "list", "--formula"], text=True, env=env).split()
+        raise ValueError("Homebrew installer finished, but brew could not be located.")
+    return brew
+
+
+def install_dependencies(data, allow_bootstrap, with_tools):
+    brew = find_brew()
+    if not brew:
+        if not allow_bootstrap:
+            raise ValueError("Homebrew is missing. Rerun with --install-homebrew to run its official installer.")
+        brew = bootstrap_brew()
+
+    env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_INSTALL_CLEANUP="1",
+               HOMEBREW_NO_UPGRADE="1")
+
+    def run(*args):
+        subprocess.run([brew, *args], check=True, env=env)
+
+    def list_packages(*args):
+        return set(subprocess.check_output([brew, *args], text=True, env=env).split())
+
+    mac = platform.system() == "Darwin"
+    tools = TOOLS if mac else (*TOOLS, "docker", "docker-compose")
+    if with_tools:
+        run("update")
+
+    installed = list_packages("list", "--formula")
+    selected = (*FORMULAE, *tools) if with_tools else FORMULAE
     missing = [
-        formula for formula in FORMULAE
+        formula for formula in selected
         if formula not in installed
         and not (formula in ("zsh", "git", "curl") and shutil.which(formula))
     ]
     if missing:
-        subprocess.run([brew, "install", *missing], check=True, env=env)
+        run("install", *missing)
+
+    if with_tools:
+        outdated = list_packages("outdated", "--formula", "--quiet")
+        upgrades = [formula for formula in selected if formula in installed and formula in outdated]
+        if upgrades:
+            run("upgrade", *upgrades)
+        if mac:
+            casks = list_packages("list", "--cask")
+            if "docker-desktop" in casks:
+                if "docker-desktop" in list_packages("outdated", "--cask", "--greedy", "--quiet"):
+                    run("upgrade", "--cask", "--greedy", "docker-desktop")
+            elif not Path("/Applications/Docker.app").exists() and not (Path.home() / "Applications/Docker.app").exists():
+                run("install", "--cask", "docker-desktop")
     omz = data / "oh-my-zsh"
     git = shutil.which("git")
     if not git:
@@ -155,8 +205,14 @@ def main():
     parser.add_argument("command", choices=("install", "update", "uninstall"), nargs="?", default="install")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-deps", action="store_true", help="Use existing dependencies.")
+    parser.add_argument("--install-homebrew", action="store_true",
+                        help="Run the official Homebrew installer if brew is missing.")
+    parser.add_argument("--with-tools", action="store_true",
+                        help="Install and update general-purpose tools and shell dependencies.")
     parser.add_argument("--yes", action="store_true", help="Allow backing up and replacing existing files.")
     args = parser.parse_args()
+    if (args.skip_deps or args.command == "uninstall") and (args.install_homebrew or args.with_tools):
+        parser.error("--install-homebrew and --with-tools require dependency installation")
     print(detect_platform())
     home = Path.home().resolve()
     if os.environ.get("ZDOTDIR") and Path(os.environ["ZDOTDIR"]).expanduser().resolve() != home:
@@ -175,7 +231,13 @@ def main():
             for path, _, after in changes:
                 print(f"{'write' if after else 'remove'} {path}")
             if args.command != "uninstall" and not args.skip_deps:
-                print("Check Homebrew formulae and pinned Oh My Zsh checkout.")
+                if not find_brew():
+                    print("Run the official Homebrew installer." if args.install_homebrew
+                          else "Homebrew is missing. Use --install-homebrew to enable bootstrap.")
+                print("Check Homebrew shell dependencies and pinned Oh My Zsh checkout.")
+                if args.with_tools:
+                    print("Refresh Homebrew metadata and install or upgrade:", ", ".join(TOOLS))
+                    print("Docker Desktop on macOS, Docker CLI and Compose on Linux.")
             return
         replacing = [path.name for path, before, _ in changes if before and path.is_relative_to(home)
                      and not path.is_relative_to(data)]
@@ -183,7 +245,7 @@ def main():
             raise ValueError("Existing files would be backed up and replaced: " +
                              ", ".join(replacing) + ". Review --dry-run and rerun with --yes.")
         if args.command != "uninstall" and not args.skip_deps:
-            install_dependencies(data)
+            install_dependencies(data, args.install_homebrew, args.with_tools)
         after_state = (json.dumps(updated).encode(), 0o600) if updated else None
         if manifest != after_state:
             changes.append((state, manifest, after_state))

@@ -8,6 +8,9 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("dotfile_installer", ROOT / "install.py")
+installer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(installer)
 
 
 class InstallerTests(unittest.TestCase):
@@ -31,6 +34,47 @@ class InstallerTests(unittest.TestCase):
     def test_dry_run_writes_nothing(self):
         self.execute("--dry-run")
         self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_bootstrap_and_tools_dry_run_writes_nothing(self):
+        result = subprocess.run([
+            self.repo / "install.sh", "--dry-run", "--with-tools", "--install-homebrew"
+        ], env=self.env, check=True, capture_output=True, text=True)
+        self.assertIn("toilet", result.stdout)
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_missing_brew_requires_opt_in(self):
+        with mock.patch.object(installer, "find_brew", return_value=None), mock.patch.object(
+            installer, "bootstrap_brew"
+        ) as bootstrap:
+            with self.assertRaisesRegex(ValueError, "--install-homebrew"):
+                installer.install_dependencies(self.home, False, False)
+            bootstrap.assert_not_called()
+
+    def test_opted_in_bootstrap_and_scoped_linux_upgrades(self):
+        (self.home / "oh-my-zsh").mkdir()
+
+        def packages(command, **kwargs):
+            listings = {
+                ("list", "--formula"): "python unrelated",
+                ("outdated", "--formula", "--quiet"): "python unrelated",
+            }
+            if command[0] == "brew":
+                return listings[tuple(command[1:])]
+            return installer.OMZ_VERSION
+
+        with mock.patch.object(installer, "find_brew", return_value=None), mock.patch.object(
+            installer, "bootstrap_brew", return_value="brew"
+        ) as bootstrap, mock.patch.object(installer.platform, "system", return_value="Linux"), mock.patch.object(
+            installer.subprocess, "check_output", side_effect=packages
+        ), mock.patch.object(installer.subprocess, "run") as run:
+            installer.install_dependencies(self.home, True, True)
+
+        bootstrap.assert_called_once()
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(commands[0], ["brew", "update"])
+        self.assertIn("docker-compose", commands[1])
+        self.assertIn("toilet", commands[1])
+        self.assertEqual(commands[2], ["brew", "upgrade", "python"])
 
     def test_clean_install_reinstall_and_uninstall(self):
         self.execute()
@@ -79,9 +123,6 @@ class InstallerTests(unittest.TestCase):
     def test_rollback_after_failure_during_write(self):
         rc = self.home / ".zshrc"
         rc.write_text("# original\n")
-        spec = importlib.util.spec_from_file_location("dotfile_installer", ROOT / "install.py")
-        installer = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(installer)
         real_write = installer.write
 
         def fail_at_profile(path, value):

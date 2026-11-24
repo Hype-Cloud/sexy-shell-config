@@ -4,10 +4,10 @@ A Zsh setup built around Powerlevel10k, Oh My Zsh, Fastfetch, eza, zoxide, and f
 
 ## Install
 
-Use Bash, Python 3.9+, and [Homebrew](https://brew.sh/). The installer detects Apple
-Silicon macOS and x86-64 Ubuntu or Debian, including WSL. It uses the same Homebrew
-formulae across platforms. On Linux, follow Homebrew's instructions for installing
-its system prerequisites first.
+Use Bash and a system Python 3.9+. The installer detects Apple Silicon macOS
+and x86-64 Ubuntu or Debian, including WSL. It uses Homebrew across platforms.
+For a fresh Linux or WSL system, install the [Homebrew system prerequisites](https://docs.brew.sh/Homebrew-on-Linux)
+and Python 3 from the distribution first.
 
 Download and extract a release, or clone this repository. From its directory run:
 
@@ -26,6 +26,25 @@ machine's username and hostname.
 Keep machine-specific aliases in `~/.zshrc.local` with mode `600`. Start from
 `.zshrc.local.example`. Keep credentials in your operating system keychain or
 password manager. The `myip` helper queries api.ipify.org when invoked.
+
+## Homebrew and general-purpose tools
+
+Pass `--install-homebrew` to run [Homebrew's official installer](https://brew.sh/)
+when brew is missing. Its normal setup prompts and any required elevation still
+apply. When Homebrew already exists, the bootstrap is skipped.
+
+```sh
+./install.sh --dry-run --install-homebrew --with-tools
+./install.sh install --install-homebrew --with-tools
+```
+
+`--with-tools` refreshes Homebrew's package metadata and installs or upgrades
+the shell dependencies and selected general-purpose tools to their current
+Homebrew versions. It includes Python, toilet, jq, ripgrep, fd, bat, and lazygit.
+It also installs Docker Desktop on macOS, or the Docker CLI and Compose on Linux.
+Launch Docker Desktop once to finish its setup. On Linux and WSL, provide a Docker
+Engine separately. In WSL you can also use Docker Desktop's WSL integration.
+An existing Docker Desktop installation outside Homebrew stays in place.
 
 ## Update and uninstall
 
