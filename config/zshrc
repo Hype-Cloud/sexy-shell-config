@@ -6,13 +6,25 @@ fi
 
 source "${ZDOTDIR:-$HOME}/.dotfiles-brew.zsh"
 _dotfiles_platform=$(uname -s)
+if [[ $_dotfiles_platform == Linux ]]; then
+  status() {
+    if (( ! $+commands[fastfetch] )); then
+      print -u2 'status: Fastfetch is not installed.'
+      return 127
+    fi
+    command fastfetch --config none --logo-type small \
+      --structure title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk "$@"
+  }
+else
+  alias status='fastfetch'
+fi
 if [[ -t 1 ]] && (( $+commands[fastfetch] )); then
-  if (( COLUMNS < 100 )); then
+  if [[ $_dotfiles_platform == Linux ]]; then
+    status --pipe false
+  elif (( COLUMNS < 100 )); then
     fastfetch --pipe false --config "$HOME/.config/fastfetch/compact.jsonc"
-  elif [[ $_dotfiles_platform == Darwin ]]; then
-    fastfetch --pipe false --logo macos
   else
-    fastfetch --pipe false
+    fastfetch --pipe false --logo macos
   fi
 fi
 
@@ -36,7 +48,6 @@ alias ohmyzsh='${EDITOR:-vi} "$ZSH"'
 alias docs='cd ~/Documents'
 alias d='docker'
 alias dps="docker ps"
-alias status='fastfetch'
 alias ipconfig='ifconfig'
 alias publicip='dig -4 TXT +short o-o.myaddr.l.google.com @ns1.google.com'
 alias ec="nano ~/.zshrc"
