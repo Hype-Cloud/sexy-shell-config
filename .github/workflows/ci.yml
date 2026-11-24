@@ -18,6 +18,32 @@ jobs:
           done
       - run: gitleaks git --redact .
       - run: python3 tests/test_install.py
+      - name: Install with Homebrew and restore on macOS
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          test_home="$(mktemp -d)"
+          trap 'rm -rf -- "$test_home"' EXIT
+          export HOME="$test_home"
+          export XDG_CONFIG_HOME="$HOME/.config"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          export XDG_CACHE_HOME="$HOME/.cache"
+          export TERM=xterm-256color
+          unset ZDOTDIR
+
+          printf '# Original shell configuration\n' > "$HOME/original-zshrc"
+          cp "$HOME/original-zshrc" "$HOME/.zshrc"
+          chmod 640 "$HOME/.zshrc"
+          ./install.sh install --yes
+          zsh -lic '
+            (( $+functions[p10k] && $+functions[z] && $+widgets[fzf-file-widget] )) &&
+              [[ -r "$ZSH/oh-my-zsh.sh" ]] &&
+              fastfetch --version >/dev/null
+          '
+          ./install.sh restore
+          cmp "$HOME/original-zshrc" "$HOME/.zshrc"
+          test "$(stat -f %Lp "$HOME/.zshrc")" = 640
+          test ! -e "$HOME/.p10k.zsh"
   linux:
     runs-on: ubuntu-24.04
     strategy:
