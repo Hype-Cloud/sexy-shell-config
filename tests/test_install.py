@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -150,6 +151,16 @@ class InstallerTests(unittest.TestCase):
             installer.main()
             prompt.assert_called_once()
         self.assertFalse((self.home / ".zshrc").exists())
+
+    def test_interactive_menu_lists_controls_and_ctrl_c_cancels(self):
+        output = io.StringIO()
+        with mock.patch("sys.stdout", output), mock.patch("builtins.input", side_effect=KeyboardInterrupt):
+            self.assertIsNone(installer.choose_action())
+        screen = output.getvalue()
+        self.assertIn("1) Update", screen)
+        self.assertIn("2) Restore", screen)
+        self.assertIn("press Enter", screen)
+        self.assertIn("Ctrl+C to exit", screen)
 
     def test_interrupted_write_blocks_retry_until_recovered(self):
         rc = self.home / ".zshrc"

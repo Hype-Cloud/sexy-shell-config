@@ -243,8 +243,9 @@ def choose_action():
     print("Dotfiles are already installed.")
     print("  1) Update the installed configuration")
     print("  2) Restore your original shell configuration")
+    print("Type 1 or 2 and press Enter. Press Ctrl+C to exit, or Enter alone to cancel.")
     try:
-        choice = input("Choose 1 or 2 (Enter to cancel): ").strip()
+        choice = input("Your choice [1/2]: ").strip()
     except (EOFError, KeyboardInterrupt):
         return None
     return {"1": "update", "2": "restore"}.get(choice)
