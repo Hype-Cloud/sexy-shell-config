@@ -310,7 +310,10 @@ def choose_nano():
     print("By default, dotfiles use Nano instead of your configured editor in Zsh, Git, and sudoedit.")
     while True:
         try:
-            answer = input("Force Nano? [Y/n] (Ctrl+C to cancel): ").strip().lower()
+            answer = input(
+                "Force Nano? [Y/n] (Nano is a simple terminal text editor. "
+                "If you're unsure, choose Y or press Enter.) (Ctrl+C to cancel): "
+            ).strip().lower()
         except (EOFError, KeyboardInterrupt):
             return None
         if answer in ("", "y", "yes", "n", "no"):

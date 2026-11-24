@@ -171,7 +171,10 @@ class InstallerTests(unittest.TestCase):
             "sys.stdout.isatty", return_value=True
         ), mock.patch("builtins.input", side_effect=["", "2"]) as prompt:
             installer.main()
-            prompt.assert_called_once_with("Force Nano? [Y/n] (Ctrl+C to cancel): ")
+            prompt.assert_called_once()
+            nano_prompt, = prompt.call_args.args
+            self.assertIn("Force Nano? [Y/n]", nano_prompt)
+            self.assertIn("If you're unsure, choose Y or press Enter.", nano_prompt)
             installer.main()
             self.assertEqual(prompt.call_count, 2)
             self.assertEqual(prompt.call_args.args, ("Your choice [1/2]: ",))
