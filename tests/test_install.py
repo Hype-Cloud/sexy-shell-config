@@ -139,6 +139,43 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(rc.read_text(), "# original\n")
         self.assertFalse((self.home / ".zprofile").exists())
 
+    def test_interactive_menu_only_after_install(self):
+        with mock.patch.dict(os.environ, self.env), mock.patch("sys.argv", [
+            "install.py", "--skip-deps"
+        ]), mock.patch("sys.stdin.isatty", return_value=True), mock.patch(
+            "sys.stdout.isatty", return_value=True
+        ), mock.patch("builtins.input", return_value="2") as prompt:
+            installer.main()
+            prompt.assert_not_called()
+            installer.main()
+            prompt.assert_called_once()
+        self.assertFalse((self.home / ".zshrc").exists())
+
+    def test_interrupted_write_blocks_retry_until_recovered(self):
+        rc = self.home / ".zshrc"
+        rc.write_text("# original\n")
+        real_write = installer.write
+
+        def interrupt_at_profile(path, value):
+            if path == self.home / ".zprofile":
+                raise SystemExit(99)
+            real_write(path, value)
+
+        with mock.patch.dict(os.environ, self.env), mock.patch("sys.argv", [
+            "install.py", "--skip-deps", "--yes"
+        ]), mock.patch.object(installer, "write", side_effect=interrupt_at_profile):
+            with self.assertRaises(SystemExit):
+                installer.main()
+        self.assertNotEqual(rc.read_text(), "# original\n")
+        result = self.execute(success=False)
+        self.assertIn("recover", result.stderr)
+        self.execute("recover", "--dry-run")
+        self.assertNotEqual(rc.read_text(), "# original\n")
+        self.execute("recover")
+        self.assertEqual(rc.read_text(), "# original\n")
+        self.assertFalse((self.home / ".zprofile").exists())
+        self.execute("--yes")
+
     def test_update_and_conflict(self):
         self.execute()
         rc = self.home / ".zshrc"

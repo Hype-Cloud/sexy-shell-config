@@ -1,4 +1,5 @@
 import argparse
+import base64
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -181,12 +182,75 @@ def save_recovery_copy(home, originals):
             write(backup / target, (original[0], 0o600))
     write(backup / "backup.json", (json.dumps(inventory, indent=2).encode() + b"\n", 0o600))
     print(f"Configuration backup: {backup}", flush=True)
+    return backup
 
 
-def build_plan(home, manifest, backups, command, allow_restore_edits=False):
-    previous = json.loads(manifest[0]) if manifest else {}
-    if manifest and set(previous) != set(FILES):
+def read_manifest(manifest):
+    if manifest is None:
+        return {}
+    previous = json.loads(manifest[0])
+    if not isinstance(previous, dict) or set(previous) != set(FILES) or not all(
+        isinstance(entry, dict)
+        and type(entry.get("original")) is bool
+        and isinstance(entry.get("sha256"), str)
+        and len(entry["sha256"]) == 64
+        for entry in previous.values()
+    ):
         raise ValueError("Managed file manifest does not match this installer.")
+    return previous
+
+
+def fingerprint(value):
+    return None if value is None else [digest(value[0]), value[1]]
+
+
+def transaction_record(backup, changes):
+    entries = []
+    for path, before, after in changes:
+        entries.append({
+            "path": str(path),
+            "before": None if before is None else [base64.b64encode(before[0]).decode("ascii"), before[1]],
+            "after": fingerprint(after),
+        })
+    return json.dumps({"backup": str(backup), "entries": entries}).encode()
+
+
+def recover_transaction(record, pending, allowed_paths, dry_run):
+    repairs = []
+    for entry in reversed(record["entries"]):
+        path = Path(entry["path"])
+        if path not in allowed_paths:
+            raise ValueError("The recovery journal contains an unexpected path.")
+        before = entry["before"]
+        original = (base64.b64decode(before[0], validate=True), before[1]) if before is not None else None
+        current = snapshot(path)
+        if current == original:
+            continue
+        if fingerprint(current) != entry["after"]:
+            raise ValueError(f"{path} changed after the interruption. Review your backup at {record['backup']}.")
+        repairs.append((path, original))
+    if dry_run:
+        for path, original in repairs:
+            print(f"Would {'restore' if original else 'remove'} {path}")
+        return
+    for path, original in repairs:
+        write(path, original)
+    write(pending, None)
+    print("Interrupted configuration changes rolled back. You can now retry the installer.")
+
+
+def choose_action():
+    print("Dotfiles are already installed.")
+    print("  1) Update the installed configuration")
+    print("  2) Restore your original shell configuration")
+    try:
+        choice = input("Choose 1 or 2 (Enter to cancel): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return None
+    return {"1": "update", "2": "restore"}.get(choice)
+
+
+def build_plan(home, previous, backups, command, allow_restore_edits=False):
     changes = []
     updated = {}
     originals = {}
@@ -198,7 +262,7 @@ def build_plan(home, manifest, backups, command, allow_restore_edits=False):
         before = snapshot(path)
         originals[target] = before
         backup = backups / source
-        if manifest:
+        if previous:
             if not allow_restore_edits and (not before or digest(before[0]) != previous[target]["sha256"]):
                 raise ValueError(f"Managed file changed: {target}. To restore and back up your edits, run ./install.sh restore --yes.")
         elif command == "uninstall":
@@ -209,10 +273,10 @@ def build_plan(home, manifest, backups, command, allow_restore_edits=False):
                 raise ValueError(f"Original backup missing for {target}.")
         else:
             after = ((ROOT / "config" / source).read_bytes(), before[1] if before else 0o644)
-            if not manifest and before:
+            if not previous and before:
                 changes.append((backup, snapshot(backup), before))
             updated[target] = {"sha256": digest(after[0]),
-                               "original": previous[target]["original"] if manifest else bool(before)}
+                               "original": previous[target]["original"] if previous else bool(before)}
         if before != after:
             changes.append((path, before, after))
     return changes, updated, originals
@@ -220,7 +284,7 @@ def build_plan(home, manifest, backups, command, allow_restore_edits=False):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("install", "update", "restore", "uninstall"), nargs="?", default="install")
+    parser.add_argument("command", choices=("install", "update", "restore", "uninstall", "recover"), nargs="?")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-deps", action="store_true", help="Use existing dependencies.")
     parser.add_argument("--install-homebrew", action="store_true",
@@ -229,10 +293,7 @@ def main():
                         help="Install and update general-purpose tools and shell dependencies.")
     parser.add_argument("--yes", action="store_true", help="Allow backing up and replacing existing files.")
     args = parser.parse_args()
-    restoring = args.command == "restore"
-    if restoring:
-        args.command = "uninstall"
-    if (args.skip_deps or args.command == "uninstall") and (args.install_homebrew or args.with_tools):
+    if (args.skip_deps or args.command in ("uninstall", "restore", "recover")) and (args.install_homebrew or args.with_tools):
         parser.error("--install-homebrew and --with-tools require dependency installation")
     print(detect_platform())
     home = Path.home().resolve()
@@ -244,11 +305,37 @@ def main():
     os.umask(0o077)
     with lock(data, args.dry_run):
         state = data / "state.json"
+        pending = data / "write-in-progress"
+        interrupted = snapshot(pending)
+        if interrupted:
+            record = json.loads(interrupted[0])
+            if args.command != "recover":
+                recover = shlex.quote(str(ROOT / "install.sh"))
+                raise ValueError(f"A previous configuration write was interrupted. Backup: {record['backup']}. "
+                                 f"Run {recover} recover to undo that attempt.")
+            allowed = {home / target for target in FILES}
+            allowed.update(data / "original" / source for source in FILES.values())
+            allowed.add(state)
+            recover_transaction(record, pending, allowed, args.dry_run)
+            return
+        if args.command == "recover":
+            print("No interrupted configuration write to recover.")
+            return
         manifest = snapshot(state)
+        previous = read_manifest(manifest)
+        if args.command is None and previous and not args.dry_run and not args.yes and sys.stdin.isatty() and sys.stdout.isatty():
+            args.command = choose_action()
+            if args.command is None:
+                print("Canceled.")
+                return
+        restoring = args.command == "restore"
+        if restoring and (args.install_homebrew or args.with_tools):
+            parser.error("restore does not install dependencies")
+        args.command = "uninstall" if restoring else (args.command or "install")
         if args.command == "update" and not manifest:
             raise ValueError("Run install before update.")
         changes, updated, originals = build_plan(
-            home, manifest, data / "original", args.command, restoring and args.yes
+            home, previous, data / "original", args.command, restoring and args.yes
         )
         managed_paths = {home / target for target in FILES}
         managed_changes = [(path, before) for path, before, _ in changes if path in managed_paths]
@@ -271,24 +358,30 @@ def main():
         if replacing and not manifest and not args.yes:
             raise ValueError("Existing files would be backed up and replaced: " +
                              ", ".join(replacing) + ". Review --dry-run and rerun with --yes.")
-        if make_backup:
-            save_recovery_copy(home, originals)
+        backup = save_recovery_copy(home, originals) if make_backup else None
         if args.command != "uninstall" and not args.skip_deps:
             install_dependencies(data, args.install_homebrew, args.with_tools)
         after_state = (json.dumps(updated).encode(), 0o600) if updated else None
         if manifest != after_state:
             changes.append((state, manifest, after_state))
+        if backup:
+            write(pending, (transaction_record(backup, changes), 0o600))
         applied = []
         try:
             for path, before, after in changes:
                 if snapshot(path) != before:
                     raise ValueError(f"File changed during installation: {path}")
-                write(path, after)
                 applied.append((path, before))
-        except (OSError, ValueError):
+                write(path, after)
+        except (OSError, ValueError, KeyboardInterrupt):
             for path, before in reversed(applied):
-                write(path, before)
+                if snapshot(path) != before:
+                    write(path, before)
+            if backup:
+                write(pending, None)
             raise
+        if backup:
+            write(pending, None)
     print("Done.")
     if args.command != "uninstall":
         print(f"Restore your original shell: {shlex.quote(str(ROOT / 'install.sh'))} restore")

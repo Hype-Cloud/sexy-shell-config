@@ -48,6 +48,14 @@ An existing Docker Desktop installation outside Homebrew stays in place.
 
 ## Update and uninstall
 
+Running `./install.sh` again in an interactive terminal offers **1) Update**
+or **2) Restore** if a previous installation was recorded. A first install,
+dry run, or explicit command skips this menu.
+
+If a configuration write was interrupted, run `./install.sh recover --dry-run`
+to preview the recovery, then `./install.sh recover` to undo that attempt.
+Recovery preserves files edited after the interruption by stopping for review.
+
 Download and extract the new release, then run `./install.sh update` from it.
 Run `./install.sh restore` (or `./install.sh uninstall`) to restore the shell
 configuration from before the first install, including original file permissions.
