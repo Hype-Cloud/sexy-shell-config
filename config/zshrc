@@ -7,7 +7,7 @@ fi
 source "${ZDOTDIR:-$HOME}/.dotfiles-brew.zsh"
 _dotfiles_platform=$(uname -s)
 if [[ $_dotfiles_platform == Linux ]]; then
-  status() {
+  _dotfiles_status() {
     if (( ! $+commands[fastfetch] )); then
       print -u2 'status: Fastfetch is not installed.'
       return 127
@@ -15,12 +15,13 @@ if [[ $_dotfiles_platform == Linux ]]; then
     command fastfetch --config none --logo-type small \
       --structure title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk "$@"
   }
+  alias status='_dotfiles_status'
 else
   alias status='fastfetch'
 fi
 if [[ -t 1 ]] && (( $+commands[fastfetch] )); then
   if [[ $_dotfiles_platform == Linux ]]; then
-    status --pipe false
+    _dotfiles_status --pipe false
   elif (( COLUMNS < 100 )); then
     fastfetch --pipe false --config "$HOME/.config/fastfetch/compact.jsonc"
   else
