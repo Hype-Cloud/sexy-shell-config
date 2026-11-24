@@ -64,10 +64,10 @@ jobs:
             ./install.sh install --yes
             zsh -lic "$1"
             if command -v fastfetch >/dev/null; then
-              LC_ALL=C zsh -lic "status --pipe true --disk-folders /" > "$HOME/status-output"
-              grep -q "^OS:" "$HOME/status-output" || { echo "Missing OS row"; exit 1; }
-              grep -q "^Disk" "$HOME/status-output" || { echo "Missing disk row"; exit 1; }
-              if grep -q "^Local IP" "$HOME/status-output"; then exit 1; fi
+              LC_ALL=C zsh -lic "status --format json" > "$HOME/status-output"
+              grep -iq "\"type\"[[:space:]]*:[[:space:]]*\"OS\"" "$HOME/status-output" || { echo "Missing OS row"; exit 1; }
+              grep -iq "\"type\"[[:space:]]*:[[:space:]]*\"Disk\"" "$HOME/status-output" || { echo "Missing disk row"; exit 1; }
+              if grep -iq "\"type\"[[:space:]]*:[[:space:]]*\"LocalIp\"" "$HOME/status-output"; then exit 1; fi
             fi
             ./install.sh restore
             grep -qx "# original" "$HOME/.zshrc"
