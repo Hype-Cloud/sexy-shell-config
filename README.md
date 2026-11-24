@@ -44,9 +44,21 @@ Keep machine-specific aliases in `~/.zshrc.local` with mode `600`. Start from
 `.zshrc.local.example`. Keep credentials in your operating system keychain or
 password manager. The `myip` helper queries api.ipify.org when invoked.
 
-Interactive Zsh sessions use GNU Nano by default for Git messages and rebase
-instructions, `sudoedit`, and the bundled editor shortcuts. Tools with their
-own editor settings may require a separate change.
+### Choose your editor
+
+GNU Nano is the fallback editor for interactive Zsh and the bundled editor
+shortcuts. Existing `EDITOR` and `VISUAL` values are respected. To use Vim
+for your shell and shortcuts, add this to `~/.zshrc.local` and open a new
+terminal tab:
+
+```zsh
+export EDITOR=vim
+export VISUAL=vim
+```
+
+Git keeps its own editor settings, including `core.editor` for commit messages
+and `sequence.editor` for interactive rebase. `sudoedit` also respects a
+configured `SUDO_EDITOR`.
 
 ## Homebrew and general-purpose tools
 

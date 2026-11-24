@@ -252,14 +252,20 @@ class InstallerTests(unittest.TestCase):
 
     def test_shell_start_with_local_override(self):
         self.execute()
-        (self.home / ".zshrc.local").write_text("alias local_smoke='true'\n")
+        env = {key: value for key, value in self.env.items()
+               if key not in ("EDITOR", "VISUAL", "GIT_EDITOR")}
+        subprocess.run(["zsh", "-lic", """
+            [[ $EDITOR == nano ]] &&
+            [[ $(git -c core.editor=vim var GIT_EDITOR) == vim ]]
+        """], env=env, check=True, capture_output=True)
+        (self.home / ".zshrc.local").write_text(
+            "alias local_smoke='true'\nexport EDITOR='printf %s'\n"
+        )
         subprocess.run(["zsh", "-lic", """
             alias local_smoke >/dev/null && alias reload >/dev/null &&
-            [[ $EDITOR == nano && $VISUAL == nano && $SUDO_EDITOR == nano &&
-               $GIT_EDITOR == nano && $GIT_SEQUENCE_EDITOR == nano ]] &&
-            [[ $(git -c core.editor=vim var GIT_EDITOR) == nano ]]
-        """],
-                       env=self.env, check=True, capture_output=True)
+            [[ $EDITOR == 'printf %s' ]] &&
+            [[ $(_dotfiles_edit 'file with spaces') == 'file with spaces' ]]
+        """], env=env, check=True, capture_output=True)
 
 
 if __name__ == "__main__":

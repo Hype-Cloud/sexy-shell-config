@@ -5,8 +5,7 @@ if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]
 fi
 
 source "${ZDOTDIR:-$HOME}/.dotfiles-brew.zsh"
-export EDITOR=nano
-export VISUAL="$EDITOR" GIT_EDITOR="$EDITOR" GIT_SEQUENCE_EDITOR="$EDITOR" SUDO_EDITOR="$EDITOR"
+export EDITOR="${EDITOR:-${VISUAL:-nano}}"
 
 _dotfiles_platform=$(uname -s)
 if [[ $_dotfiles_platform == Linux ]]; then
@@ -47,8 +46,14 @@ elif [[ -r /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
   source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
 fi
 
-alias zshconfig='nano "${ZDOTDIR:-$HOME}/.zshrc"'
-alias ohmyzsh='nano "$ZSH/oh-my-zsh.sh"'
+_dotfiles_edit() {
+  local -a editor_command
+  editor_command=("${(@Q)${(z)${VISUAL:-${EDITOR:-nano}}}}")
+  command "${editor_command[@]}" "$@"
+}
+
+alias zshconfig='_dotfiles_edit "${ZDOTDIR:-$HOME}/.zshrc"'
+alias ohmyzsh='_dotfiles_edit "$ZSH/oh-my-zsh.sh"'
 alias docs='cd ~/Documents'
 alias d='docker'
 alias dps="docker ps"
@@ -74,7 +79,7 @@ else
   alias ipconfig='ip address'
 fi
 [[ $_dotfiles_platform != Darwin ]] || alias upgrade='brew update && brew upgrade && brew cleanup'
-alias -s {md,json,cs,ts,html}=nano
+alias -s {md,json,cs,ts,html}=_dotfiles_edit
 
 if [[ $_dotfiles_platform == Darwin ]]; then
   _dotfiles_theme="${HOMEBREW_PREFIX:-}/share/powerlevel10k/powerlevel10k.zsh-theme"
