@@ -37,8 +37,11 @@ jobs:
       - name: Package corresponding iTerm2 source and checksums
         shell: bash
         run: |
-          git clone --quiet --depth 1 --branch v3.7.9 --recurse-submodules --shallow-submodules --jobs 8 https://github.com/gnachman/iTerm2.git "$RUNNER_TEMP/iTerm2-3.7.9"
-          test "$(git -C "$RUNNER_TEMP/iTerm2-3.7.9" rev-parse HEAD)" = 187f32c1ef82373bd8593d391cf725a5e4ac0f6a
+          source_dir="$RUNNER_TEMP/iTerm2-3.7.9"
+          git clone --quiet --depth 1 --branch v3.7.9 https://github.com/gnachman/iTerm2.git "$source_dir"
+          test "$(git -C "$source_dir" rev-parse HEAD)" = 187f32c1ef82373bd8593d391cf725a5e4ac0f6a
+          git -C "$source_dir" submodule update --init --recursive --depth 1 --jobs 4 ||
+            git -C "$source_dir" submodule update --init --recursive --depth 1 --jobs 1
           tar --exclude=.git -czf iTerm2-3.7.9-source.tar.gz -C "$RUNNER_TEMP" iTerm2-3.7.9
           shasum -a 256 "dotfiles-$VERSION.tar.gz" "dotfiles-$VERSION-macos-arm64.dmg" iTerm2-3.7.9-source.tar.gz > SHA256SUMS
           shasum -a 256 -c SHA256SUMS
@@ -47,6 +50,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dotfiles-macos-test
+          if-no-files-found: error
           path: |
             dotfiles-v0.0.0-macos-arm64.dmg
             dotfiles-v0.0.0.tar.gz
