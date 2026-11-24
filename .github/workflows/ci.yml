@@ -11,13 +11,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: brew install shellcheck gitleaks
-      - run: shellcheck install.sh
+      - run: shellcheck install.sh macos/build-dmg.sh macos/*.command
+      - run: osacompile -o "$RUNNER_TEMP/dotfiles-terminal-font.scpt" macos/terminal-font.applescript
       - run: |
           for file in config/zshrc config/zprofile config/*.zsh; do
             zsh -fn "$file" || exit
           done
       - run: gitleaks git --redact .
-      - run: python3 tests/test_install.py
+      - run: python3 -m unittest discover -s tests
       - name: Install with Homebrew and restore on macOS
         shell: bash
         run: |

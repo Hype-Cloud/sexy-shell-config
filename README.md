@@ -4,6 +4,30 @@ A Zsh setup built around Powerlevel10k, Oh My Zsh, Fastfetch, eza, zoxide, and f
 
 ## Install
 
+### macOS disk image
+
+On Apple Silicon, download the `macos-arm64.dmg` from Releases and verify its
+SHA-256 against `SHA256SUMS`. Open the disk image and double-click
+**Install Dotfiles.command**. This uses the regular installer, installs
+the bundled MesloLGS NF fonts for your account, and sets the font in Apple
+Terminal's default and startup profiles. Open a new Terminal window afterward.
+macOS may ask whether to allow the installer to control Terminal.
+
+For the best experience, we recommend **iTerm2**. To install the bundled copy,
+drag **iTerm** onto **Applications**. The app and its corresponding source
+are distributed with the release. Choose **MesloLGS NF** or use the bundled
+iTerm2 profile described below.
+
+The disk image is unsigned. Check Apple's guidance if macOS asks you to
+confirm the first launch. Reopen the disk image and use
+**Restore Dotfiles.command** to restore the shell configuration and the
+Terminal fonts previously selected in your profiles. Font files, Homebrew
+packages, and iTerm2 stay installed.
+
+[Apple's guidance on opening downloaded software](https://support.apple.com/en-us/102445)
+
+### Command-line installation
+
 Use Bash and a system Python 3.9+. The installer detects Apple Silicon macOS
 and x86-64 Ubuntu or Debian, including WSL2. macOS uses Homebrew. Linux uses
 the distribution's APT repositories, with pinned upstream checkouts for Oh My
