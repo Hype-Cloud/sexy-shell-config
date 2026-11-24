@@ -22,10 +22,22 @@ Download and extract a release, or clone this repository. From its directory run
 
 If managed paths already contain configuration, review the dry run and rerun with
 `--yes` to authorize backups and replacement. The installer leaves your login
-shell setting alone. Run `zsh -l` to start a session. For icons, select a Nerd Font
-in your terminal. iTerm2 users can optionally copy `config/iterm2.json` into their
-DynamicProfiles directory. Screenshots of the Fastfetch title can reveal the live
-machine's username and hostname.
+shell setting alone. Run `zsh -l` to start a session.
+
+For Powerlevel10k icons, install all four [MesloLGS NF font styles][meslo] on
+the computer running your terminal:
+
+- **WSL in Windows Terminal:** Install the fonts in Windows, then open
+  **Settings → Profiles → Ubuntu (or Debian) → Appearance → Font face** and
+  select **MesloLGS NF**. Save and open a new tab with that profile.
+- **WSL over SSH from macOS:** Select **MesloLGS NF** in the iTerm2 profile
+  used for the SSH session. For the bundled profile, copy `config/iterm2.json`
+  into iTerm2's DynamicProfiles directory.
+
+[meslo]: https://github.com/romkatv/powerlevel10k/blob/master/font.md#manual-font-installation
+
+Screenshots of the Fastfetch title can reveal the live machine's username and
+hostname.
 
 Keep machine-specific aliases in `~/.zshrc.local` with mode `600`. Start from
 `.zshrc.local.example`. Keep credentials in your operating system keychain or
