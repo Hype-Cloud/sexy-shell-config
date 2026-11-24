@@ -1,0 +1,109 @@
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class InstallerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.repo = self.root / "repo"
+        shutil.copytree(ROOT, self.repo, ignore=shutil.ignore_patterns(".git", "dist", "__pycache__"))
+        self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.home / "data"))
+        self.env.pop("ZDOTDIR", None)
+
+    def execute(self, *args, success=True):
+        result = subprocess.run([self.repo / "install.sh", "--skip-deps", *args],
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return result
+
+    def test_dry_run_writes_nothing(self):
+        self.execute("--dry-run")
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_clean_install_reinstall_and_uninstall(self):
+        self.execute()
+        config = self.home / ".zshrc"
+        first = config.stat().st_mtime_ns
+        self.execute()
+        self.assertEqual(config.stat().st_mtime_ns, first)
+        self.execute("uninstall")
+        self.assertFalse(config.exists())
+        self.execute("uninstall")
+
+    def test_existing_files_and_local_override_are_preserved(self):
+        rc = self.home / ".zshrc"
+        rc.write_text("# existing settings\n")
+        rc.chmod(0o640)
+        local = self.home / ".zshrc.local"
+        local.write_text("# local settings\n")
+        self.execute(success=False)
+        self.assertEqual(rc.read_text(), "# existing settings\n")
+        self.execute("--yes")
+        self.execute("uninstall")
+        self.assertEqual(rc.read_text(), "# existing settings\n")
+        self.assertEqual(rc.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(local.read_text(), "# local settings\n")
+
+    def test_update_and_conflict(self):
+        self.execute()
+        rc = self.home / ".zshrc"
+        candidate = self.repo / "config/zshrc"
+        with candidate.open("a") as stream:
+            stream.write("\n# new release\n")
+        self.execute("update")
+        self.assertEqual(rc.read_bytes(), candidate.read_bytes())
+        rc.write_text("# user edit\n")
+        self.execute("update", success=False)
+        self.execute("uninstall", success=False)
+        self.assertEqual(rc.read_text(), "# user edit\n")
+
+    def test_invalid_target_stops_before_any_configuration_write(self):
+        target = self.home / ".config/fastfetch/compact.jsonc"
+        target.mkdir(parents=True)
+        self.execute("--yes", success=False)
+        self.assertFalse((self.home / ".zshrc").exists())
+        self.assertTrue(target.is_dir())
+
+    def test_rollback_after_failure_during_write(self):
+        rc = self.home / ".zshrc"
+        rc.write_text("# original\n")
+        spec = importlib.util.spec_from_file_location("dotfile_installer", ROOT / "install.py")
+        installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+        real_write = installer.write
+
+        def fail_at_profile(path, value):
+            if path == self.home / ".zprofile":
+                raise OSError("simulated write failure")
+            real_write(path, value)
+
+        with mock.patch.dict(os.environ, self.env), mock.patch("sys.argv", [
+            "install.py", "--skip-deps", "--yes"
+        ]), mock.patch.object(installer, "write", side_effect=fail_at_profile):
+            with self.assertRaisesRegex(OSError, "simulated write failure"):
+                installer.main()
+        self.assertEqual(rc.read_text(), "# original\n")
+        self.assertFalse((self.home / ".zprofile").exists())
+        self.assertFalse((self.home / "data/hype-dotfiles/state.json").exists())
+
+    def test_shell_start_with_local_override(self):
+        self.execute()
+        (self.home / ".zshrc.local").write_text("alias local_smoke='true'\n")
+        subprocess.run(["zsh", "-lic", "alias local_smoke >/dev/null && alias reload >/dev/null"],
+                       env=self.env, check=True, capture_output=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,101 @@
+# Initialization code that may require console input (password prompts, [y/n]
+# confirmations, etc.) must go above this block; everything else may go below.
+if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
+  source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+fi
+
+source "${ZDOTDIR:-$HOME}/.dotfiles-brew.zsh"
+_dotfiles_platform=$(uname -s)
+if [[ -t 1 ]] && (( $+commands[fastfetch] )); then
+  if (( COLUMNS < 100 )); then
+    fastfetch --pipe false --config "$HOME/.config/fastfetch/compact.jsonc"
+  elif [[ $_dotfiles_platform == Darwin ]]; then
+    fastfetch --pipe false --logo macos
+  else
+    fastfetch --pipe false
+  fi
+fi
+
+export ZSH="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles/oh-my-zsh"
+ZSH_THEME=""
+zstyle ':omz:update' mode disabled
+plugins=(git web-search sudo dirhistory jsontools zsh-interactive-cd pip pipenv vscode)
+[[ $_dotfiles_platform != Darwin ]] || plugins+=(macos)
+[[ ! -r $ZSH/oh-my-zsh.sh ]] || source "$ZSH/oh-my-zsh.sh"
+
+if [[ -n ${HOMEBREW_PREFIX:-} ]]; then
+  for _dotfiles_plugin in zsh-autosuggestions/zsh-autosuggestions.zsh zsh-you-should-use/you-should-use.plugin.zsh; do
+    [[ ! -r $HOMEBREW_PREFIX/share/$_dotfiles_plugin ]] || source "$HOMEBREW_PREFIX/share/$_dotfiles_plugin"
+  done
+fi
+
+alias zshconfig='${EDITOR:-vi} "$HOME/.zshrc"'
+alias ohmyzsh='${EDITOR:-vi} "$ZSH"'
+alias docs='cd ~/Documents'
+alias d='docker'
+alias dps="docker ps"
+alias status='fastfetch'
+alias ipconfig='ifconfig'
+alias publicip='dig -4 TXT +short o-o.myaddr.l.google.com @ns1.google.com'
+alias ec="nano ~/.zshrc"
+alias reload='exec zsh -l'
+# ---- Eza (better ls) -----
+(( ! $+commands[eza] )) || alias ls='eza --icons=always'
+alias gp="git add . && git commit --allow-empty-message -m \"\" && git push"
+
+if (( $+commands[zoxide] )); then
+  eval "$(zoxide init zsh)"
+  alias cd=z
+fi
+if [[ $_dotfiles_platform == Darwin ]]; then
+  alias o=open
+  alias convhtml='textutil -convert html'
+  alias browse='open -a "Google Chrome"'
+  [[ ! -r $HOME/.iterm2_shell_integration.zsh ]] || source "$HOME/.iterm2_shell_integration.zsh"
+else
+  alias o=xdg-open
+  alias ipconfig='ip address'
+fi
+alias upgrade='brew update && brew upgrade && brew cleanup'
+alias -s md=code
+
+# JSON files
+alias -s json=code
+
+# bulk association
+alias -s {cs,ts,html}=code
+
+if [[ -r ${HOMEBREW_PREFIX:-}/share/powerlevel10k/powerlevel10k.zsh-theme ]]; then
+  source "$HOMEBREW_PREFIX/share/powerlevel10k/powerlevel10k.zsh-theme"
+  [[ ! -r ${ZDOTDIR:-$HOME}/.p10k.zsh ]] || source "${ZDOTDIR:-$HOME}/.p10k.zsh"
+fi
+alias softreload='source ~/.zshrc && echo "ZSH config reloaded from ~/.zshrc"'
+alias neo='neowofetch'
+
+[[ ! -r $HOME/.zshrc.local ]] || source "$HOME/.zshrc.local"
+
+myip() {
+  local local_ip public_ip
+  if [[ $_dotfiles_platform == Darwin ]]; then
+    local iface
+    iface=$(route -n get default 2>/dev/null | awk '/interface:/ {print $2; exit}')
+    [[ -z $iface ]] || local_ip=$(/usr/sbin/ipconfig getifaddr "$iface" 2>/dev/null)
+  else
+    local_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<NF; i++) if ($i=="src") {print $(i+1); exit}}')
+  fi
+  public_ip=$(curl -4fsS --connect-timeout 3 --max-time 5 https://api.ipify.org 2>/dev/null)
+  printf '\n󰖩 Network\n'
+  printf '──────────────────────────────\n'
+  printf 'Local IPv4     %s\n' "${local_ip:-Unavailable}"
+  printf 'Public IPv4    %s\n\n' "${public_ip:-Unavailable}"
+}
+# fzf — fuzzy history search, files and directories
+if command -v fzf >/dev/null 2>&1; then
+  source <(fzf --zsh)
+fi
+alias lg='lazygit'
+
+if [[ -r ${HOMEBREW_PREFIX:-}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
+  source "$HOMEBREW_PREFIX/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
+fi
+unset _dotfiles_plugin

@@ -1,0 +1,20 @@
+{
+  "logo": {
+    "source": "macos_small"
+  },
+  "modules": [
+    "title",
+    "separator",
+    "os",
+    "kernel",
+    "uptime",
+    "shell",
+    "cpu",
+    "memory",
+    {
+      "type": "battery",
+      "key": "Battery",
+      "format": "{capacity} ({time-formatted} remaining)"
+    }
+  ]
+}

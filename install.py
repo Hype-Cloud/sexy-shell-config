@@ -1,0 +1,208 @@
+import argparse
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+FILES = {
+    ".zshrc": "zshrc",
+    ".zprofile": "zprofile",
+    ".dotfiles-brew.zsh": "dotfiles-brew.zsh",
+    ".p10k.zsh": "p10k.zsh",
+    ".config/fastfetch/compact.jsonc": "fastfetch/compact.jsonc",
+}
+FORMULAE = (
+    "zsh", "git", "curl", "eza", "fastfetch", "fzf", "zoxide",
+    "powerlevel10k", "zsh-autosuggestions", "zsh-syntax-highlighting",
+    "zsh-you-should-use",
+)
+OMZ_VERSION = "d745fbf3bd49a5038e089d7d343ca89db0cbaaff"
+
+
+def detect_platform():
+    system, machine = platform.system(), platform.machine()
+    if (system, machine) == ("Darwin", "arm64"):
+        return "macOS Apple Silicon"
+    if (system, machine) == ("Linux", "x86_64"):
+        release = Path("/etc/os-release").read_text().splitlines()
+        distro = next((line[3:].strip('"') for line in release if line.startswith("ID=")), "")
+        if distro in ("ubuntu", "debian"):
+            return distro + (" on WSL" if "microsoft" in platform.release().lower() else "")
+    raise ValueError("Supported platforms are macOS ARM64 and Ubuntu/Debian x86-64.")
+
+
+def install_dependencies(data):
+    candidates = [
+        shutil.which("brew"),
+        "/opt/homebrew/bin/brew",
+        "/home/linuxbrew/.linuxbrew/bin/brew",
+        Path.home() / ".linuxbrew/bin/brew",
+    ]
+    brew = next((str(item) for item in candidates if item and os.access(item, os.X_OK)), None)
+    if not brew:
+        raise ValueError("Install Homebrew from https://brew.sh first, then retry.")
+    env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1")
+    installed = subprocess.check_output([brew, "list", "--formula"], text=True, env=env).split()
+    missing = [
+        formula for formula in FORMULAE
+        if formula not in installed
+        and not (formula in ("zsh", "git", "curl") and shutil.which(formula))
+    ]
+    if missing:
+        subprocess.run([brew, "install", *missing], check=True, env=env)
+    omz = data / "oh-my-zsh"
+    git = shutil.which("git")
+    if not git:
+        prefix = subprocess.check_output([brew, "--prefix", "git"], text=True, env=env).strip()
+        git = Path(prefix) / "bin/git"
+    if os.path.lexists(omz):
+        version = subprocess.check_output([git, "-C", omz, "rev-parse", "HEAD"], text=True).strip()
+        if version != OMZ_VERSION:
+            raise ValueError("Existing managed Oh My Zsh checkout differs from the pinned revision.")
+        return
+    with tempfile.TemporaryDirectory(dir=data) as temp:
+        checkout = Path(temp) / "checkout"
+        subprocess.run([git, "init", "-q", checkout], check=True)
+        subprocess.run([git, "-C", checkout, "fetch", "--depth=1",
+                        "https://github.com/ohmyzsh/ohmyzsh.git", OMZ_VERSION], check=True)
+        subprocess.run([git, "-C", checkout, "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
+        checkout.rename(omz)
+
+
+def digest(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+def snapshot(path):
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError(f"Expected a regular file or an absent path: {path}")
+    if path.exists():
+        return path.read_bytes(), stat.S_IMODE(path.stat().st_mode)
+    return None
+
+
+def write(path, value):
+    if value is None:
+        path.unlink(missing_ok=True)
+        return
+    content, mode = value
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(content)
+            os.fchmod(output.fileno(), mode)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+@contextmanager
+def lock(data, dry_run):
+    if dry_run:
+        yield
+        return
+    data.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (data / ".lock").open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def build_plan(home, manifest, backups, command):
+    previous = json.loads(manifest[0]) if manifest else {}
+    if manifest and set(previous) != set(FILES):
+        raise ValueError("Managed file manifest does not match this installer.")
+    changes = []
+    updated = {}
+    for target, source in FILES.items():
+        path = home / target
+        for parent in path.relative_to(home).parents:
+            if (home / parent).is_symlink():
+                raise ValueError(f"Refusing to write through a symlink: {parent}")
+        before = snapshot(path)
+        backup = backups / source
+        if manifest:
+            if not before or digest(before[0]) != previous[target]["sha256"]:
+                raise ValueError(f"Managed file changed: {target}. Save or revert your edits before retrying.")
+        elif command == "uninstall":
+            continue
+        if command == "uninstall":
+            after = snapshot(backup) if previous[target]["original"] else None
+            if previous[target]["original"] and after is None:
+                raise ValueError(f"Original backup missing for {target}.")
+        else:
+            after = ((ROOT / "config" / source).read_bytes(), before[1] if before else 0o644)
+            if not manifest and before:
+                changes.append((backup, snapshot(backup), before))
+            updated[target] = {"sha256": digest(after[0]),
+                               "original": previous[target]["original"] if manifest else bool(before)}
+        if before != after:
+            changes.append((path, before, after))
+    return changes, updated
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("install", "update", "uninstall"), nargs="?", default="install")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--skip-deps", action="store_true", help="Use existing dependencies.")
+    parser.add_argument("--yes", action="store_true", help="Allow backing up and replacing existing files.")
+    args = parser.parse_args()
+    print(detect_platform())
+    home = Path.home().resolve()
+    if os.environ.get("ZDOTDIR") and Path(os.environ["ZDOTDIR"]).expanduser().resolve() != home:
+        raise ValueError("Unset ZDOTDIR or use HOME as ZDOTDIR before installing.")
+    data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share") / "hype-dotfiles"
+    if not data.is_absolute():
+        raise ValueError("XDG_DATA_HOME must be an absolute path.")
+    os.umask(0o077)
+    with lock(data, args.dry_run):
+        state = data / "state.json"
+        manifest = snapshot(state)
+        if args.command == "update" and not manifest:
+            raise ValueError("Run install before update.")
+        changes, updated = build_plan(home, manifest, data / "original", args.command)
+        if args.dry_run:
+            for path, _, after in changes:
+                print(f"{'write' if after else 'remove'} {path}")
+            if args.command != "uninstall" and not args.skip_deps:
+                print("Check Homebrew formulae and pinned Oh My Zsh checkout.")
+            return
+        replacing = [path.name for path, before, _ in changes if before and path.is_relative_to(home)
+                     and not path.is_relative_to(data)]
+        if replacing and not manifest and not args.yes:
+            raise ValueError("Existing files would be backed up and replaced: " +
+                             ", ".join(replacing) + ". Review --dry-run and rerun with --yes.")
+        if args.command != "uninstall" and not args.skip_deps:
+            install_dependencies(data)
+        after_state = (json.dumps(updated).encode(), 0o600) if updated else None
+        if manifest != after_state:
+            changes.append((state, manifest, after_state))
+        applied = []
+        try:
+            for path, before, after in changes:
+                if snapshot(path) != before:
+                    raise ValueError(f"File changed during installation: {path}")
+                write(path, after)
+                applied.append((path, before))
+        except (OSError, ValueError):
+            for path, before in reversed(applied):
+                write(path, before)
+            raise
+    print("Done.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

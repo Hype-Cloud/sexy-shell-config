@@ -1,0 +1,5 @@
+.zshrc.local
+.env
+.env.*
+__pycache__/
+dist/

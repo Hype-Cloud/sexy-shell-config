@@ -1,0 +1,3 @@
+source "${ZDOTDIR:-$HOME}/.dotfiles-brew.zsh"
+typeset -U path PATH
+export PATH
