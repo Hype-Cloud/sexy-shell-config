@@ -67,6 +67,10 @@ jobs:
             grep -qx "# original" "$HOME/.zshrc"
             test ! -e "$HOME/.p10k.zsh"
             python3 tests/test_install.py
-          ' sh '(( $+functions[p10k] && $+functions[z] && $+widgets[fzf-file-widget] )) &&
-            (( $+functions[_zsh_autosuggest_start] && $+functions[_zsh_highlight] )) &&
+          ' sh '
+            (( $+functions[p10k] )) || { echo "Powerlevel10k did not load"; exit 1; }
+            (( $+functions[z] || $+aliases[z] )) || { echo "zoxide did not load"; exit 1; }
+            (( $+widgets[fzf-file-widget] )) || { echo "fzf bindings did not load"; exit 1; }
+            (( $+functions[_zsh_autosuggest_start] )) || { echo "autosuggestions did not load"; exit 1; }
+            (( $+functions[_zsh_highlight] )) || { echo "syntax highlighting did not load"; exit 1; }
             [[ -r "$ZSH/oh-my-zsh.sh" ]]'
