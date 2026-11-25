@@ -39,6 +39,56 @@ iterm2_state() {
   echo missing
 }
 
+# Prints the logo: block letters on wide UTF-8 terminals, ASCII otherwise.
+banner() {
+  local columns color='' reset='' dim='' line index=0 width
+  local -a art colors
+  columns=$(tput cols 2>/dev/null || echo 80)
+  if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
+    reset=$'\033[0m'; dim=$'\033[2;37m'
+  fi
+  if [[ ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} == *[Uu][Tt][Ff]-8* || ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} == *[Uu][Tt][Ff]8* ]] &&
+      (( columns >= 78 )); then
+    width=77
+    art=(
+      '███████╗███████╗██╗  ██╗██╗   ██╗    ███████╗██╗  ██╗███████╗██╗     ██╗'
+      '██╔════╝██╔════╝╚██╗██╔╝╚██╗ ██╔╝    ██╔════╝██║  ██║██╔════╝██║     ██║'
+      '███████╗█████╗   ╚███╔╝  ╚████╔╝     ███████╗███████║█████╗  ██║     ██║'
+      '╚════██║██╔══╝   ██╔██╗   ╚██╔╝      ╚════██║██╔══██║██╔══╝  ██║     ██║'
+      '███████║███████╗██╔╝ ██╗   ██║       ███████║██║  ██║███████╗███████╗███████╗'
+      '╚══════╝╚══════╝╚═╝  ╚═╝   ╚═╝       ╚══════╝╚═╝  ╚═╝╚══════╝╚══════╝╚══════╝'
+      '                ██████╗ ██████╗ ███╗   ██╗███████╗██╗ ██████╗'
+      '               ██╔════╝██╔═══██╗████╗  ██║██╔════╝██║██╔════╝'
+      '               ██║     ██║   ██║██╔██╗ ██║█████╗  ██║██║  ███╗'
+      '               ██║     ██║   ██║██║╚██╗██║██╔══╝  ██║██║   ██║'
+      '               ╚██████╗╚██████╔╝██║ ╚████║██║     ██║╚██████╔╝'
+      '                ╚═════╝ ╚═════╝ ╚═╝  ╚═══╝╚═╝     ╚═╝ ╚═════╝'
+    )
+    colors=(197 198 199 200 201 207 171 135 99 63 69 75)
+  elif (( columns >= 76 )); then
+    width=75
+    art=(
+      ' ___ _____  ____   __  ___ _  _ ___ _    _       ___ ___  _  _ ___ ___ ___ '
+      '/ __| __\ \/ /\ \ / / / __| || | __| |  | |     / __/ _ \| \| | __|_ _/ __|'
+      '\__ \ _| >  <  \ V /  \__ \ __ | _|| |__| |__  | (_| (_) | .` | _| | | (_ |'
+      '|___/___/_/\_\  |_|   |___/_||_|___|____|____|  \___\___/|_|\_|_| |___\___|'
+    )
+    colors=(198 201 135 69)
+  else
+    width=0
+    art=('SEXY SHELL CONFIG')
+    colors=(201)
+  fi
+  printf '\n'
+  for line in "${art[@]}"; do
+    [[ -z $reset ]] || color=$'\033[1;38;5;'"${colors[index]}m"
+    printf '%s%s%s\n' "$color" "$line" "$reset"
+    index=$((index + 1))
+  done
+  line="Sexy Shell Config  $SSC_VERSION"
+  printf '%*s%s%s%s\n\n' $(( width > ${#line} ? (width - ${#line}) / 2 : 0 )) '' "$dim" "$line" "$reset"
+}
+
 ask() {  # ask PROMPT -> sets $answer; Ctrl+D cancels.
   printf '%s' "$1"
   read -r answer <"$ssc_input" || { printf '\nCanceled.\n'; exit 0; }
@@ -55,7 +105,7 @@ main() {
   data="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles"
   [[ $data == /* ]] || fail 'XDG_DATA_HOME must be an absolute path.'
 
-  printf 'Sexy Shell Config (SSC) %s\n\n' "$SSC_VERSION"
+  banner
   printf '  1) Install or update\n'
   printf '  2) Restore your original shell configuration\n'
   printf '  X) Cancel\n\n'

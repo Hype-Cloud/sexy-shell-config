@@ -120,6 +120,15 @@ class GetScriptTests(unittest.TestCase):
         self.assertIn("Done.", output.decode(errors="replace"))
         self.assertTrue((self.home / ".zshrc").exists())
 
+    def test_banner_shows_the_version_without_escape_codes_off_a_terminal(self):
+        result = self.run_get("x\n")
+        self.assertIn(f"Sexy Shell Config  {VERSION}", result.stdout)
+        self.assertIn("███████╗", result.stdout)  # LANG is UTF-8 in these tests.
+        self.assertNotIn("\033", result.stdout)
+        result = self.run_get("x\n", env={"LANG": "C"})
+        self.assertNotIn("███", result.stdout)
+        self.assertIn(r"/ __| __\ \/ /", result.stdout)  # The ASCII fallback logo.
+
     def test_checksum_mismatch_stops_before_anything_runs(self):
         result = self.run_get("1\n\n", "--skip-deps", checksum="0" * 64)
         self.assertNotEqual(result.returncode, 0)

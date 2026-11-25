@@ -17,6 +17,8 @@
 - iTerm2 is offered only when it is missing and the installer is not running
   in it (`TERM_PROGRAM`, `LC_TERMINAL`, the Applications folders and Spotlight).
   The default answer is no.
+- The installer opens with a colored Sexy Shell Config logo and the version,
+  with an ASCII fallback for narrow or non-UTF-8 terminals.
 - Apple Terminal profile fonts are changed only when the installer runs in
   Apple Terminal. Elsewhere, the new `--fonts` option installs MesloLGS NF for
   your account without touching Terminal.
