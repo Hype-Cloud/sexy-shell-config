@@ -52,6 +52,8 @@
   0.23 and later, which reports them with exit code 2 instead of 3.
 - `tips` and a startup tip explain that Ctrl+D on an empty line closes the
   shell and its window.
+- `ecx` shows the extras aliases read-only in Nano and explains how to change
+  one in `~/.zshrc.local`. The extras file itself stays managed by SSC.
 - `aliases` shows just the alias table, as the installer does.
 - The zoxide tip and `tips` use `cd my-app` as the example instead of
   `cd docs`, which is also the name of the `docs` alias.

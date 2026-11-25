@@ -90,6 +90,16 @@ _ssc_edit_local() {
   _ssc_edit "$file" && print -r -- 'Type reload to use your changes.'
 }
 
+# Shows the extras aliases read-only. SSC manages that file, and an edited
+# copy would stop later updates; your own versions belong in ~/.zshrc.local.
+_ssc_view_extras() {
+  local file="${ZDOTDIR:-$HOME}/.ssc-extras.zsh"
+  [[ -r $file ]] || { print -u2 -- "The extras file is missing. Run ssc-update to restore it."; return 1; }
+  if (( $+commands[nano] )); then command nano -v -- "$file"; else command less -- "$file"; fi
+  print -r -- 'Extras are managed by SSC, so they opened read-only. To change one, copy its line'
+  print -r -- 'into ec (~/.zshrc.local): your version wins. Turn extras on or off with ssc-update --extras / --no-extras.'
+}
+
 # eza does not know a few GNU ls options, such as the -t in ls -ltr. It rejects
 # them with exit code 3 before printing anything, so run the real ls instead.
 _ssc_ls() {
@@ -160,6 +170,7 @@ fi
 alias zshconfig='_ssc_edit_local' # Edit your own settings in ~/.zshrc.local
 alias docs='cd ~/Documents' # Go to Documents
 alias ec=zshconfig # Edit your own settings in ~/.zshrc.local
+alias ecx='_ssc_view_extras' # See the extras aliases (read-only)
 alias reload='exec zsh -l' # Restart Zsh
 alias gp='git push' # Send your commits to GitHub (git push)
 alias o='_ssc_open' # Open a file, folder or URL

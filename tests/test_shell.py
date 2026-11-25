@@ -145,6 +145,15 @@ class ShellTests(unittest.TestCase):
         self.assertIn("Restart Zsh", result.stdout)
         self.assertNotIn("Keyboard shortcuts", result.stdout)
 
+    def test_ecx_shows_the_extras_read_only(self):
+        self.tool("nano")
+        self.install()
+        result = self.zsh("ecx")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls(), [f"{self.bin / 'nano'} -v -- {self.home / '.ssc-extras.zsh'}"])
+        self.assertIn("copy its line", result.stdout)
+        self.assertIn("See the extras aliases (read-only)", self.zsh("_ssc_tips_aliases").stdout)
+
     # browse and o
 
     def test_browse_opens_the_default_browser_on_each_platform(self):
