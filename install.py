@@ -41,6 +41,12 @@ FZF_LEGACY_VERSION = "d7d2ac39513f2068f70fbe717d212c9bce8750ed"
 P10K_VERSION = "35833ea15f14b71dbcebc7e54c104d8d56ca5268"
 BREW_INSTALLER = "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
 OMZ_VERSION = "d745fbf3bd49a5038e089d7d343ca89db0cbaaff"
+# Ubuntu 24.04 (the default WSL release) has no Fastfetch package. Use the
+# official .deb from the Fastfetch release, pinned to this version and checksum.
+FASTFETCH_DEB = (
+    "https://github.com/fastfetch-cli/fastfetch/releases/download/2.71.0/fastfetch-linux-amd64.deb",
+    "6dc0b71c03e58f9f981a6b3c62b4fa3fb30b9d5ee9fa783302c91ea4c2a3600e",
+)
 
 
 def detect_platform():
@@ -156,7 +162,28 @@ def install_apt_dependencies(with_tools):
         subprocess.run([*prefix, "apt-get", "install", "-y", "--no-install-recommends", *missing],
                        check=True)
     if "fastfetch" not in available and not shutil.which("fastfetch"):
+        install_fastfetch_deb(prefix)
+
+
+def install_fastfetch_deb(prefix):
+    url, checksum = FASTFETCH_DEB
+    if platform.machine() != "x86_64":
         print("Fastfetch is unavailable in the configured APT repositories. Skipping it.")
+        return
+    print("Fastfetch is not in your APT repositories. Installing the official Fastfetch 2.71.0 "
+          "package from GitHub, verified by its SHA-256 checksum.")
+    with tempfile.TemporaryDirectory(prefix="ssc-fastfetch-") as temp:
+        package = Path(temp) / "fastfetch-linux-amd64.deb"
+        subprocess.run([
+            "curl", "--fail", "--silent", "--show-error", "--location",
+            "--proto", "=https", "--proto-redir", "=https", "--output", package, url,
+        ], check=True)
+        if digest(package.read_bytes()) != checksum:
+            raise ValueError("The downloaded Fastfetch package does not match its checksum. Nothing was installed.")
+        os.chmod(temp, 0o755)  # apt reads the file as its own user.
+        package.chmod(0o644)
+        subprocess.run([*prefix, "apt-get", "install", "-y", "--no-install-recommends", str(package)],
+                       check=True)
 
 
 def install_dependencies(data, allow_bootstrap, with_tools):

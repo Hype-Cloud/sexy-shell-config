@@ -62,8 +62,11 @@ the distribution's APT repositories, with pinned upstream checkouts for Oh My
 Zsh and Powerlevel10k. Older APT versions of fzf use pinned shell integration
 scripts from upstream. Run the installer as your normal user. On Linux it uses
 sudo for APT when packages are needed. Install Python 3 first if it is missing.
-Fastfetch is installed when available, including on Ubuntu 26.04 and Debian 13.
-On Ubuntu 24.04 the greeting is skipped unless Fastfetch is already available.
+Fastfetch comes from APT where available, including on Ubuntu 26.04 and Debian 13.
+Ubuntu 24.04, the default WSL release, has no Fastfetch package. There the
+installer uses the official Fastfetch 2.71.0 `.deb` from the Fastfetch GitHub
+release, verified by a pinned SHA-256 checksum, and installs it with APT. It
+adds no package repository.
 
 Download and extract a release, or clone this repository. From its directory run:
 

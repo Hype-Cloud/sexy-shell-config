@@ -131,13 +131,43 @@ class InstallerTests(unittest.TestCase):
 
         with mock.patch.object(installer.os, "geteuid", return_value=1000), mock.patch.object(
             installer.shutil, "which", side_effect=lambda name: "/usr/bin/sudo" if name == "sudo" else None
-        ), mock.patch.object(installer.subprocess, "run", side_effect=command) as run:
+        ), mock.patch.object(installer.subprocess, "run", side_effect=command) as run, \
+                mock.patch.object(installer, "install_fastfetch_deb") as deb:
             installer.install_apt_dependencies(False)
 
         commands = [call.args[0] for call in run.call_args_list]
         self.assertIn(["sudo", "apt-get", "update"], commands)
         self.assertEqual(commands[-1], ["sudo", "apt-get", "install", "-y",
                          "--no-install-recommends", *[p for p in installer.APT_PACKAGES if p != "git"]])
+        deb.assert_called_once_with(["sudo"])
+
+    def test_fastfetch_deb_is_installed_only_when_its_checksum_matches(self):
+        def fake_run(content):
+            def run(args, **kwargs):
+                if args[0] == "curl":
+                    Path(args[args.index("--output") + 1]).write_bytes(content)
+                return subprocess.CompletedProcess(args, 0)
+            return run
+
+        url, _ = installer.FASTFETCH_DEB
+        self.assertTrue(url.startswith("https://github.com/fastfetch-cli/fastfetch/releases/download/"))
+        good = b"the expected package"
+        with mock.patch.object(installer, "FASTFETCH_DEB", (url, installer.digest(good))), \
+                mock.patch.object(installer.platform, "machine", return_value="x86_64"):
+            with mock.patch.object(installer.subprocess, "run", side_effect=fake_run(good)) as run:
+                installer.install_fastfetch_deb(["sudo"])
+            curl, apt = [call.args[0] for call in run.call_args_list]
+            self.assertIn("=https", curl)
+            self.assertEqual(apt[:5], ["sudo", "apt-get", "install", "-y", "--no-install-recommends"])
+            self.assertTrue(apt[-1].endswith("fastfetch-linux-amd64.deb"))
+            with mock.patch.object(installer.subprocess, "run", side_effect=fake_run(b"tampered")) as run:
+                with self.assertRaisesRegex(ValueError, "does not match its checksum"):
+                    installer.install_fastfetch_deb(["sudo"])
+            self.assertEqual(len(run.call_args_list), 1)  # Only the download, never apt.
+        with mock.patch.object(installer.platform, "machine", return_value="aarch64"), \
+                mock.patch.object(installer.subprocess, "run") as run:
+            installer.install_fastfetch_deb([])
+            run.assert_not_called()
 
     def test_clean_install_reinstall_and_uninstall(self):
         self.execute()
