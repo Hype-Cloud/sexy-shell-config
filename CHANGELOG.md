@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.14
+
+- A new Mac needs nothing but `curl` and an administrator account. On macOS
+  the installer runs the official Homebrew installer before it looks for
+  Python, so Apple's Command Line Tools are installed first and their Python
+  can run. If no Python 3.9+ works, it offers to install it with Homebrew on
+  macOS or APT on Ubuntu and Debian. `/usr/bin/python3` is no longer started
+  before the Command Line Tools exist, which used to open a dialog and stop.
+- Apple silicon only, natively: a terminal under Rosetta restarts the
+  installer as ARM64, Intel Macs get a clear message, and only the Homebrew in
+  `/opt/homebrew` is used. An Intel Homebrew in `/usr/local` is ignored, also by
+  the shell. Unsupported Linux architectures are refused before any download.
+- CI checks that the shell tools are ARM64 builds from the native Homebrew.
+  A new workflow installs SSC with `get.sh` on a macOS runner whose Homebrew
+  was moved away.
+
 ## v0.1.13
 
 - The startup tip has an empty line above it and no icon.

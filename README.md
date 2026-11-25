@@ -17,6 +17,23 @@ configuration**. `get.sh` downloads the release archive it was built for,
 checks its SHA-256 (pinned inside `get.sh` by the release build), keeps a copy
 of the installer in `~/.local/share/hype-dotfiles/installer` and runs it.
 
+#### What a new computer needs
+
+- **Mac:** Apple silicon (M1 or later) and an administrator account. Nothing
+  else: if Homebrew is missing, the installer runs the official Homebrew
+  installer, which asks for your password and installs Apple's Command Line
+  Tools (not Xcode). Python comes with those tools; if no Python 3.9+ works,
+  the installer offers to install it with Homebrew.
+- **Windows with WSL, Ubuntu or Debian:** x86-64. If Python 3 is missing, the
+  installer offers to install it with APT, which asks for your password.
+
+SSC uses only the native Homebrew in `/opt/homebrew` and installs Apple silicon
+builds. If your terminal runs under Rosetta, the installer starts itself again
+natively. An Intel Homebrew in `/usr/local` is left alone and not used, and the
+shell prefers the native one. Homebrew installs native ARM64 builds of the shell
+tools, Python and Docker Desktop. iTerm2 ships one Universal app that includes
+ARM64. Intel Macs and ARM64 Linux are not supported.
+
 On macOS it also installs Homebrew if needed, the shell dependencies, and the
 MesloLGS NF fonts for your account:
 
