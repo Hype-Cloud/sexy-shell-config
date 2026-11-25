@@ -13,8 +13,11 @@ VERSION = "v9.9.9"
 IGNORED = {".git", "__pycache__", "dist"}
 
 
-def render(template, version, checksum):
-    return template.replace("@SSC_VERSION@", version).replace("@SSC_SHA256@", checksum)
+def render(template, version, checksum, brew=None):
+    script = template.replace("@SSC_VERSION@", version).replace("@SSC_SHA256@", checksum)
+    if brew:  # Tests cannot create /opt/homebrew, so point the script elsewhere.
+        script = script.replace("SSC_BREW=/opt/homebrew/bin/brew", f"SSC_BREW={brew}")
+    return script
 
 
 class GetScriptTests(unittest.TestCase):
@@ -29,6 +32,7 @@ class GetScriptTests(unittest.TestCase):
         self.checksum = self.build_release(VERSION)
         self.bin = self.root / "bin"
         self.bin.mkdir()
+        self.brew = self.root / "homebrew/bin/brew"
         self.tool("curl", f'''
             out=-
             while [ $# -gt 1 ]; do [ "$1" = --output ] && out=$2; shift; done
@@ -61,8 +65,18 @@ class GetScriptTests(unittest.TestCase):
         path.write_text("#!/bin/sh\n" + body)
         path.chmod(0o755)
 
-    def fake_mac(self):
+    def fake_mac(self, translated="0"):
         self.tool("uname", '[ "$1" = -s ] && echo Darwin || /usr/bin/uname "$@"\n')
+        self.tool("sysctl", f'''
+            case "$2" in
+              hw.optional.arm64) echo 1 ;;
+              sysctl.proc_translated) echo {translated} ;;
+              *) exit 1 ;;
+            esac
+        ''')
+        self.brew.parent.mkdir(parents=True, exist_ok=True)
+        self.brew.write_text(f'#!/bin/sh\necho "brew $*" >> "{self.root}/brew-calls"\n')
+        self.brew.chmod(0o755)
         self.tool("python3", f'''
             [ "$1" = -c ] && exit 0
             shift 4  # -B -E -s install.py
@@ -71,7 +85,7 @@ class GetScriptTests(unittest.TestCase):
 
     def run_get(self, answers, *args, checksum=None, env=None, version=VERSION):
         script = self.root / "get.sh"
-        script.write_text(render((ROOT / "get.sh").read_text(), version, checksum or self.checksum))
+        script.write_text(render((ROOT / "get.sh").read_text(), version, checksum or self.checksum, self.brew))
         return subprocess.run(["bash", script, *args], input=answers, text=True, capture_output=True,
                               env=dict(self.env, **(env or {})), start_new_session=True, timeout=120)
 
@@ -330,3 +344,165 @@ class GetScriptTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BootstrapTests(GetScriptTests):
+    """Clean-system bootstrap: architecture, Rosetta, Homebrew and Python.
+
+    These are simulations with fake system commands. They cannot replace a
+    run on a freshly set up Mac.
+    """
+
+    def source(self, body, answers="", env=None, path=None):
+        script = self.root / "functions.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum, self.brew))
+        environment = dict(self.env, **(env or {}))
+        if path is not None:
+            environment["PATH"] = path
+        return subprocess.run(["/bin/bash", "-c", f'source "{script}"; {body}'], input=answers, text=True,
+                              capture_output=True, env=environment, start_new_session=True, timeout=60)
+
+    def log_tool(self, name, extra=""):
+        self.tool(name, f'echo "{name} $*" >> "{self.root}/log"\n{extra}')
+
+    def log(self):
+        path = self.root / "log"
+        return path.read_text().splitlines() if path.exists() else []
+
+    # Architecture
+
+    def test_intel_macs_are_refused_before_anything_is_installed(self):
+        self.tool("sysctl", "exit 1\n")
+        result = self.source("ensure_native_mac")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("needs a Mac with Apple silicon", result.stderr)
+
+    def test_native_apple_silicon_continues(self):
+        self.fake_mac()
+        self.log_tool("arch")
+        self.assertEqual(self.source("ensure_native_mac; echo continued").stdout.strip(), "continued")
+        self.assertEqual(self.log(), [])
+
+    def test_rosetta_terminal_restarts_the_installer_natively(self):
+        self.fake_mac(translated="1")
+        self.log_tool("arch", 'echo "relaunch=$SSC_ARM64_RELAUNCH" >> "$0.env"\n')
+        # bash -c "$(curl ...)": the script text is run again as ARM64.
+        result = self.source("ensure_native_mac --update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        call = self.log()[0]
+        self.assertTrue(call.startswith("arch -arm64 /bin/bash -c "), call)
+        self.assertTrue(call.endswith(" --update"), call)
+        self.assertEqual((self.bin / "arch.env").read_text().strip(), "relaunch=1")
+        # bash get.sh: the file is run again as ARM64.
+        (self.root / "log").unlink()
+        self.run_get("x\n")
+        self.assertIn(f"arch -arm64 /bin/bash {self.root / 'get.sh'}", self.log()[0])
+
+    def test_rosetta_restart_happens_only_once(self):
+        self.fake_mac(translated="1")
+        result = self.source("ensure_native_mac", env={"SSC_ARM64_RELAUNCH": "1"})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not start without Rosetta", result.stderr)
+
+    def test_unsupported_linux_architectures_are_refused(self):
+        self.tool("uname", '[ "$1" = -m ] && echo aarch64 || /usr/bin/uname "$@"\n')
+        result = self.run_get("1\n\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SSC supports Macs with Apple silicon and x86-64", result.stderr)
+        self.assertFalse((self.root / "urls").exists())
+
+    # Homebrew
+
+    def write_homebrew_installer(self, body):
+        (self.release / "install.sh").write_text(body)
+
+    def test_missing_homebrew_runs_the_official_installer(self):
+        self.write_homebrew_installer(f'mkdir -p "{self.brew.parent}"; printf "#!/bin/sh\\n" > "{self.brew}"; '
+                                      f'chmod +x "{self.brew}"; echo official-installer-ran\n')
+        result = self.source("ensure_homebrew")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("official-installer-ran", result.stdout)
+        self.assertEqual((self.root / "urls").read_text().strip(),
+                         "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh")
+        (self.root / "urls").unlink()
+        self.assertEqual(self.source("ensure_homebrew").returncode, 0)  # Present: nothing to do.
+        self.assertFalse((self.root / "urls").exists())
+
+    def test_homebrew_installer_failures_are_explained(self):
+        self.write_homebrew_installer("exit 1\n")
+        result = self.source("ensure_homebrew")
+        self.assertIn("Homebrew could not be installed", result.stderr)
+        self.assertIn("administrator", result.stderr)
+        # An installer that ends without the native Homebrew, for example an
+        # Intel Homebrew in /usr/local, is not accepted.
+        self.write_homebrew_installer("exit 0\n")
+        result = self.source("ensure_homebrew")
+        self.assertIn("SSC needs the native Apple silicon Homebrew", result.stderr)
+
+    def test_clean_mac_installs_homebrew_before_it_needs_python(self):
+        self.fake_mac()
+        self.brew.unlink()
+        self.write_homebrew_installer(f'echo "homebrew-installer" >> "{self.root}/log"; '
+                                      f'printf "#!/bin/sh\\n" > "{self.brew}"; chmod +x "{self.brew}"\n')
+        self.tool("python3", f'[ "$1" = -c ] && {{ echo "python-check" >> "{self.root}/log"; exit 0; }}\n'
+                             f'echo "python-run $*" >> "{self.root}/log"\n')
+        result = self.run_get("1\n\n\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log()
+        self.assertEqual(log[0], "homebrew-installer")
+        self.assertEqual(log[1], "python-check")
+        self.assertTrue(log[-1].startswith("python-run "), log)
+
+    # Python
+
+    def fake_python(self, path, works=True):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'#!/bin/sh\n[ "$1" = -c ] && exit {0 if works else 1}\n')
+        path.chmod(0o755)
+
+    def test_python_prefers_the_native_homebrew_build(self):
+        self.fake_python(self.brew.parent / "python3")
+        self.fake_python(self.bin / "python3")
+        self.tool("xcode-select", "exit 0\n")
+        result = self.source("system=Darwin; find_python")
+        self.assertEqual(result.stdout.strip(), str(self.brew.parent / "python3"))
+        self.fake_python(self.brew.parent / "python3", works=False)  # Too old: skipped.
+        self.tool("xcode-select", "exit 2\n")
+        result = self.source("system=Darwin; find_python", path=str(self.bin))
+        self.assertEqual(result.stdout.strip(), str(self.bin / "python3"))
+
+    def test_system_python_stub_is_not_run_without_command_line_tools(self):
+        self.tool("xcode-select", "exit 2\n")
+        result = self.source("system=Darwin; find_python || echo none", path=str(self.bin))
+        self.assertEqual(result.stdout.strip(), "none")
+        if Path("/usr/bin/python3").exists():  # With the tools, /usr/bin/python3 is a real Python.
+            self.tool("xcode-select", "exit 0\n")
+            result = self.source("system=Darwin; find_python", path=str(self.bin))
+            self.assertEqual(result.stdout.strip(), "/usr/bin/python3")
+
+    def test_missing_python_on_macos_is_installed_with_homebrew_after_consent(self):
+        self.tool("xcode-select", "exit 2\n")
+        self.brew.parent.mkdir(parents=True)
+        self.brew.write_text(f'#!/bin/sh\necho "brew $*" >> "{self.root}/log"\n'
+                             f'printf "#!/bin/sh\\nexit 0\\n" > "{self.brew.parent}/python3"\n'
+                             f'/bin/chmod +x "{self.brew.parent}/python3"\n')
+        self.brew.chmod(0o755)
+        result = self.source("system=Darwin; ensure_python; echo \"python=$python\"", "n\n", path=str(self.bin))
+        self.assertIn("brew install python3", result.stderr)
+        self.assertEqual(self.log(), [])
+        result = self.source("system=Darwin; ensure_python; echo \"python=$python\"", "\n", path=str(self.bin))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log(), ["brew install python3"])
+        self.assertIn(f"python={self.brew.parent / 'python3'}", result.stdout)
+
+    def test_missing_python_on_ubuntu_is_installed_with_apt_after_consent(self):
+        self.log_tool("sudo", 'exec "$@"\n')
+        self.log_tool("id", 'echo 1000\n')
+        self.log_tool("apt-get", f'[ "$1" = install ] && printf "#!/bin/sh\\nexit 0\\n" > "{self.bin}/python3" '
+                                 f'&& /bin/chmod +x "{self.bin}/python3"; exit 0\n')
+        result = self.source("system=Linux; ensure_python", "no\n", path=str(self.bin))
+        self.assertIn("sudo apt install python3", result.stderr)
+        result = self.source("system=Linux; ensure_python; echo \"python=$python\"", "y\n", path=str(self.bin))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("sudo apt-get install -y python3", self.log())
+        self.assertIn(f"python={self.bin / 'python3'}", result.stdout)

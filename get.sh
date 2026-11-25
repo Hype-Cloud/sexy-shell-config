@@ -14,12 +14,98 @@ SSC_SHA256='@SSC_SHA256@'
 SSC_REPOSITORY='Hype-Cloud/sexy-shell-config'
 ssc_temp=''
 ssc_input=/dev/stdin
+# SSC uses only the native Apple silicon Homebrew. An Intel Homebrew in
+# /usr/local is left alone and never used.
+SSC_BREW=/opt/homebrew/bin/brew
+SSC_HOMEBREW_INSTALLER=https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh
 
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 sha256() {
   if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+# macOS: Apple silicon only. If this terminal runs under Rosetta, start the
+# installer again as ARM64, so Homebrew and every tool install natively.
+ensure_native_mac() {
+  [[ $(sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]] ||
+    fail 'SSC needs a Mac with Apple silicon (M1 or later). Intel Macs are not supported.'
+  [[ $(sysctl -n sysctl.proc_translated 2>/dev/null) == 1 ]] || return 0
+  [[ -z ${SSC_ARM64_RELAUNCH:-} ]] || fail 'The installer could not start without Rosetta.'
+  export SSC_ARM64_RELAUNCH=1
+  if [[ -n ${BASH_EXECUTION_STRING:-} ]]; then
+    exec arch -arm64 /bin/bash -c "$BASH_EXECUTION_STRING" "$0" "$@"
+  elif [[ -f ${BASH_SOURCE[0]:-} ]]; then
+    exec arch -arm64 /bin/bash "${BASH_SOURCE[0]}" "$@"
+  fi
+  # shellcheck disable=SC2016 # The command is shown to the user, not run.
+  fail 'This terminal runs under Rosetta. Run the installer as bash -c "$(curl -fsSL URL)", or turn off "Open using Rosetta" for your terminal app in Finder (Get Info).'
+}
+
+# Runs the official Homebrew installer if the native Homebrew is missing. It
+# asks for your password and installs Apple's Command Line Tools if needed.
+ensure_homebrew() {
+  [[ -x $SSC_BREW ]] && return 0
+  printf '\nHomebrew is not installed. Running the official Homebrew installer from brew.sh.\n'
+  printf 'It asks for your password and installs the Command Line Tools from Apple if they are missing.\n\n'
+  local installer
+  installer=$(curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    "$SSC_HOMEBREW_INSTALLER") || fail 'Could not download the Homebrew installer. Check your internet connection.'
+  /bin/bash -c "$installer" <"$ssc_input" ||
+    fail 'Homebrew could not be installed. Read the messages above, fix the problem and run the SSC installer again. Homebrew needs an administrator account.'
+  [[ -x $SSC_BREW ]] || fail "Homebrew finished, but ${SSC_BREW%/bin/brew} is missing. SSC needs the native Apple silicon Homebrew."
+}
+
+# Prints a Python 3.9+ to run the installer with, preferring the native Homebrew
+# build on macOS. Until Apple's Command Line Tools are installed, /usr/bin/python3
+# only opens an install dialog, so it is tried only after them.
+find_python() {
+  local candidate
+  local -a candidates=()
+  if [[ $system == Darwin ]]; then
+    candidates+=("${SSC_BREW%/brew}/python3")
+    if xcode-select -p >/dev/null 2>&1; then candidates+=(/usr/bin/python3); fi
+    candidate=$(command -v python3 2>/dev/null || true)
+    [[ $candidate == /usr/bin/python3 ]] || candidates+=("$candidate")
+  else
+    candidates+=("$(command -v python3 2>/dev/null || true)")
+  fi
+  for candidate in "${candidates[@]}"; do
+    if [[ -n $candidate && -x $candidate ]] &&
+        "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+as_root() {
+  if [[ $(id -u) == 0 ]]; then "$@"; else sudo "$@"; fi
+}
+
+# Sets $python, offering to install Python with Homebrew or APT if it is missing.
+ensure_python() {
+  python=$(find_python) && return 0
+  if [[ $system == Darwin ]]; then
+    [[ -x $SSC_BREW ]] || fail 'Python 3.9+ is required. Install Homebrew from brew.sh, then run the SSC installer again.'
+    ask 'The installer needs Python 3.9 or later. Install it with Homebrew now? [Y/n] '
+    case "$answer" in
+      ''|y|Y|yes|YES) "$SSC_BREW" install python3 <"$ssc_input" || fail 'Homebrew could not install Python.' ;;
+      *) fail 'Python 3.9+ is required. Install it with: brew install python3' ;;
+    esac
+  else
+    ask 'The installer needs Python 3.9 or later. Install it with APT now? It uses sudo. [Y/n] '
+    case "$answer" in
+      ''|y|Y|yes|YES)
+        if ! as_root apt-get update <"$ssc_input" || ! as_root apt-get install -y python3 <"$ssc_input"; then
+          fail 'APT could not install Python.'
+        fi ;;
+      *) fail 'Python 3.9+ is required. Install it with: sudo apt install python3' ;;
+    esac
+  fi
+  python=$(find_python) || fail 'Python was installed, but a working Python 3.9+ was not found.'
 }
 
 # Prints running, installed or missing.
@@ -138,8 +224,13 @@ main() {
   # With curl URL | bash, stdin is the script itself. Read answers from the
   # terminal instead, without replacing the stdin bash reads the script from.
   if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then ssc_input=/dev/tty; fi
-  local system data action options=() installed=''
+  local system data action options=() installed='' python=''
   system=$(uname -s)
+  case "$system/$(uname -m)" in
+    Darwin/*) ensure_native_mac "$@" ;;
+    Linux/x86_64) ;;
+    *) fail 'SSC supports Macs with Apple silicon and x86-64 Ubuntu or Debian, including WSL.' ;;
+  esac
   data="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles"
   [[ $data == /* ]] || fail 'XDG_DATA_HOME must be an absolute path.'
   [[ ! -r $data/version ]] || installed=$(<"$data/version")
@@ -206,13 +297,10 @@ main() {
     if [[ $system == Darwin ]]; then options+=(--macos-terminal); fi
   fi
 
-  if ! command -v python3 >/dev/null ||
-      ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
-    if [[ $system == Darwin ]]; then
-      fail 'Python 3.9+ is required. If macOS offered to install the Command Line Developer Tools, finish that installation, then run this command again.'
-    fi
-    fail 'Python 3.9+ is required. Install it first, for example: sudo apt install python3'
-  fi
+  # Homebrew comes first on macOS: it installs the Command Line Tools that
+  # the system Python needs, and it can install a native Python.
+  if [[ $system == Darwin && $action != restore ]]; then ensure_homebrew; fi
+  ensure_python
 
   local archive
   mkdir -p "$data"
@@ -235,7 +323,7 @@ main() {
 
   local status=0 started
   started=$(date +%Y-%m-%d_%H-%M-%S)
-  python3 -B -E -s "$data/installer/install.py" "${options[@]}" "$@" <"$ssc_input" || status=$?
+  "$python" -B -E -s "$data/installer/install.py" "${options[@]}" "$@" <"$ssc_input" || status=$?
   if (( status != 0 )); then
     if [[ -e $data/installer.previous ]]; then
       rm -rf -- "$data/installer"
@@ -265,5 +353,8 @@ main() {
   return "$status"
 }
 
-main "$@"
-exit 0
+# Run unless the tests load the functions with source.
+if [[ ${BASH_SOURCE[0]:-$0} == "$0" ]]; then
+  main "$@"
+  exit 0
+fi

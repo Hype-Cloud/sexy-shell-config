@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import os
+import platform
 from pathlib import Path
 import pty
 import shutil
@@ -144,6 +145,32 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(commands[-1], ["sudo", "apt-get", "install", "-y",
                          "--no-install-recommends", *[p for p in installer.APT_PACKAGES if p != "git"]])
         deb.assert_called_once_with(["sudo"])
+
+    def test_only_the_native_homebrew_is_used(self):
+        intel = "/usr/local/bin/brew"
+        with mock.patch.object(installer.shutil, "which", return_value=intel), \
+                mock.patch.object(installer.os, "access", side_effect=lambda path, mode: path == intel):
+            self.assertIsNone(installer.find_brew())
+        with mock.patch.object(installer.os, "access", return_value=True):
+            self.assertEqual(installer.find_brew(), "/opt/homebrew/bin/brew")
+
+    def test_rosetta_is_explained_instead_of_installing_intel_builds(self):
+        with mock.patch.object(installer.platform, "system", return_value="Darwin"), \
+                mock.patch.object(installer.platform, "machine", return_value="x86_64"):
+            with mock.patch.object(installer, "rosetta", return_value=True):
+                with self.assertRaisesRegex(ValueError, "Rosetta"):
+                    installer.detect_platform()
+            with mock.patch.object(installer, "rosetta", return_value=False):
+                with self.assertRaisesRegex(ValueError, "Supported platforms"):
+                    installer.detect_platform()
+
+    @unittest.skipUnless(Path("/opt/homebrew/bin/brew").exists() and platform.machine() == "arm64",
+                         "needs the native Homebrew on Apple silicon")
+    def test_shell_prefers_the_native_homebrew_over_an_intel_prefix(self):
+        script = 'HOMEBREW_PREFIX=/usr/local; source "$1"; print -r -- $HOMEBREW_PREFIX $path[1]'
+        output = subprocess.check_output(["zsh", "-fc", script, "zsh", ROOT / "config/dotfiles-brew.zsh"],
+                                         text=True).split()
+        self.assertEqual(output, ["/opt/homebrew", "/opt/homebrew/bin"])
 
     def test_fastfetch_deb_is_installed_only_when_its_checksum_matches(self):
         def fake_run(content):

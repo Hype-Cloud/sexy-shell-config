@@ -41,6 +41,7 @@ APT_TOOLS = ("python3", "toilet", "jq", "ripgrep", "fd-find", "bat", "lazygit")
 FZF_LEGACY_VERSION = "d7d2ac39513f2068f70fbe717d212c9bce8750ed"
 P10K_VERSION = "35833ea15f14b71dbcebc7e54c104d8d56ca5268"
 BREW_INSTALLER = "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
+NATIVE_BREW = "/opt/homebrew/bin/brew"
 OMZ_VERSION = "d745fbf3bd49a5038e089d7d343ca89db0cbaaff"
 # Ubuntu 24.04 (the default WSL release) has no Fastfetch package. Use the
 # official .deb from the Fastfetch release, pinned to this version and checksum.
@@ -54,6 +55,9 @@ def detect_platform():
     system, machine = platform.system(), platform.machine()
     if (system, machine) == ("Darwin", "arm64"):
         return "macOS Apple Silicon"
+    if system == "Darwin" and rosetta():
+        raise ValueError("This terminal runs under Rosetta. Run the installer natively: "
+                         "arch -arm64 ./install.sh, or turn off \"Open using Rosetta\" for your terminal app.")
     if (system, machine) == ("Linux", "x86_64"):
         release = Path("/etc/os-release").read_text().splitlines()
         distro = next((line[3:].strip('"') for line in release if line.startswith("ID=")), "")
@@ -62,12 +66,14 @@ def detect_platform():
     raise ValueError("Supported platforms are macOS ARM64 and Ubuntu/Debian x86-64.")
 
 
+def rosetta():
+    result = subprocess.run(["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"], capture_output=True, text=True)
+    return result.stdout.strip() == "1"
+
+
 def find_brew():
-    candidates = (
-        shutil.which("brew"),
-        "/opt/homebrew/bin/brew",
-    )
-    return next((str(item) for item in candidates if item and os.access(item, os.X_OK)), None)
+    """The native Apple silicon Homebrew. An Intel Homebrew in /usr/local is never used."""
+    return NATIVE_BREW if os.access(NATIVE_BREW, os.X_OK) else None
 
 
 def bootstrap_brew():
@@ -80,7 +86,7 @@ def bootstrap_brew():
         subprocess.run(["/bin/bash", installer], check=True)
     brew = find_brew()
     if not brew:
-        raise ValueError("Homebrew installer finished, but brew could not be located.")
+        raise ValueError(f"Homebrew finished, but {NATIVE_BREW} is missing. SSC needs the native Apple silicon Homebrew.")
     return brew
 
 
