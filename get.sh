@@ -185,7 +185,11 @@ main() {
   local status=0
   python3 -B -E -s "$data/installer/install.py" "${options[@]}" "$@" <"$ssc_input" || status=$?
   if (( status == 0 )) && [[ $action == install ]]; then
-    printf '\nOpen a new terminal window to load SSC.\n'
+    local cyan='' plain=''
+    if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then cyan=$'\033[36m'; plain=$'\033[0m'; fi
+    # This shell still runs the old configuration, so the reload alias does not exist here yet.
+    printf '\nOpen a new terminal window or run %sexec zsh -l%s to load SSC.\n' "$cyan" "$plain"
+    printf 'From then on, your new alias %sreload%s restarts the shell the same way.\n' "$cyan" "$plain"
     if [[ $system == Darwin && ${TERM_PROGRAM:-} != Apple_Terminal ]]; then
       printf 'Select MesloLGS NF in your terminal profile to see the icons (iTerm2: Settings > Profiles > Text > Font).\n'
     fi

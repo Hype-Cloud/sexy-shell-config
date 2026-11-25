@@ -75,6 +75,8 @@ class GetScriptTests(unittest.TestCase):
         self.assertTrue((installer / "install.py").is_file())
         self.assertEqual((self.home / ".zshrc").read_bytes(), (ROOT / "config/zshrc").read_bytes())
         self.assertIn(f"{installer / 'install.py'} restore", result.stdout)
+        self.assertIn("run exec zsh -l to load SSC", result.stdout)
+        self.assertIn("your new alias reload restarts the shell", result.stdout)
         self.assertEqual(list((self.home / ".local/share/hype-dotfiles").glob("download.*")), [])
         self.assertEqual((self.root / "urls").read_text().strip(),
                          f"https://github.com/Hype-Cloud/sexy-shell-config/releases/download/"
