@@ -65,7 +65,7 @@ _ssc_fzf_keys() {
 
 _ssc_tips_colors() {
   typeset -gA _ssc_c
-  if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
+  if [[ ( -t 1 || -n ${_ssc_tips_tty-} ) && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
     _ssc_c=(reset $'\e[0m' dim $'\e[2m' title $'\e[1;38;5;201m' head $'\e[1;38;5;135m'
             name $'\e[36m' desc $'\e[32m' cmd $'\e[33m' key $'\e[1;36m' tip $'\e[1;38;5;213m')
   else
@@ -308,7 +308,21 @@ _ssc_tips_show() {
 
 tips() {
   case ${1:-} in
-    '') _ssc_tips_show ;;
+    '')
+      # Taller than the window: show it from the top in less, which says how
+      # to scroll and quit, and leaves the text on screen afterwards.
+      local text
+      if [[ -t 1 ]] && (( $+commands[less] && LINES > 0 )); then
+        text=$(_ssc_tips_tty=1 _ssc_tips_show)
+        if (( ${#${(f)text}} >= LINES )); then
+          print -r -- "$text" | command less -R -X -K -P ' tips  -  Space or arrows to scroll, q to quit '
+          return 0
+        fi
+        print -r -- "$text"
+      else
+        _ssc_tips_show
+      fi
+      ;;
     on)
       command rm -f -- "$_ssc_tips_off"
       print -r -- 'Startup tips are on. A new terminal window shows one tip.'

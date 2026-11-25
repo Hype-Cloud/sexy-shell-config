@@ -40,6 +40,13 @@
   background, so the first try to use it could fail on a new Mac and roll the
   whole installation back. SSC now tries again for up to 10 seconds. After a
   rollback the message no longer says the installation was interrupted.
+- The installer ends with "Open a new terminal window or run exec zsh -l" in
+  red, with the command in the command color, so nobody thinks nothing changed.
+- `tips` taller than the window opens from the top in `less`, which says how to
+  scroll and quit and leaves the text on screen. In a tall window it prints as
+  before.
+- `python` runs `python3` where there is no `python` command, as on a new Mac.
+  A `python` of its own (virtual environment, pyenv, system) is left alone.
 
 ## v0.1.14
 

@@ -163,6 +163,9 @@ alias gp='git push' # Send your commits to GitHub (git push)
 alias o='_ssc_open' # Open a file, folder or URL
 alias browse='_ssc_browse' # Open a website or file in your browser
 alias myip='_ssc_myip' # Show your local and public IP address
+# Only where there is no python of its own; inside a virtual environment
+# python3 is that environment's Python, so the alias still runs the right one.
+(( $+commands[python] || ! $+commands[python3] )) || alias python=python3 # Run Python 3
 (( ! $+commands[eza] )) || alias ls='_ssc_ls' # List files with icons (eza)
 
 if (( $+commands[zoxide] )); then

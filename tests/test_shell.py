@@ -122,6 +122,22 @@ class ShellTests(unittest.TestCase):
         self.assertTrue({"d", "dps", "lg", "neo"} <= present)
         self.env["PATH"] = hidden
 
+    def test_python_runs_python3_only_where_python_is_missing(self):
+        self.install()
+        hidden = self.env["PATH"]
+        only = self.root / "only-python3"
+        only.mkdir()
+        for tool in ("python3", "zsh", "uname", "cat", "stty"):
+            (only / tool).symlink_to(shutil.which(tool))
+        self.env["PATH"] = str(only)
+        result = self.zsh("alias python; python -c 'import sys; print(sys.version_info[0])'")
+        self.assertEqual(result.stdout.split(), ["python=python3", "3"], result.stderr)
+        self.assertIn("Run Python 3", self.zsh("_ssc_tips_aliases").stdout)
+        # A python of its own (a virtual environment, pyenv, a system one) wins.
+        (only / "python").symlink_to(shutil.which("python3"))
+        self.assertNotIn("python", self.aliases())
+        self.env["PATH"] = hidden
+
     # browse and o
 
     def test_browse_opens_the_default_browser_on_each_platform(self):

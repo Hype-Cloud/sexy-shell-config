@@ -311,7 +311,12 @@ update_summary() {
   fi
   printf 'To remove SSC and restore your shell from before the first SSC installation, type ssc-restore.\n'
   printf 'Packages, fonts and apps that SSC installed stay installed either way.\n'
-  printf 'Open a new terminal window or run exec zsh -l to load the update.\n'
+  local cyan='' plain='' red=''
+  if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
+    cyan=$'\033[1;36m'; plain=$'\033[0m'; red=$'\033[1;31m'
+  fi
+  printf '%sOpen a new terminal window or run %sexec zsh -l%s%s to load the update.%s\n' \
+    "$red" "$cyan" "$plain" "$red" "$plain"
 }
 
 ask() {  # ask PROMPT -> sets $answer; Ctrl+D cancels.
@@ -439,10 +444,14 @@ main() {
     update_summary "$installed" "$started"
   fi
   if [[ $action == install ]]; then
-    local cyan='' plain=''
-    if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then cyan=$'\033[36m'; plain=$'\033[0m'; fi
-    # This shell still runs the old configuration, so the reload alias does not exist here yet.
-    printf '\nOpen a new terminal window or run %sexec zsh -l%s to load SSC.\n' "$cyan" "$plain"
+    local cyan='' plain='' red=''
+    if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
+      cyan=$'\033[1;36m'; plain=$'\033[0m'; red=$'\033[1;31m'
+    fi
+    # This shell still runs the old configuration, so the reload alias does not
+    # exist here yet. In red, so nobody thinks the installation changed nothing.
+    printf '\n%sOpen a new terminal window or run %sexec zsh -l%s%s to load SSC.%s\n' \
+      "$red" "$cyan" "$plain" "$red" "$plain"
     printf 'From then on, your new alias %sreload%s restarts the shell the same way.\n' "$cyan" "$plain"
     if [[ $system == Darwin && ${TERM_PROGRAM:-} != Apple_Terminal && $(iterm2_state) != running ]]; then
       printf 'Select MesloLGS NF in your terminal profile to see the icons.\n'
