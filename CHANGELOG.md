@@ -48,6 +48,10 @@
   window it prints as before.
 - `python` runs `python3` where there is no `python` command, as on a new Mac.
   A `python` of its own (virtual environment, pyenv, system) is left alone.
+- `ls -ltr` and other `ls` options eza reads differently work again with eza
+  0.23 and later, which reports them with exit code 2 instead of 3.
+- `tips` and a startup tip explain that Ctrl+D on an empty line closes the
+  shell and its window.
 - `aliases` shows just the alias table, as the installer does.
 - The zoxide tip and `tips` use `cd my-app` as the example instead of
   `cd docs`, which is also the name of the `docs` alias.

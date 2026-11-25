@@ -209,6 +209,20 @@ class ShellTests(unittest.TestCase):
 
     # ls with eza
 
+    def test_ls_falls_back_to_ls_when_a_newer_eza_rejects_the_options(self):
+        # eza 0.23 parses options with clap: exit code 2 and "error: ...".
+        self.tool("eza", 'case " $* " in *" -ltr "*) echo "error: invalid value \'r\' for \'--time <FIELD>\'" >&2; exit 2 ;; '
+                         '*missing*) echo "\"missing\": No such file or directory (os error 2)" >&2; exit 2 ;; esac; echo eza-listing')
+        self.install()
+        result = self.zsh(f"ls -ltr {self.root}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("invalid value", result.stderr)
+        self.assertNotIn("eza-listing", result.stdout)  # The system ls listed it.
+        result = self.zsh("ls missing")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("No such file", result.stderr)
+        self.assertEqual(self.zsh("ls").stdout.strip(), "eza-listing")
+
     @unittest.skipUnless(shutil.which("eza"), "eza is required")
     def test_ls_falls_back_to_ls_for_options_eza_does_not_know(self):
         self.install()

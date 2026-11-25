@@ -22,6 +22,7 @@ _ssc_tip_list=(
   "|Press Ctrl+W to delete the word before the cursor, or Ctrl+U to delete the whole line."
   "|Need another command first? Press Ctrl+Q, run it, and the one you were typing comes back."
   "|Press Ctrl+L to clean the terminal."
+  "|Ctrl+D on an empty line closes the shell and its window. To stop a command, press Ctrl+C instead."
   "|Type status off to skip the system overview when a terminal opens. status on brings it back."
   "|Type reload to restart the shell after you change your settings."
   "|Type ec to add your own aliases in ~/.zshrc.local. SSC updates never change that file."
@@ -273,6 +274,7 @@ _ssc_tips_show() {
   ! _ssc_bound '^Q' push-line || keys+=("Ctrl+Q" "Put the line aside, run another command, then get it back")
   ! _ssc_bound '^L' clear-screen || keys+=("Ctrl+L" "Clean the terminal")
   keys+=("Ctrl+C" "Cancel the running command or clear the line")
+  keys+=("Ctrl+D" "On an empty line: close this shell and its window")
   print -r -- "$_ssc_c[head]Keyboard shortcuts$_ssc_c[reset]"
   _ssc_tips_rows "${keys[@]}"
   print -r -- ""
