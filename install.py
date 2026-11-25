@@ -298,7 +298,7 @@ def recover_transaction(record, pending, allowed_paths, dry_run):
 
 
 def choose_action():
-    print("Dotfiles are already installed.")
+    print("Sexy Shell Config is already installed.")
     print("  1) Update the installed configuration")
     print("  2) Restore your original shell configuration")
     print("Type 1 or 2 and press Enter. Press Ctrl+C to exit, or Enter alone to cancel.")
@@ -356,7 +356,7 @@ def show_shortcuts(rows):
         ("\033[36m", "\033[32m", "\033[33m", "\033[0m") if color else ("", "", "", "")
     )
     command_width = max(16, shutil.get_terminal_size().columns - 39)
-    print("\nDotfiles aliases")
+    print("\nSSC aliases")
     for name, description, command in [("Alias", "Description", "Command"), *rows]:
         for first, second, third in zip_longest(
             [name], wrap(description, 26), wrap(command, command_width), fillvalue=""

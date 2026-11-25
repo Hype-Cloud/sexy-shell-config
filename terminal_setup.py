@@ -5,10 +5,25 @@ import os
 from pathlib import Path
 import subprocess
 
-from install import ROOT, lock, snapshot, write
+from install import ROOT, bootstrap_brew, find_brew, lock, snapshot, write
 
 FONT_NAME = "MesloLGS-NF-Regular"
 FONTS = tuple(f"MesloLGS NF {style}.ttf" for style in ("Regular", "Bold", "Italic", "Bold Italic"))
+
+
+def install_iterm2(home):
+    brew = find_brew() or bootstrap_brew()
+    casks = subprocess.check_output([brew, "list", "--cask"], text=True).splitlines()
+    managed = "iterm2" in casks
+    if not managed and any((apps / name).exists()
+                           for apps in (Path("/Applications"), home / "Applications")
+                           for name in ("iTerm.app", "iTerm2.app")):
+        print("iTerm2 is already installed outside this Homebrew cask. "
+              "Use iTerm2 → Check for Updates to update that copy.")
+        return
+    subprocess.run([brew, "update"], check=True)
+    command = ["upgrade", "--cask", "--greedy", "iterm2"] if managed else ["install", "--cask", "iterm2"]
+    subprocess.run([brew, *command], check=True)
 
 
 def terminal_font(*args):
@@ -62,9 +77,12 @@ def setup(home, restore=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("install", "restore"))
+    parser.add_argument("action", choices=("install", "restore", "iterm2"))
     args = parser.parse_args()
     try:
-        setup(Path.home(), restore=args.action == "restore")
+        if args.action == "iterm2":
+            install_iterm2(Path.home())
+        else:
+            setup(Path.home(), restore=args.action == "restore")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        parser.exit(1, f"Terminal font setup: {error}\n")
+        parser.exit(1, f"macOS setup ({args.action}): {error}\n")

@@ -19,13 +19,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Build and scan the dotfiles archive
+      - name: Build and scan the SSC archive
         shell: bash
         run: |
           tag="$VERSION"
           [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
-          file="dotfiles-$tag.tar.gz"
-          git archive --format=tar.gz --prefix="dotfiles-$tag/" -o "$file" HEAD
+          file="ssc-$tag.tar.gz"
+          git archive --format=tar.gz --prefix="ssc-$tag/" -o "$file" HEAD
           mkdir extracted
           tar -xzf "$file" -C extracted
           brew install gitleaks
@@ -33,31 +33,24 @@ jobs:
       - name: Build and verify macOS disk image
         shell: bash
         run: |
-          macos/build-dmg.sh "dotfiles-$VERSION.tar.gz" "dotfiles-$VERSION-macos-arm64.dmg"
-      - name: Package corresponding iTerm2 source and checksums
+          macos/build-dmg.sh "ssc-$VERSION.tar.gz" "ssc-$VERSION-macos-arm64.dmg"
+      - name: Generate and verify checksums
         shell: bash
         run: |
-          source_dir="$RUNNER_TEMP/iTerm2-3.7.9"
-          git clone --quiet --depth 1 --branch v3.7.9 https://github.com/gnachman/iTerm2.git "$source_dir"
-          test "$(git -C "$source_dir" rev-parse HEAD)" = 187f32c1ef82373bd8593d391cf725a5e4ac0f6a
-          git -C "$source_dir" submodule update --init --recursive --depth 1 --jobs 4 ||
-            git -C "$source_dir" submodule update --init --recursive --depth 1 --jobs 1
-          tar --exclude=.git -czf iTerm2-3.7.9-source.tar.gz -C "$RUNNER_TEMP" iTerm2-3.7.9
-          shasum -a 256 "dotfiles-$VERSION.tar.gz" "dotfiles-$VERSION-macos-arm64.dmg" iTerm2-3.7.9-source.tar.gz > SHA256SUMS
+          shasum -a 256 "ssc-$VERSION.tar.gz" "ssc-$VERSION-macos-arm64.dmg" > SHA256SUMS
           shasum -a 256 -c SHA256SUMS
       - name: Save the test build
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: dotfiles-macos-test
+          name: ssc-macos-test
           if-no-files-found: error
           path: |
-            dotfiles-v0.0.0-macos-arm64.dmg
-            dotfiles-v0.0.0.tar.gz
-            iTerm2-3.7.9-source.tar.gz
+            ssc-v0.0.0-macos-arm64.dmg
+            ssc-v0.0.0.tar.gz
             SHA256SUMS
       - name: Create draft GitHub Release
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "dotfiles-$GITHUB_REF_NAME.tar.gz" "dotfiles-$GITHUB_REF_NAME-macos-arm64.dmg" iTerm2-3.7.9-source.tar.gz SHA256SUMS --verify-tag --generate-notes --draft
+        run: gh release create "$GITHUB_REF_NAME" "ssc-$GITHUB_REF_NAME.tar.gz" "ssc-$GITHUB_REF_NAME-macos-arm64.dmg" SHA256SUMS --verify-tag --generate-notes --draft

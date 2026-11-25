@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-cd -- "$(dirname -- "$0")/Dotfiles"
+cd -- "$(dirname -- "$0")/.."
 printf 'Restore your original Zsh settings and Apple Terminal profile fonts? [y/N] '
 read -r answer
 case "$answer" in

@@ -1,4 +1,4 @@
-# Dotfiles
+# Sexy Shell Config (SSC)
 
 A Zsh setup built around Powerlevel10k, Oh My Zsh, Fastfetch, eza, zoxide, and fzf.
 
@@ -7,22 +7,25 @@ A Zsh setup built around Powerlevel10k, Oh My Zsh, Fastfetch, eza, zoxide, and f
 ### macOS disk image
 
 On Apple Silicon, download the `macos-arm64.dmg` from Releases and verify its
-SHA-256 against `SHA256SUMS`. Open the disk image and double-click
-**Install Dotfiles.command**. This uses the regular installer, installs
-the bundled MesloLGS NF fonts for your account, and sets the font in Apple
-Terminal's default and startup profiles. Open a new Terminal window afterward.
-macOS may ask whether to allow the installer to control Terminal.
+SHA-256 against `SHA256SUMS`. Open the disk image and choose one installer:
 
-For the best experience, we recommend **iTerm2**. To install the bundled copy,
-drag **iTerm** onto **Applications**. The app and its corresponding source
-are distributed with the release. Choose **MesloLGS NF** or use the bundled
-iTerm2 profile described below.
+- **Install Config** installs Zsh and sets up MesloLGS NF in Apple Terminal.
+- **Install Config with iTerm2** first installs or upgrades stable iTerm2
+  through Homebrew, then installs the same shell configuration. We recommend
+  this option for the best experience. For an existing copy installed outside
+  Homebrew, use **iTerm2 → Check for Updates**. Choose **MesloLGS NF** in
+  iTerm2 or use the bundled profile described below.
+
+Both options install the bundled fonts for your account and set the font
+in Apple Terminal's default and startup profiles. Open a new Terminal window
+afterward. macOS may ask whether to allow the installer to control Terminal.
 
 The disk image is unsigned. Check Apple's guidance if macOS asks you to
-confirm the first launch. Reopen the disk image and use
-**Restore Dotfiles.command** to restore the shell configuration and the
-Terminal fonts previously selected in your profiles. Font files, Homebrew
-packages, and iTerm2 stay installed.
+confirm the first launch. The installer prints the restore command when it
+finishes. To undo the setup, mount the image and run
+`"/Volumes/Sexy Shell Config/.ssc/macos/Restore Config.command"` in Terminal.
+This restores the shell configuration and the previous Apple Terminal profile
+fonts. Font files, Homebrew packages, and iTerm2 stay installed.
 
 [Apple's guidance on opening downloaded software](https://support.apple.com/en-us/102445)
 

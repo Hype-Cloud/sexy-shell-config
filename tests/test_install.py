@@ -36,21 +36,21 @@ class InstallerTests(unittest.TestCase):
     def test_dry_run_writes_nothing(self):
         result = self.execute("--dry-run")
         self.assertEqual(list(self.home.iterdir()), [])
-        self.assertNotIn("Dotfiles aliases", result.stdout)
+        self.assertNotIn("SSC aliases", result.stdout)
 
     def test_alias_summary_after_install_only(self):
         config = self.repo / "config" / "zshrc"
         with config.open("a") as file:
             file.write("\nalias example='printf test' # Example shortcut\n")
         result = self.execute("install")
-        self.assertIn("Dotfiles aliases", result.stdout)
+        self.assertIn("SSC aliases", result.stdout)
         self.assertIn("Show system information", result.stdout)
         self.assertIn("docker ps", result.stdout)
         self.assertIn("Example shortcut", result.stdout)
         self.assertIn("printf test", result.stdout)
         self.assertNotIn("\033[", result.stdout)
         result = self.execute("restore")
-        self.assertNotIn("Dotfiles aliases", result.stdout)
+        self.assertNotIn("SSC aliases", result.stdout)
 
     def test_alias_summary_colors_and_platform_commands(self):
         for mac, command in [(True, "ifconfig"), (False, "ip address")]:
