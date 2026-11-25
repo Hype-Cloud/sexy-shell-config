@@ -38,6 +38,9 @@ class GetScriptTests(unittest.TestCase):
             echo "$1" >> "{self.root}/urls"
             cp "{self.release}/${{1##*/}}" "$out"
         ''')
+        # get.sh follows uname, so pin the flow these tests answer for. On a
+        # macOS host, install.py itself still runs on macOS.
+        self.tool("uname", '[ "$1" = -s ] && echo Linux || /usr/bin/uname "$@"\n')
         self.env = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", "TERM": "dumb",
                     "LANG": "C.UTF-8"}
 
@@ -64,7 +67,7 @@ class GetScriptTests(unittest.TestCase):
         path = self.root / "python-calls"
         return path.read_text().splitlines() if path.exists() else []
 
-    def test_linux_install_and_restore_end_to_end(self):
+    def test_install_update_and_restore_end_to_end(self):
         (self.home / ".zshrc").write_text("# original\n")
         result = self.run_get("1\n\n", "--skip-deps")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
