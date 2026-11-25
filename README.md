@@ -118,9 +118,15 @@ Running `./install.sh` again in an interactive terminal offers **1) Update**
 or **2) Restore** if a previous installation was recorded. A first install,
 dry run, or explicit command skips this menu.
 
-If a configuration write was interrupted, run `./install.sh recover --dry-run`
-to preview the recovery, then `./install.sh recover` to undo that attempt.
-Recovery preserves files edited after the interruption by stopping for review.
+Press **Ctrl+C** to cancel an installation or update. At a prompt, you can also
+enter **X**. Once config changes start, cancellation rolls back that attempt,
+including Apple Terminal profile fonts changed by the macOS installer.
+Packages and font files that were already installed may remain.
+
+If the terminal closes or the process is killed before rollback finishes,
+the next interactive run offers to recover. You can also run
+`./install.sh recover --dry-run` to preview recovery and `./install.sh recover`
+to apply it. Recovery leaves edits made after the interruption for manual review.
 
 Download and extract the new release, then run `./install.sh update` from it.
 Run `./install.sh restore` (or `./install.sh uninstall`) to restore the shell

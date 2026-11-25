@@ -11,6 +11,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -262,7 +263,7 @@ def fingerprint(value):
     return None if value is None else [digest(value[0]), value[1]]
 
 
-def transaction_record(backup, changes):
+def transaction_record(backup, changes, profiles):
     entries = []
     for path, before, after in changes:
         entries.append({
@@ -270,11 +271,12 @@ def transaction_record(backup, changes):
             "before": None if before is None else [base64.b64encode(before[0]).decode("ascii"), before[1]],
             "after": fingerprint(after),
         })
-    return json.dumps({"backup": str(backup), "entries": entries}).encode()
+    return json.dumps({"backup": str(backup), "entries": entries, "profiles": profiles}).encode()
 
 
 def recover_transaction(record, pending, allowed_paths, dry_run):
     repairs = []
+    conflicts = []
     for entry in reversed(record["entries"]):
         path = Path(entry["path"])
         if path not in allowed_paths:
@@ -285,22 +287,57 @@ def recover_transaction(record, pending, allowed_paths, dry_run):
         if current == original:
             continue
         if fingerprint(current) != entry["after"]:
-            raise ValueError(f"{path} changed after the interruption. Review your backup at {record['backup']}.")
+            conflicts.append(str(path))
+            continue
         repairs.append((path, original))
     if dry_run:
         for path, original in repairs:
             print(f"Would {'restore' if original else 'remove'} {path}")
+        for profile, _, _ in record.get("profiles", []):
+            print(f"Would check and restore the Terminal font in {profile!r}.")
+        if conflicts:
+            print("Needs manual review:", ", ".join(conflicts))
         return
     for path, original in repairs:
         write(path, original)
+    if record.get("profiles"):
+        from terminal_setup import set_profile_font, terminal_font
+
+        for profile, before, after in reversed(record["profiles"]):
+            current = terminal_font("get", profile)
+            if current == after:
+                set_profile_font(profile, before)
+            elif current != before:
+                conflicts.append(f"Terminal profile {profile!r}")
+    if conflicts:
+        raise ValueError(f"Changed after interruption: {', '.join(conflicts)}. Review {record['backup']}.")
     write(pending, None)
     print("Interrupted configuration changes rolled back. You can now retry the installer.")
+
+
+@contextmanager
+def finish_rollback():
+    signals = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+    handlers = {sig: signal.signal(sig, signal.SIG_IGN) for sig in signals}
+    try:
+        yield
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+
+
+def cancel_hint(stage):
+    hint = f"{stage}  Ctrl+C to cancel and roll back configuration changes."
+    if sys.stdout.isatty() and os.environ.get("TERM") != "dumb" and "NO_COLOR" not in os.environ:
+        hint = f"\033[1;36m{hint}\033[0m"
+    print(hint, flush=True)
 
 
 def choose_action():
     print("Sexy Shell Config is already installed.")
     print("  1) Update the installed configuration")
     print("  2) Restore your original shell configuration")
+    print("  X) Cancel")
     print("Type 1 or 2 and press Enter. Press Ctrl+C to exit, or Enter alone to cancel.")
     try:
         choice = input("Your choice [1/2]: ").strip()
@@ -315,9 +352,11 @@ def choose_nano():
         try:
             answer = input(
                 "Force Nano? [Y/n] (Nano is a terminal text editor so simple even your grandma can quit it. "
-                "If you're unsure, choose Y or press Enter.) (Ctrl+C to cancel): "
+                "If you're unsure, choose Y or press Enter.) (X or Ctrl+C to cancel): "
             ).strip().lower()
         except (EOFError, KeyboardInterrupt):
+            return None
+        if answer == "x":
             return None
         if answer in ("", "y", "yes", "n", "no"):
             return answer in ("", "y", "yes")
@@ -418,11 +457,17 @@ def main():
     parser.add_argument("--yes", action="store_true", help="Allow backing up and replacing existing files.")
     parser.add_argument("--force-nano", action=argparse.BooleanOptionalAction,
                         help="Force Nano in Zsh, Git, and sudoedit (default on for new installations).")
+    parser.add_argument("--macos-terminal", action="store_true", help="Manage Apple Terminal profile fonts.")
+    parser.add_argument("--with-iterm2", action="store_true", help="Install or update stable iTerm2 first.")
     args = parser.parse_args()
     if (args.skip_deps or args.command in ("uninstall", "restore", "recover")) and (args.install_homebrew or args.with_tools):
         parser.error("--install-homebrew and --with-tools require dependency installation")
     print(detect_platform())
     mac = platform.system() == "Darwin"
+    if not mac and (args.macos_terminal or args.with_iterm2):
+        parser.error("--macos-terminal and --with-iterm2 require macOS.")
+    if args.with_iterm2 and (args.skip_deps or args.command in ("uninstall", "restore", "recover")):
+        parser.error("--with-iterm2 requires dependency installation")
     if args.install_homebrew and not mac:
         parser.error("--install-homebrew is for macOS. Ubuntu and Debian use APT.")
     home = Path.home().resolve()
@@ -435,17 +480,27 @@ def main():
     with lock(data, args.dry_run):
         state = data / "state.json"
         pending = data / "write-in-progress"
+        font_record = data / "terminal-fonts.json"
+        allowed = {home / target for target in FILES}
+        allowed.update(data / "original" / source for source in FILES.values())
+        allowed.update((state, font_record))
+        interactive = sys.stdin.isatty() and sys.stdout.isatty()
         interrupted = snapshot(pending)
         if interrupted:
             record = json.loads(interrupted[0])
             if args.command != "recover":
-                recover = shlex.quote(str(ROOT / "install.sh"))
-                raise ValueError(f"A previous configuration write was interrupted. Backup: {record['backup']}. "
-                                 f"Run {recover} recover to undo that attempt.")
-            allowed = {home / target for target in FILES}
-            allowed.update(data / "original" / source for source in FILES.values())
-            allowed.add(state)
-            recover_transaction(record, pending, allowed, args.dry_run)
+                if not interactive or args.dry_run:
+                    recover = shlex.quote(str(ROOT / "install.sh"))
+                    raise ValueError(f"A previous configuration write was interrupted. Backup: {record['backup']}. "
+                                     f"Run {recover} recover to undo that attempt.")
+                print(f"A previous configuration write was interrupted. Backup: {record['backup']}")
+                if input("Recover the previous configuration? [y/N/X]: ").strip().lower() not in ("y", "yes"):
+                    print("Canceled.")
+                    raise SystemExit(130)
+            with finish_rollback():
+                recover_transaction(record, pending, allowed, args.dry_run)
+            if args.command != "recover":
+                raise SystemExit("Recovery completed. Start the installer again to install or update.")
             return
         if args.command == "recover":
             print("No interrupted configuration write to recover.")
@@ -498,6 +553,10 @@ def main():
                 if args.with_tools:
                     print("Optional packages:", ", ".join(TOOLS if mac else APT_TOOLS))
                     print("Docker Desktop." if mac else "Install available Docker Compose package.")
+            if args.with_iterm2 and args.command != "uninstall":
+                print("Would install or update stable iTerm2 through Homebrew first.")
+            if args.macos_terminal:
+                print(f"Would {'restore' if restoring else 'configure'} Apple Terminal profile fonts.")
             return
         replacing = [path.name for path, before in managed_changes if before is not None]
         if replacing and not manifest and not args.yes:
@@ -506,28 +565,51 @@ def main():
         shortcuts = shortcut_rows(mac) if args.command != "uninstall" else []
         backup = save_recovery_copy(home, originals) if make_backup else None
         if args.command != "uninstall" and not args.skip_deps:
+            if args.with_iterm2:
+                from terminal_setup import install_iterm2
+
+                cancel_hint("Installing or updating iTerm2.")
+                try:
+                    install_iterm2(home)
+                except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                    if isinstance(error, subprocess.CalledProcessError) and error.returncode in (-signal.SIGINT, 130):
+                        raise KeyboardInterrupt from error
+                    print(f"iTerm2 setup failed. Continuing with the shell configuration. {error}", file=sys.stderr)
+            cancel_hint("Checking and installing dependencies.")
             install_dependencies(data, args.install_homebrew, args.with_tools)
+        profiles = []
+        if args.macos_terminal:
+            from terminal_setup import font_plan, install_fonts, set_profile_font, terminal_font
+
+            cancel_hint("Preparing Apple Terminal profiles.")
+            if args.command != "uninstall":
+                install_fonts(home)
+            profiles, font_change = font_plan(font_record, args.command == "uninstall")
+            if font_change[1] != font_change[2]:
+                changes.append(font_change)
         after_state = (json.dumps(updated).encode(), 0o600) if updated else None
         if manifest != after_state:
             changes.append((state, manifest, after_state))
-        if backup:
-            write(pending, (transaction_record(backup, changes), 0o600))
-        applied = []
-        try:
-            for path, before, after in changes:
-                if snapshot(path) != before:
-                    raise ValueError(f"File changed during installation: {path}")
-                applied.append((path, before))
-                write(path, after)
-        except (OSError, ValueError, KeyboardInterrupt):
-            for path, before in reversed(applied):
-                if snapshot(path) != before:
-                    write(path, before)
-            if backup:
+        if changes or profiles:
+            cancel_hint("Applying configuration.")
+            backup = backup or save_recovery_copy(home, originals)
+            journal = transaction_record(backup, changes, profiles)
+            try:
+                write(pending, (journal, 0o600))
+                for path, before, after in changes:
+                    if snapshot(path) != before:
+                        raise ValueError(f"File changed during installation: {path}")
+                    write(path, after)
+                for profile, before, after in profiles:
+                    if terminal_font("get", profile) != before:
+                        raise ValueError(f"Terminal profile {profile!r} changed during installation.")
+                    set_profile_font(profile, after)
                 write(pending, None)
-            raise
-        if backup:
-            write(pending, None)
+            except (OSError, ValueError, subprocess.CalledProcessError, KeyboardInterrupt):
+                if snapshot(pending) is not None:
+                    with finish_rollback():
+                        recover_transaction(json.loads(journal), pending, allowed, False)
+                raise
     print("Done.")
     if args.command != "uninstall":
         show_shortcuts(shortcuts)
@@ -538,7 +620,15 @@ def main():
 
 
 if __name__ == "__main__":
+    def request_cancel(signum, frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGHUP, request_cancel)
+    signal.signal(signal.SIGTERM, request_cancel)
     try:
         main()
+    except (KeyboardInterrupt, EOFError):
+        print("Canceled. Installed or updated packages may remain.", file=sys.stderr)
+        sys.exit(130)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))
