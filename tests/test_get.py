@@ -421,12 +421,22 @@ class BootstrapTests(GetScriptTests):
         (self.release / "install.sh").write_text(body)
 
     def test_missing_homebrew_runs_the_official_installer(self):
-        self.write_homebrew_installer(f'mkdir -p "{self.brew.parent}"; printf "#!/bin/sh\\n" > "{self.brew}"; '
-                                      f'chmod +x "{self.brew}"; echo official-installer-ran\n')
+        # The installer sees a zsh setup that already loads Homebrew, so its
+        # "Next steps" do not ask the user to edit ~/.zprofile or PATH.
+        self.write_homebrew_installer(
+            f'mkdir -p "{self.brew.parent}"; printf "#!/bin/sh\\n" > "{self.brew}"; chmod +x "{self.brew}"\n'
+            f'echo "shell=$SHELL"; echo "path=${{PATH%%:*}}"; echo "zdotdir=$ZDOTDIR"\n'
+            f'echo "zprofile=$(cat "$ZDOTDIR/.zprofile")"; echo official-installer-ran\n')
         result = self.source("ensure_homebrew")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("official-installer-ran", result.stdout)
-        self.assertIn('Skip the "Next steps" above', result.stdout)
+        self.assertIn("shell=/bin/zsh", result.stdout)
+        self.assertIn(f"path={self.brew.parent}", result.stdout)
+        self.assertIn(f'zprofile=eval "$({self.brew} shellenv)"', result.stdout)
+        zdotdir = result.stdout.split("zdotdir=")[1].split()[0]
+        self.assertFalse(Path(zdotdir).exists())  # Removed afterwards.
+        self.assertNotIn("Next steps", result.stdout)
+        self.assertIn("nothing else to set up", result.stdout)
         self.assertEqual((self.root / "urls").read_text().strip(),
                          "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh")
         (self.root / "urls").unlink()

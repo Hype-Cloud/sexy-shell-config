@@ -49,15 +49,23 @@ ensure_homebrew() {
   [[ -x $SSC_BREW ]] && return 0
   printf '\nHomebrew is not installed. Running the official Homebrew installer from brew.sh.\n'
   printf 'It asks for your password and installs the Command Line Tools from Apple if they are missing.\n\n'
-  local installer
+  local installer shell_setup status=0
   installer=$(curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
     "$SSC_HOMEBREW_INSTALLER") || fail 'Could not download the Homebrew installer. Check your internet connection.'
-  /bin/bash -c "$installer" <"$ssc_input" ||
+  # Homebrew ends with "Next steps" that add it to ~/.zprofile and PATH unless
+  # the shell is already set up. SSC sets it up (in a file ~/.zprofile loads),
+  # and an edited managed ~/.zprofile would stop updates. So tell the installer
+  # where that line will be: SHELL and ZDOTDIR are used only for this check.
+  # Warnings, errors and password prompts are unchanged.
+  shell_setup=$(mktemp -d)
+  printf '%s\n' "eval \"\$(${SSC_BREW} shellenv)\"" >"$shell_setup/.zprofile"
+  SHELL=/bin/zsh ZDOTDIR=$shell_setup PATH="${SSC_BREW%/brew}:$PATH" \
+    /bin/bash -c "$installer" <"$ssc_input" || status=$?
+  rm -rf -- "$shell_setup"
+  (( status == 0 )) ||
     fail 'Homebrew could not be installed. Read the messages above, fix the problem and run the SSC installer again. Homebrew needs an administrator account.'
   [[ -x $SSC_BREW ]] || fail "Homebrew finished, but ${SSC_BREW%/bin/brew} is missing. SSC needs the native Apple silicon Homebrew."
-  # Homebrew suggests adding itself to ~/.zprofile. SSC manages that file and
-  # already sets up Homebrew, and an edited managed file would stop updates.
-  printf '\nHomebrew is installed. Skip the "Next steps" above: SSC adds Homebrew to your shell itself.\n\n'
+  printf '\nHomebrew is installed. SSC adds it to your shell, so there is nothing else to set up.\n\n'
 }
 
 # Prints a Python 3.9+ to run the installer with, preferring the native Homebrew

@@ -8,8 +8,9 @@
   can run. If no Python 3.9+ works, it offers to install it with Homebrew on
   macOS or APT on Ubuntu and Debian. `/usr/bin/python3` is no longer started
   before the Command Line Tools exist, which used to open a dialog and stop.
-  After installing Homebrew, it says to skip Homebrew's "Next steps", which
-  would edit `~/.zprofile`, a file SSC manages.
+  Homebrew's installer no longer ends with steps to edit `~/.zprofile` and
+  PATH: it is told that the shell already loads Homebrew, which SSC sets up.
+  Its warnings, errors and password prompts are unchanged.
 - Apple silicon only, natively: a terminal under Rosetta restarts the
   installer as ARM64, Intel Macs get a clear message, and only the Homebrew in
   `/opt/homebrew` is used. An Intel Homebrew in `/usr/local` is ignored, also by
