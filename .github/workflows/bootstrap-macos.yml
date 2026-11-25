@@ -1,0 +1,71 @@
+name: Bootstrap on macOS without Homebrew
+# Runs get.sh the way a user does, on an Apple silicon runner whose Homebrew is
+# moved away first: the official Homebrew installer runs, then SSC installs its
+# tools natively. The runner keeps Xcode, so Apple's Command Line Tools and
+# /usr/bin/python3 are already there; that part of a clean Mac is covered by
+# simulated tests only.
+on:
+  workflow_dispatch:
+  push:
+    paths: [get.sh, install.sh, install.py, config/dotfiles-brew.zsh, .github/workflows/bootstrap-macos.yml]
+permissions:
+  contents: read
+jobs:
+  bootstrap:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build the release files
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          git archive --format=tar.gz --prefix=ssc-v0.0.0/ -o "$RUNNER_TEMP/ssc-v0.0.0.tar.gz" HEAD
+          sum="$(shasum -a 256 "$RUNNER_TEMP/ssc-v0.0.0.tar.gz" | cut -d' ' -f1)"
+          sed -e "s/@SSC_VERSION@/v0.0.0/" -e "s/@SSC_SHA256@/$sum/" get.sh > "$RUNNER_TEMP/get.sh"
+          # The test release is not published, so serve only its archive locally.
+          mkdir "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/curl" <<EOF
+          #!/bin/sh
+          for arg; do url=\$arg; done
+          case \$url in
+            */ssc-v0.0.0.tar.gz)
+              while [ \$# -gt 0 ]; do [ "\$1" = --output ] && out=\$2; shift; done
+              cp "$RUNNER_TEMP/ssc-v0.0.0.tar.gz" "\$out" ;;
+            *) exec /usr/bin/curl "\$@" ;;
+          esac
+          EOF
+          chmod +x "$RUNNER_TEMP/bin/curl"
+      - name: Move the runner's Homebrew away
+        run: |
+          sudo mv /opt/homebrew /opt/homebrew-runner
+          test ! -e /opt/homebrew
+      - name: Install SSC with get.sh
+        shell: bash
+        run: |
+          export HOME="$RUNNER_TEMP/home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          mkdir "$HOME"
+          unset HOMEBREW_PREFIX HOMEBREW_CELLAR HOMEBREW_REPOSITORY TERM_PROGRAM
+          # Menu: 1 install, Enter for Force Nano, n for iTerm2.
+          printf '1\n\nn\n' | bash "$RUNNER_TEMP/get.sh"
+      - name: Check the result
+        shell: bash
+        run: |
+          export HOME="$RUNNER_TEMP/home" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TERM=xterm-256color
+          test -x /opt/homebrew/bin/brew
+          test "$(/opt/homebrew/bin/brew --prefix)" = /opt/homebrew
+          test "$(zsh -lc 'print -r -- $HOMEBREW_PREFIX')" = /opt/homebrew
+          for tool in zsh git fastfetch eza fzf zoxide; do
+            path="$(zsh -lc "whence -p $tool")"
+            archs="$(lipo -archs "$(realpath "$path")")"
+            echo "$tool: $path ($archs)"
+            [[ " $archs " == *" arm64"* ]] || { echo "$tool has no ARM64 code"; exit 1; }
+          done
+          test -f "$HOME/Library/Fonts/MesloLGS NF Regular.ttf"
+          ls "$HOME/SSC Backups"
+          zsh -lic '(( $+functions[p10k] && $+functions[tips] && $+aliases[myip] ))'
+          python3 tests/startup_check.py
+          "$HOME/.local/share/hype-dotfiles/installer/install.sh" restore
+          test ! -e "$HOME/.p10k.zsh"

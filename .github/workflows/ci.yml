@@ -42,6 +42,15 @@ jobs:
               fastfetch --version >/dev/null
           '
           python3 tests/startup_check.py
+          # Every tool the shell uses must be native ARM64 (or Universal with ARM64) from the native Homebrew.
+          test "$(zsh -lc 'print -r -- $HOMEBREW_PREFIX')" = /opt/homebrew
+          for tool in zsh git fastfetch eza fzf zoxide; do
+            path="$(zsh -lc "whence -p $tool")"
+            case "$path" in /opt/homebrew/*|/usr/bin/*|/bin/*) ;; *) echo "$tool comes from $path"; exit 1 ;; esac
+            archs="$(lipo -archs "$(realpath "$path")")"
+            echo "$tool: $path ($archs)"
+            [[ " $archs " == *" arm64"* ]] || { echo "$tool has no ARM64 code"; exit 1; }
+          done
           ./install.sh restore
           cmp "$HOME/original-zshrc" "$HOME/.zshrc"
           test "$(stat -f %Lp "$HOME/.zshrc")" = 640
