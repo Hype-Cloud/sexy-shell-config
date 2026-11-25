@@ -490,9 +490,9 @@ def main():
             record = json.loads(interrupted[0])
             if args.command != "recover":
                 if not interactive or args.dry_run:
-                    recover = shlex.quote(str(ROOT / "install.sh"))
+                    recover = shlex.join((sys.executable, str(ROOT / "install.py"), "recover"))
                     raise ValueError(f"A previous configuration write was interrupted. Backup: {record['backup']}. "
-                                     f"Run {recover} recover to undo that attempt.")
+                                     f"Run {recover} to undo that attempt.")
                 print(f"A previous configuration write was interrupted. Backup: {record['backup']}")
                 if input("Recover the previous configuration? [y/N/X]: ").strip().lower() not in ("y", "yes"):
                     print("Canceled.")
@@ -614,7 +614,10 @@ def main():
     if args.command != "uninstall":
         show_shortcuts(shortcuts)
         print()
-        print(f"Restore your original shell: {shlex.quote(str(ROOT / 'install.sh'))} restore")
+        restore = [sys.executable, str(ROOT / "install.py"), "restore"]
+        if args.macos_terminal:
+            restore.append("--macos-terminal")
+        print(f"Restore your original shell: {shlex.join(restore)}")
     elif restoring and manifest:
         print("Open a new terminal tab to load your restored configuration.")
 

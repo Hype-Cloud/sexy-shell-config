@@ -1,9 +1,10 @@
 #!/bin/bash
 set -euo pipefail
-cd -- "$(dirname -- "$0")/.."
+launcher=${0##*/}
+cd -- "$(dirname -- "$0")/.ssc"
 printf 'This installs Sexy Shell Config (SSC), backs up existing settings, and sets MesloLGS NF in Apple Terminal.\n'
 printf 'Homebrew and its shell dependencies will be installed if needed.\n'
-if [[ ${1:-} == --iterm2 ]]; then
+if [[ $launcher == 'Install Config with iTerm2.command' ]]; then
   printf 'This option also installs or updates the stable release of iTerm2 through Homebrew.\n'
 fi
 printf 'Continue? [y/N/X] (Ctrl+C to cancel) '
@@ -21,8 +22,12 @@ case "$answer" in
   *) printf 'Choose Y or N and try again.\n' >&2; exit 1 ;;
 esac
 options=(--yes --install-homebrew --macos-terminal "$nano_choice")
-if [[ ${1:-} == --iterm2 ]]; then options+=(--with-iterm2); fi
-./install.sh install "${options[@]}"
+if [[ $launcher == 'Install Config with iTerm2.command' ]]; then options+=(--with-iterm2); fi
+if ! command -v python3 >/dev/null; then
+  printf 'Python 3.9+ is required to run the installer.\n' >&2
+  exit 1
+fi
+python3 install.py install "${options[@]}"
 printf '\nOpen a new Terminal window to see the icons. iTerm2 is recommended for the best experience.\n'
 printf 'To undo the setup, reopen the disk image and run this command in Terminal:\n'
 printf '  %q\n' "$PWD/macos/Restore Config.command"

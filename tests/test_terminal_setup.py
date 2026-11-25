@@ -1,5 +1,7 @@
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import sys
 import unittest
@@ -10,6 +12,31 @@ import terminal_setup
 
 
 class TerminalSetupTests(unittest.TestCase):
+    def test_disk_image_launchers_call_python_without_a_second_shell_script(self):
+        with tempfile.TemporaryDirectory() as directory:
+            volume = Path(directory)
+            payload = volume / ".ssc"
+            payload.mkdir()
+            binary = volume / "bin"
+            binary.mkdir()
+            python = binary / "python3"
+            python.write_text('#!/bin/bash\nprintf "PYTHON:%s\\n" "$*"\n')
+            python.chmod(0o755)
+            template = install.ROOT / "macos/install-from-dmg.sh"
+            env = dict(os.environ, PATH=f"{binary}:{os.environ['PATH']}")
+            for with_iterm2 in (False, True):
+                label = "Install Config with iTerm2" if with_iterm2 else "Install Config"
+                launcher = volume / f"{label}.command"
+                shutil.copy2(template, launcher)
+                preview = subprocess.run([launcher], input="X\n", text=True, capture_output=True,
+                                         check=True, env=env)
+                self.assertNotIn("PYTHON:", preview.stdout)
+                result = subprocess.run([launcher], input="y\nn\n", text=True, capture_output=True,
+                                        check=True, env=env)
+                args = ("PYTHON:install.py install --yes --install-homebrew "
+                        "--macos-terminal --no-force-nano")
+                self.assertIn(args + (" --with-iterm2" if with_iterm2 else "") + "\n", result.stdout)
+
     def test_iterm2_installs_or_upgrades_the_stable_cask(self):
         for installed, expected in [
             ("", ["install", "--cask", "iterm2"]),

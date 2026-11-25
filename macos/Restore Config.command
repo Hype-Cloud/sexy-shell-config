@@ -7,4 +7,4 @@ case "$answer" in
   y|Y|yes|YES) ;;
   *) exit 0 ;;
 esac
-./install.sh restore --yes --macos-terminal
+exec python3 install.py restore --yes --macos-terminal

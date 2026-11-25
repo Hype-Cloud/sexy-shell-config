@@ -16,7 +16,7 @@ mkdir -p "$volume/.ssc"
 tar -xzf "$source_archive" -C "$volume/.ssc" --strip-components 1
 test -f "$volume/.ssc/install.py"
 for launcher in 'Install Config.command' 'Install Config with iTerm2.command'; do
-  install -m 755 "$root/macos/$launcher" "$volume/$launcher"
+  install -m 755 "$root/macos/install-from-dmg.sh" "$volume/$launcher"
 done
 
 hdiutil create -volname 'Sexy Shell Config' -fs HFS+ -format UDZO -srcfolder "$volume" "$output"
