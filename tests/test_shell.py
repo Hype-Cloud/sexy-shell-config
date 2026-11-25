@@ -1,0 +1,301 @@
+"""Shell behavior of an installed configuration: extras, alias priority,
+optional tools, browse, tips, ls, updates and backups.
+
+The tests install into a temporary home with --skip-deps and run the real zsh.
+Programs such as open, xdg-open or docker are small fakes on PATH.
+"""
+import json
+import os
+from pathlib import Path
+import pty
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@unittest.skipUnless(shutil.which("zsh"), "zsh is required")
+class ShellTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.repo = self.root / "repo"
+        shutil.copytree(ROOT, self.repo, ignore=shutil.ignore_patterns(".git", "dist", "__pycache__"))
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.log = self.root / "calls"
+        self.env = {key: value for key, value in os.environ.items()
+                    if key not in ("ZDOTDIR", "WSL_DISTRO_NAME", "COLUMNS", "NO_COLOR")}
+        self.env.update(HOME=str(self.home), XDG_DATA_HOME=str(self.home / "data"), TERM="dumb",
+                        PATH=f"{self.bin}:{os.environ['PATH']}")
+
+    def tool(self, name, body='printf "%s %s\\n" "$0" "$*" >> "$SSC_TEST_LOG"'):
+        path = self.bin / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    def install(self, *args, success=True):
+        result = subprocess.run([self.repo / "install.sh", "--skip-deps", "--yes", *args], env=self.env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return result
+
+    def zsh(self, script, env=None):
+        result = subprocess.run(["zsh", "-ic", script], env=dict(self.env, SSC_TEST_LOG=str(self.log), **(env or {})),
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        return result
+
+    def calls(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def aliases(self):
+        return self.zsh("print -rl -- ${(k)aliases}").stdout.split()
+
+    def state(self):
+        return json.loads((self.home / "data/hype-dotfiles/state.json").read_text())
+
+    # Extras
+
+    def test_new_install_has_no_extras_and_the_setting_is_remembered(self):
+        self.install()
+        self.assertNotIn("ohmyzsh", self.aliases())
+        self.assertIn("reload", self.aliases())
+        self.install("--extras", "--no-force-nano")
+        self.assertIn("ohmyzsh", self.aliases())
+        result = self.install("update")  # No flags: both choices are kept.
+        self.assertIn("Extras are on", result.stdout)
+        self.assertIn("ohmyzsh", self.aliases())
+        self.assertEqual(self.state()[".zshrc"]["force_nano"], False)
+        self.assertEqual(self.state()[".zshrc"]["extras"], True)
+        self.install("update", "--no-extras")
+        self.assertNotIn("ohmyzsh", self.aliases())
+        self.install("update")
+        self.assertNotIn("ohmyzsh", self.aliases())
+        self.assertEqual(self.state()[".zshrc"]["force_nano"], False)
+
+    def test_aliases_follow_local_then_main_then_extras(self):
+        extras = self.repo / "config/extras.zsh"
+        extras.write_text(extras.read_text() +
+                          "alias reload='echo from extras' # Conflicting reload\n"
+                          "alias docs='cd ~/Documents' # Same as the main docs\n"
+                          "alias e=ec # Chain to a main alias\n"
+                          "alias xs='echo extras only' # Only in extras\n")
+        result = self.install("--extras")
+        self.assertIn("extras alias 'reload' differs from the main configuration and is skipped", result.stdout)
+        self.assertNotIn("'docs'", result.stdout)  # Identical definitions are no conflict.
+        self.assertEqual(self.zsh("print -r -- $aliases[reload]").stdout.strip(), "exec zsh -l")
+        # An extras alias can use a main alias: e -> ec -> zshconfig -> the editor.
+        self.install("update", "--no-force-nano")
+        result = self.zsh("e", env={"VISUAL": "printf %s", "EDITOR": "printf %s"})
+        self.assertEqual(result.stdout.strip(), str(self.home / ".zshrc"), result.stderr)
+        tips = self.zsh("_ssc_tips_aliases").stdout
+        self.assertIn("Chain to a main alias", tips)
+        self.assertIn("Only in extras", tips)
+        self.assertNotIn("Conflicting reload", tips)
+        # ~/.zshrc.local wins over both, and tips does not show its content.
+        (self.home / ".zshrc.local").write_text("alias reload='echo local'\nalias xs='echo local xs'\n"
+                                                "alias secret='echo private' # My private alias\n")
+        self.assertEqual(self.zsh("reload").stdout.strip(), "local")
+        self.assertEqual(self.zsh("xs").stdout.strip(), "local xs")
+        tips = self.zsh("_ssc_tips_aliases").stdout
+        self.assertNotIn("private", tips)
+        self.assertNotIn("Only in extras", tips)  # Replaced locally, so not described.
+        self.assertNotIn("Restart Zsh", tips)
+
+    def test_optional_tool_aliases_exist_only_with_the_tool(self):
+        self.install("--extras")
+        hidden = self.env["PATH"]
+        self.env["PATH"] = f"{self.bin}:/usr/bin:/bin"
+        missing = set(self.aliases())
+        for name in ("d", "dps", "lg", "neo"):
+            if not shutil.which({"d": "docker", "dps": "docker", "lg": "lazygit", "neo": "neowofetch"}[name],
+                                path=self.env["PATH"]):
+                self.assertNotIn(name, missing)
+        for tool in ("docker", "lazygit", "neowofetch"):
+            self.tool(tool)
+        present = set(self.aliases())
+        self.assertTrue({"d", "dps", "lg", "neo"} <= present)
+        self.env["PATH"] = hidden
+
+    # browse and o
+
+    def test_browse_opens_the_default_browser_on_each_platform(self):
+        self.install()
+        page = self.root / "page.html"
+        page.write_text("<p>hi</p>")
+        self.tool("uname", 'case "$1" in -s) echo "$SSC_TEST_SYSTEM" ;; *) /usr/bin/uname "$@" ;; esac')
+        self.tool("open")
+        self.tool("xdg-open")
+        self.tool("explorer.exe")
+        self.tool("wslpath", 'printf "%s\\n" "C:\\\\fake\\\\$(basename "$2")"')
+        cases = [
+            ({"SSC_TEST_SYSTEM": "Darwin"}, "open https://example.com"),
+            ({"SSC_TEST_SYSTEM": "Linux"}, "xdg-open https://example.com"),
+            ({"SSC_TEST_SYSTEM": "Linux", "WSL_DISTRO_NAME": "Ubuntu"}, "explorer.exe https://example.com"),
+        ]
+        for env, expected in cases:
+            with self.subTest(env=env):
+                self.log.unlink(missing_ok=True)
+                result = self.zsh("browse example.com && browse https://example.com/a", env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                program, _, arguments = self.calls()[0].partition(" ")
+                self.assertEqual(f"{Path(program).name} {arguments}", expected)
+                self.assertTrue(self.calls()[1].endswith("https://example.com/a"))
+        self.log.unlink()
+        self.zsh(f"browse {page}", env={"SSC_TEST_SYSTEM": "Linux"})
+        self.assertTrue(self.calls()[0].endswith(f"xdg-open file://{page}"))
+        self.log.unlink()
+        self.zsh(f"o {page}", env={"SSC_TEST_SYSTEM": "Linux", "WSL_DISTRO_NAME": "Ubuntu"})
+        self.assertTrue(self.calls()[0].endswith("explorer.exe C:\\fake\\page.html"), self.calls())
+        result = self.zsh("browse", env={"SSC_TEST_SYSTEM": "Linux"})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Usage: browse", result.stderr)
+
+    def test_browse_explains_when_nothing_can_open_it(self):
+        self.install()
+        self.tool("uname", 'case "$1" in -s) echo Linux ;; *) /usr/bin/uname "$@" ;; esac')
+        self.env["PATH"] = f"{self.bin}:/usr/bin:/bin"
+        if shutil.which("xdg-open", path=self.env["PATH"]):
+            self.skipTest("xdg-open is installed on this system")
+        result = self.zsh("browse example.com")
+        self.assertEqual(result.returncode, 127)
+        self.assertIn("Could not find a program that opens files", result.stderr)
+
+    # ls with eza
+
+    @unittest.skipUnless(shutil.which("eza"), "eza is required")
+    def test_ls_falls_back_to_ls_for_options_eza_does_not_know(self):
+        self.install()
+        (self.root / "folder").mkdir()
+        (self.root / "folder/file.txt").write_text("x")
+        for options in ("-la", "-ltr", "-lrt", "-1"):
+            with self.subTest(options=options):
+                result = self.zsh(f"ls {options} {self.root / 'folder'}")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("file.txt", result.stdout)
+                self.assertNotIn("eza:", result.stderr)
+        result = self.zsh(f"ls {self.root / 'missing'}")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing", result.stderr)
+
+    # tips
+
+    def test_tips_lists_active_features_and_remembers_on_and_off(self):
+        self.install()
+        tips = self.zsh("COLUMNS=100 tips").stdout
+        for text in ("Sexy Shell Config", "Aliases", "Keyboard shortcuts", "Your configuration",
+                     "Update and restore", "~/.zshrc.local", "Startup tips", "Restart Zsh"):
+            self.assertIn(text, tips)
+        self.assertIn("Extras", tips)
+        self.assertNotIn("\033[", tips)
+        # New installations show startup tips.
+        self.assertIn("SSC Tip:", self.zsh("_ssc_startup_tip").stdout)
+        self.assertIn("Startup tips are off", self.zsh("tips off").stdout)
+        self.assertEqual(self.zsh("_ssc_startup_tip").stdout, "")
+        self.install("update")  # Updates keep the choice.
+        self.assertEqual(self.zsh("_ssc_startup_tip").stdout, "")
+        self.assertIn("Off. Turn them on with: tips on", self.zsh("COLUMNS=100 tips").stdout)
+        self.zsh("tips on")
+        self.assertIn("SSC Tip:", self.zsh("_ssc_startup_tip").stdout)
+        result = self.zsh("tips sometimes")
+        self.assertEqual(result.returncode, 2)
+
+    def test_startup_tip_fits_narrow_terminals(self):
+        self.install()
+        for columns in (40, 60, 120):
+            with self.subTest(columns=columns):
+                for _ in range(8):
+                    lines = self.zsh(f"COLUMNS={columns} _ssc_startup_tip").stdout.splitlines()
+                    self.assertGreaterEqual(len(lines), 2)
+                    self.assertTrue(all(len(line) <= columns for line in lines), lines)
+
+    def test_sourcing_the_configuration_without_an_interactive_shell_prints_nothing(self):
+        self.install()
+        fastfetch = self.bin / "fastfetch"
+        fastfetch.write_text("#!/bin/sh\necho GREETING\n")
+        fastfetch.chmod(0o755)
+        master, slave = pty.openpty()
+        try:
+            subprocess.run(["zsh", "-c", "source ~/.zshrc"], stdout=slave, stderr=slave,
+                           stdin=subprocess.DEVNULL, env=self.env, timeout=60)
+            os.close(slave)
+            output = b""
+            while True:
+                try:
+                    chunk = os.read(master, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output += chunk
+        finally:
+            os.close(master)
+        self.assertNotIn(b"GREETING", output)
+        self.assertNotIn(b"SSC Tip", output)
+
+    # Updates and backups
+
+    def test_update_from_an_older_release_adds_the_new_files(self):
+        self.install()
+        state_path = self.home / "data/hype-dotfiles/state.json"
+        state = self.state()
+        for target in (".ssc-tips.zsh", ".ssc-extras.zsh"):
+            del state[target]
+            (self.home / target).unlink()
+        state[".zshrc"].pop("extras")
+        state_path.write_text(json.dumps(state))
+        result = self.install("update")
+        self.assertIn("_pre-update", result.stdout)
+        self.assertTrue((self.home / ".ssc-tips.zsh").exists())
+        self.assertIn("tips", self.zsh("print -r -- ${(k)functions[tips]}").stdout)
+        self.install("restore")
+        self.assertFalse((self.home / ".ssc-tips.zsh").exists())
+        self.assertFalse((self.home / ".ssc-extras.zsh").exists())
+
+    def test_every_update_that_changes_files_gets_its_own_backup(self):
+        legacy = self.home / "Dotfiles Backups/zsh-old"
+        legacy.mkdir(parents=True)
+        (legacy / ".zshrc").write_text("# from an old release\n")
+        (self.home / ".zshrc").write_text("# original\n")
+        self.install()
+        self.install("update", "--extras")
+        self.install("update", "--no-extras")
+        self.install("update")  # Nothing changes, so no backup.
+        names = sorted(path.name for path in (self.home / "SSC Backups").iterdir())
+        self.assertEqual(len(names), 3, names)
+        self.assertTrue(names[0].endswith("_pre-install"))
+        self.assertTrue(all(name.split("_")[-1].startswith("pre-update") for name in names[1:]), names)
+        latest = self.home / "SSC Backups" / names[-1]
+        self.assertIn("_ssc_extras=yes", (latest / "home/.zshrc").read_text())
+        self.assertTrue((latest / "ssc-data/state.json").exists())
+        self.assertFalse((latest / "home/.zsh_history").exists())
+        # Older backups stay where they were.
+        self.assertEqual((legacy / ".zshrc").read_text(), "# from an old release\n")
+        self.install("restore")
+        self.assertEqual((self.home / ".zshrc").read_text(), "# original\n")
+
+    def test_update_stops_before_any_change_when_the_backup_fails(self):
+        self.install()
+        before = (self.home / ".zshrc").read_bytes()
+        shutil.rmtree(self.home / "SSC Backups")
+        (self.home / "SSC Backups").write_text("not a folder")
+        result = self.install("update", "--extras", success=False)
+        self.assertEqual((self.home / ".zshrc").read_bytes(), before)
+        self.assertFalse(self.state()[".zshrc"]["extras"])
+        self.assertNotIn("Applying configuration", result.stdout)
+
+    def test_a_changed_managed_file_points_to_zshrc_local(self):
+        self.install()
+        with (self.home / ".zshrc").open("a") as rc:
+            rc.write("alias mine=true\n")
+        result = self.install("update", success=False)
+        self.assertIn("Move your changes to ~/.zshrc.local", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

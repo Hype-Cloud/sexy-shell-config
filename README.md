@@ -192,7 +192,14 @@ the next interactive run offers to recover. You can also run
 `./install.sh recover --dry-run` to preview recovery and `./install.sh recover`
 to apply it. Recovery leaves edits made after the interruption for manual review.
 
-Download and extract the new release, then run `./install.sh update` from it.
+Type `ssc-update` to update SSC itself to the latest release. It downloads
+the release's `get.sh`, which checks the archive's SHA-256, and keeps your
+choices for Force Nano, extras and startup tips as well as `~/.zshrc.local`.
+If SSC is already up to date, it says so. It never runs in the background and
+does not upgrade other software. After an update it prints the old and new
+version and where the backup is. From a checkout, download and extract the new
+release, then run `./install.sh update` from it.
+
 Run `./install.sh restore` (or `./install.sh uninstall`) to restore the shell
 configuration from before the first install, including original file permissions.
 Open a fresh terminal tab to load it. If you edited a managed file and still

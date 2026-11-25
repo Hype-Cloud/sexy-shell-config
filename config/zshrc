@@ -167,6 +167,27 @@ myip() {
   printf 'Local IPv4     %s\n' "${local_ip:-Unavailable}"
   printf 'Public IPv4    %s\n\n' "${public_ip:-Unavailable}"
 }
+
+# Updates SSC itself, not the system. With --extras or --no-extras it only
+# changes that setting using the installed version.
+ssc-update() {
+  local installer="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles/installer" script
+  if (( $# )); then
+    if [[ ! -r $installer/install.py ]]; then
+      print -u2 'ssc-update: The SSC installer copy is missing. Run the SSC installer again.'
+      return 1
+    fi
+    python3 -B -E -s "$installer/install.py" update --yes "$@"
+    return
+  fi
+  script=$(curl -fsSL --proto '=https' --proto-redir '=https' \
+    https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh) || {
+    print -u2 'ssc-update: Could not download the SSC installer. Check your internet connection and try again.'
+    return 1
+  }
+  bash -c "$script" ssc-update --update
+}
+
 # fzf — fuzzy history search, files and directories
 if command -v fzf >/dev/null 2>&1; then
   if _dotfiles_fzf=$(fzf --zsh 2>/dev/null) && [[ -n $_dotfiles_fzf ]]; then

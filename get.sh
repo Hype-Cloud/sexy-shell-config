@@ -107,6 +107,26 @@ banner() {
   printf '%*s%s%s%s\n\n' $(( columns > ${#line} ? (columns - ${#line}) / 2 : 0 )) '' "$dim" "$line" "$reset"
 }
 
+# update_summary OLD_VERSION START_TIME DATA: what changed and how to go back.
+update_summary() {
+  local backup='' folder
+  for folder in "$HOME/SSC Backups"/*_pre-update*; do
+    # Folder names start with their time, so this run's backup sorts after START_TIME.
+    if [[ -d $folder && ${folder##*/} > "$2" ]]; then backup=$folder; fi
+  done
+  printf '\nUpdated Sexy Shell Config from %s to %s.\n' "${1:-an earlier version}" "$SSC_VERSION"
+  if [[ -n $backup ]]; then
+    printf 'Your configuration from before this update is saved in:\n  %s\n' "$backup"
+    printf 'To go back to it, follow README.txt in that folder.\n'
+  else
+    printf 'Your configuration files did not change, so no backup was needed.\n'
+  fi
+  printf 'To remove SSC and restore your shell from before the first SSC installation, run:\n  %s\n' \
+    "$3/installer/install.sh restore"
+  printf 'Packages, fonts and apps that SSC installed stay installed either way.\n'
+  printf 'Open a new terminal window or run exec zsh -l to load the update.\n'
+}
+
 ask() {  # ask PROMPT -> sets $answer; Ctrl+D cancels.
   printf '%s' "$1"
   read -r answer <"$ssc_input" || { printf '\nCanceled.\n'; exit 0; }
@@ -118,25 +138,39 @@ main() {
   # With curl URL | bash, stdin is the script itself. Read answers from the
   # terminal instead, without replacing the stdin bash reads the script from.
   if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then ssc_input=/dev/tty; fi
-  local system data
+  local system data action options=() installed=''
   system=$(uname -s)
   data="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles"
   [[ $data == /* ]] || fail 'XDG_DATA_HOME must be an absolute path.'
+  [[ ! -r $data/version ]] || installed=$(<"$data/version")
 
-  banner
-  printf '  1) Install or update\n'
-  printf '  2) Restore your original shell configuration\n'
-  printf '  X) Cancel\n\n'
-  ask 'Your choice [1/2/X] (Ctrl+C to cancel): '
-  local action options=()
-  case "$answer" in
-    1) action=install ;;
-    2) action=restore ;;
-    *) printf 'Canceled.\n'; exit 0 ;;
-  esac
+  if [[ ${1:-} == --update ]]; then
+    # ssc-update: update an existing installation with its remembered choices.
+    shift
+    [[ -f $data/state.json ]] || fail 'SSC is not installed yet. Run the SSC installer first.'
+    if [[ $installed == "$SSC_VERSION" ]]; then
+      printf 'Sexy Shell Config %s is up to date.\n' "$SSC_VERSION"
+      exit 0
+    fi
+    banner
+    printf 'Updating Sexy Shell Config from %s to %s.\n' "${installed:-an earlier version}" "$SSC_VERSION"
+    action=update
+    options=(update --yes)
+  else
+    banner
+    printf '  1) Install or update\n'
+    printf '  2) Restore your original shell configuration\n'
+    printf '  X) Cancel\n\n'
+    ask 'Your choice [1/2/X] (Ctrl+C to cancel): '
+    case "$answer" in
+      1) action=install ;;
+      2) action=restore ;;
+      *) printf 'Canceled.\n'; exit 0 ;;
+    esac
+  fi
 
   if [[ $action == install ]]; then
-    printf '\nThis backs up your existing shell settings to ~/Dotfiles Backups and installs the shell dependencies'
+    printf '\nThis backs up your existing shell settings to ~/SSC Backups and installs the shell dependencies'
     if [[ $system == Darwin ]]; then
       printf ' through Homebrew\n(Homebrew itself is installed if it is missing) and the MesloLGS NF fonts for your account'
     fi
@@ -165,7 +199,7 @@ main() {
           options+=(--iterm2-profile) ;;
       esac
     fi
-  else
+  elif [[ $action == restore ]]; then
     ask $'\nRestore your original shell configuration? [y/N] '
     case "$answer" in y|Y|yes|YES) ;; *) printf 'Canceled.\n'; exit 0 ;; esac
     options=(restore --yes)
@@ -194,14 +228,31 @@ main() {
   [[ -f $ssc_temp/ssc-$SSC_VERSION/install.py ]] || fail 'The downloaded archive is incomplete.'
 
   # Keep the installer next to its state so a later restore works offline.
+  # The previous copy comes back if this run fails.
   rm -rf -- "$data/installer.previous"
   if [[ -e $data/installer ]]; then mv -- "$data/installer" "$data/installer.previous"; fi
   mv -- "$ssc_temp/ssc-$SSC_VERSION" "$data/installer"
-  rm -rf -- "$data/installer.previous"
 
-  local status=0
+  local status=0 started
+  started=$(date +%Y-%m-%d_%H-%M-%S)
   python3 -B -E -s "$data/installer/install.py" "${options[@]}" "$@" <"$ssc_input" || status=$?
-  if (( status == 0 )) && [[ $action == install ]]; then
+  if (( status != 0 )); then
+    if [[ -e $data/installer.previous ]]; then
+      rm -rf -- "$data/installer"
+      mv -- "$data/installer.previous" "$data/installer"
+    fi
+    return "$status"
+  fi
+  rm -rf -- "$data/installer.previous"
+  if [[ $action == restore ]]; then
+    rm -f -- "$data/version"
+  else
+    printf '%s\n' "$SSC_VERSION" >"$data/version"
+  fi
+  if [[ $action == update ]]; then
+    update_summary "$installed" "$started" "$data"
+  fi
+  if [[ $action == install ]]; then
     local cyan='' plain=''
     if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then cyan=$'\033[36m'; plain=$'\033[0m'; fi
     # This shell still runs the old configuration, so the reload alias does not exist here yet.

@@ -26,23 +26,35 @@ class GetScriptTests(unittest.TestCase):
         self.home.mkdir()
         self.release = self.root / "release"
         self.release.mkdir()
-        archive = self.release / f"ssc-{VERSION}.tar.gz"
-        with tarfile.open(archive, "w:gz") as tar:
-            tar.add(ROOT, arcname=f"ssc-{VERSION}",
-                    filter=lambda info: None if IGNORED.intersection(Path(info.name).parts) else info)
-        self.checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+        self.checksum = self.build_release(VERSION)
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.tool("curl", f'''
+            out=-
             while [ $# -gt 1 ]; do [ "$1" = --output ] && out=$2; shift; done
             echo "$1" >> "{self.root}/urls"
-            cp "{self.release}/${{1##*/}}" "$out"
+            file="{self.release}/${{1##*/}}"
+            [ -f "$file" ] || exit 22
+            if [ "$out" = - ]; then cat "$file"; else cp "$file" "$out"; fi
         ''')
         # get.sh follows uname, so pin the flow these tests answer for. On a
         # macOS host, install.py itself still runs on macOS.
         self.tool("uname", '[ "$1" = -s ] && echo Linux || /usr/bin/uname "$@"\n')
         self.env = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", "TERM": "dumb",
                     "LANG": "C.UTF-8"}
+
+    def build_release(self, version, change=None):
+        """Build ssc-VERSION.tar.gz and get.sh for it, like the release workflow."""
+        source = self.root / f"source-{version}"
+        shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(*IGNORED))
+        if change:
+            change(source)
+        archive = self.release / f"ssc-{version}.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(source, arcname=f"ssc-{version}")
+        checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+        (self.release / "get.sh").write_text(render((ROOT / "get.sh").read_text(), version, checksum))
+        return checksum
 
     def tool(self, name, body):
         path = self.bin / name
@@ -177,6 +189,77 @@ class GetScriptTests(unittest.TestCase):
         logo = [line for line in text.splitlines() if "█" in line]
         self.assertTrue(logo, text)
         self.assertEqual(len(logo[0]) - len(logo[0].lstrip(" ")), (150 - 77) // 2, text)
+
+    def test_update_mode_updates_with_remembered_choices_and_reports_the_backup(self):
+        data = self.home / ".local/share/hype-dotfiles"
+        self.assertEqual(self.run_get("1\nn\n", "--skip-deps", "--extras").returncode, 0)
+        self.assertEqual((data / "version").read_text().strip(), VERSION)
+        result = self.run_get("", "--update", "--skip-deps")
+        self.assertIn(f"Sexy Shell Config {VERSION} is up to date", result.stdout)
+        archives = [url for url in (self.root / "urls").read_text().splitlines() if url.endswith(".tar.gz")]
+        self.assertEqual(len(archives), 1)  # Up to date: nothing was downloaded again.
+
+        def change(source):
+            with (source / "config/zshrc").open("a") as rc:
+                rc.write("# A change in the new release\n")
+        checksum = self.build_release("v9.9.10", change)
+        script = self.root / "get-new.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), "v9.9.10", checksum))
+        result = subprocess.run(["bash", script, "--update", "--skip-deps"], input="", text=True,
+                                capture_output=True, env=self.env, start_new_session=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"Updated Sexy Shell Config from {VERSION} to v9.9.10.", result.stdout)
+        backup = next((self.home / "SSC Backups").glob("*_pre-update"))
+        self.assertIn(f"Backup of your current configuration: {backup}", result.stdout)
+        self.assertIn(f"saved in:\n  {backup}", result.stdout)
+        self.assertIn("installer/install.sh restore", result.stdout)
+        self.assertLess(result.stdout.index("Backup of your current"), result.stdout.index("Applying configuration"))
+        self.assertEqual((data / "version").read_text().strip(), "v9.9.10")
+        rc = (self.home / ".zshrc").read_text()
+        self.assertIn("# A change in the new release", rc)
+        self.assertIn("_ssc_extras=yes", rc)  # Remembered from the first installation.
+        self.assertIn("_dotfiles_force_nano=no", rc)
+        saved = (backup / "home/.zshrc").read_text()
+        self.assertIn("_ssc_extras=yes", saved)
+        self.assertNotIn("# A change in the new release", saved)
+
+    def test_failed_update_keeps_the_working_installation(self):
+        data = self.home / ".local/share/hype-dotfiles"
+        self.run_get("1\n\n", "--skip-deps")
+        before = (self.home / ".zshrc").read_bytes()
+        installer = (data / "installer/config/zshrc").read_bytes()
+        with (self.home / ".zshrc").open("ab") as rc:  # A local edit makes the update refuse.
+            rc.write(b"# my edit\n")
+        checksum = self.build_release("v9.9.10", lambda source: (source / "config/zshrc").write_text("# new\n"))
+        script = self.root / "get-new.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), "v9.9.10", checksum))
+        result = subprocess.run(["bash", script, "--update", "--skip-deps"], input="", text=True,
+                                capture_output=True, env=self.env, start_new_session=True, timeout=120)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.home / ".zshrc").read_bytes(), before + b"# my edit\n")
+        self.assertEqual((data / "installer/config/zshrc").read_bytes(), installer)
+        self.assertEqual((data / "version").read_text().strip(), VERSION)
+        self.assertFalse((data / "installer.previous").exists())
+
+    def test_update_mode_needs_an_installation(self):
+        result = self.run_get("", "--update")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SSC is not installed yet", result.stderr)
+
+    def test_ssc_update_downloads_the_latest_get_sh_and_changes_extras_locally(self):
+        if not shutil.which("zsh"):
+            self.skipTest("zsh is required")
+        self.run_get("1\n\n", "--skip-deps")
+        env = dict(self.env, PATH=f"{self.bin}:{os.environ['PATH']}")
+        result = subprocess.run(["zsh", "-ic", "ssc-update"], env=env, capture_output=True, text=True,
+                                stdin=subprocess.DEVNULL, timeout=120)
+        self.assertIn(f"{VERSION} is up to date", result.stdout, result.stderr)
+        self.assertIn("releases/latest/download/get.sh", (self.root / "urls").read_text())
+        result = subprocess.run(["zsh", "-ic", "ssc-update --extras --skip-deps"], env=env,
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("_ssc_extras=yes", (self.home / ".zshrc").read_text())
+        self.assertTrue(list((self.home / "SSC Backups").glob("*_pre-update")))
 
     def test_checksum_mismatch_stops_before_anything_runs(self):
         result = self.run_get("1\n\n", "--skip-deps", checksum="0" * 64)
