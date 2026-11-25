@@ -121,7 +121,8 @@ The main configuration improves a few everyday commands: `ls` uses eza with
 icons (options eza does not know, such as `ls -ltr`, fall back to the system
 `ls`), and `cd` uses zoxide, which also jumps to folders you visited by part
 of their name. Other main aliases: `reload`, `ec`/`zshconfig`, `docs`, `o`,
-`browse` (default browser on macOS, Linux and WSL), `gp` (`git push`),
+`browse` (default browser on macOS, Linux and WSL), `myip` (local and public
+IP address, online only when you run it), `gp` (`git push`),
 `status`, and `upgrade` on macOS.
 
 Extras are more aliases for Docker, LazyGit, Neowofetch, `dig` and a few

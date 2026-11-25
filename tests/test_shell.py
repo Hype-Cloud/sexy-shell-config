@@ -166,6 +166,24 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(result.returncode, 127)
         self.assertIn("Could not find a program that opens files", result.stderr)
 
+    # myip
+
+    def test_myip_is_main_configuration_and_uses_the_network_only_when_run(self):
+        self.install()
+        self.tool("curl", 'printf "%s %s\\n" "$0" "$*" >> "$SSC_TEST_LOG"; echo 203.0.113.7')
+        self.assertIn("myip", self.aliases())
+        self.assertIn("Show your local and public IP address", self.zsh("_ssc_tips_aliases").stdout)
+        self.zsh("true")
+        self.assertEqual([call for call in self.calls() if "ipify" in call], [])  # Not at startup.
+        result = self.zsh("myip")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len([call for call in self.calls() if "api.ipify.org" in call]), 1)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[1:4], ["󰖩 Network", "─" * 30, lines[3]])
+        self.assertTrue(lines[3].startswith("Local IPv4     "))
+        self.assertEqual(lines[4], "Public IPv4    203.0.113.7")
+        self.assertNotIn("myip", (ROOT / "config/extras.zsh").read_text())
+
     # ls with eza
 
     @unittest.skipUnless(shutil.which("eza"), "eza is required")

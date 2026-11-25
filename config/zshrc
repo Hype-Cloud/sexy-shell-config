@@ -131,6 +131,7 @@ alias reload='exec zsh -l' # Restart Zsh
 alias gp='git push' # Send your commits to GitHub (git push)
 alias o='_ssc_open' # Open a file, folder or URL
 alias browse='_ssc_browse' # Open a website or file in your browser
+alias myip='_ssc_myip' # Show your local and public IP address
 (( ! $+commands[eza] )) || alias ls='_ssc_ls' # List files with icons (eza)
 
 if (( $+commands[zoxide] )); then
@@ -152,7 +153,8 @@ if [[ -r $_dotfiles_theme ]]; then
   [[ ! -r ${ZDOTDIR:-$HOME}/.p10k.zsh ]] || source "${ZDOTDIR:-$HOME}/.p10k.zsh"
 fi
 
-myip() {
+# Contacts api.ipify.org only when you run myip.
+_ssc_myip() {
   local local_ip public_ip
   if [[ $_dotfiles_platform == Darwin ]]; then
     local iface

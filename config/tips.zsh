@@ -24,6 +24,7 @@ _ssc_tip_list=(
   "|Type docs to jump to your Documents folder."
   "|Type o . to open the current folder in your file manager."
   "|Type browse example.com to open a website in your default browser."
+  "|Type myip to see your local and public IP address."
   "|Type gp to send your commits to GitHub. It is short for git push."
   "|Type tips to see every SSC alias and keyboard shortcut."
 )

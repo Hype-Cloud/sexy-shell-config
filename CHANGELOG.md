@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.12
+
+- `myip` is listed in `tips` and in the installer's alias table. It stays in
+  the main configuration, keeps its output, works on macOS and Linux, and only
+  contacts api.ipify.org when you run it.
+
 ## v0.1.11
 
 ### Aliases and extras
