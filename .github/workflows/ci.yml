@@ -1,5 +1,10 @@
 name: CI
-on: [push, pull_request, workflow_call]
+on:
+  # Branches only: for a tag, the release workflow runs these checks itself.
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:

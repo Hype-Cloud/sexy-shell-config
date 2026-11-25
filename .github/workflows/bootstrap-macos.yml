@@ -4,10 +4,8 @@ name: Bootstrap on macOS without Homebrew
 # tools natively. The runner keeps Xcode, so Apple's Command Line Tools and
 # /usr/bin/python3 are already there; that part of a clean Mac is covered by
 # simulated tests only.
-on:
-  workflow_dispatch:
-  push:
-    paths: [get.sh, install.sh, install.py, config/dotfiles-brew.zsh, .github/workflows/bootstrap-macos.yml]
+# Manual only: a macOS job costs ten times the minutes of a Linux job.
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
