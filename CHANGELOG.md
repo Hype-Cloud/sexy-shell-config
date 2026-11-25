@@ -36,6 +36,10 @@
   the installer has already asked.
 - The installer no longer prints a "Terminated: 15" line after installing
   Homebrew.
+- Apple Terminal fonts: macOS registers the just installed MesloLGS NF in the
+  background, so the first try to use it could fail on a new Mac and roll the
+  whole installation back. SSC now tries again for up to 10 seconds. After a
+  rollback the message no longer says the installation was interrupted.
 
 ## v0.1.14
 

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import plistlib
 import subprocess
+import time
 
 from install import ROOT, bootstrap_brew, find_brew, snapshot, write
 
@@ -69,9 +70,15 @@ def install_fonts(home):
         write(path, (content, 0o644))
 
 
-def set_profile_font(profile, font):
-    if terminal_font("set", profile, font) != font:
-        raise ValueError(f"Terminal did not set the requested font in profile {profile!r}.")
+def set_profile_font(profile, font, attempts=10, delay=1.0):
+    # macOS registers a font installed a moment ago in the background. Until
+    # then Terminal keeps the profile's previous font, so try again for a while.
+    for attempt in range(attempts):
+        if terminal_font("set", profile, font) == font:
+            return
+        if attempt + 1 < attempts:
+            time.sleep(delay)
+    raise ValueError(f"Terminal did not set the requested font in profile {profile!r}.")
 
 
 # iTerm2 profile with MesloLGS NF. It is a Dynamic Profile: one JSON file that

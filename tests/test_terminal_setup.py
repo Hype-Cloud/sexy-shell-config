@@ -218,6 +218,18 @@ class TerminalSetupTests(unittest.TestCase):
                 self.assertEqual(profiles, {"Default": "SFMono-Regular", "Startup": "CustomFont"})
                 self.assertFalse((home / "data/ssc/terminal-fonts.json").exists())
 
+    def test_profile_font_waits_for_a_font_macos_has_not_registered_yet(self):
+        answers = iter(["SFMonoTerminal-Regular", "SFMonoTerminal-Regular", terminal_setup.FONT_NAME])
+        with patch.object(terminal_setup, "terminal_font", side_effect=lambda *a: next(answers)) as font, \
+                patch.object(terminal_setup.time, "sleep") as sleep:
+            terminal_setup.set_profile_font("Clear Dark", terminal_setup.FONT_NAME)
+        self.assertEqual(font.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+        with patch.object(terminal_setup, "terminal_font", return_value="SFMonoTerminal-Regular"), \
+                patch.object(terminal_setup.time, "sleep"):
+            with self.assertRaisesRegex(ValueError, "Clear Dark"):
+                terminal_setup.set_profile_font("Clear Dark", terminal_setup.FONT_NAME)
+
     def test_interruption_after_font_write_rolls_back_shell_and_profiles(self):
         for interruption in (KeyboardInterrupt, SystemExit):
             with self.subTest(interruption=interruption), tempfile.TemporaryDirectory() as temp:

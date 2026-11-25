@@ -398,7 +398,7 @@ def recover_transaction(record, pending, allowed_paths, dry_run):
     if conflicts:
         raise ValueError(f"Changed after interruption: {', '.join(conflicts)}. Review {record['backup']}.")
     write(pending, None)
-    print("Interrupted configuration changes rolled back. You can now retry the installer.")
+    print("The configuration changes were rolled back; your shell is as before. You can run the installer again.")
 
 
 @contextmanager
