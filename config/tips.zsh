@@ -322,7 +322,20 @@ tips() {
       if [[ -t 1 ]] && (( $+commands[less] && LINES > 0 )); then
         text=$(_ssc_tips_tty=1 _ssc_tips_show)
         if (( ${#${(f)text}} >= LINES )); then
-          print -r -- "$text" | command less -R -X -K -P ' tips  -  Space or arrows to scroll, q to quit '
+          # Ctrl+X closes it, the same key that closes Nano, and so does q.
+          # Older less without --lesskey-src keeps just q.
+          local keys ctrl_x=
+          if keys=$(command mktemp "${TMPDIR:-/tmp}/ssc-tips.XXXXXX"); then
+            print -r -- $'#command\n^X quit' >| "$keys" &&
+              [[ -z $(command less "--lesskey-src=$keys" /dev/null </dev/null 2>&1 >/dev/null) ]] && ctrl_x=yes
+          fi
+          if [[ -n $ctrl_x ]]; then
+            print -r -- "$text" | command less -R -X -K "--lesskey-src=$keys" \
+              -P ' tips  -  Space or arrows to scroll, Ctrl+X or q to close (Ctrl+X also closes Nano) '
+          else
+            print -r -- "$text" | command less -R -X -K -P ' tips  -  Space or arrows to scroll, q to close '
+          fi
+          [[ -z $keys ]] || command rm -f -- "$keys"
           return 0
         fi
         print -r -- "$text"
