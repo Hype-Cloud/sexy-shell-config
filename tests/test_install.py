@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import pty
 import shutil
 import subprocess
 import tempfile
@@ -298,6 +299,31 @@ class InstallerTests(unittest.TestCase):
             [[ $EDITOR == 'printf %s' ]] &&
             [[ $(_dotfiles_edit 'file with spaces') == 'file with spaces' ]]
         """], env=env, check=True, capture_output=True)
+
+    def test_greeting_runs_before_instant_prompt_redirects_stdout(self):
+        self.execute()
+        env = dict(self.env, XDG_CACHE_HOME=str(self.root / "cache"),
+                   HOMEBREW_PREFIX=str(self.root / "brew"), TERM="xterm-256color")
+        username = subprocess.check_output(
+            ["zsh", "-fc", "print -r -- ${(%):-%n}"], env=env, text=True
+        ).strip()
+        cache = Path(env["XDG_CACHE_HOME"])
+        cache.mkdir()
+        (cache / f"p10k-instant-prompt-{username}.zsh").write_text("exec >/dev/null\n")
+        binary = self.root / "bin"
+        binary.mkdir()
+        fastfetch = binary / "fastfetch"
+        fastfetch.write_text('#!/bin/sh\n[ -t 1 ] && echo greeting >> "$HOME/greeting"\n')
+        fastfetch.chmod(0o755)
+        env["PATH"] = f"{binary}:{env['PATH']}"
+        master, slave = pty.openpty()
+        try:
+            subprocess.run(["zsh", "-lic", "true"], stdout=slave, stderr=subprocess.PIPE,
+                           env=env, check=True, timeout=10)
+        finally:
+            os.close(slave)
+            os.close(master)
+        self.assertEqual((self.home / "greeting").read_text(), "greeting\n")
 
     def test_force_nano_can_be_toggled(self):
         self.execute("--yes")

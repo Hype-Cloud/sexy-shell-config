@@ -5,4 +5,4 @@ if ! command -v python3 >/dev/null; then
   exit 1
 fi
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 "$root/install.py" "$@"
+exec python3 -B "$root/install.py" "$@"

@@ -1,9 +1,3 @@
-# Initialization code that may require console input (password prompts, [y/n]
-# confirmations, etc.) must go above this block; everything else may go below.
-if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
-  source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
-fi
-
 source "${ZDOTDIR:-$HOME}/.dotfiles-brew.zsh"
 export EDITOR="${EDITOR:-${VISUAL:-nano}}"
 _dotfiles_force_nano=yes
@@ -31,6 +25,11 @@ if [[ -t 1 ]] && (( $+commands[fastfetch] )); then
   else
     fastfetch --pipe false --logo macos
   fi
+fi
+# Show the greeting first. The instant prompt temporarily redirects stdout away
+# from the terminal, which would prevent the TTY check above from passing.
+if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
+  source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
 fi
 
 export ZSH="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles/oh-my-zsh"
