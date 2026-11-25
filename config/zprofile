@@ -1,3 +1,3 @@
-source "${ZDOTDIR:-$HOME}/.dotfiles-brew.zsh"
+source "${ZDOTDIR:-$HOME}/.ssc-brew.zsh"
 typeset -U path PATH
 export PATH

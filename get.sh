@@ -257,7 +257,7 @@ main() {
     Linux/x86_64) ;;
     *) fail 'SSC supports Macs with Apple silicon and x86-64 Ubuntu or Debian, including WSL.' ;;
   esac
-  data="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles"
+  data="${XDG_DATA_HOME:-$HOME/.local/share}/ssc"
   [[ $data == /* ]] || fail 'XDG_DATA_HOME must be an absolute path.'
   [[ ! -r $data/version ]] || installed=$(<"$data/version")
 

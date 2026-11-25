@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("dotfile_installer", ROOT / "install.py")
+spec = importlib.util.spec_from_file_location("ssc_installer", ROOT / "install.py")
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 
@@ -168,7 +168,7 @@ class InstallerTests(unittest.TestCase):
                          "needs the native Homebrew on Apple silicon")
     def test_shell_prefers_the_native_homebrew_over_an_intel_prefix(self):
         script = 'HOMEBREW_PREFIX=/usr/local; source "$1"; print -r -- $HOMEBREW_PREFIX $path[1]'
-        output = subprocess.check_output(["zsh", "-fc", script, "zsh", ROOT / "config/dotfiles-brew.zsh"],
+        output = subprocess.check_output(["zsh", "-fc", script, "zsh", ROOT / "config/ssc-brew.zsh"],
                                          text=True).split()
         self.assertEqual(output, ["/opt/homebrew", "/opt/homebrew/bin"])
 
@@ -356,7 +356,7 @@ class InstallerTests(unittest.TestCase):
                 installer.main()
         self.assertEqual(rc.read_text(), "# original\n")
         self.assertFalse((self.home / ".zprofile").exists())
-        self.assertFalse((self.home / "data/hype-dotfiles/state.json").exists())
+        self.assertFalse((self.home / "data/ssc/state.json").exists())
 
     def test_shell_start_with_local_override(self):
         self.execute("--no-force-nano")
@@ -373,7 +373,7 @@ class InstallerTests(unittest.TestCase):
         subprocess.run(["zsh", "-lic", """
             alias local_smoke >/dev/null && alias reload >/dev/null &&
             [[ $EDITOR == 'printf %s' ]] &&
-            [[ $(_dotfiles_edit 'file with spaces') == 'file with spaces' ]]
+            [[ $(_ssc_edit 'file with spaces') == 'file with spaces' ]]
         """], env=env, check=True, capture_output=True)
 
     def test_greeting_runs_before_instant_prompt_redirects_stdout(self):

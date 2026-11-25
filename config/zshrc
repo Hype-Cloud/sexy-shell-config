@@ -1,14 +1,14 @@
-source "${ZDOTDIR:-$HOME}/.dotfiles-brew.zsh"
+source "${ZDOTDIR:-$HOME}/.ssc-brew.zsh"
 export EDITOR="${EDITOR:-${VISUAL:-nano}}"
-_dotfiles_force_nano=yes
+_ssc_force_nano=yes
 _ssc_extras=no
 
 # Inline alias comments supply the alias table shown by the installer and by
 # `tips`. Use macOS: or Linux: for platform-only aliases.
-_dotfiles_platform=$(uname -s)
+_ssc_platform=$(uname -s)
 [[ ! -r ${ZDOTDIR:-$HOME}/.ssc-tips.zsh ]] || source "${ZDOTDIR:-$HOME}/.ssc-tips.zsh"
-if [[ $_dotfiles_platform == Linux ]]; then
-  _dotfiles_status() {
+if [[ $_ssc_platform == Linux ]]; then
+  _ssc_status() {
     if (( ! $+commands[fastfetch] )); then
       print -u2 'status: Fastfetch is not installed.'
       return 127
@@ -16,14 +16,14 @@ if [[ $_dotfiles_platform == Linux ]]; then
     command fastfetch --config none --logo-type small \
       --structure title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk "$@"
   }
-  alias status='_dotfiles_status' # Linux: Show system information
+  alias status='_ssc_status' # Linux: Show system information
 else
   (( ! $+commands[fastfetch] )) || alias status='fastfetch' # macOS: Show system information
 fi
 if [[ -o interactive && -t 1 ]]; then
   if (( $+commands[fastfetch] )); then
-    if [[ $_dotfiles_platform == Linux ]]; then
-      _dotfiles_status --pipe false
+    if [[ $_ssc_platform == Linux ]]; then
+      _ssc_status --pipe false
     elif (( COLUMNS < 100 )); then
       fastfetch --pipe false --config "$HOME/.config/fastfetch/compact.jsonc"
     else
@@ -38,22 +38,22 @@ if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]
   source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
 fi
 
-export ZSH="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles/oh-my-zsh"
+export ZSH="${XDG_DATA_HOME:-$HOME/.local/share}/ssc/oh-my-zsh"
 ZSH_THEME=""
 zstyle ':omz:update' mode disabled
 plugins=(git web-search sudo dirhistory jsontools zsh-interactive-cd pip pipenv vscode)
-[[ $_dotfiles_platform != Darwin ]] || plugins+=(macos)
+[[ $_ssc_platform != Darwin ]] || plugins+=(macos)
 [[ ! -r $ZSH/oh-my-zsh.sh ]] || source "$ZSH/oh-my-zsh.sh"
 
-if [[ $_dotfiles_platform == Darwin && -n ${HOMEBREW_PREFIX:-} ]]; then
-  for _dotfiles_plugin in zsh-autosuggestions/zsh-autosuggestions.zsh zsh-you-should-use/you-should-use.plugin.zsh; do
-    [[ ! -r $HOMEBREW_PREFIX/share/$_dotfiles_plugin ]] || source "$HOMEBREW_PREFIX/share/$_dotfiles_plugin"
+if [[ $_ssc_platform == Darwin && -n ${HOMEBREW_PREFIX:-} ]]; then
+  for _ssc_plugin in zsh-autosuggestions/zsh-autosuggestions.zsh zsh-you-should-use/you-should-use.plugin.zsh; do
+    [[ ! -r $HOMEBREW_PREFIX/share/$_ssc_plugin ]] || source "$HOMEBREW_PREFIX/share/$_ssc_plugin"
   done
 elif [[ -r /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
   source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
 fi
 
-_dotfiles_edit() {
+_ssc_edit() {
   local -a editor_command
   editor_command=("${(@Q)${(z)${VISUAL:-${EDITOR:-nano}}}}")
   command "${editor_command[@]}" "$@"
@@ -76,7 +76,7 @@ _ssc_ls() {
 # file manager, and the default browser for web addresses.
 _ssc_open() {
   local target
-  if [[ $_dotfiles_platform == Darwin ]]; then
+  if [[ $_ssc_platform == Darwin ]]; then
     command open "$@"
     return
   fi
@@ -124,7 +124,7 @@ if [[ $_ssc_extras == yes && -r ${ZDOTDIR:-$HOME}/.ssc-extras.zsh ]]; then
   source "${ZDOTDIR:-$HOME}/.ssc-extras.zsh"
 fi
 
-alias zshconfig='_dotfiles_edit "${ZDOTDIR:-$HOME}/.zshrc"' # Edit your Zsh settings
+alias zshconfig='_ssc_edit "${ZDOTDIR:-$HOME}/.zshrc"' # Edit your Zsh settings
 alias docs='cd ~/Documents' # Go to Documents
 alias ec=zshconfig # Edit your Zsh settings
 alias reload='exec zsh -l' # Restart Zsh
@@ -138,25 +138,25 @@ if (( $+commands[zoxide] )); then
   eval "$(zoxide init zsh)"
   alias cd=z # Jump by folder name (zoxide)
 fi
-if [[ $_dotfiles_platform == Darwin ]]; then
+if [[ $_ssc_platform == Darwin ]]; then
   [[ ! -r $HOME/.iterm2_shell_integration.zsh ]] || source "$HOME/.iterm2_shell_integration.zsh"
 fi
-[[ $_dotfiles_platform != Darwin ]] || alias upgrade='brew update && brew upgrade && brew cleanup' # macOS: Update and clean up Homebrew
+[[ $_ssc_platform != Darwin ]] || alias upgrade='brew update && brew upgrade && brew cleanup' # macOS: Update and clean up Homebrew
 
-if [[ $_dotfiles_platform == Darwin ]]; then
-  _dotfiles_theme="${HOMEBREW_PREFIX:-}/share/powerlevel10k/powerlevel10k.zsh-theme"
+if [[ $_ssc_platform == Darwin ]]; then
+  _ssc_theme="${HOMEBREW_PREFIX:-}/share/powerlevel10k/powerlevel10k.zsh-theme"
 else
-  _dotfiles_theme="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles/powerlevel10k/powerlevel10k.zsh-theme"
+  _ssc_theme="${XDG_DATA_HOME:-$HOME/.local/share}/ssc/powerlevel10k/powerlevel10k.zsh-theme"
 fi
-if [[ -r $_dotfiles_theme ]]; then
-  source "$_dotfiles_theme"
+if [[ -r $_ssc_theme ]]; then
+  source "$_ssc_theme"
   [[ ! -r ${ZDOTDIR:-$HOME}/.p10k.zsh ]] || source "${ZDOTDIR:-$HOME}/.p10k.zsh"
 fi
 
 # Contacts api.ipify.org only when you run myip.
 _ssc_myip() {
   local local_ip public_ip
-  if [[ $_dotfiles_platform == Darwin ]]; then
+  if [[ $_ssc_platform == Darwin ]]; then
     local iface
     iface=$(route -n get default 2>/dev/null | awk '/interface:/ {print $2; exit}')
     [[ -z $iface ]] || local_ip=$(/usr/sbin/ipconfig getifaddr "$iface" 2>/dev/null)
@@ -173,7 +173,7 @@ _ssc_myip() {
 # Updates SSC itself, not the system. With --extras or --no-extras it only
 # changes that setting using the installed version.
 ssc-update() {
-  local installer="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles/installer" script
+  local installer="${XDG_DATA_HOME:-$HOME/.local/share}/ssc/installer" script
   if (( $# )); then
     if [[ ! -r $installer/install.py ]]; then
       print -u2 'ssc-update: The SSC installer copy is missing. Run the SSC installer again.'
@@ -192,13 +192,13 @@ ssc-update() {
 
 # fzf — fuzzy history search, files and directories
 if command -v fzf >/dev/null 2>&1; then
-  if _dotfiles_fzf=$(fzf --zsh 2>/dev/null) && [[ -n $_dotfiles_fzf ]]; then
-    source /dev/stdin <<< "$_dotfiles_fzf"
-  elif [[ $_dotfiles_platform == Linux ]]; then
-    _dotfiles_fzf="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles/fzf-legacy/shell"
-    [[ -r $_dotfiles_fzf/key-bindings.zsh ]] || _dotfiles_fzf=/usr/share/doc/fzf/examples
-    for _dotfiles_plugin in "$_dotfiles_fzf"/{completion,key-bindings}.zsh; do
-      [[ ! -r $_dotfiles_plugin ]] || source "$_dotfiles_plugin"
+  if _ssc_fzf=$(fzf --zsh 2>/dev/null) && [[ -n $_ssc_fzf ]]; then
+    source /dev/stdin <<< "$_ssc_fzf"
+  elif [[ $_ssc_platform == Linux ]]; then
+    _ssc_fzf="${XDG_DATA_HOME:-$HOME/.local/share}/ssc/fzf-legacy/shell"
+    [[ -r $_ssc_fzf/key-bindings.zsh ]] || _ssc_fzf=/usr/share/doc/fzf/examples
+    for _ssc_plugin in "$_ssc_fzf"/{completion,key-bindings}.zsh; do
+      [[ ! -r $_ssc_plugin ]] || source "$_ssc_plugin"
     done
   fi
 fi
@@ -206,15 +206,15 @@ fi
 # Your own settings for this computer. They override everything above.
 [[ ! -r $HOME/.zshrc.local ]] || source "$HOME/.zshrc.local"
 
-if [[ $_dotfiles_force_nano == yes ]]; then
+if [[ $_ssc_force_nano == yes ]]; then
   export EDITOR=nano VISUAL=nano GIT_EDITOR=nano GIT_SEQUENCE_EDITOR=nano SUDO_EDITOR=nano
 fi
-unset _dotfiles_force_nano
+unset _ssc_force_nano
 
-if [[ $_dotfiles_platform == Darwin && -r ${HOMEBREW_PREFIX:-}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
+if [[ $_ssc_platform == Darwin && -r ${HOMEBREW_PREFIX:-}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
   source "$HOMEBREW_PREFIX/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
 elif [[ -r /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
   source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
 fi
-unset _dotfiles_plugin _dotfiles_fzf _dotfiles_theme
-source "${ZDOTDIR:-$HOME}/.dotfiles-brew.zsh"
+unset _ssc_plugin _ssc_fzf _ssc_theme
+source "${ZDOTDIR:-$HOME}/.ssc-brew.zsh"

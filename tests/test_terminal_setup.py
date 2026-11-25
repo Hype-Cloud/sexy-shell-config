@@ -216,7 +216,7 @@ class TerminalSetupTests(unittest.TestCase):
                 profiles["Startup"] = "CustomFont"
                 self.run_installer(home, "restore", "--macos-terminal")
                 self.assertEqual(profiles, {"Default": "SFMono-Regular", "Startup": "CustomFont"})
-                self.assertFalse((home / "data/hype-dotfiles/terminal-fonts.json").exists())
+                self.assertFalse((home / "data/ssc/terminal-fonts.json").exists())
 
     def test_interruption_after_font_write_rolls_back_shell_and_profiles(self):
         for interruption in (KeyboardInterrupt, SystemExit):
@@ -243,4 +243,4 @@ class TerminalSetupTests(unittest.TestCase):
                         self.run_installer(home, "recover")
                 self.assertEqual(rc.read_text(), "# original\n")
                 self.assertEqual(profiles, original)
-                self.assertFalse((home / "data/hype-dotfiles/write-in-progress").exists())
+                self.assertFalse((home / "data/ssc/write-in-progress").exists())

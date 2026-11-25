@@ -100,13 +100,13 @@ class GetScriptTests(unittest.TestCase):
         (self.home / ".zshrc").write_text("# original\n")
         result = self.run_get("1\n\n", "--skip-deps")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        installer = self.home / ".local/share/hype-dotfiles/installer"
+        installer = self.home / ".local/share/ssc/installer"
         self.assertTrue((installer / "install.py").is_file())
         self.assertEqual((self.home / ".zshrc").read_bytes(), (ROOT / "config/zshrc").read_bytes())
         self.assertIn(f"{installer / 'install.py'} restore", result.stdout)
         self.assertIn("run exec zsh -l to load SSC", result.stdout)
         self.assertIn("your new alias reload restarts the shell", result.stdout)
-        self.assertEqual(list((self.home / ".local/share/hype-dotfiles").glob("download.*")), [])
+        self.assertEqual(list((self.home / ".local/share/ssc").glob("download.*")), [])
         self.assertEqual((self.root / "urls").read_text().strip(),
                          f"https://github.com/Hype-Cloud/sexy-shell-config/releases/download/"
                          f"{VERSION}/ssc-{VERSION}.tar.gz")
@@ -208,7 +208,7 @@ class GetScriptTests(unittest.TestCase):
         self.assertEqual(len(logo[0]) - len(logo[0].lstrip(" ")), (150 - 77) // 2, text)
 
     def test_update_mode_updates_with_remembered_choices_and_reports_the_backup(self):
-        data = self.home / ".local/share/hype-dotfiles"
+        data = self.home / ".local/share/ssc"
         self.assertEqual(self.run_get("1\nn\n", "--skip-deps", "--extras").returncode, 0)
         self.assertEqual((data / "version").read_text().strip(), VERSION)
         result = self.run_get("", "--update", "--skip-deps")
@@ -235,13 +235,13 @@ class GetScriptTests(unittest.TestCase):
         rc = (self.home / ".zshrc").read_text()
         self.assertIn("# A change in the new release", rc)
         self.assertIn("_ssc_extras=yes", rc)  # Remembered from the first installation.
-        self.assertIn("_dotfiles_force_nano=no", rc)
+        self.assertIn("_ssc_force_nano=no", rc)
         saved = (backup / "home/.zshrc").read_text()
         self.assertIn("_ssc_extras=yes", saved)
         self.assertNotIn("# A change in the new release", saved)
 
     def test_failed_update_keeps_the_working_installation(self):
-        data = self.home / ".local/share/hype-dotfiles"
+        data = self.home / ".local/share/ssc"
         self.run_get("1\n\n", "--skip-deps")
         before = (self.home / ".zshrc").read_bytes()
         installer = (data / "installer/config/zshrc").read_bytes()
@@ -283,7 +283,7 @@ class GetScriptTests(unittest.TestCase):
         result = self.run_get("1\n\n", "--skip-deps", checksum="0" * 64)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not match its SHA-256", result.stderr)
-        self.assertFalse((self.home / ".local/share/hype-dotfiles/installer").exists())
+        self.assertFalse((self.home / ".local/share/ssc/installer").exists())
         self.assertFalse((self.home / ".zshrc").exists())
 
     def test_unreleased_template_refuses_to_run(self):

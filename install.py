@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent
 FILES = {
     ".zshrc": "zshrc",
     ".zprofile": "zprofile",
-    ".dotfiles-brew.zsh": "dotfiles-brew.zsh",
+    ".ssc-brew.zsh": "ssc-brew.zsh",
     ".p10k.zsh": "p10k.zsh",
     ".config/fastfetch/compact.jsonc": "fastfetch/compact.jsonc",
     ".ssc-tips.zsh": "tips.zsh",
@@ -77,7 +77,7 @@ def find_brew():
 
 
 def bootstrap_brew():
-    with tempfile.TemporaryDirectory(prefix="dotfiles-brew-") as temp:
+    with tempfile.TemporaryDirectory(prefix="ssc-brew-") as temp:
         installer = Path(temp) / "install.sh"
         subprocess.run([
             "curl", "--fail", "--silent", "--show-error", "--location",
@@ -262,7 +262,7 @@ def lock(data, dry_run):
         yield
 
 
-BACKUPS = "SSC Backups"  # Releases before v0.1.11 used "Dotfiles Backups"; those stay untouched.
+BACKUPS = "SSC Backups"
 SETTINGS = ("state.json", "terminal-fonts.json", "iterm2-profile.json", "tips-off")
 
 
@@ -422,7 +422,7 @@ def choose_action():
 
 
 def choose_nano():
-    print("By default, dotfiles use Nano instead of your configured editor in Zsh, Git, and sudoedit.")
+    print("By default, SSC uses Nano instead of your configured editor in Zsh, Git, and sudoedit.")
     while True:
         try:
             answer = input(
@@ -513,8 +513,8 @@ def build_plan(home, previous, backups, command, allow_restore_edits=False, forc
         else:
             content = (ROOT / "config" / source).read_bytes()
             if target == ".zshrc":
-                for marker, enabled in ((b"_dotfiles_force_nano", force_nano), (b"_ssc_extras", extras)):
-                    default = marker + (b"=yes\n" if marker == b"_dotfiles_force_nano" else b"=no\n")
+                for marker, enabled in ((b"_ssc_force_nano", force_nano), (b"_ssc_extras", extras)):
+                    default = marker + (b"=yes\n" if marker == b"_ssc_force_nano" else b"=no\n")
                     if content.count(b"\n" + default) != 1:
                         raise ValueError("Cannot configure the settings in zshrc.")
                     content = content.replace(b"\n" + default,
@@ -591,7 +591,7 @@ def main():
     home = Path.home().resolve()
     if os.environ.get("ZDOTDIR") and Path(os.environ["ZDOTDIR"]).expanduser().resolve() != home:
         raise ValueError("Unset ZDOTDIR or use HOME as ZDOTDIR before installing.")
-    data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share") / "hype-dotfiles"
+    data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share") / "ssc"
     if not data.is_absolute():
         raise ValueError("XDG_DATA_HOME must be an absolute path.")
     os.umask(0o077)

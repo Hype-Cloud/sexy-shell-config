@@ -15,7 +15,7 @@ bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/l
 A menu offers **1) Install or update** and **2) Restore your original shell
 configuration**. `get.sh` downloads the release archive it was built for,
 checks its SHA-256 (pinned inside `get.sh` by the release build), keeps a copy
-of the installer in `~/.local/share/hype-dotfiles/installer` and runs it.
+of the installer in `~/.local/share/ssc/installer` and runs it.
 
 #### What a new computer needs
 
@@ -63,7 +63,7 @@ To review before running, download `get.sh` from the release, read it, and run
 installer copy also works offline later, for example to restore:
 
 ```sh
-~/.local/share/hype-dotfiles/installer/install.sh restore
+~/.local/share/ssc/installer/install.sh restore
 ```
 
 #### Why there is no disk image
@@ -236,14 +236,13 @@ installation's backup ends in `_pre-install`. A folder holds the managed files
 with the original permissions, and a `README.txt` that explains how to go back
 to that configuration by hand. Backups stay on your computer and the folder is
 private to your user. They never include shell history or `~/.zshrc.local`.
-If the backup cannot be written, nothing is changed. Releases before v0.1.11
-used `~/Dotfiles Backups`; SSC leaves those folders as they are.
+If the backup cannot be written, nothing is changed.
 
 Two kinds of going back: a backup folder holds the configuration from just
 before one change, while `restore` returns to the shell from before the first
 SSC installation.
 Keep the installer's data directory for automatic restore
-(`${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles`).
+(`${XDG_DATA_HOME:-$HOME/.local/share}/ssc`).
 
 Restore covers shell configuration and removes files created by the installer
 where no original exists. Homebrew, installed or upgraded packages, Docker, and

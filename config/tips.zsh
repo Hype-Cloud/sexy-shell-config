@@ -1,7 +1,7 @@
 # Sexy Shell Config: the `tips` command and the short tip shown when a new
 # terminal opens. Sourced by ~/.zshrc. Commands: tips, tips on, tips off.
 
-_ssc_tips_off="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles/tips-off"
+_ssc_tips_off="${XDG_DATA_HOME:-$HOME/.local/share}/ssc/tips-off"
 
 # Startup tips as "requirement|text". The requirement is checked with
 # _ssc_tip_available, so a tip only mentions what this computer really has.
@@ -30,17 +30,17 @@ _ssc_tip_list=(
 )
 
 _ssc_tip_available() {
-  local data="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles"
+  local data="${XDG_DATA_HOME:-$HOME/.local/share}/ssc"
   case $1 in
     '') return 0 ;;
     zoxide|eza|fastfetch) (( $+commands[$1] )) ;;
     fzf) _ssc_fzf_keys ;;
     zoxide-fzf) (( $+commands[zoxide] )) && _ssc_fzf_keys ;;
-    linux-fzf) [[ $_dotfiles_platform == Linux ]] && _ssc_fzf_keys ;;
+    linux-fzf) [[ $_ssc_platform == Linux ]] && _ssc_fzf_keys ;;
     suggest) [[ -r ${HOMEBREW_PREFIX:-/nonexistent}/share/zsh-autosuggestions/zsh-autosuggestions.zsh ||
                 -r /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]] ;;
     omz) [[ -r $data/oh-my-zsh/oh-my-zsh.sh ]] ;;
-    linux-omz) [[ $_dotfiles_platform == Linux && -r $data/oh-my-zsh/oh-my-zsh.sh ]] ;;
+    linux-omz) [[ $_ssc_platform == Linux && -r $data/oh-my-zsh/oh-my-zsh.sh ]] ;;
     update) [[ -r $data/installer/install.py ]] ;;
     *) return 1 ;;
   esac
@@ -50,8 +50,8 @@ _ssc_tip_available() {
 # fzf on Linux, from its example scripts. Check the same sources here.
 _ssc_fzf_keys() {
   (( $+commands[fzf] )) || return 1
-  [[ $_dotfiles_platform == Darwin ]] && return 0
-  [[ -r ${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles/fzf-legacy/shell/key-bindings.zsh ||
+  [[ $_ssc_platform == Darwin ]] && return 0
+  [[ -r ${XDG_DATA_HOME:-$HOME/.local/share}/ssc/fzf-legacy/shell/key-bindings.zsh ||
      -r /usr/share/doc/fzf/examples/key-bindings.zsh ]] || command fzf --zsh >/dev/null 2>&1
 }
 
@@ -124,7 +124,7 @@ _ssc_tips_aliases() {
   local file line def desc name value ext width platform=macOS
   local -A rows
   local -a files
-  [[ $_dotfiles_platform == Darwin ]] || platform=Linux
+  [[ $_ssc_platform == Darwin ]] || platform=Linux
   files=("${ZDOTDIR:-$HOME}/.zshrc")
   [[ ${_ssc_extras:-no} != yes ]] || files+=("${ZDOTDIR:-$HOME}/.ssc-extras.zsh")
   for file in $files; do
@@ -198,7 +198,7 @@ _ssc_tips_rows() {
 
 _ssc_tips_show() {
   _ssc_tips_colors
-  local data="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles" alt=Alt
+  local data="${XDG_DATA_HOME:-$HOME/.local/share}/ssc" alt=Alt
   local -a keys folders
   print -r -- ""
   print -r -- "  $_ssc_c[title]Sexy Shell Config$_ssc_c[reset]  $_ssc_c[dim]tips$_ssc_c[reset]"
@@ -208,12 +208,12 @@ _ssc_tips_show() {
 
   (( ! $+widgets[fzf-history-widget] )) || keys+=("Ctrl+R" "Search your command history (fzf)")
   (( ! $+widgets[fzf-file-widget] )) || keys+=("Ctrl+T" "Search for a file and insert its path (fzf)")
-  [[ $_dotfiles_platform != Linux ]] || (( ! $+widgets[fzf-cd-widget] )) ||
+  [[ $_ssc_platform != Linux ]] || (( ! $+widgets[fzf-cd-widget] )) ||
     keys+=("$alt+C" "Search for a folder and jump into it (fzf)")
   (( ! $+functions[_zsh_autosuggest_start] )) ||
     keys+=("→" "Accept the gray suggestion from your history")
   (( ! $+widgets[sudo-command-line] )) || keys+=("Esc Esc" "Add sudo to the start of the command")
-  [[ $_dotfiles_platform != Linux ]] || (( ! $+widgets[dirhistory_zle_dirhistory_back] )) ||
+  [[ $_ssc_platform != Linux ]] || (( ! $+widgets[dirhistory_zle_dirhistory_back] )) ||
     keys+=("$alt+← / →" "Go back and forward between folders")
   keys+=("Tab" "Complete commands, file names and options"
          "Ctrl+A / Ctrl+E" "Jump to the start or end of the line"

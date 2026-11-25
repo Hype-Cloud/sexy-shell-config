@@ -57,7 +57,7 @@ class ShellTests(unittest.TestCase):
         return self.zsh("print -rl -- ${(k)aliases}").stdout.split()
 
     def state(self):
-        return json.loads((self.home / "data/hype-dotfiles/state.json").read_text())
+        return json.loads((self.home / "data/ssc/state.json").read_text())
 
     # Extras
 
@@ -263,7 +263,7 @@ class ShellTests(unittest.TestCase):
 
     def test_update_from_an_older_release_adds_the_new_files(self):
         self.install()
-        state_path = self.home / "data/hype-dotfiles/state.json"
+        state_path = self.home / "data/ssc/state.json"
         state = self.state()
         for target in (".ssc-tips.zsh", ".ssc-extras.zsh"):
             del state[target]
@@ -279,9 +279,6 @@ class ShellTests(unittest.TestCase):
         self.assertFalse((self.home / ".ssc-extras.zsh").exists())
 
     def test_every_update_that_changes_files_gets_its_own_backup(self):
-        legacy = self.home / "Dotfiles Backups/zsh-old"
-        legacy.mkdir(parents=True)
-        (legacy / ".zshrc").write_text("# from an old release\n")
         (self.home / ".zshrc").write_text("# original\n")
         self.install()
         self.install("update", "--extras")
@@ -295,8 +292,6 @@ class ShellTests(unittest.TestCase):
         self.assertIn("_ssc_extras=yes", (latest / "home/.zshrc").read_text())
         self.assertTrue((latest / "ssc-data/state.json").exists())
         self.assertFalse((latest / "home/.zsh_history").exists())
-        # Older backups stay where they were.
-        self.assertEqual((legacy / ".zshrc").read_text(), "# from an old release\n")
         self.install("restore")
         self.assertEqual((self.home / ".zshrc").read_text(), "# original\n")
 

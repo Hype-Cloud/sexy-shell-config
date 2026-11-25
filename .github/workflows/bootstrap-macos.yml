@@ -65,5 +65,5 @@ jobs:
           ls "$HOME/SSC Backups"
           zsh -lic '(( $+functions[p10k] && $+functions[tips] && $+aliases[myip] ))'
           python3 tests/startup_check.py
-          "$HOME/.local/share/hype-dotfiles/installer/install.sh" restore
+          "$HOME/.local/share/ssc/installer/install.sh" restore
           test ! -e "$HOME/.p10k.zsh"
