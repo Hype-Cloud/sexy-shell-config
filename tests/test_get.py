@@ -426,6 +426,7 @@ class BootstrapTests(GetScriptTests):
         result = self.source("ensure_homebrew")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("official-installer-ran", result.stdout)
+        self.assertIn('Skip the "Next steps" above', result.stdout)
         self.assertEqual((self.root / "urls").read_text().strip(),
                          "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh")
         (self.root / "urls").unlink()

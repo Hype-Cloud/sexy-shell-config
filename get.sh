@@ -55,6 +55,9 @@ ensure_homebrew() {
   /bin/bash -c "$installer" <"$ssc_input" ||
     fail 'Homebrew could not be installed. Read the messages above, fix the problem and run the SSC installer again. Homebrew needs an administrator account.'
   [[ -x $SSC_BREW ]] || fail "Homebrew finished, but ${SSC_BREW%/bin/brew} is missing. SSC needs the native Apple silicon Homebrew."
+  # Homebrew suggests adding itself to ~/.zprofile. SSC manages that file and
+  # already sets up Homebrew, and an edited managed file would stop updates.
+  printf '\nHomebrew is installed. Skip the "Next steps" above: SSC adds Homebrew to your shell itself.\n\n'
 }
 
 # Prints a Python 3.9+ to run the installer with, preferring the native Homebrew
