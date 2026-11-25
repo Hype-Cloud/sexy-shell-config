@@ -20,6 +20,9 @@ exec 3<&0
 # /usr/local is left alone and never used.
 SSC_BREW=/opt/homebrew/bin/brew
 SSC_HOMEBREW_INSTALLER=https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh
+# Apple's Command Line Tools, and the file that makes softwareupdate list them.
+SSC_CLT=/Library/Developer/CommandLineTools
+SSC_CLT_REQUEST=/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
 
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
@@ -43,6 +46,72 @@ ensure_native_mac() {
   fi
   # shellcheck disable=SC2016 # The command is shown to the user, not run.
   fail 'This terminal runs under Rosetta. Run the installer as bash -c "$(curl -fsSL URL)", or turn off "Open using Rosetta" for your terminal app in Finder (Get Info).'
+}
+
+# progress MESSAGE PID [LOG]: waits for PID and returns its exit status. In a
+# terminal it shows a moving bar and the elapsed time, so a long silent step
+# does not look stuck. When LOG reports a percentage, the bar shows it instead.
+progress() {
+  local message=$1 pid=$2 log=${3:-} start=$SECONDS width=20 position=0 step=1 percent filled bar line columns
+  if [[ -t 1 ]]; then
+    columns=$(terminal_columns)
+    # ps, not kill -0: the process may run as root through sudo.
+    while ps -p "$pid" >/dev/null 2>&1; do
+      percent=''
+      if [[ -n $log && -r $log ]]; then
+        percent=$(LC_ALL=C tr '\r' '\n' <"$log" | grep -Eo '[0-9]{1,3}(\.[0-9]+)?%' | tail -n 1 | cut -d. -f1 | tr -d %)
+      fi
+      if [[ $percent =~ ^[0-9]+$ ]] && (( percent <= 100 )); then
+        filled=$(( percent * width / 100 ))
+        printf -v bar '%*s' "$filled" ''; bar=${bar// /#}
+        printf -v line '%-*s' "$width" "$bar"; line="[${line// /.}] $percent%"
+      else
+        # No percentage: a block moves back and forth.
+        printf -v bar '%*s' "$width" ''; bar=${bar// /.}
+        line="[${bar:0:position}####${bar:position+4}]"
+        (( position += step ))
+        if (( position <= 0 || position >= width - 4 )); then (( step = -step )); fi
+      fi
+      printf -v line '  %s %d:%02d %s' "$line" $(( (SECONDS - start) / 60 )) $(( (SECONDS - start) % 60 )) "$message"
+      # One line that fits, so \r can redraw it.
+      (( columns < 2 )) || line=${line:0:columns-1}
+      printf '\r\033[K%s' "$line"
+      sleep 1
+    done
+    printf '\r\033[K'
+  fi
+  wait "$pid"
+}
+
+# Installs Apple's Command Line Tools the way Homebrew does, with the same
+# administrator authorization, but with visible progress: Apple's update
+# service can take minutes to answer and Homebrew prints nothing meanwhile.
+# If this does not work, Homebrew tries again with its own fallback.
+ensure_command_line_tools() {
+  [[ -e $SSC_CLT/usr/bin/git ]] && return 0
+  local log label start=$SECONDS
+  printf "\nStep 1 of 2: Apple's Command Line Tools, which Homebrew needs.\n"
+  printf "This usually takes 5-20 minutes, depending on Apple's servers. Finding them\n"
+  printf "can take several minutes on its own. That is normal: keep this window open.\n"
+  log=$(mktemp)
+  touch "$SSC_CLT_REQUEST" 2>/dev/null || sudo -n touch "$SSC_CLT_REQUEST" 2>/dev/null || true
+  softwareupdate -l >"$log" 2>&1 &
+  progress "Searching Apple's servers" $! || true
+  label=$(grep -B 1 -E 'Command Line Tools' "$log" | awk -F'*' '/^ *\*/ {print $2}' |
+    sed -e 's/^ *Label: //' -e 's/^ *//' | sort -V | tail -n 1) || label=''
+  if [[ -n $label ]]; then
+    # shellcheck disable=SC2024 # The log belongs to the user on purpose.
+    sudo -n softwareupdate -i "$label" >"$log" 2>&1 &
+    progress 'Downloading and installing' $! "$log" || true
+    [[ ! -e $SSC_CLT/usr/bin/git ]] || sudo -n xcode-select --switch "$SSC_CLT" >/dev/null 2>&1 || true
+  fi
+  rm -f -- "$SSC_CLT_REQUEST" 2>/dev/null || sudo -n rm -f -- "$SSC_CLT_REQUEST" 2>/dev/null || true
+  rm -f -- "$log"
+  if [[ -e $SSC_CLT/usr/bin/git ]]; then
+    printf 'Command Line Tools installed in %d:%02d.\n' $(( (SECONDS - start) / 60 )) $(( (SECONDS - start) % 60 ))
+  else
+    printf "Apple's update service did not install the Command Line Tools. Homebrew tries another way next.\n"
+  fi
 }
 
 # Installs the native Homebrew with its official installer if it is missing.
@@ -69,6 +138,8 @@ ensure_homebrew() {
   # Detached from the terminal output, so nothing waits for it to end.
   ( while kill -0 "$$" 2>/dev/null; do sudo -n -v || exit 0; sleep 50; done ) </dev/null >/dev/null 2>&1 &
   keepalive=$!
+  ensure_command_line_tools
+  printf '\nStep 2 of 2: Homebrew. This takes a few minutes.\n'
   # Homebrew ends with "Next steps" that add it to ~/.zprofile and PATH unless
   # the shell already loads it. SSC does that (in a file ~/.zprofile loads), and
   # an edited managed ~/.zprofile would stop updates. So tell the installer

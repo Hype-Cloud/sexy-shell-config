@@ -1,6 +1,7 @@
 """Tests for the curl bootstrap (get.sh) against a locally built release."""
 import hashlib
 import os
+import pty
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,7 +17,11 @@ IGNORED = {".git", "__pycache__", "dist"}
 def render(template, version, checksum, brew=None):
     script = template.replace("@SSC_VERSION@", version).replace("@SSC_SHA256@", checksum)
     if brew:  # Tests cannot create /opt/homebrew, so point the script elsewhere.
+        root = Path(brew).parents[2]
         script = script.replace("SSC_BREW=/opt/homebrew/bin/brew", f"SSC_BREW={brew}")
+        # The Command Line Tools and their request file are system paths too.
+        script = script.replace("SSC_CLT=/Library/Developer/CommandLineTools", f"SSC_CLT={root}/clt")
+        script = script.replace("SSC_CLT_REQUEST=/tmp/", f"SSC_CLT_REQUEST={root}/")
     return script
 
 
@@ -34,6 +39,10 @@ class GetScriptBase(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.brew = self.root / "homebrew/bin/brew"
+        # Apple's Command Line Tools are installed unless a test removes them.
+        self.clt_git = self.root / "clt/usr/bin/git"
+        self.clt_git.parent.mkdir(parents=True)
+        self.clt_git.touch()
         self.tool("curl", f'''
             out=-
             while [ $# -gt 1 ]; do [ "$1" = --output ] && out=$2; shift; done
@@ -522,6 +531,99 @@ class BootstrapTests(GetScriptBase):
         self.write_homebrew_installer("exit 0\n")
         result = self.source("ensure_homebrew", "\n")
         self.assertIn("SSC needs the native Apple silicon Homebrew", result.stderr)
+
+    # Command Line Tools
+
+    def fake_command_line_tools(self, offered=True):
+        """A Mac without the Command Line Tools whose update service offers them."""
+        self.clt_git.unlink()
+        listing = ("Software Update found the following new or updated software:\n"
+                   "* Label: Command Line Tools for Xcode-26.1\n"
+                   "\tTitle: Command Line Tools for Xcode, Version: 26.1, Size: 900000KiB\n") if offered else ""
+        self.tool("softwareupdate", f'''
+            echo "softwareupdate $* request=$(test -e "{self.root}/.com.apple.dt.CommandLineTools.installondemand.in-progress" && echo yes)" >> "{self.root}/log"
+            case "$1" in
+              -l) printf '{listing}' ;;
+              -i) printf 'Downloading: 50.00%%\\r'; mkdir -p "{self.clt_git.parent}"; touch "{self.clt_git}" ;;
+            esac
+        ''')
+        self.tool("xcode-select", f'echo "xcode-select $*" >> "{self.root}/log"\n')
+        # sudo -n runs the command, like a remembered authorization.
+        self.tool("sudo", f'echo "sudo $*" >> "{self.root}/log"\n[ "$1" = -n ] || exit 0\nshift\nexec "$@"\n')
+        self.write_homebrew_installer(
+            f'echo "homebrew-installer clt=$(test -e "{self.clt_git}" && echo yes)" >> "{self.root}/log"\n'
+            f'mkdir -p "{self.brew.parent}"; printf "#!/bin/sh\\n" > "{self.brew}"; chmod +x "{self.brew}"\n')
+
+    def test_command_line_tools_are_installed_with_progress_before_homebrew(self):
+        self.fake_command_line_tools()
+        result = self.source("ensure_homebrew", "\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Without the password prompt and the keepalive, which runs on its own schedule.
+        log = [line for line in self.log() if line not in ("sudo -k", "sudo -n -v") and not line.startswith("sudo -v")]
+        self.assertEqual(log, [
+            "softwareupdate -l request=yes",
+            "sudo -n softwareupdate -i Command Line Tools for Xcode-26.1",
+            "softwareupdate -i Command Line Tools for Xcode-26.1 request=yes",
+            f"sudo -n xcode-select --switch {self.root / 'clt'}",
+            "xcode-select --switch " + str(self.root / "clt"),
+            "homebrew-installer clt=yes",  # Homebrew finds them and does not search again.
+        ])
+        self.assertFalse((self.root / ".com.apple.dt.CommandLineTools.installondemand.in-progress").exists())
+        self.assertIn("Step 1 of 2: Apple's Command Line Tools", result.stdout)
+        self.assertIn("This usually takes 5-20 minutes", result.stdout)
+        self.assertIn("keep this window open", result.stdout)
+        self.assertIn("Command Line Tools installed in 0:0", result.stdout)
+        self.assertIn("Step 2 of 2: Homebrew", result.stdout)
+        # Without a terminal there is no animation.
+        self.assertNotIn("\r", result.stdout)
+
+    def test_homebrew_gets_its_own_chance_when_apple_offers_no_tools(self):
+        self.fake_command_line_tools(offered=False)
+        result = self.source("ensure_homebrew", "\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Homebrew tries another way next", result.stdout)
+        log = self.log()
+        self.assertNotIn("softwareupdate -i", "\n".join(log))
+        self.assertIn("homebrew-installer clt=", log)
+
+    def test_installed_command_line_tools_are_not_searched_for(self):
+        self.fake_sudo()
+        self.log_tool("softwareupdate")
+        self.write_homebrew_installer(f'mkdir -p "{self.brew.parent}"; printf "#!/bin/sh\\n" > "{self.brew}"; '
+                                      f'chmod +x "{self.brew}"\n')
+        result = self.source("ensure_homebrew", "\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Step 1 of 2", result.stdout)
+        self.assertFalse(any(line.startswith("softwareupdate") for line in self.log()))
+
+    def test_progress_shows_a_bar_and_the_exit_status_in_a_terminal(self):
+        script = self.root / "progress.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum, self.brew))
+        body = (f'source "{script}"; log=$(mktemp); '
+                '( printf "Downloading: 45.50%%\\r" >"$log"; sleep 2; exit 3 ) & '
+                'progress Working $! "$log" || echo "status=$?"; '
+                '( sleep 2 ) & progress Searching $! && echo "status=0"')
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve("/bin/bash", ["/bin/bash", "-c", body], dict(self.env, TERM="xterm", COLUMNS="60"))
+        output = b""
+        while True:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            output += chunk
+        os.waitpid(pid, 0)
+        text = output.decode()
+        self.assertIn("[#########...........] 45% 0:0", text)
+        self.assertIn("Working", text)
+        self.assertIn("status=3", text)
+        self.assertRegex(text, r"\[\.*####\.*\] 0:0\d Searching")
+        self.assertIn("status=0", text)
+        for frame in text.split("\r"):
+            self.assertLessEqual(len(frame.replace("\x1b[K", "").rstrip("\n")), 80)
 
     def test_clean_mac_installs_homebrew_before_it_needs_python(self):
         self.fake_mac()

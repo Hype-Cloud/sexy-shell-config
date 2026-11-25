@@ -23,6 +23,13 @@
 - `tips` lists Ctrl+W, Ctrl+U, Ctrl+Q, Ctrl+L and, on Linux, Ctrl+← / Ctrl+→,
   each only when the shell has that key bound. The installer ends with the
   startup screen controls from the same code.
+- On a Mac without Apple's Command Line Tools, SSC installs them before
+  Homebrew, the same way Homebrew does, and shows that it is working: a moving
+  bar with the elapsed time while Apple's update service searches, the
+  percentage while they download when macOS reports it, and a note up front
+  that this usually takes 5-20 minutes. Homebrew then finds them and no longer
+  waits silently. If Apple's service does not offer them, Homebrew tries its
+  own way as before.
 
 ## v0.1.14
 
