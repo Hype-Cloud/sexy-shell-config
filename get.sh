@@ -39,11 +39,25 @@ iterm2_state() {
   echo missing
 }
 
+# Prints the terminal width. Inside $(...) stdout is a pipe, and macOS tput
+# then reports its 80-column default, so ask the terminal itself first.
+terminal_columns() {
+  local size
+  if size=$(stty size </dev/tty 2>/dev/null) && [[ $size =~ ^[0-9]+\ ([0-9]+)$ ]] &&
+      (( BASH_REMATCH[1] > 0 )); then
+    echo "${BASH_REMATCH[1]}"
+  elif [[ ${COLUMNS:-} =~ ^[0-9]+$ ]] && (( COLUMNS > 0 )); then
+    echo "$COLUMNS"
+  else
+    tput cols 2>/dev/null || echo 80
+  fi
+}
+
 # Prints the logo: block letters on wide UTF-8 terminals, ASCII otherwise.
 banner() {
   local columns color='' reset='' dim='' line index=0 width pad
   local -a art colors
-  columns=$(tput cols 2>/dev/null || echo 80)
+  columns=$(terminal_columns)
   if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
     # Dim the terminal's own text color so the version stays readable on the
     # light and dark variants of Terminal's default Basic profile.

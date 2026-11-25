@@ -143,6 +143,33 @@ class GetScriptTests(unittest.TestCase):
                 self.assertLessEqual(abs(len(version.lstrip()) // 2 + len(version) - len(version.lstrip())
                                          - columns // 2), 1)
 
+    def test_banner_uses_the_real_terminal_width(self):
+        # macOS tput reports 80 columns when its stdout is a pipe, as in $(tput cols).
+        import fcntl, pty, select, struct, termios, time
+        self.tool("tput", "echo 80\n")
+        script = self.root / "get.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum))
+        env = {key: value for key, value in self.env.items() if key != "COLUMNS"}
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve("/bin/bash", ["bash", str(script)], env)
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 150, 0, 0))
+        output = bytearray()
+        end = time.time() + 10
+        while time.time() < end and b"Your choice" not in output:
+            if select.select([fd], [], [], 0.1)[0]:
+                try:
+                    output.extend(os.read(fd, 65536))
+                except OSError:
+                    break
+        os.write(fd, b"x\r")
+        time.sleep(0.5)
+        os.waitpid(pid, 0)
+        os.close(fd)
+        logo = [line for line in output.decode(errors="replace").splitlines() if "█" in line]
+        self.assertTrue(logo, output)
+        self.assertEqual(len(logo[0]) - len(logo[0].lstrip(" ")), (150 - 77) // 2)
+
     def test_checksum_mismatch_stops_before_anything_runs(self):
         result = self.run_get("1\n\n", "--skip-deps", checksum="0" * 64)
         self.assertNotEqual(result.returncode, 0)

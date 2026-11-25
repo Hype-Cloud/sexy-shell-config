@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.10
+
+- The installer logo is centered on the real terminal width on macOS. The
+  width came from `tput cols` inside a command substitution, where macOS
+  reports its 80-column default, so wide windows showed the logo on the left.
+
 ## v0.1.8
 
 - The installer logo and version line are centered on the terminal width.
