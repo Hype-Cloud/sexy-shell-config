@@ -207,19 +207,23 @@ class ShellTests(unittest.TestCase):
         self.install()
         tips = self.zsh("COLUMNS=100 tips").stdout
         for text in ("Sexy Shell Config", "Aliases", "Keyboard shortcuts", "Your configuration",
-                     "Update and restore", "~/.zshrc.local", "Startup tips", "Restart Zsh"):
+                     "Update and restore", "~/.zshrc.local", "Startup screen", "Restart Zsh",
+                     "status off", "tips off", "Ctrl+L", "Ctrl+W", "Ctrl+U"):
             self.assertIn(text, tips)
         self.assertIn("Extras", tips)
         self.assertNotIn("\033[", tips)
-        # New installations show startup tips, after one empty line and without an icon.
+        # New installations show startup tips, without an icon. The empty line
+        # above it only appears below a greeting.
         tip = self.zsh("_ssc_startup_tip").stdout
-        self.assertTrue(tip.startswith("\nSSC Tip: "), repr(tip))
+        self.assertTrue(tip.startswith("SSC Tip: "), repr(tip))
+        self.assertTrue(self.zsh("_ssc_greeted=1; _ssc_startup_tip").stdout.startswith("\nSSC Tip: "))
+        self.assertIn("More: tips · Disable: tips off · Clean terminal: Ctrl+L", self.zsh("COLUMNS=100 _ssc_startup_tip").stdout)
         self.assertNotIn("💡", tip)
         self.assertIn("Startup tips are off", self.zsh("tips off").stdout)
         self.assertEqual(self.zsh("_ssc_startup_tip").stdout, "")
         self.install("update")  # Updates keep the choice.
         self.assertEqual(self.zsh("_ssc_startup_tip").stdout, "")
-        self.assertIn("Off. Turn them on with: tips on", self.zsh("COLUMNS=100 tips").stdout)
+        self.assertRegex(self.zsh("COLUMNS=100 tips").stdout, r"tips on +Show a short tip again")
         self.zsh("tips on")
         self.assertIn("SSC Tip:", self.zsh("_ssc_startup_tip").stdout)
         result = self.zsh("tips sometimes")
@@ -231,8 +235,9 @@ class ShellTests(unittest.TestCase):
             with self.subTest(columns=columns):
                 for _ in range(8):
                     lines = self.zsh(f"COLUMNS={columns} _ssc_startup_tip").stdout.splitlines()
-                    self.assertGreaterEqual(len(lines), 3)
-                    self.assertEqual(lines[0], "")
+                    self.assertGreaterEqual(len(lines), 2)
+                    self.assertTrue(lines[0].startswith("SSC Tip: "))
+                    self.assertIn("Ctrl+L", "".join(lines[1:]))
                     self.assertTrue(all(len(line) <= columns for line in lines), lines)
 
     def test_sourcing_the_configuration_without_an_interactive_shell_prints_nothing(self):
@@ -291,6 +296,50 @@ class ShellTests(unittest.TestCase):
         result = self.zsh("ssc-restore")
         self.assertEqual(result.returncode, 1)
         self.assertIn("Run ./install.sh restore in your SSC folder", result.stderr)
+
+    # status on / status off
+
+    def test_status_controls_the_startup_overview_and_still_works_by_hand(self):
+        self.install()
+        self.tool("fastfetch", 'printf "%s\\n" "fastfetch $*" >> "$SSC_TEST_LOG"')
+        off = self.home / "data/ssc/status-off"
+        self.assertIn("no longer shows when a terminal opens", self.zsh("status off").stdout)
+        self.assertTrue(off.exists())
+        self.install("update")  # Updates keep the choice, like tips off.
+        self.assertTrue(off.exists())
+        # By hand, status still shows the overview and passes arguments on.
+        self.assertEqual(self.zsh("status --format json").returncode, 0)
+        self.assertTrue(self.calls()[-1].endswith("--format json"), self.calls())
+        self.assertIn("status on", self.zsh("COLUMNS=100 tips").stdout)
+        self.assertIn("shows again", self.zsh("status on").stdout)
+        self.assertFalse(off.exists())
+        # The tip and the overview are independent settings.
+        self.zsh("tips off")
+        self.assertFalse(off.exists())
+        self.assertTrue((self.home / "data/ssc/tips-off").exists())
+
+    def test_startup_tip_uses_the_semantic_colors_only_on_a_terminal(self):
+        self.install()
+        master, slave = pty.openpty()
+        try:
+            subprocess.run(["zsh", "-ic", "COLUMNS=100 _ssc_startup_tip"], stdout=slave, stderr=slave,
+                           stdin=subprocess.DEVNULL, env=dict(self.env, TERM="xterm-256color"), timeout=60)
+            os.close(slave)
+            output = b""
+            while True:
+                try:
+                    chunk = os.read(master, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output += chunk
+        finally:
+            os.close(master)
+        text = output.decode()
+        self.assertIn("\033[36mtips\033[0m", text)     # A command: the alias color.
+        self.assertIn("\033[1;36mCtrl+L\033[0m", text)  # A key: the shortcut color.
+        self.assertIn("\033[2mMore:", text)             # Explanations are dimmed.
 
     # Updates and backups
 

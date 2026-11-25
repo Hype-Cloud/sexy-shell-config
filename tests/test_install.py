@@ -49,7 +49,9 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("Restart Zsh", result.stdout)
         self.assertIn("Example shortcut", result.stdout)
         self.assertIn("printf test", result.stdout)
-        self.assertIn("Type tips", result.stdout)
+        self.assertIn("Startup screen", result.stdout)  # Post-install help for the controls.
+        for control in ("status off", "tips off", "Ctrl+L", "See all aliases, keyboard shortcuts and settings"):
+            self.assertEqual(result.stdout.count(control), 1, control)
         self.assertNotIn("Open the Oh My Zsh startup file", result.stdout)  # Extras are off.
         self.assertNotIn("\033[", result.stdout)
         result = self.execute("restore")

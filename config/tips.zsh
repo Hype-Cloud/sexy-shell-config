@@ -3,6 +3,7 @@
 
 : ${_ssc_data:=${XDG_DATA_HOME:-$HOME/.local/share}/ssc}  # Set by ~/.zshrc; also when loaded alone.
 _ssc_tips_off="$_ssc_data/tips-off"
+_ssc_status_off="$_ssc_data/status-off"  # status off / status on, in ~/.zshrc.
 
 # Startup tips as "requirement|text". The requirement is checked with
 # _ssc_tip_available, so a tip only mentions what this computer really has.
@@ -17,6 +18,11 @@ _ssc_tip_list=(
   "linux-omz|Press Alt+← and Alt+→ to go back and forward between folders."
   "|Press Tab to complete commands, file names and options."
   "|Press Ctrl+A to jump to the start of the line and Ctrl+E to jump to the end."
+  "linux|Press Ctrl+← and Ctrl+→ to move the cursor one word at a time."
+  "|Press Ctrl+W to delete the word before the cursor, or Ctrl+U to delete the whole line."
+  "|Need another command first? Press Ctrl+Q, run it, and the one you were typing comes back."
+  "|Press Ctrl+L to clean the terminal."
+  "|Type status off to skip the system overview when a terminal opens. status on brings it back."
   "|Type reload to restart the shell after you change your settings."
   "|Type ec to add your own aliases in ~/.zshrc.local. SSC updates never change that file."
   "update|Type ssc-update to update Sexy Shell Config."
@@ -34,6 +40,7 @@ _ssc_tip_available() {
   local data=$_ssc_data
   case $1 in
     '') return 0 ;;
+    linux) [[ $_ssc_platform == Linux ]] ;;
     zoxide|eza|fastfetch) (( $+commands[$1] )) ;;
     fzf) _ssc_fzf_keys ;;
     zoxide-fzf) (( $+commands[zoxide] )) && _ssc_fzf_keys ;;
@@ -109,12 +116,18 @@ _ssc_startup_tip() {
   local -a lines
   lines=("${(@f)$(_ssc_wrap $(( width - 2 )) 3 "SSC Tip: $text")}")
   lines[1]=${lines[1]/SSC Tip:/$_ssc_c[tip]SSC Tip:$_ssc_c[reset]}
-  print -r -- ""  # One empty line between the greeting and the tip.
+  (( ! ${_ssc_greeted:-0} )) || print -r -- ""  # One empty line below the greeting.
   print -rl -- $lines
-  if (( width >= 36 )); then
-    print -r -- "   $_ssc_c[dim]More: tips · Disable: tips off$_ssc_c[reset]"
+  # Commands in the alias color, keys in the shortcut color, the rest dimmed.
+  local d=$_ssc_c[dim] c=$_ssc_c[name] k=$_ssc_c[key] r=$_ssc_c[reset]
+  local more="${d}More:$r ${c}tips$r $d· Disable:$r ${c}tips off$r"
+  local clean="${d}Clean terminal:$r ${k}Ctrl+L$r"
+  if (( width >= 60 )); then
+    print -r -- "   $more $d·$r $clean"
+  elif (( width >= 36 )); then
+    print -rl -- "   $more" "   $clean"
   else
-    print -r -- "   $_ssc_c[dim]tips · tips off$_ssc_c[reset]"
+    print -r -- "   ${c}tips$r $d·$r ${c}tips off$r $d·$r ${k}Ctrl+L$r"
   fi
 }
 
@@ -183,18 +196,46 @@ _ssc_tips_aliases() {
 
 # _ssc_tips_rows KEY TEXT [KEY TEXT ...]: a two-column list that wraps the text.
 _ssc_tips_rows() {
-  local width=$(_ssc_width) key_width=0 line i
+  local width=$(_ssc_width) key_width=0 line i color
   local -a pairs=("$@") lines
   for (( i = 1; i <= $#pairs; i += 2 )); do
     (( ${#pairs[i]} > key_width )) && key_width=${#pairs[i]}
   done
   for (( i = 1; i <= $#pairs; i += 2 )); do
     lines=("${(@f)$(_ssc_wrap $(( width - key_width - 5 )) 0 "${pairs[i+1]}")}")
-    printf '  %s%-*s%s  %s\n' "$_ssc_c[key]" $key_width "${pairs[i]}" "$_ssc_c[reset]" "$lines[1]"
+    color=$_ssc_c[name]
+    [[ ${pairs[i]} != (Ctrl|Alt|Esc|Tab|→)* ]] || color=$_ssc_c[key]
+    printf '  %s%-*s%s  %s\n' "$color" $key_width "${pairs[i]}" "$_ssc_c[reset]" "$lines[1]"
     for line in "${(@)lines[2,-1]}"; do
       printf '  %-*s  %s\n' $key_width '' "$line"
     done
   done
+}
+
+# _ssc_bound KEY WIDGET: whether KEY runs WIDGET in this shell.
+_ssc_bound() {
+  [[ $(bindkey -M main "$1" 2>/dev/null) == *" $2" ]]
+}
+
+# The controls for what a new terminal shows. --install adds Ctrl+L and tips,
+# for the installer's summary; tips shows those in its own sections.
+_ssc_tips_controls() {
+  _ssc_tips_colors
+  local -a rows
+  if [[ -e $_ssc_status_off ]]; then
+    rows+=("status on" "Show the system overview again when a terminal opens")
+  else
+    rows+=("status off" "Skip the system overview when a terminal opens (status still shows it)")
+  fi
+  if [[ -e $_ssc_tips_off ]]; then
+    rows+=("tips on" "Show a short tip again when a terminal opens")
+  else
+    rows+=("tips off" "Skip the short tip when a terminal opens")
+  fi
+  [[ ${1:-} != --install ]] ||
+    rows+=("Ctrl+L" "Clean the terminal" "tips" "See all aliases, keyboard shortcuts and settings")
+  print -r -- "$_ssc_c[head]Startup screen$_ssc_c[reset]"
+  _ssc_tips_rows "${rows[@]}"
 }
 
 _ssc_tips_show() {
@@ -207,7 +248,11 @@ _ssc_tips_show() {
   _ssc_tips_aliases
   print -r -- ""
 
-  (( ! $+widgets[fzf-history-widget] )) || keys+=("Ctrl+R" "Search your command history (fzf)")
+  if (( $+widgets[fzf-history-widget] )); then
+    keys+=("Ctrl+R" "Search your command history (fzf)")
+  elif _ssc_bound '^R' history-incremental-search-backward; then
+    keys+=("Ctrl+R" "Search your command history")
+  fi
   (( ! $+widgets[fzf-file-widget] )) || keys+=("Ctrl+T" "Search for a file and insert its path (fzf)")
   [[ $_ssc_platform != Linux ]] || (( ! $+widgets[fzf-cd-widget] )) ||
     keys+=("$alt+C" "Search for a folder and jump into it (fzf)")
@@ -216,9 +261,17 @@ _ssc_tips_show() {
   (( ! $+widgets[sudo-command-line] )) || keys+=("Esc Esc" "Add sudo to the start of the command")
   [[ $_ssc_platform != Linux ]] || (( ! $+widgets[dirhistory_zle_dirhistory_back] )) ||
     keys+=("$alt+← / →" "Go back and forward between folders")
-  keys+=("Tab" "Complete commands, file names and options"
-         "Ctrl+A / Ctrl+E" "Jump to the start or end of the line"
-         "Ctrl+C" "Cancel the running command or clear the line")
+  keys+=("Tab" "Complete commands, file names and options")
+  ! _ssc_bound '^A' beginning-of-line || ! _ssc_bound '^E' end-of-line ||
+    keys+=("Ctrl+A / Ctrl+E" "Jump to the start or end of the line")
+  # macOS uses Ctrl+← and Ctrl+→ to switch desktops, so they are left out there.
+  [[ $_ssc_platform != Linux ]] || ! _ssc_bound '^[[1;5D' backward-word || ! _ssc_bound '^[[1;5C' forward-word ||
+    keys+=("Ctrl+← / Ctrl+→" "Move the cursor one word left or right")
+  ! _ssc_bound '^W' backward-kill-word || keys+=("Ctrl+W" "Delete the word before the cursor")
+  ! _ssc_bound '^U' kill-whole-line || keys+=("Ctrl+U" "Delete the whole line")
+  ! _ssc_bound '^Q' push-line || keys+=("Ctrl+Q" "Put the line aside, run another command, then get it back")
+  ! _ssc_bound '^L' clear-screen || keys+=("Ctrl+L" "Clean the terminal")
+  keys+=("Ctrl+C" "Cancel the running command or clear the line")
   print -r -- "$_ssc_c[head]Keyboard shortcuts$_ssc_c[reset]"
   _ssc_tips_rows "${keys[@]}"
   print -r -- ""
@@ -235,8 +288,10 @@ _ssc_tips_show() {
   print -r -- "$_ssc_c[head]Your configuration$_ssc_c[reset]"
   _ssc_tips_rows \
     "~/.zshrc.local" "Your own aliases and settings, for example: alias gs='git status'. It wins over SSC and updates never change it. Open it with: ec" \
-    "Extras" "$( [[ ${_ssc_extras:-no} == yes ]] && print 'On. Turn them off with: ssc-update --no-extras' || print 'Off. More aliases for Docker, LazyGit and more: ssc-update --extras' )" \
-    "Startup tips" "$( [[ -e $_ssc_tips_off ]] && print 'Off. Turn them on with: tips on' || print 'On. Turn them off with: tips off' )"
+    "Extras" "$( [[ ${_ssc_extras:-no} == yes ]] && print 'On. Turn them off with: ssc-update --no-extras' || print 'Off. More aliases for Docker, LazyGit and more: ssc-update --extras' )"
+  print -r -- ""
+
+  _ssc_tips_controls
   print -r -- ""
 
   print -r -- "$_ssc_c[head]Update and restore$_ssc_c[reset]"

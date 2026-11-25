@@ -132,6 +132,20 @@ def main():
     session(["tips on", "exit"])
     text = session(["exit"])
     expect("tips on is remembered in the next shell", text.count("SSC Tip:") == 1, text)
+    # status and tips are independent: all four combinations, remembered.
+    for status in ("on", "off"):
+        for tips in ("on", "off"):
+            session([f"status {status}", f"tips {tips}", "exit"])
+            text = session(["exit"])
+            expect(f"status {status}, tips {tips}: overview and tip as chosen",
+                   text.count(MARKER) == (status == "on") and text.count("SSC Tip:") == (tips == "on"), text)
+    text = session(["status", "exit"])
+    expect("status still shows the overview when startup status is off", text.count(MARKER) == 1, text)
+    session(["status on", "tips on", "exit"])
+    text = session(["exit"])
+    expect("an empty line between the greeting and the tip",
+           re.search(r"\n[ \t]*\n[ \t]*SSC Tip:", text.replace("\r", "")) is not None, text)
+    expect("Ctrl+L is shown below the tip", "Clean terminal: Ctrl+L" in text, text)
     text = session(["tips", "exit"], columns=100)
     expect("tips lists aliases and shortcuts", "Aliases" in text and "Keyboard shortcuts" in text
            and "reload" in text, text)

@@ -135,9 +135,11 @@ password manager. The `myip` helper queries api.ipify.org when invoked.
 
 Type `tips` for an overview of the aliases, keyboard shortcuts, folder
 navigation, your configuration and updates. It lists only what works on your
-computer. SSC also shows one short tip below the greeting when a terminal
-opens. `tips off` turns that off and `tips on` turns it back on. The choice is
-kept across sessions and updates.
+computer. When a terminal opens, SSC shows the system overview (Fastfetch) and
+one short tip below it. `status off` / `status on` and `tips off` / `tips on`
+turn each of them off and on, independently; the choices are kept across
+sessions and updates. `status` shows the overview any time, and Ctrl+L cleans
+the terminal.
 
 The main configuration improves a few everyday commands: `ls` uses eza with
 icons (options eza does not know, such as `ls -ltr`, fall back to the system

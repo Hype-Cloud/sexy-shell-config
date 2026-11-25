@@ -263,7 +263,7 @@ def lock(data, dry_run):
 
 
 BACKUPS = "SSC Backups"
-SETTINGS = ("state.json", "terminal-fonts.json", "iterm2-profile.json", "tips-off")
+SETTINGS = ("state.json", "terminal-fonts.json", "iterm2-profile.json", "tips-off", "status-off")
 
 
 def save_recovery_copy(home, originals, data, reason):
@@ -484,15 +484,15 @@ def extras_conflicts(mac):
 
 
 def show_aliases():
-    """Show the alias table with the same code as `tips`, so it lists exactly
-    the aliases the new shell will have."""
+    """Show the aliases and the startup screen controls with the same code as
+    `tips`, so they match exactly what the new shell has."""
     zsh = shutil.which("zsh")
     script = ('source "${ZDOTDIR:-$HOME}/.zshrc" >/dev/null 2>&1 </dev/null; '
-              '(( $+functions[_ssc_tips_aliases] )) && _ssc_tips_aliases')
-    if zsh:
-        sys.stdout.flush()
-        subprocess.run([zsh, "-c", script], stdin=subprocess.DEVNULL)
-    print("Type tips in a new terminal window to see your aliases, keyboard shortcuts and more.")
+              '(( $+functions[_ssc_tips_controls] )) || exit 1; '
+              '_ssc_tips_aliases; print; _ssc_tips_controls --install')
+    sys.stdout.flush()
+    if not zsh or subprocess.run([zsh, "-c", script], stdin=subprocess.DEVNULL).returncode:
+        print("Type tips in a new terminal window to see your aliases, keyboard shortcuts and more.")
 
 
 def build_plan(home, previous, backups, command, allow_restore_edits=False, force_nano=True, extras=False):

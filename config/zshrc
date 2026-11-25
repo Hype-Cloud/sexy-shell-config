@@ -8,28 +8,46 @@ _ssc_extras=no
 _ssc_platform=$(uname -s)
 _ssc_data="${XDG_DATA_HOME:-$HOME/.local/share}/ssc"  # Oh My Zsh, the installer copy and settings.
 [[ ! -r ${ZDOTDIR:-$HOME}/.ssc-tips.zsh ]] || source "${ZDOTDIR:-$HOME}/.ssc-tips.zsh"
-if [[ $_ssc_platform == Linux ]]; then
-  _ssc_status() {
-    if (( ! $+commands[fastfetch] )); then
-      print -u2 'status: Fastfetch is not installed.'
-      return 127
-    fi
+# Fastfetch with SSC's layout: compact on Linux, Fastfetch's own on macOS.
+_ssc_fastfetch() {
+  if [[ $_ssc_platform == Linux ]]; then
     command fastfetch --config none --logo-type small \
       --structure title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk "$@"
-  }
-  alias status='_ssc_status' # Linux: Show system information
-else
-  (( ! $+commands[fastfetch] )) || alias status='fastfetch' # macOS: Show system information
-fi
+  else
+    command fastfetch "$@"
+  fi
+}
+# status shows the system overview. status off / status on choose whether it
+# also shows when a terminal opens, remembered like tips off / tips on.
+_ssc_status() {
+  case ${1:-} in
+    off)
+      command mkdir -p -- "${_ssc_status_off:h}" && : >| "$_ssc_status_off" &&
+        print -r -- 'The system overview no longer shows when a terminal opens. Type status to see it.'
+      return ;;
+    on)
+      command rm -f -- "$_ssc_status_off"
+      print -r -- 'The system overview shows again when a terminal opens.'
+      return ;;
+  esac
+  if (( ! $+commands[fastfetch] )); then
+    print -u2 'status: Fastfetch is not installed.'
+    return 127
+  fi
+  _ssc_fastfetch "$@"
+}
+alias status='_ssc_status' # Show system information
 if [[ -o interactive && -t 1 ]]; then
-  if (( $+commands[fastfetch] )); then
+  _ssc_greeted=0
+  if [[ ! -e $_ssc_status_off ]] && (( $+commands[fastfetch] )); then
     if [[ $_ssc_platform == Linux ]]; then
-      _ssc_status --pipe false
+      _ssc_fastfetch --pipe false
     elif (( COLUMNS < 100 )); then
-      fastfetch --pipe false --config "$HOME/.config/fastfetch/compact.jsonc"
+      _ssc_fastfetch --pipe false --config "$HOME/.config/fastfetch/compact.jsonc"
     else
-      fastfetch --pipe false --logo macos
+      _ssc_fastfetch --pipe false --logo macos
     fi
+    _ssc_greeted=1
   fi
   (( ! $+functions[_ssc_startup_tip] )) || _ssc_startup_tip
 fi

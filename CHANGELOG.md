@@ -14,6 +14,15 @@
   earlier test releases use the old names and need a fresh install after
   restoring with their own installer.
 - The `get.sh` tests no longer run twice.
+- `status off` / `status on` choose whether the system overview shows when a
+  terminal opens, independently of `tips off` / `tips on`. Both are kept
+  across updates and in backups; `status` still shows it by hand.
+- Below the startup tip: `More: tips · Disable: tips off · Clean terminal:
+  Ctrl+L`, with commands and keys in their usual colors. The empty line above
+  the tip only appears below a greeting.
+- `tips` lists Ctrl+W, Ctrl+U, Ctrl+Q, Ctrl+L and, on Linux, Ctrl+← / Ctrl+→,
+  each only when the shell has that key bound. The installer ends with the
+  startup screen controls from the same code.
 
 ## v0.1.14
 
