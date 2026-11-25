@@ -145,7 +145,7 @@ class GetScriptTests(unittest.TestCase):
 
     def test_banner_uses_the_real_terminal_width(self):
         # macOS tput reports 80 columns when its stdout is a pipe, as in $(tput cols).
-        import fcntl, pty, select, struct, termios, time
+        import fcntl, pty, select, signal, struct, termios, time
         self.tool("tput", "echo 80\n")
         script = self.root / "get.sh"
         script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum))
@@ -155,20 +155,28 @@ class GetScriptTests(unittest.TestCase):
             os.execve("/bin/bash", ["bash", str(script)], env)
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 150, 0, 0))
         output = bytearray()
-        end = time.time() + 10
-        while time.time() < end and b"Your choice" not in output:
+        answered = exited = False
+        deadline = time.time() + 20
+        while time.time() < deadline and not exited:
             if select.select([fd], [], [], 0.1)[0]:
                 try:
-                    output.extend(os.read(fd, 65536))
+                    chunk = os.read(fd, 65536)
                 except OSError:
-                    break
-        os.write(fd, b"x\r")
-        time.sleep(0.5)
-        os.waitpid(pid, 0)
+                    chunk = b""
+                output.extend(chunk)
+            if not answered and b"Your choice" in output:
+                os.write(fd, b"x\n")
+                answered = True
+            exited = os.waitpid(pid, os.WNOHANG)[0] == pid
+        if not exited:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
         os.close(fd)
-        logo = [line for line in output.decode(errors="replace").splitlines() if "█" in line]
-        self.assertTrue(logo, output)
-        self.assertEqual(len(logo[0]) - len(logo[0].lstrip(" ")), (150 - 77) // 2)
+        text = output.decode(errors="replace")
+        self.assertTrue(exited, f"get.sh did not exit. Output:\n{text}")
+        logo = [line for line in text.splitlines() if "█" in line]
+        self.assertTrue(logo, text)
+        self.assertEqual(len(logo[0]) - len(logo[0].lstrip(" ")), (150 - 77) // 2, text)
 
     def test_checksum_mismatch_stops_before_anything_runs(self):
         result = self.run_get("1\n\n", "--skip-deps", checksum="0" * 64)
