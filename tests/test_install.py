@@ -44,14 +44,15 @@ class InstallerTests(unittest.TestCase):
         with config.open("a") as file:
             file.write("\nalias example='printf test' # Example shortcut\n")
         result = self.execute("install")
-        self.assertIn("SSC aliases", result.stdout)
-        self.assertIn("Show system information", result.stdout)
-        self.assertIn("docker ps", result.stdout)
+        self.assertIn("Aliases", result.stdout)
+        self.assertIn("Restart Zsh", result.stdout)
         self.assertIn("Example shortcut", result.stdout)
         self.assertIn("printf test", result.stdout)
+        self.assertIn("Type tips", result.stdout)
+        self.assertNotIn("Open the Oh My Zsh startup file", result.stdout)  # Extras are off.
         self.assertNotIn("\033[", result.stdout)
         result = self.execute("restore")
-        self.assertNotIn("SSC aliases", result.stdout)
+        self.assertNotIn("Aliases", result.stdout)
 
     def test_restore_hint_points_to_the_disk_image_menu_when_launched_from_it(self):
         result = self.execute("install")
@@ -62,17 +63,20 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("open the disk image again and choose 3) Restore", result.stdout)
         self.assertNotIn(str(self.repo), result.stdout.split("Configuration backup")[0])
 
-    def test_alias_summary_colors_and_platform_commands(self):
-        for mac, command in [(True, "ifconfig"), (False, "ip address")]:
-            output = io.StringIO()
-            with mock.patch("sys.stdout", output), mock.patch.object(output, "isatty", return_value=True), \
-                    mock.patch.dict(os.environ, {"TERM": "xterm-256color"}, clear=True):
-                installer.show_shortcuts(installer.shortcut_rows(mac))
-            screen = output.getvalue()
-            self.assertIn("\033[36mipconfig", screen)
-            self.assertIn("\033[32mShow local network", screen)
-            self.assertIn("\033[33m" + command, screen)
-            self.assertEqual("convhtml" in screen, mac)
+    def test_alias_rows_split_between_main_and_extras_by_platform(self):
+        for mac in (True, False):
+            main = {name: command for name, _, command in installer.shortcut_rows(mac)}
+            extras = {name: command for name, _, command in installer.shortcut_rows(mac, "extras.zsh")}
+            self.assertEqual(main["gp"], "git push")
+            self.assertNotIn("ipconfig", main)
+            self.assertNotIn("Google Chrome", " ".join(main.values()))
+            self.assertIn("browse", main)
+            self.assertEqual("ipconfig" in extras, not mac)
+            self.assertEqual("convhtml" in extras, mac)
+            for name in ("d", "dps", "lg", "neo", "ohmyzsh", "publicip", "softreload", ".md"):
+                self.assertIn(name, extras)
+            self.assertNotIn("gp", extras)
+            self.assertEqual(installer.extras_conflicts(mac), [])
 
     def test_bootstrap_and_tools_dry_run_writes_nothing(self):
         result = subprocess.run([

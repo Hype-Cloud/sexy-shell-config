@@ -4,7 +4,6 @@ from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
-from itertools import zip_longest
 import os
 from pathlib import Path
 import platform
@@ -25,6 +24,8 @@ FILES = {
     ".dotfiles-brew.zsh": "dotfiles-brew.zsh",
     ".p10k.zsh": "p10k.zsh",
     ".config/fastfetch/compact.jsonc": "fastfetch/compact.jsonc",
+    ".ssc-tips.zsh": "tips.zsh",
+    ".ssc-extras.zsh": "extras.zsh",
 }
 FORMULAE = (
     "zsh", "git", "curl", "nano", "eza", "fastfetch", "fzf", "zoxide",
@@ -275,7 +276,9 @@ def read_manifest(manifest):
     if manifest is None:
         return {}
     previous = json.loads(manifest[0])
-    if not isinstance(previous, dict) or set(previous) != set(FILES) or not all(
+    # Older releases managed fewer files. Files they did not know are treated
+    # like files that are new to this installation.
+    if not isinstance(previous, dict) or not previous or not set(previous) <= set(FILES) or not all(
         isinstance(entry, dict)
         and type(entry.get("original")) is bool
         and isinstance(entry.get("sha256"), str)
@@ -390,10 +393,11 @@ def choose_nano():
         print("Enter Y or N.")
 
 
-def shortcut_rows(mac):
+def shortcut_rows(mac, source="zshrc"):
+    """Aliases with their descriptions, read from the inline comments of a config file."""
     rows = []
     platform_tag = "macOS" if mac else "Linux"
-    config = ROOT / "config" / "zshrc"
+    config = ROOT / "config" / source
     for line in config.read_text(encoding="utf-8").splitlines():
         match = re.match(r"^\s*(?:.*?\|\|\s*)?alias\s+(.+)$", line)
         if not match:
@@ -416,23 +420,26 @@ def shortcut_rows(mac):
     return sorted(rows)
 
 
-def show_shortcuts(rows):
-    color = sys.stdout.isatty() and os.environ.get("TERM") != "dumb" and "NO_COLOR" not in os.environ
-    alias_color, description_color, command_color, reset = (
-        ("\033[36m", "\033[32m", "\033[33m", "\033[0m") if color else ("", "", "", "")
-    )
-    command_width = max(16, shutil.get_terminal_size().columns - 39)
-    print("\nSSC aliases")
-    for name, description, command in [("Alias", "Description", "Command"), *rows]:
-        for first, second, third in zip_longest(
-            [name], wrap(description, 26), wrap(command, command_width), fillvalue=""
-        ):
-            print(f"{alias_color}{first:<11}{reset} "
-                  f"{description_color}{second:<26}{reset} {command_color}{third}{reset}")
-    print("Some aliases require additional tools. Oh My Zsh and your local settings may add more aliases.")
+def extras_conflicts(mac):
+    """Extras aliases whose name the main configuration uses for another command."""
+    main = {name: command for name, _, command in shortcut_rows(mac)}
+    return sorted(name for name, _, command in shortcut_rows(mac, "extras.zsh")
+                  if name in main and main[name] != command)
 
 
-def build_plan(home, previous, backups, command, allow_restore_edits=False, force_nano=True):
+def show_aliases():
+    """Show the alias table with the same code as `tips`, so it lists exactly
+    the aliases the new shell will have."""
+    zsh = shutil.which("zsh")
+    script = ('source "${ZDOTDIR:-$HOME}/.zshrc" >/dev/null 2>&1 </dev/null; '
+              '(( $+functions[_ssc_tips_aliases] )) && _ssc_tips_aliases')
+    if zsh:
+        sys.stdout.flush()
+        subprocess.run([zsh, "-c", script], stdin=subprocess.DEVNULL)
+    print("Type tips in a new terminal window to see your aliases, keyboard shortcuts and more.")
+
+
+def build_plan(home, previous, backups, command, allow_restore_edits=False, force_nano=True, extras=False):
     changes = []
     updated = {}
     originals = {}
@@ -444,29 +451,37 @@ def build_plan(home, previous, backups, command, allow_restore_edits=False, forc
         before = snapshot(path)
         originals[target] = before
         backup = backups / source
-        if previous:
-            if not allow_restore_edits and (not before or digest(before[0]) != previous[target]["sha256"]):
-                raise ValueError(f"Managed file changed: {target}. To restore and back up your edits, run ./install.sh restore --yes.")
+        managed = previous.get(target)
+        if managed:
+            if not allow_restore_edits and (not before or digest(before[0]) != managed["sha256"]):
+                raise ValueError(
+                    f"You changed {home / target}, which SSC manages, so it was not replaced. "
+                    "Move your changes to ~/.zshrc.local, which SSC never changes. To back up your edits "
+                    f"and restore the shell from before SSC, run: {shlex.quote(str(ROOT / 'install.sh'))} restore --yes"
+                )
         elif command == "uninstall":
             continue
         if command == "uninstall":
-            after = snapshot(backup) if previous[target]["original"] else None
-            if previous[target]["original"] and after is None:
+            after = snapshot(backup) if managed["original"] else None
+            if managed["original"] and after is None:
                 raise ValueError(f"Original backup missing for {target}.")
         else:
             content = (ROOT / "config" / source).read_bytes()
-            if target == ".zshrc" and not force_nano:
-                marker = b"\n_dotfiles_force_nano=yes\n"
-                if content.count(marker) != 1:
-                    raise ValueError("Cannot configure the editor preference in zshrc.")
-                content = content.replace(marker, b"\n_dotfiles_force_nano=no\n")
+            if target == ".zshrc":
+                for marker, enabled in ((b"_dotfiles_force_nano", force_nano), (b"_ssc_extras", extras)):
+                    default = marker + (b"=yes\n" if marker == b"_dotfiles_force_nano" else b"=no\n")
+                    if content.count(b"\n" + default) != 1:
+                        raise ValueError("Cannot configure the settings in zshrc.")
+                    content = content.replace(b"\n" + default,
+                                              b"\n" + marker + (b"=yes\n" if enabled else b"=no\n"))
             after = (content, before[1] if before else 0o644)
-            if not previous and before:
+            if not managed and before:
                 changes.append((backup, snapshot(backup), before))
             updated[target] = {"sha256": digest(after[0]),
-                               "original": previous[target]["original"] if previous else bool(before)}
+                               "original": managed["original"] if managed else bool(before)}
             if target == ".zshrc":
                 updated[target]["force_nano"] = force_nano
+                updated[target]["extras"] = extras
         if before != after:
             changes.append((path, before, after))
     return changes, updated, originals
@@ -509,6 +524,8 @@ def main():
     parser.add_argument("--yes", action="store_true", help="Allow backing up and replacing existing files.")
     parser.add_argument("--force-nano", action=argparse.BooleanOptionalAction,
                         help="Force Nano in Zsh, Git, and sudoedit (default on for new installations).")
+    parser.add_argument("--extras", action=argparse.BooleanOptionalAction,
+                        help="Turn the optional extra aliases on or off (off for new installations, then remembered).")
     parser.add_argument("--macos-terminal", action="store_true", help="Manage Apple Terminal profile fonts.")
     parser.add_argument("--fonts", action="store_true",
                         help="Install the bundled MesloLGS NF fonts for your account (macOS).")
@@ -589,8 +606,18 @@ def main():
                 print("Nano will override editor preferences in Zsh, Git, and sudoedit. Use --no-force-nano to keep them.")
             else:
                 print("Existing editor preferences will take precedence over Nano.")
+        extras = args.extras
+        if args.command != "uninstall":
+            if extras is None:
+                extras = previous.get(".zshrc", {}).get("extras", False)
+            if extras:
+                print("Extras are on. Turn them off with: ssc-update --no-extras")
+                for name in extras_conflicts(mac):
+                    print(f"Note: the extras alias {name!r} differs from the main configuration and is skipped.")
+            elif args.extras is False:
+                print("Extras are off. Turn them on with: ssc-update --extras")
         changes, updated, originals = build_plan(
-            home, previous, data / "original", args.command, restoring and args.yes, force_nano
+            home, previous, data / "original", args.command, restoring and args.yes, force_nano, bool(extras)
         )
         managed_paths = {home / target for target in FILES}
         managed_changes = [(path, before) for path, before, _ in changes if path in managed_paths]
@@ -692,7 +719,7 @@ def main():
     if iterm2_status:
         show_iterm2_status(iterm2_status)
     if args.command != "uninstall":
-        show_shortcuts(shortcuts)
+        show_aliases()
         print()
         if os.environ.get("SSC_LAUNCHER") == "disk-image":
             print("To restore your original shell, open the disk image again and choose "

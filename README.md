@@ -109,6 +109,32 @@ Keep machine-specific aliases in `~/.zshrc.local` with mode `600`. Start from
 `.zshrc.local.example`. Keep credentials in your operating system keychain or
 password manager. The `myip` helper queries api.ipify.org when invoked.
 
+## Aliases, extras and tips
+
+Type `tips` for an overview of the aliases, keyboard shortcuts, folder
+navigation, your configuration and updates. It lists only what works on your
+computer. SSC also shows one short tip below the greeting when a terminal
+opens. `tips off` turns that off and `tips on` turns it back on. The choice is
+kept across sessions and updates.
+
+The main configuration improves a few everyday commands: `ls` uses eza with
+icons (options eza does not know, such as `ls -ltr`, fall back to the system
+`ls`), and `cd` uses zoxide, which also jumps to folders you visited by part
+of their name. Other main aliases: `reload`, `ec`/`zshconfig`, `docs`, `o`,
+`browse` (default browser on macOS, Linux and WSL), `gp` (`git push`),
+`status`, and `upgrade` on macOS.
+
+Extras are more aliases for Docker, LazyGit, Neowofetch, `dig` and a few
+narrow tasks, in [`config/extras.zsh`](config/extras.zsh). They are off for new
+installations. Turn them on with `ssc-update --extras` (or install with
+`--extras`) and off with `ssc-update --no-extras`. The installer remembers the
+choice. Aliases for optional tools appear only when the tool is installed.
+
+When the same alias name has different commands, `~/.zshrc.local` wins over the
+main configuration, which wins over extras. The installer names an extras
+alias that the main configuration replaces. Aliases may use each other across
+these files, for example `alias e=ec` in `~/.zshrc.local`.
+
 ### Choose your editor
 
 The installer defaults to **Force Nano**. This overrides editor preferences

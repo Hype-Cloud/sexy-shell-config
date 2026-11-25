@@ -121,13 +121,29 @@ def main():
         expect("narrow terminal uses the compact layout",
                FULL_LOGO not in session(["exit"], columns=80))
 
+    # One startup tip, below the greeting and before the prompt. tips off and
+    # tips on are remembered across sessions.
+    text = session(["exit"])
+    expect("one startup tip in a new shell", text.count("SSC Tip:") == 1, text)
+    expect("the tip comes after the greeting", text.find(MARKER) < text.find("SSC Tip:"), text)
+    session(["tips off", "exit"])
+    text = session(["exit"])
+    expect("tips off is remembered in the next shell", "SSC Tip:" not in text and text.count(MARKER) == 1, text)
+    session(["tips on", "exit"])
+    text = session(["exit"])
+    expect("tips on is remembered in the next shell", text.count("SSC Tip:") == 1, text)
+    text = session(["tips", "exit"], columns=100)
+    expect("tips lists aliases and shortcuts", "Aliases" in text and "Keyboard shortcuts" in text
+           and "reload" in text, text)
+
     for name, command in {
         "non-interactive login shell": [zsh(), "-lc", "true"],
         "interactive shell without a terminal": [zsh(), "-lic", "true"],
     }.items():
         result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                 timeout=60)
-        expect(f"{name} stays quiet", MARKER not in result.stdout + result.stderr,
+        expect(f"{name} stays quiet", MARKER not in result.stdout + result.stderr
+               and "SSC Tip:" not in result.stdout + result.stderr,
                result.stdout + result.stderr)
 
     report_startup_time()

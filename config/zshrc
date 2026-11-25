@@ -1,9 +1,12 @@
 source "${ZDOTDIR:-$HOME}/.dotfiles-brew.zsh"
 export EDITOR="${EDITOR:-${VISUAL:-nano}}"
 _dotfiles_force_nano=yes
+_ssc_extras=no
 
-# Inline alias comments supply the installer table. Use macOS: or Linux: for platform-only aliases.
+# Inline alias comments supply the alias table shown by the installer and by
+# `tips`. Use macOS: or Linux: for platform-only aliases.
 _dotfiles_platform=$(uname -s)
+[[ ! -r ${ZDOTDIR:-$HOME}/.ssc-tips.zsh ]] || source "${ZDOTDIR:-$HOME}/.ssc-tips.zsh"
 if [[ $_dotfiles_platform == Linux ]]; then
   _dotfiles_status() {
     if (( ! $+commands[fastfetch] )); then
@@ -15,16 +18,19 @@ if [[ $_dotfiles_platform == Linux ]]; then
   }
   alias status='_dotfiles_status' # Linux: Show system information
 else
-  alias status='fastfetch' # macOS: Show system information
+  (( ! $+commands[fastfetch] )) || alias status='fastfetch' # macOS: Show system information
 fi
-if [[ -t 1 ]] && (( $+commands[fastfetch] )); then
-  if [[ $_dotfiles_platform == Linux ]]; then
-    _dotfiles_status --pipe false
-  elif (( COLUMNS < 100 )); then
-    fastfetch --pipe false --config "$HOME/.config/fastfetch/compact.jsonc"
-  else
-    fastfetch --pipe false --logo macos
+if [[ -o interactive && -t 1 ]]; then
+  if (( $+commands[fastfetch] )); then
+    if [[ $_dotfiles_platform == Linux ]]; then
+      _dotfiles_status --pipe false
+    elif (( COLUMNS < 100 )); then
+      fastfetch --pipe false --config "$HOME/.config/fastfetch/compact.jsonc"
+    else
+      fastfetch --pipe false --logo macos
+    fi
   fi
+  (( ! $+functions[_ssc_startup_tip] )) || _ssc_startup_tip
 fi
 # Show the greeting first. The instant prompt temporarily redirects stdout away
 # from the terminal, which would prevent the TTY check above from passing.
@@ -53,34 +59,88 @@ _dotfiles_edit() {
   command "${editor_command[@]}" "$@"
 }
 
+# eza does not know a few GNU ls options, such as the -t in ls -ltr. It rejects
+# them with exit code 3 before printing anything, so run the real ls instead.
+_ssc_ls() {
+  local error code
+  { error=$(command eza --icons=always "$@" 2>&1 1>&3 3>&-); code=$?; } 3>&1
+  if (( code == 3 )); then
+    command ls "$@"
+    return
+  fi
+  [[ -z $error ]] || print -ru2 -- "$error"
+  return code
+}
+
+# Opens files, folders and URLs with the default app: Finder or the desktop's
+# file manager, and the default browser for web addresses.
+_ssc_open() {
+  local target
+  if [[ $_dotfiles_platform == Darwin ]]; then
+    command open "$@"
+    return
+  fi
+  if [[ -n ${WSL_DISTRO_NAME:-} || -r /proc/sys/fs/binfmt_misc/WSLInterop ]]; then
+    if (( $+commands[wslview] )); then
+      command wslview "$@"
+      return
+    fi
+    if (( $+commands[explorer.exe] )); then
+      for target in "${@:-.}"; do
+        [[ ! -e $target ]] || target=$(wslpath -w "$target")
+        command explorer.exe "$target"
+      done
+      return 0
+    fi
+  fi
+  if (( $+commands[xdg-open] )); then
+    command xdg-open "$@"
+    return
+  fi
+  print -u2 'Could not find a program that opens files here. Install xdg-utils or open the file yourself.'
+  return 127
+}
+
+_ssc_browse() {
+  if (( $# == 0 )); then
+    print -u2 'Usage: browse example.com (or a file such as page.html)'
+    return 2
+  fi
+  local target
+  local -a targets
+  for target in "$@"; do
+    if [[ -e $target ]]; then
+      target="file://${target:A}"
+    elif [[ $target != *://* ]]; then
+      target="https://$target"
+    fi
+    targets+=("$target")
+  done
+  _ssc_open "${targets[@]}"
+}
+
+# Optional extras come first, so the main aliases below win any conflict.
+if [[ $_ssc_extras == yes && -r ${ZDOTDIR:-$HOME}/.ssc-extras.zsh ]]; then
+  source "${ZDOTDIR:-$HOME}/.ssc-extras.zsh"
+fi
+
 alias zshconfig='_dotfiles_edit "${ZDOTDIR:-$HOME}/.zshrc"' # Edit your Zsh settings
-alias ohmyzsh='_dotfiles_edit "$ZSH/oh-my-zsh.sh"' # Open the Oh My Zsh startup file
 alias docs='cd ~/Documents' # Go to Documents
-alias d='docker' # Run Docker
-alias dps="docker ps" # List running containers
-alias publicip='dig -4 TXT +short o-o.myaddr.l.google.com @ns1.google.com' # Look up your public IP
 alias ec=zshconfig # Edit your Zsh settings
 alias reload='exec zsh -l' # Restart Zsh
-# ---- Eza (better ls) -----
-(( ! $+commands[eza] )) || alias ls='eza --icons=always' # List files with icons (eza)
-alias gp="git add . && git commit --allow-empty-message -m \"\" && git push" # Stage everything, commit and push
+alias gp='git push' # Send your commits to GitHub (git push)
+alias o='_ssc_open' # Open a file, folder or URL
+alias browse='_ssc_browse' # Open a website or file in your browser
+(( ! $+commands[eza] )) || alias ls='_ssc_ls' # List files with icons (eza)
 
 if (( $+commands[zoxide] )); then
   eval "$(zoxide init zsh)"
   alias cd=z # Jump by folder name (zoxide)
 fi
 if [[ $_dotfiles_platform == Darwin ]]; then
-  alias ipconfig='ifconfig' # macOS: Show local network interfaces
-  alias o=open # macOS: Open a file or URL
-  alias convhtml='textutil -convert html' # macOS: Convert a file to HTML
-  alias browse='open -a "Google Chrome"' # macOS: Open a URL in Chrome
   [[ ! -r $HOME/.iterm2_shell_integration.zsh ]] || source "$HOME/.iterm2_shell_integration.zsh"
-else
-  alias o=xdg-open # Linux: Open a file or URL
-  alias ipconfig='ip address' # Linux: Show local network interfaces
 fi
 [[ $_dotfiles_platform != Darwin ]] || alias upgrade='brew update && brew upgrade && brew cleanup' # macOS: Update and clean up Homebrew
-alias -s {md,json,cs,ts,html}=_dotfiles_edit # Open the file in your editor
 
 if [[ $_dotfiles_platform == Darwin ]]; then
   _dotfiles_theme="${HOMEBREW_PREFIX:-}/share/powerlevel10k/powerlevel10k.zsh-theme"
@@ -91,15 +151,6 @@ if [[ -r $_dotfiles_theme ]]; then
   source "$_dotfiles_theme"
   [[ ! -r ${ZDOTDIR:-$HOME}/.p10k.zsh ]] || source "${ZDOTDIR:-$HOME}/.p10k.zsh"
 fi
-alias softreload='source ~/.zshrc && echo "ZSH config reloaded from ~/.zshrc"' # Reload Zsh settings in place
-alias neo='neowofetch' # Show system info with Neowofetch
-
-[[ ! -r $HOME/.zshrc.local ]] || source "$HOME/.zshrc.local"
-
-if [[ $_dotfiles_force_nano == yes ]]; then
-  export EDITOR=nano VISUAL=nano GIT_EDITOR=nano GIT_SEQUENCE_EDITOR=nano SUDO_EDITOR=nano
-fi
-unset _dotfiles_force_nano
 
 myip() {
   local local_ip public_ip
@@ -128,7 +179,14 @@ if command -v fzf >/dev/null 2>&1; then
     done
   fi
 fi
-alias lg='lazygit' # Open LazyGit
+
+# Your own settings for this computer. They override everything above.
+[[ ! -r $HOME/.zshrc.local ]] || source "$HOME/.zshrc.local"
+
+if [[ $_dotfiles_force_nano == yes ]]; then
+  export EDITOR=nano VISUAL=nano GIT_EDITOR=nano GIT_SEQUENCE_EDITOR=nano SUDO_EDITOR=nano
+fi
+unset _dotfiles_force_nano
 
 if [[ $_dotfiles_platform == Darwin && -r ${HOMEBREW_PREFIX:-}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
   source "$HOMEBREW_PREFIX/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
@@ -136,3 +194,4 @@ elif [[ -r /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; th
   source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
 fi
 unset _dotfiles_plugin _dotfiles_fzf _dotfiles_theme
+source "${ZDOTDIR:-$HOME}/.dotfiles-brew.zsh"
