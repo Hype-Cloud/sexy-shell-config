@@ -20,7 +20,8 @@ def render(template, version, checksum, brew=None):
     return script
 
 
-class GetScriptTests(unittest.TestCase):
+class GetScriptBase(unittest.TestCase):
+    """A local release, fake system commands and helpers for running get.sh."""
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -96,6 +97,8 @@ class GetScriptTests(unittest.TestCase):
         path = self.root / "python-calls"
         return path.read_text().splitlines() if path.exists() else []
 
+
+class GetScriptTests(GetScriptBase):
     def test_install_update_and_restore_end_to_end(self):
         (self.home / ".zshrc").write_text("# original\n")
         result = self.run_get("1\n\n", "--skip-deps")
@@ -103,7 +106,10 @@ class GetScriptTests(unittest.TestCase):
         installer = self.home / ".local/share/ssc/installer"
         self.assertTrue((installer / "install.py").is_file())
         self.assertEqual((self.home / ".zshrc").read_bytes(), (ROOT / "config/zshrc").read_bytes())
-        self.assertIn(f"{installer / 'install.py'} restore", result.stdout)
+        self.assertIn("To restore your shell from before SSC, type: ssc-restore", result.stdout)
+        backup_readme = next((self.home / "SSC Backups").glob("*_pre-install")).joinpath("README.txt").read_text()
+        self.assertIn("type ssc-restore in a terminal", backup_readme)
+        self.assertIn(f"If the shell does not start, run:\n  {installer / 'install.sh'} restore", backup_readme)
         self.assertIn("run exec zsh -l to load SSC", result.stdout)
         self.assertIn("your new alias reload restarts the shell", result.stdout)
         self.assertEqual(list((self.home / ".local/share/ssc").glob("download.*")), [])
@@ -229,7 +235,7 @@ class GetScriptTests(unittest.TestCase):
         backup = next((self.home / "SSC Backups").glob("*_pre-update"))
         self.assertIn(f"Backup of your current configuration: {backup}", result.stdout)
         self.assertIn(f"saved in:\n  {backup}", result.stdout)
-        self.assertIn("installer/install.sh restore", result.stdout)
+        self.assertIn("first SSC installation, type ssc-restore", result.stdout)
         self.assertLess(result.stdout.index("Backup of your current"), result.stdout.index("Applying configuration"))
         self.assertEqual((data / "version").read_text().strip(), "v9.9.10")
         rc = (self.home / ".zshrc").read_text()
@@ -278,6 +284,29 @@ class GetScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("_ssc_extras=yes", (self.home / ".zshrc").read_text())
         self.assertTrue(list((self.home / "SSC Backups").glob("*_pre-update")))
+
+    def test_ssc_restore_asks_and_then_uses_the_installers_restore(self):
+        if not shutil.which("zsh"):
+            self.skipTest("zsh is required")
+        data = self.home / ".local/share/ssc"
+        (self.home / ".zshrc").write_text("# original\n")
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        env = dict(self.env, PATH=f"{self.bin}:{os.environ['PATH']}", HOMEBREW_PREFIX=str(self.root / "no-brew"))
+
+        def restore(answer):
+            return subprocess.run(["zsh", "-ic", "ssc-restore"], input=answer, text=True, env=env,
+                                  capture_output=True, timeout=120)
+
+        result = restore("n\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Canceled.", result.stdout)
+        self.assertNotEqual((self.home / ".zshrc").read_text(), "# original\n")
+        result = restore("y\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.home / ".zshrc").read_text(), "# original\n")
+        self.assertFalse((data / "state.json").exists())
+        self.assertFalse((data / "version").exists())
+        self.assertTrue(list((self.home / "SSC Backups").glob("*_pre-restore")))
 
     def test_checksum_mismatch_stops_before_anything_runs(self):
         result = self.run_get("1\n\n", "--skip-deps", checksum="0" * 64)
@@ -350,7 +379,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class BootstrapTests(GetScriptTests):
+class BootstrapTests(GetScriptBase):
     """Clean-system bootstrap: architecture, Rosetta, Homebrew and Python.
 
     These are simulations with fake system commands. They cannot replace a

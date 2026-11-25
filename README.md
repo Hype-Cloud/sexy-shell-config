@@ -59,8 +59,9 @@ come from macOS itself: the Command Line Developer Tools (for `python3`), the
 Homebrew password, and iTerm2's first launch confirmation.
 
 To review before running, download `get.sh` from the release, read it, and run
-`bash get.sh`. Verify it with `SHA256SUMS` from the same release. The kept
-installer copy also works offline later, for example to restore:
+`bash get.sh`. Verify it with `SHA256SUMS` from the same release. To remove
+SSC later, type `ssc-restore`. If the shell no longer starts, the kept
+installer copy does the same from any terminal, offline:
 
 ```sh
 ~/.local/share/ssc/installer/install.sh restore
@@ -125,8 +126,9 @@ For Powerlevel10k icons, open and install the four `.ttf` files in
 Screenshots of the Fastfetch title can reveal the live machine's username and
 hostname.
 
-Keep machine-specific aliases in `~/.zshrc.local` with mode `600`. Start from
-`.zshrc.local.example`. Keep credentials in your operating system keychain or
+Keep machine-specific aliases in `~/.zshrc.local`: type `ec` (or `zshconfig`)
+to open it. The first time, `ec` creates it with permissions only you can read.
+SSC loads it last and never changes it, so updates keep your edits. Keep credentials in your operating system keychain or
 password manager. The `myip` helper queries api.ipify.org when invoked.
 
 ## Aliases, extras and tips
@@ -221,9 +223,10 @@ does not upgrade other software. After an update it prints the old and new
 version and where the backup is. From a checkout, download and extract the new
 release, then run `./install.sh update` from it.
 
-Run `./install.sh restore` (or `./install.sh uninstall`) to restore the shell
-configuration from before the first install, including original file permissions.
-Open a fresh terminal tab to load it. If you edited a managed file and still
+Type `ssc-restore` to restore the shell configuration from before the first
+install, including original file permissions. It asks first and then runs the
+installer's restore. From a checkout, run `./install.sh restore` (or
+`./install.sh uninstall`) instead. Open a fresh terminal tab to load it. If you edited a managed file and still
 want to revert, run `./install.sh restore --yes` to save those edits first and
 then restore the original. Your `~/.zshrc.local` stays in place.
 
@@ -239,8 +242,8 @@ private to your user. They never include shell history or `~/.zshrc.local`.
 If the backup cannot be written, nothing is changed.
 
 Two kinds of going back: a backup folder holds the configuration from just
-before one change, while `restore` returns to the shell from before the first
-SSC installation.
+before one change, while `ssc-restore` returns to the shell from before the
+first SSC installation.
 Keep the installer's data directory for automatic restore
 (`${XDG_DATA_HOME:-$HOME/.local/share}/ssc`).
 

@@ -296,7 +296,6 @@ def save_recovery_copy(home, originals, data, reason):
         if setting is not None:
             write(backup / "ssc-data" / name, (setting[0], 0o600))
     write(backup / "backup.json", (json.dumps(inventory, indent=2).encode() + b"\n", 0o600))
-    restore = shlex.join([str(ROOT / "install.sh"), "restore"])
     write(backup / "README.txt", (f"""Sexy Shell Config backup
 Created {time.strftime("%Y-%m-%d %H:%M:%S")}, {reason.replace("-", " ")}.
 
@@ -309,12 +308,24 @@ To go back to this configuration by hand, copy the files in home/ into your
 home folder and the files in ssc-data/ into:
   {data}
 
-To remove SSC and restore your shell from before the first SSC installation:
-  {restore}
+To remove SSC and restore your shell from before the first SSC installation,
+{restore_instructions(data)}
 Homebrew or APT packages, fonts and apps that SSC installed stay installed.
 """.encode(), 0o600))
     print(f"Backup of your current configuration: {backup}", flush=True)
     return backup
+
+
+def kept_installer(data):
+    """Whether this is the installer copy get.sh keeps, which ssc-restore runs."""
+    return ROOT == (data / "installer").resolve()
+
+
+def restore_instructions(data):
+    script = shlex.quote(str(ROOT / "install.sh"))
+    if kept_installer(data):
+        return f"type ssc-restore in a terminal. If the shell does not start, run:\n  {script} restore"
+    return f"run:\n  {script} restore"
 
 
 def read_manifest(manifest):
@@ -753,6 +764,8 @@ def main():
                     with finish_rollback():
                         recover_transaction(json.loads(journal), pending, allowed, False)
                 raise
+        if args.command == "uninstall":
+            (data / "version").unlink(missing_ok=True)  # get.sh writes it; SSC is no longer installed.
         iterm2_status = None
         if mac and (args.iterm2_profile or args.command == "uninstall"):
             import terminal_setup
@@ -773,11 +786,11 @@ def main():
         if os.environ.get("SSC_LAUNCHER") == "disk-image":
             print("To restore your original shell, open the disk image again and choose "
                   "3) Restore your original shell configuration.")
+        elif kept_installer(data):
+            print("To restore your shell from before SSC, type: ssc-restore")
         else:
-            restore = [sys.executable, str(ROOT / "install.py"), "restore"]
-            if args.macos_terminal:
-                restore.append("--macos-terminal")
-            print(f"Restore your original shell: {shlex.join(restore)}")
+            restore = [str(ROOT / "install.sh"), "restore"] + (["--macos-terminal"] if args.macos_terminal else [])
+            print(f"To restore your shell from before SSC, run: {shlex.join(restore)}")
     elif restoring and manifest:
         print("Open a new terminal tab to load your restored configuration.")
 

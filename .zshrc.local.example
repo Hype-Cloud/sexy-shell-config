@@ -1,2 +1,0 @@
-# Copy to ~/.zshrc.local and restrict its permissions with chmod 600.
-# alias project='cd "$HOME/projects/example"'

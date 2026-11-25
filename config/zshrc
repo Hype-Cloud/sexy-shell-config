@@ -6,6 +6,7 @@ _ssc_extras=no
 # Inline alias comments supply the alias table shown by the installer and by
 # `tips`. Use macOS: or Linux: for platform-only aliases.
 _ssc_platform=$(uname -s)
+_ssc_data="${XDG_DATA_HOME:-$HOME/.local/share}/ssc"  # Oh My Zsh, the installer copy and settings.
 [[ ! -r ${ZDOTDIR:-$HOME}/.ssc-tips.zsh ]] || source "${ZDOTDIR:-$HOME}/.ssc-tips.zsh"
 if [[ $_ssc_platform == Linux ]]; then
   _ssc_status() {
@@ -38,7 +39,7 @@ if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]
   source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
 fi
 
-export ZSH="${XDG_DATA_HOME:-$HOME/.local/share}/ssc/oh-my-zsh"
+export ZSH="$_ssc_data/oh-my-zsh"
 ZSH_THEME=""
 zstyle ':omz:update' mode disabled
 plugins=(git web-search sudo dirhistory jsontools zsh-interactive-cd pip pipenv vscode)
@@ -57,6 +58,18 @@ _ssc_edit() {
   local -a editor_command
   editor_command=("${(@Q)${(z)${VISUAL:-${EDITOR:-nano}}}}")
   command "${editor_command[@]}" "$@"
+}
+
+# Opens your own settings, ~/.zshrc.local, which SSC loads last and never
+# changes. The first time, it creates the file, private to you.
+_ssc_edit_local() {
+  local file="$HOME/.zshrc.local"
+  if [[ ! -e $file && ! -L $file ]]; then
+    ( umask 077 && print -r -- "# Your own aliases and settings. SSC loads this file last and never changes it.
+# For example:
+# alias gs='git status'" >"$file" ) || return
+  fi
+  _ssc_edit "$file" && print -r -- 'Type reload to use your changes.'
 }
 
 # eza does not know a few GNU ls options, such as the -t in ls -ltr. It rejects
@@ -124,9 +137,9 @@ if [[ $_ssc_extras == yes && -r ${ZDOTDIR:-$HOME}/.ssc-extras.zsh ]]; then
   source "${ZDOTDIR:-$HOME}/.ssc-extras.zsh"
 fi
 
-alias zshconfig='_ssc_edit "${ZDOTDIR:-$HOME}/.zshrc"' # Edit your Zsh settings
+alias zshconfig='_ssc_edit_local' # Edit your own settings in ~/.zshrc.local
 alias docs='cd ~/Documents' # Go to Documents
-alias ec=zshconfig # Edit your Zsh settings
+alias ec=zshconfig # Edit your own settings in ~/.zshrc.local
 alias reload='exec zsh -l' # Restart Zsh
 alias gp='git push' # Send your commits to GitHub (git push)
 alias o='_ssc_open' # Open a file, folder or URL
@@ -146,7 +159,7 @@ fi
 if [[ $_ssc_platform == Darwin ]]; then
   _ssc_theme="${HOMEBREW_PREFIX:-}/share/powerlevel10k/powerlevel10k.zsh-theme"
 else
-  _ssc_theme="${XDG_DATA_HOME:-$HOME/.local/share}/ssc/powerlevel10k/powerlevel10k.zsh-theme"
+  _ssc_theme="$_ssc_data/powerlevel10k/powerlevel10k.zsh-theme"
 fi
 if [[ -r $_ssc_theme ]]; then
   source "$_ssc_theme"
@@ -173,7 +186,7 @@ _ssc_myip() {
 # Updates SSC itself, not the system. With --extras or --no-extras it only
 # changes that setting using the installed version.
 ssc-update() {
-  local installer="${XDG_DATA_HOME:-$HOME/.local/share}/ssc/installer" script
+  local installer="$_ssc_data/installer" script
   if (( $# )); then
     if [[ ! -r $installer/install.py ]]; then
       print -u2 'ssc-update: The SSC installer copy is missing. Run the SSC installer again.'
@@ -190,12 +203,32 @@ ssc-update() {
   bash -c "$script" ssc-update --update
 }
 
+# Brings back the shell from before SSC with the installer's own restore. If the
+# shell does not start, the same works from any terminal:
+#   ~/.local/share/ssc/installer/install.sh restore
+ssc-restore() {
+  local -a options=(restore --yes)
+  if [[ ! -r $_ssc_data/installer/install.sh ]]; then
+    print -u2 'ssc-restore: The SSC installer copy is missing. Run ./install.sh restore in your SSC folder.'
+    return 1
+  fi
+  local answer
+  print -rn -- 'Restore your shell configuration from before SSC? [y/N] '
+  read -r answer || answer=''
+  case $answer in
+    y|Y|yes|YES) ;;
+    *) print -r -- 'Canceled.'; return 1 ;;
+  esac
+  [[ $_ssc_platform != Darwin ]] || options+=(--macos-terminal)
+  /bin/bash "$_ssc_data/installer/install.sh" "${options[@]}" "$@"
+}
+
 # fzf — fuzzy history search, files and directories
 if command -v fzf >/dev/null 2>&1; then
   if _ssc_fzf=$(fzf --zsh 2>/dev/null) && [[ -n $_ssc_fzf ]]; then
     source /dev/stdin <<< "$_ssc_fzf"
   elif [[ $_ssc_platform == Linux ]]; then
-    _ssc_fzf="${XDG_DATA_HOME:-$HOME/.local/share}/ssc/fzf-legacy/shell"
+    _ssc_fzf="$_ssc_data/fzf-legacy/shell"
     [[ -r $_ssc_fzf/key-bindings.zsh ]] || _ssc_fzf=/usr/share/doc/fzf/examples
     for _ssc_plugin in "$_ssc_fzf"/{completion,key-bindings}.zsh; do
       [[ ! -r $_ssc_plugin ]] || source "$_ssc_plugin"

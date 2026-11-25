@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.1.15
+
+- `ec` and `zshconfig` open `~/.zshrc.local`, your own settings, instead of the
+  managed `~/.zshrc`. The first time they create it, readable only by you.
+  Editing the managed file used to make later updates stop.
+- `ssc-restore` restores the shell from before SSC. It asks first and runs the
+  installer's existing restore. If the shell does not start, the installer
+  copy's `install.sh restore` still works from any terminal; backups and
+  `tips` say both.
+- Everything is named after SSC: data in `~/.local/share/ssc`, Homebrew setup
+  in `~/.ssc-brew.zsh`, and `_ssc_` functions and variables. Installations of
+  earlier test releases use the old names and need a fresh install after
+  restoring with their own installer.
+- The `get.sh` tests no longer run twice.
+
 ## v0.1.14
 
 - A new Mac needs nothing but `curl` and an administrator account. On macOS

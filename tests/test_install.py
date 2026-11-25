@@ -57,7 +57,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_restore_hint_points_to_the_disk_image_menu_when_launched_from_it(self):
         result = self.execute("install")
-        self.assertIn(f"{self.repo / 'install.py'} restore", result.stdout)
+        self.assertIn(f"run: {self.repo / 'install.sh'} restore", result.stdout)
         self.execute("restore")
         self.env["SSC_LAUNCHER"] = "disk-image"
         result = self.execute("install")

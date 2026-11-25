@@ -1,7 +1,8 @@
 # Sexy Shell Config: the `tips` command and the short tip shown when a new
 # terminal opens. Sourced by ~/.zshrc. Commands: tips, tips on, tips off.
 
-_ssc_tips_off="${XDG_DATA_HOME:-$HOME/.local/share}/ssc/tips-off"
+: ${_ssc_data:=${XDG_DATA_HOME:-$HOME/.local/share}/ssc}  # Set by ~/.zshrc; also when loaded alone.
+_ssc_tips_off="$_ssc_data/tips-off"
 
 # Startup tips as "requirement|text". The requirement is checked with
 # _ssc_tip_available, so a tip only mentions what this computer really has.
@@ -17,7 +18,7 @@ _ssc_tip_list=(
   "|Press Tab to complete commands, file names and options."
   "|Press Ctrl+A to jump to the start of the line and Ctrl+E to jump to the end."
   "|Type reload to restart the shell after you change your settings."
-  "|Put your own aliases in ~/.zshrc.local. SSC updates never change that file."
+  "|Type ec to add your own aliases in ~/.zshrc.local. SSC updates never change that file."
   "update|Type ssc-update to update Sexy Shell Config."
   "eza|Type ls -la to also see hidden files, with sizes and dates."
   "fastfetch|Type status to show the system overview again."
@@ -30,7 +31,7 @@ _ssc_tip_list=(
 )
 
 _ssc_tip_available() {
-  local data="${XDG_DATA_HOME:-$HOME/.local/share}/ssc"
+  local data=$_ssc_data
   case $1 in
     '') return 0 ;;
     zoxide|eza|fastfetch) (( $+commands[$1] )) ;;
@@ -51,7 +52,7 @@ _ssc_tip_available() {
 _ssc_fzf_keys() {
   (( $+commands[fzf] )) || return 1
   [[ $_ssc_platform == Darwin ]] && return 0
-  [[ -r ${XDG_DATA_HOME:-$HOME/.local/share}/ssc/fzf-legacy/shell/key-bindings.zsh ||
+  [[ -r $_ssc_data/fzf-legacy/shell/key-bindings.zsh ||
      -r /usr/share/doc/fzf/examples/key-bindings.zsh ]] || command fzf --zsh >/dev/null 2>&1
 }
 
@@ -198,7 +199,7 @@ _ssc_tips_rows() {
 
 _ssc_tips_show() {
   _ssc_tips_colors
-  local data="${XDG_DATA_HOME:-$HOME/.local/share}/ssc" alt=Alt
+  local data=$_ssc_data alt=Alt
   local -a keys folders
   print -r -- ""
   print -r -- "  $_ssc_c[title]Sexy Shell Config$_ssc_c[reset]  $_ssc_c[dim]tips$_ssc_c[reset]"
@@ -233,16 +234,16 @@ _ssc_tips_show() {
 
   print -r -- "$_ssc_c[head]Your configuration$_ssc_c[reset]"
   _ssc_tips_rows \
-    "~/.zshrc.local" "Your own aliases and settings, for example: alias gs='git status'. It wins over SSC and updates never change it. Open it with: nano ~/.zshrc.local" \
+    "~/.zshrc.local" "Your own aliases and settings, for example: alias gs='git status'. It wins over SSC and updates never change it. Open it with: ec" \
     "Extras" "$( [[ ${_ssc_extras:-no} == yes ]] && print 'On. Turn them off with: ssc-update --no-extras' || print 'Off. More aliases for Docker, LazyGit and more: ssc-update --extras' )" \
     "Startup tips" "$( [[ -e $_ssc_tips_off ]] && print 'Off. Turn them on with: tips on' || print 'On. Turn them off with: tips off' )"
   print -r -- ""
 
   print -r -- "$_ssc_c[head]Update and restore$_ssc_c[reset]"
   local -a update
-  [[ ! -r $data/installer/install.py ]] || update+=("ssc-update" "Update SSC to the latest release, after a backup in ~/SSC Backups")
   if [[ -r $data/installer/install.py ]]; then
-    update+=("Restore" "Remove SSC and bring back your shell from before SSC: ${data/#$HOME/~}/installer/install.sh restore")
+    update+=("ssc-update" "Update SSC to the latest release, after a backup in ~/SSC Backups"
+             "ssc-restore" "Remove SSC and bring back your shell from before SSC. If the shell does not start, run: ${data/#$HOME/~}/installer/install.sh restore")
   else
     update+=("Restore" "Remove SSC and bring back your shell from before SSC: run ./install.sh restore in your SSC folder")
   fi

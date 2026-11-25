@@ -219,7 +219,7 @@ banner() {
   printf '%*s%s%s%s\n\n' $(( columns > ${#line} ? (columns - ${#line}) / 2 : 0 )) '' "$dim" "$line" "$reset"
 }
 
-# update_summary OLD_VERSION START_TIME DATA: what changed and how to go back.
+# update_summary OLD_VERSION START_TIME: what changed and how to go back.
 update_summary() {
   local backup='' folder
   for folder in "$HOME/SSC Backups"/*_pre-update*; do
@@ -233,8 +233,7 @@ update_summary() {
   else
     printf 'Your configuration files did not change, so no backup was needed.\n'
   fi
-  printf 'To remove SSC and restore your shell from before the first SSC installation, run:\n  %s\n' \
-    "$3/installer/install.sh restore"
+  printf 'To remove SSC and restore your shell from before the first SSC installation, type ssc-restore.\n'
   printf 'Packages, fonts and apps that SSC installed stay installed either way.\n'
   printf 'Open a new terminal window or run exec zsh -l to load the update.\n'
 }
@@ -358,13 +357,10 @@ main() {
     return "$status"
   fi
   rm -rf -- "$data/installer.previous"
-  if [[ $action == restore ]]; then
-    rm -f -- "$data/version"
-  else
-    printf '%s\n' "$SSC_VERSION" >"$data/version"
-  fi
+  # install.py removes the version file itself when it restores.
+  [[ $action == restore ]] || printf '%s\n' "$SSC_VERSION" >"$data/version"
   if [[ $action == update ]]; then
-    update_summary "$installed" "$started" "$data"
+    update_summary "$installed" "$started"
   fi
   if [[ $action == install ]]; then
     local cyan='' plain=''

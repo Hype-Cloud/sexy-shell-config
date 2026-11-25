@@ -92,7 +92,7 @@ class ShellTests(unittest.TestCase):
         # An extras alias can use a main alias: e -> ec -> zshconfig -> the editor.
         self.install("update", "--no-force-nano")
         result = self.zsh("e", env={"VISUAL": "printf %s", "EDITOR": "printf %s"})
-        self.assertEqual(result.stdout.strip(), str(self.home / ".zshrc"), result.stderr)
+        self.assertTrue(result.stdout.startswith(str(self.home / ".zshrc.local")), result.stdout + result.stderr)
         tips = self.zsh("_ssc_tips_aliases").stdout
         self.assertIn("Chain to a main alias", tips)
         self.assertIn("Only in extras", tips)
@@ -258,6 +258,39 @@ class ShellTests(unittest.TestCase):
             os.close(master)
         self.assertNotIn(b"GREETING", output)
         self.assertNotIn(b"SSC Tip", output)
+
+    # ec and ssc-restore
+
+    def test_ec_opens_a_private_zshrc_local_and_keeps_what_is_there(self):
+        self.install("--no-force-nano")
+        local = self.home / ".zshrc.local"
+        editor = {"VISUAL": "printf %s", "EDITOR": "printf %s"}
+        for alias in ("ec", "zshconfig"):
+            local.unlink(missing_ok=True)
+            result = self.zsh(alias, env=editor)
+            self.assertTrue(result.stdout.startswith(str(local)), result.stdout + result.stderr)
+            self.assertIn("Type reload to use your changes.", result.stdout)
+            self.assertEqual(local.stat().st_mode & 0o777, 0o600)
+            self.assertIn("SSC loads this file last and never changes it", local.read_text())
+        local.write_text("alias mine='echo mine'\n")
+        self.zsh("ec", env=editor)
+        self.assertEqual(local.read_text(), "alias mine='echo mine'\n")
+        self.assertEqual(self.zsh("mine").stdout.strip(), "mine")
+        local.unlink()
+        target = self.root / "shared-settings.zsh"
+        target.write_text("# kept elsewhere\n")
+        local.symlink_to(target)
+        self.zsh("ec", env=editor)
+        self.assertTrue(local.is_symlink())
+        self.assertEqual(target.read_text(), "# kept elsewhere\n")
+        # The managed ~/.zshrc stays untouched, so updates keep working.
+        self.install("update")
+
+    def test_ssc_restore_explains_a_missing_installer_copy(self):
+        self.install()  # From a checkout: there is no installer copy to run.
+        result = self.zsh("ssc-restore")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Run ./install.sh restore in your SSC folder", result.stderr)
 
     # Updates and backups
 
