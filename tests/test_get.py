@@ -43,7 +43,7 @@ class GetScriptTests(unittest.TestCase):
         ''')
         # get.sh follows uname, so pin the flow these tests answer for. On a
         # macOS host, install.py itself still runs on macOS.
-        self.tool("uname", '[ "$1" = -s ] && echo Linux || /usr/bin/uname "$@"\n')
+        self.tool("uname", 'case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) /usr/bin/uname "$@" ;; esac\n')
         self.env = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", "TERM": "dumb",
                     "LANG": "C.UTF-8"}
 
@@ -66,7 +66,10 @@ class GetScriptTests(unittest.TestCase):
         path.chmod(0o755)
 
     def fake_mac(self, translated="0"):
-        self.tool("uname", '[ "$1" = -s ] && echo Darwin || /usr/bin/uname "$@"\n')
+        self.tool("uname", 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) /usr/bin/uname "$@" ;; esac\n')
+        # Without the Command Line Tools, so the fake python3 on PATH is used,
+        # also on a real Mac with a working /usr/bin/python3.
+        self.tool("xcode-select", "exit 2\n")
         self.tool("sysctl", f'''
             case "$2" in
               hw.optional.arm64) echo 1 ;;
@@ -264,7 +267,8 @@ class GetScriptTests(unittest.TestCase):
         if not shutil.which("zsh"):
             self.skipTest("zsh is required")
         self.run_get("1\n\n", "--skip-deps")
-        env = dict(self.env, PATH=f"{self.bin}:{os.environ['PATH']}")
+        # A set HOMEBREW_PREFIX keeps a real Homebrew's curl from replacing the fake one on a Mac.
+        env = dict(self.env, PATH=f"{self.bin}:{os.environ['PATH']}", HOMEBREW_PREFIX=str(self.root / "no-brew"))
         result = subprocess.run(["zsh", "-ic", "ssc-update"], env=env, capture_output=True, text=True,
                                 stdin=subprocess.DEVNULL, timeout=120)
         self.assertIn(f"{VERSION} is up to date", result.stdout, result.stderr)
@@ -405,7 +409,7 @@ class BootstrapTests(GetScriptTests):
         self.assertIn("could not start without Rosetta", result.stderr)
 
     def test_unsupported_linux_architectures_are_refused(self):
-        self.tool("uname", '[ "$1" = -m ] && echo aarch64 || /usr/bin/uname "$@"\n')
+        self.tool("uname", 'case "$1" in -s) echo Linux ;; -m) echo aarch64 ;; *) /usr/bin/uname "$@" ;; esac\n')
         result = self.run_get("1\n\n")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SSC supports Macs with Apple silicon and x86-64", result.stderr)
