@@ -199,11 +199,21 @@ Open a fresh terminal tab to load it. If you edited a managed file and still
 want to revert, run `./install.sh restore --yes` to save those edits first and
 then restore the original. Your `~/.zshrc.local` stays in place.
 
-Before changing configuration or installing dependencies on the first run, the
-installer creates a private copy in `~/Dotfiles Backups` and prints its full path.
-Updates and restores that change managed files also save a copy of the previous
-configuration there. Use Finder's Go to Folder or your Linux file manager to open
-it. `backup.json` records which files originally existed and their permissions.
+Before it changes configuration or installs dependencies, the installer saves
+a backup in `~/SSC Backups` and prints its full path. Each backup has its own
+folder named after the time and the reason, for example
+`2026-11-25_14-30-00_pre-update`, so no backup is overwritten. The first
+installation's backup ends in `_pre-install`. A folder holds the managed files
+(`home/`), the SSC settings that belong to them (`ssc-data/`), `backup.json`
+with the original permissions, and a `README.txt` that explains how to go back
+to that configuration by hand. Backups stay on your computer and the folder is
+private to your user. They never include shell history or `~/.zshrc.local`.
+If the backup cannot be written, nothing is changed. Releases before v0.1.11
+used `~/Dotfiles Backups`; SSC leaves those folders as they are.
+
+Two kinds of going back: a backup folder holds the configuration from just
+before one change, while `restore` returns to the shell from before the first
+SSC installation.
 Keep the installer's data directory for automatic restore
 (`${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles`).
 

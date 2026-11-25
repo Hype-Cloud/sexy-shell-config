@@ -202,18 +202,24 @@ class InstallerTests(unittest.TestCase):
         rc.write_text("# original\n")
         rc.chmod(0o640)
         result = self.execute("--yes")
-        folder = self.home / "Dotfiles Backups"
+        folder = self.home / "SSC Backups"
         original, = list(folder.iterdir())
-        self.assertIn(str(original), result.stdout)
-        self.assertEqual((original / ".zshrc").read_text(), "# original\n")
-        self.assertEqual((original / ".zshrc").stat().st_mode & 0o777, 0o600)
+        self.assertRegex(original.name, r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d_pre-install$")
+        self.assertIn(f"Backup of your current configuration: {original}\n", result.stdout)
+        self.assertEqual((original / "home/.zshrc").read_text(), "# original\n")
+        self.assertEqual((original / "home/.zshrc").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(original.stat().st_mode & 0o777, 0o700)
         self.assertIsNone(json.loads((original / "backup.json").read_text())[".zprofile"])
+        self.assertIn("restore", (original / "README.txt").read_text())
         rc.write_text("# later edits\n")
         self.execute("restore", success=False)
         result = self.execute("restore", "--yes")
         edited, = set(folder.iterdir()) - {original}
+        self.assertTrue(edited.name.endswith("_pre-restore"))
         self.assertIn(str(edited), result.stdout)
-        self.assertEqual((edited / ".zshrc").read_text(), "# later edits\n")
+        self.assertEqual((edited / "home/.zshrc").read_text(), "# later edits\n")
+        self.assertTrue((edited / "ssc-data/state.json").exists())
         self.assertEqual(rc.read_text(), "# original\n")
         self.assertEqual(rc.stat().st_mode & 0o777, 0o640)
         self.assertFalse((self.home / ".zprofile").exists())
@@ -223,8 +229,8 @@ class InstallerTests(unittest.TestCase):
         rc.write_text("# original\n")
 
         def fail_dependencies(*args):
-            backup, = list((self.home / "Dotfiles Backups").iterdir())
-            self.assertEqual((backup / ".zshrc").read_bytes(), rc.read_bytes())
+            backup, = list((self.home / "SSC Backups").iterdir())
+            self.assertEqual((backup / "home/.zshrc").read_bytes(), rc.read_bytes())
             raise OSError("simulated dependency failure")
 
         with mock.patch.dict(os.environ, self.env), mock.patch("sys.argv", [

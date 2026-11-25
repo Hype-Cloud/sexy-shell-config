@@ -15,7 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from textwrap import wrap
+import time
 
 ROOT = Path(__file__).resolve().parent
 FILES = {
@@ -256,19 +256,58 @@ def lock(data, dry_run):
         yield
 
 
-def save_recovery_copy(home, originals):
-    folder = home / "Dotfiles Backups"
+BACKUPS = "SSC Backups"  # Releases before v0.1.11 used "Dotfiles Backups"; those stay untouched.
+SETTINGS = ("state.json", "terminal-fonts.json", "iterm2-profile.json", "tips-off")
+
+
+def save_recovery_copy(home, originals, data, reason):
+    """Back up every managed file and the SSC settings before a change.
+
+    Each backup gets its own folder, named after the time and the reason, so
+    older backups are never overwritten and the folders sort by date.
+    """
+    folder = home / BACKUPS
     if folder.is_symlink():
-        raise ValueError("Dotfiles Backups must be a local directory, not a symlink.")
+        raise ValueError(f"{BACKUPS} must be a local directory, not a symlink.")
     folder.mkdir(mode=0o700, exist_ok=True)
-    backup = Path(tempfile.mkdtemp(prefix="zsh-", dir=folder))
+    stamp = time.strftime("%Y-%m-%d_%H-%M-%S")
+    for attempt in range(1, 100):
+        backup = folder / (f"{stamp}_{reason}" + (f"-{attempt}" if attempt > 1 else ""))
+        try:
+            backup.mkdir(mode=0o700)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise ValueError(f"Could not create a new backup folder in {folder}.")
     inventory = {}
     for target, original in originals.items():
         inventory[target] = None if original is None else {"mode": f"{original[1]:04o}"}
         if original is not None:
-            write(backup / target, (original[0], 0o600))
+            write(backup / "home" / target, (original[0], 0o600))
+    for name in SETTINGS:
+        setting = snapshot(data / name)
+        if setting is not None:
+            write(backup / "ssc-data" / name, (setting[0], 0o600))
     write(backup / "backup.json", (json.dumps(inventory, indent=2).encode() + b"\n", 0o600))
-    print(f"Configuration backup: {backup}", flush=True)
+    restore = shlex.join([str(ROOT / "install.sh"), "restore"])
+    write(backup / "README.txt", (f"""Sexy Shell Config backup
+Created {time.strftime("%Y-%m-%d %H:%M:%S")}, {reason.replace("-", " ")}.
+
+home/        Your shell configuration files as they were, for example .zshrc.
+             They start with a dot: in Finder press Cmd+Shift+. to show them.
+ssc-data/    The SSC settings that belong to these files.
+backup.json  Which files existed and their permissions.
+
+To go back to this configuration by hand, copy the files in home/ into your
+home folder and the files in ssc-data/ into:
+  {data}
+
+To remove SSC and restore your shell from before the first SSC installation:
+  {restore}
+Homebrew or APT packages, fonts and apps that SSC installed stay installed.
+""".encode(), 0o600))
+    print(f"Backup of your current configuration: {backup}", flush=True)
     return backup
 
 
@@ -623,7 +662,7 @@ def main():
         managed_changes = [(path, before) for path, before, _ in changes if path in managed_paths]
         make_backup = bool(managed_changes) or (not manifest and args.command == "install")
         if args.dry_run and make_backup:
-            print(f"Would create a configuration backup under {home / 'Dotfiles Backups'}")
+            print(f"Would create a configuration backup under {home / BACKUPS}")
         if args.dry_run:
             for path, _, after in changes:
                 print(f"{'write' if after else 'remove'} {path}")
@@ -652,8 +691,12 @@ def main():
         if replacing and not manifest and not args.yes:
             raise ValueError("Existing files would be backed up and replaced: " +
                              ", ".join(replacing) + ". Review --dry-run and rerun with --yes.")
-        shortcuts = shortcut_rows(mac) if args.command != "uninstall" else []
-        backup = save_recovery_copy(home, originals) if make_backup else None
+        if args.command != "uninstall":
+            # Fail before any change if an alias lacks the description its table needs.
+            shortcut_rows(mac)
+            shortcut_rows(mac, "extras.zsh")
+        reason = "pre-restore" if args.command == "uninstall" else "pre-update" if manifest else "pre-install"
+        backup = save_recovery_copy(home, originals, data, reason) if make_backup else None
         if args.command != "uninstall" and not args.skip_deps:
             if args.with_iterm2:
                 from terminal_setup import install_iterm2
@@ -686,7 +729,7 @@ def main():
             changes.append((state, manifest, after_state))
         if changes or profiles:
             cancel_hint("Applying configuration.")
-            backup = backup or save_recovery_copy(home, originals)
+            backup = backup or save_recovery_copy(home, originals, data, reason)
             journal = transaction_record(backup, changes, profiles)
             try:
                 write(pending, (journal, 0o600))
