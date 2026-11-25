@@ -11,7 +11,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: brew install shellcheck gitleaks
-      - run: shellcheck install.sh macos/*.sh
+      - run: shellcheck install.sh get.sh macos/*.sh
       - run: osacompile -o "$RUNNER_TEMP/dotfiles-terminal-font.scpt" macos/terminal-font.applescript
       - run: |
           for file in config/zshrc config/zprofile config/*.zsh; do
@@ -76,6 +76,7 @@ jobs:
             grep -qx "# original" "$HOME/.zshrc"
             test ! -e "$HOME/.p10k.zsh"
             python3 tests/test_install.py
+            python3 tests/test_get.py
           ' sh '
             (( $+functions[p10k] )) || { echo "Powerlevel10k did not load"; exit 1; }
             (( $+functions[z] || $+aliases[z] )) || { echo "zoxide did not load"; exit 1; }

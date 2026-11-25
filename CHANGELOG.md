@@ -2,31 +2,38 @@
 
 ## v0.1.7
 
-### macOS disk image and Gatekeeper
+### Install with curl instead of a disk image
 
-- The disk image now has a single launcher, **Install Sexy Shell Config**, with
-  a menu for install, install with iTerm2, and restore. Earlier images had two
-  launchers plus a separate `Restore Config.command`, and each of those needed
-  its own Gatekeeper approval.
-- The launcher is the only executable file on the image. The bundled payload
-  has no executable bits, and the build fails if any appear.
-- The Apple Terminal font script is passed to `osascript` as text, so no file
-  from the quarantined image is opened by path.
-- Python runs with `-B -E -s`: no bytecode writes to the read-only image, and
-  no `PYTHON*` variables or user site-packages are used.
-- A missing `python3` (Command Line Developer Tools) is reported clearly.
-- After installing from the image, the restore hint points to the image menu
-  instead of a path under `/Volumes` that disappears when it is ejected.
-- The release build runs every menu option from the mounted image in dry-run mode.
-- The image is still unsigned and not notarized. See the README for the one
-  approval macOS asks for and for the Gatekeeper-free command-line install.
+- New `get.sh`, published with each release:
+  `bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh)"`.
+  It pins the release version and the SHA-256 of its archive, verifies the
+  download, keeps the installer in `~/.local/share/hype-dotfiles/installer` for
+  later restores, and offers install/update or restore. It also works as
+  `curl … | bash`, reading answers from the terminal.
+- Files downloaded with curl are not quarantined, so macOS Gatekeeper no longer
+  asks for approval. The unsigned disk image required two approvals in System
+  Settings and could be blocked by Chrome, so it is no longer published. The
+  build script stays for a future signed and notarized release.
+- iTerm2 is offered only when it is missing and the installer is not running
+  in it (`TERM_PROGRAM`, `LC_TERMINAL`, the Applications folders and Spotlight).
+  The default answer is no.
+- Apple Terminal profile fonts are changed only when the installer runs in
+  Apple Terminal. Elsewhere, the new `--fonts` option installs MesloLGS NF for
+  your account without touching Terminal.
+
+### Disk image hardening (kept for a future signed build)
+
+- One launcher with an install/restore menu, no executable files in the
+  payload, the Terminal font script passed to `osascript` as text, and a
+  quarantine check in CI.
 
 ### Fastfetch greeting
 
 - Added `tests/startup_check.py`, which runs in CI on macOS and Linux and
   checks the greeting in real login shells with Powerlevel10k's instant prompt,
   after `reload`, through `status`, in compact mode, and stays quiet in
-  non-interactive shells. The fix itself shipped in v0.1.6.
+  non-interactive shells. The fix itself shipped in v0.1.6 and was confirmed
+  on a Mac.
 
 ### Release and privacy
 

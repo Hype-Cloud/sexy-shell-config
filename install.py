@@ -458,14 +458,16 @@ def main():
     parser.add_argument("--force-nano", action=argparse.BooleanOptionalAction,
                         help="Force Nano in Zsh, Git, and sudoedit (default on for new installations).")
     parser.add_argument("--macos-terminal", action="store_true", help="Manage Apple Terminal profile fonts.")
+    parser.add_argument("--fonts", action="store_true",
+                        help="Install the bundled MesloLGS NF fonts for your account (macOS).")
     parser.add_argument("--with-iterm2", action="store_true", help="Install or update stable iTerm2 first.")
     args = parser.parse_args()
     if (args.skip_deps or args.command in ("uninstall", "restore", "recover")) and (args.install_homebrew or args.with_tools):
         parser.error("--install-homebrew and --with-tools require dependency installation")
     print(detect_platform())
     mac = platform.system() == "Darwin"
-    if not mac and (args.macos_terminal or args.with_iterm2):
-        parser.error("--macos-terminal and --with-iterm2 require macOS.")
+    if not mac and (args.macos_terminal or args.with_iterm2 or args.fonts):
+        parser.error("--macos-terminal, --fonts and --with-iterm2 require macOS.")
     if args.with_iterm2 and (args.skip_deps or args.command in ("uninstall", "restore", "recover")):
         parser.error("--with-iterm2 requires dependency installation")
     if args.install_homebrew and not mac:
@@ -557,6 +559,8 @@ def main():
                 print("Would install or update stable iTerm2 through Homebrew first.")
             if args.macos_terminal:
                 print(f"Would {'restore' if restoring else 'configure'} Apple Terminal profile fonts.")
+            elif args.fonts and args.command != "uninstall":
+                print(f"Would install MesloLGS NF into {home / 'Library/Fonts'}")
             return
         replacing = [path.name for path, before in managed_changes if before is not None]
         if replacing and not manifest and not args.yes:
@@ -578,6 +582,10 @@ def main():
             cancel_hint("Checking and installing dependencies.")
             install_dependencies(data, args.install_homebrew, args.with_tools)
         profiles = []
+        if args.fonts and not args.macos_terminal and args.command != "uninstall":
+            from terminal_setup import install_fonts
+
+            install_fonts(home)
         if args.macos_terminal:
             from terminal_setup import font_plan, install_fonts, set_profile_font, terminal_font
 

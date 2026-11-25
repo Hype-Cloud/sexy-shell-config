@@ -4,62 +4,52 @@ A Zsh setup built around Powerlevel10k, Oh My Zsh, Fastfetch, eza, zoxide, and f
 
 ## Install
 
-### macOS disk image
+### Quick install (macOS and Linux)
 
-On Apple Silicon, download the `macos-arm64.dmg` from Releases and verify its
-SHA-256 against `SHA256SUMS`. Open the disk image and double-click
-**Install Sexy Shell Config**, the only item on it. A menu in Terminal offers:
+Open Terminal (or iTerm2) and run:
 
-1. **Install or update** installs Zsh and sets up MesloLGS NF in Apple Terminal.
-2. **Install or update, and install or update iTerm2** first installs or
-   upgrades stable iTerm2 through Homebrew, then installs the same shell
-   configuration. We recommend this option for the best experience. For an
-   existing copy installed outside Homebrew, use **iTerm2 → Check for Updates**.
-   Choose **MesloLGS NF** in iTerm2 or use the bundled profile described below.
-3. **Restore your original shell configuration** restores the shell
-   configuration and the previous Apple Terminal profile fonts. Font files,
-   Homebrew packages, and iTerm2 stay installed.
+```sh
+bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh)"
+```
 
-The install options install the bundled fonts for your account and set the
-font in Apple Terminal's default and startup profiles. Open a new terminal
-window afterward.
+A menu offers **1) Install or update** and **2) Restore your original shell
+configuration**. `get.sh` downloads the release archive it was built for,
+checks its SHA-256 (pinned inside `get.sh` by the release build), keeps a copy
+of the installer in `~/.local/share/hype-dotfiles/installer` and runs it.
 
-#### First launch and Gatekeeper
+On macOS it also installs Homebrew if needed, the shell dependencies, and the
+MesloLGS NF fonts for your account:
 
-The disk image is not signed with an Apple Developer ID and not notarized, so
-macOS cannot verify it. macOS asks for your approval once, the standard way:
+- **In Apple Terminal**, it sets MesloLGS NF in Terminal's default and startup
+  profiles. macOS asks once whether Terminal may control Terminal (Automation).
+  If you decline, only the font step is rolled back.
+- **iTerm2**: if you run the installer in iTerm2, or iTerm2 is already
+  installed, nothing more happens. Otherwise the installer offers to install
+  it through Homebrew (default: no). In iTerm2, select **MesloLGS NF** under
+  **Settings → Profiles → Text → Font**.
 
-1. Double-click **Install Sexy Shell Config**. macOS reports that it could not
-   verify the item. Choose **Done** (not **Move to Trash**).
-2. Open **System Settings → Privacy & Security**, scroll to **Security**, and
-   click **Open Anyway** next to *Install Sexy Shell Config*. Confirm with
-   your password or Touch ID, then choose **Open Anyway** again.
+Files that curl downloads are not quarantined, so macOS Gatekeeper does not
+ask about them. You do not need to change any security setting. Other dialogs
+come from macOS itself: the Command Line Developer Tools (for `python3`), the
+Homebrew password, and iTerm2's first launch confirmation.
 
-The launcher is the only executable file on the disk image. It hands the rest
-of the installer to the system's `python3` and `osascript` as data, so macOS has
-nothing else from this project to assess. You do not need to disable Gatekeeper
-or remove quarantine attributes, and you should not. Other dialogs you may see
-come from macOS itself, not Gatekeeper:
+To review before running, download `get.sh` from the release, read it, and run
+`bash get.sh`. Verify it with `SHA256SUMS` from the same release. The kept
+installer copy also works offline later, for example to restore:
 
-- **Command Line Developer Tools**: if `python3` is not installed yet, macOS
-  offers to install it. Finish that, then open the launcher again.
-- **"Terminal" wants to control "Terminal"** (or iTerm2 wants to control
-  Terminal): the Automation permission used to set the Terminal profile font.
-  If you decline, only the font step fails and is rolled back.
-- **Homebrew** asks for your password the first time it installs itself.
-- **iTerm2** (option 2) shows the standard first-launch confirmation for apps
-  downloaded from the internet. iTerm2 is notarized by its developer.
+```sh
+~/.local/share/hype-dotfiles/installer/install.sh restore
+```
 
-macOS may ask once again for a newly downloaded copy of the disk image, for
-example a later release.
+#### Why there is no disk image
 
-To avoid Gatekeeper entirely, use the command-line installation below. Files
-downloaded with `curl` in Terminal are not marked as quarantined, which is the
-same mechanism Homebrew's own installer relies on.
+Releases up to v0.1.6 shipped a macOS disk image. Without an Apple Developer ID
+and notarization, current macOS versions require approving each unsigned item
+in **System Settings → Privacy & Security**, and Chrome may block the download.
+The disk image build (`macos/build-dmg.sh`) stays in the repository for a
+future signed and notarized release.
 
-[Apple's guidance on opening downloaded software](https://support.apple.com/en-us/102445)
-
-### Command-line installation
+### Manual installation from a release or checkout
 
 Use Bash and a system Python 3.9+. The installer detects Apple Silicon macOS
 and x86-64 Ubuntu or Debian, including WSL2. macOS uses Homebrew. Linux uses

@@ -1,0 +1,188 @@
+"""Tests for the curl bootstrap (get.sh) against a locally built release."""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = "v9.9.9"
+IGNORED = {".git", "__pycache__", "dist"}
+
+
+def render(template, version, checksum):
+    return template.replace("@SSC_VERSION@", version).replace("@SSC_SHA256@", checksum)
+
+
+class GetScriptTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.release = self.root / "release"
+        self.release.mkdir()
+        archive = self.release / f"ssc-{VERSION}.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(ROOT, arcname=f"ssc-{VERSION}",
+                    filter=lambda info: None if IGNORED.intersection(Path(info.name).parts) else info)
+        self.checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.tool("curl", f'''
+            while [ $# -gt 1 ]; do [ "$1" = --output ] && out=$2; shift; done
+            echo "$1" >> "{self.root}/urls"
+            cp "{self.release}/${{1##*/}}" "$out"
+        ''')
+        self.env = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", "TERM": "dumb",
+                    "LANG": "C.UTF-8"}
+
+    def tool(self, name, body):
+        path = self.bin / name
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(0o755)
+
+    def fake_mac(self):
+        self.tool("uname", '[ "$1" = -s ] && echo Darwin || /usr/bin/uname "$@"\n')
+        self.tool("python3", f'''
+            [ "$1" = -c ] && exit 0
+            shift 4  # -B -E -s install.py
+            echo "$*" >> "{self.root}/python-calls"
+        ''')
+
+    def run_get(self, answers, *args, checksum=None, env=None, version=VERSION):
+        script = self.root / "get.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), version, checksum or self.checksum))
+        return subprocess.run(["bash", script, *args], input=answers, text=True, capture_output=True,
+                              env=dict(self.env, **(env or {})), start_new_session=True, timeout=120)
+
+    def calls(self):
+        path = self.root / "python-calls"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def test_linux_install_and_restore_end_to_end(self):
+        (self.home / ".zshrc").write_text("# original\n")
+        result = self.run_get("1\n\n", "--skip-deps")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        installer = self.home / ".local/share/hype-dotfiles/installer"
+        self.assertTrue((installer / "install.py").is_file())
+        self.assertEqual((self.home / ".zshrc").read_bytes(), (ROOT / "config/zshrc").read_bytes())
+        self.assertIn(f"{installer / 'install.py'} restore", result.stdout)
+        self.assertEqual(list((self.home / ".local/share/hype-dotfiles").glob("download.*")), [])
+        self.assertEqual((self.root / "urls").read_text().strip(),
+                         f"https://github.com/Hype-Cloud/sexy-shell-config/releases/download/"
+                         f"{VERSION}/ssc-{VERSION}.tar.gz")
+        result = self.run_get("1\nn\n", "--skip-deps")  # A second run updates in place.
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.run_get("2\ny\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.home / ".zshrc").read_text(), "# original\n")
+
+    def test_piped_into_bash_reads_answers_from_the_terminal_and_exits(self):
+        import pty, select, signal, time
+        script = self.root / "get.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum))
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve("/bin/bash", ["bash", "-c", f"cat '{script}' | bash -s -- --skip-deps"], self.env)
+        output = bytearray()
+
+        def pump(seconds):
+            end = time.time() + seconds
+            while time.time() < end:
+                if select.select([fd], [], [], 0.1)[0]:
+                    try:
+                        chunk = os.read(fd, 65536)
+                    except OSError:
+                        return False
+                    if not chunk:
+                        return False
+                    output.extend(chunk)
+            return True
+
+        pump(2)
+        os.write(fd, b"1\r")
+        pump(2)
+        os.write(fd, b"\r")
+        still_running = pump(30)
+        if still_running:
+            os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        os.close(fd)
+        self.assertFalse(still_running, "get.sh kept waiting for input after the installation")
+        self.assertIn("Done.", output.decode(errors="replace"))
+        self.assertTrue((self.home / ".zshrc").exists())
+
+    def test_checksum_mismatch_stops_before_anything_runs(self):
+        result = self.run_get("1\n\n", "--skip-deps", checksum="0" * 64)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match its SHA-256", result.stderr)
+        self.assertFalse((self.home / ".local/share/hype-dotfiles/installer").exists())
+        self.assertFalse((self.home / ".zshrc").exists())
+
+    def test_unreleased_template_refuses_to_run(self):
+        script = self.root / "template.sh"
+        shutil.copy(ROOT / "get.sh", script)
+        result = subprocess.run(["bash", script], input="1\n\n", text=True, capture_output=True,
+                                env=self.env, start_new_session=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Use the get.sh attached to a release", result.stderr)
+        self.assertFalse((self.root / "urls").exists())
+
+    def test_cancel_paths_download_nothing(self):
+        for answers in ("", "x\n", "X\n", "7\n", "1\nx\n", "2\n\n", "2\nn\n"):
+            with self.subTest(answers=answers):
+                result = self.run_get(answers)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((self.root / "urls").exists())
+
+    def test_macos_offers_iterm2_only_when_it_is_missing(self):
+        self.fake_mac()
+        base = "install --yes {} --install-homebrew {}"
+        cases = [
+            ("missing, accepted", {"TERM_PROGRAM": "Apple_Terminal"}, "1\n\ny\n",
+             base.format("--force-nano", "--macos-terminal --with-iterm2"), True),
+            ("missing, default no", {"TERM_PROGRAM": "Apple_Terminal"}, "1\n\n\n",
+             base.format("--force-nano", "--macos-terminal"), True),
+            ("running in iTerm2", {"TERM_PROGRAM": "iTerm.app"}, "1\nn\n",
+             base.format("--no-force-nano", "--fonts"), False),
+            ("iTerm2 inside tmux", {"TERM_PROGRAM": "tmux", "LC_TERMINAL": "iTerm2"}, "1\n\n",
+             base.format("--force-nano", "--fonts"), False),
+        ]
+        for name, env, answers, expected, asked in cases:
+            with self.subTest(name):
+                (self.root / "python-calls").unlink(missing_ok=True)
+                result = self.run_get(answers, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.calls(), [expected])
+                self.assertEqual("Install iTerm2 through Homebrew?" in result.stdout, asked)
+
+        (self.home / "Applications/iTerm.app").mkdir(parents=True)
+        (self.root / "python-calls").unlink()
+        result = self.run_get("1\n\n", env={"TERM_PROGRAM": "Apple_Terminal"})
+        self.assertEqual(self.calls(), [base.format("--force-nano", "--macos-terminal")])
+        self.assertNotIn("Install iTerm2 through Homebrew?", result.stdout)
+        self.assertIn("iTerm2 is installed", result.stdout)
+
+        (self.root / "python-calls").unlink()
+        self.run_get("2\ny\n")
+        self.assertEqual(self.calls(), ["restore --yes --macos-terminal"])
+
+    def test_install_py_accepts_the_options_get_sh_passes(self):
+        result = subprocess.run(
+            ["python3", ROOT / "install.py", "install", "--dry-run", "--fonts"],
+            capture_output=True, text=True, env=dict(os.environ, HOME=str(self.home)))
+        if os.uname().sysname == "Darwin":
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Would install MesloLGS NF", result.stdout)
+        else:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("require macOS", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

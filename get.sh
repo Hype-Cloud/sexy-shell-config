@@ -1,0 +1,143 @@
+#!/bin/bash
+# Sexy Shell Config (SSC) installer bootstrap.
+#
+#   bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh)"
+#
+# The release workflow pins the version and the SHA-256 of its archive below.
+# This script downloads that archive, verifies it, keeps a copy of the
+# installer for later restores, and runs it. Files downloaded with curl are
+# not quarantined, so macOS Gatekeeper is not involved.
+set -euo pipefail
+
+SSC_VERSION='@SSC_VERSION@'
+SSC_SHA256='@SSC_SHA256@'
+SSC_REPOSITORY='Hype-Cloud/sexy-shell-config'
+ssc_temp=''
+ssc_input=/dev/stdin
+
+fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+sha256() {
+  if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+# Prints running, installed or missing.
+iterm2_state() {
+  if [[ ${TERM_PROGRAM:-} == iTerm.app || ${LC_TERMINAL:-} == iTerm2 ]]; then
+    echo running; return
+  fi
+  local app
+  for app in /Applications/iTerm.app "$HOME/Applications/iTerm.app" \
+      /Applications/iTerm2.app "$HOME/Applications/iTerm2.app"; do
+    if [[ -d $app ]]; then echo installed; return; fi
+  done
+  if command -v mdfind >/dev/null &&
+      [[ -n $(mdfind "kMDItemCFBundleIdentifier == 'com.googlecode.iterm2'" 2>/dev/null | head -n 1) ]]; then
+    echo installed; return
+  fi
+  echo missing
+}
+
+ask() {  # ask PROMPT -> sets $answer; Ctrl+D cancels.
+  printf '%s' "$1"
+  read -r answer <"$ssc_input" || { printf '\nCanceled.\n'; exit 0; }
+}
+
+main() {
+  [[ $SSC_VERSION != @*@ && $SSC_SHA256 != @*@ ]] ||
+    fail 'Use the get.sh attached to a release. From a checkout, run ./install.sh instead.'
+  # With curl URL | bash, stdin is the script itself. Read answers from the
+  # terminal instead, without replacing the stdin bash reads the script from.
+  if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then ssc_input=/dev/tty; fi
+  local system data
+  system=$(uname -s)
+  data="${XDG_DATA_HOME:-$HOME/.local/share}/hype-dotfiles"
+  [[ $data == /* ]] || fail 'XDG_DATA_HOME must be an absolute path.'
+
+  printf 'Sexy Shell Config (SSC) %s\n\n' "$SSC_VERSION"
+  printf '  1) Install or update\n'
+  printf '  2) Restore your original shell configuration\n'
+  printf '  X) Cancel\n\n'
+  ask 'Your choice [1/2/X] (Ctrl+C to cancel): '
+  local action options=()
+  case "$answer" in
+    1) action=install ;;
+    2) action=restore ;;
+    *) printf 'Canceled.\n'; exit 0 ;;
+  esac
+
+  if [[ $action == install ]]; then
+    printf '\nThis backs up your existing shell settings to ~/Dotfiles Backups and installs the shell dependencies'
+    if [[ $system == Darwin ]]; then
+      printf ' through Homebrew\n(Homebrew itself is installed if it is missing) and the MesloLGS NF fonts for your account'
+    fi
+    printf '.\n'
+    ask "Force Nano? [Y/n] (Nano is a terminal text editor so simple even your grandma can quit it. If you're unsure, choose Y or press Enter.) (X or Ctrl+C to cancel) "
+    case "$answer" in
+      ''|y|Y|yes|YES) options+=(--force-nano) ;;
+      n|N|no|NO) options+=(--no-force-nano) ;;
+      x|X) printf 'Canceled.\n'; exit 0 ;;
+      *) fail 'Choose Y or N and try again.' ;;
+    esac
+    options=(install --yes "${options[@]}")
+    if [[ $system == Darwin ]]; then
+      options+=(--install-homebrew)
+      # Changing Apple Terminal profiles needs Terminal's Automation consent,
+      # so do it only when the installer actually runs in Apple Terminal.
+      if [[ ${TERM_PROGRAM:-} == Apple_Terminal ]]; then options+=(--macos-terminal); else options+=(--fonts); fi
+      case "$(iterm2_state)" in
+        missing)
+          ask 'iTerm2 is a terminal app that shows this setup at its best. Install iTerm2 through Homebrew? [y/N] '
+          case "$answer" in y|Y|yes|YES) options+=(--with-iterm2) ;; esac ;;
+        installed)
+          printf 'iTerm2 is installed. For the best experience, run SSC in iTerm2 after the installation.\n' ;;
+      esac
+    fi
+  else
+    ask $'\nRestore your original shell configuration? [y/N] '
+    case "$answer" in y|Y|yes|YES) ;; *) printf 'Canceled.\n'; exit 0 ;; esac
+    options=(restore --yes)
+    if [[ $system == Darwin ]]; then options+=(--macos-terminal); fi
+  fi
+
+  if ! command -v python3 >/dev/null ||
+      ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+    if [[ $system == Darwin ]]; then
+      fail 'Python 3.9+ is required. If macOS offered to install the Command Line Developer Tools, finish that installation, then run this command again.'
+    fi
+    fail 'Python 3.9+ is required. Install it first, for example: sudo apt install python3'
+  fi
+
+  local archive
+  mkdir -p "$data"
+  chmod 700 "$data"
+  ssc_temp=$(mktemp -d "$data/download.XXXXXX")
+  trap '[[ -z $ssc_temp ]] || rm -rf -- "$ssc_temp"' EXIT
+  archive="$ssc_temp/ssc-$SSC_VERSION.tar.gz"
+  printf '\nDownloading SSC %s...\n' "$SSC_VERSION"
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --output "$archive" \
+    "https://github.com/$SSC_REPOSITORY/releases/download/$SSC_VERSION/ssc-$SSC_VERSION.tar.gz"
+  [[ $(sha256 "$archive") == "$SSC_SHA256" ]] || fail 'The downloaded archive does not match its SHA-256 checksum.'
+  tar -xzf "$archive" -C "$ssc_temp"
+  [[ -f $ssc_temp/ssc-$SSC_VERSION/install.py ]] || fail 'The downloaded archive is incomplete.'
+
+  # Keep the installer next to its state so a later restore works offline.
+  rm -rf -- "$data/installer.previous"
+  if [[ -e $data/installer ]]; then mv -- "$data/installer" "$data/installer.previous"; fi
+  mv -- "$ssc_temp/ssc-$SSC_VERSION" "$data/installer"
+  rm -rf -- "$data/installer.previous"
+
+  local status=0
+  python3 -B -E -s "$data/installer/install.py" "${options[@]}" "$@" <"$ssc_input" || status=$?
+  if (( status == 0 )) && [[ $action == install ]]; then
+    printf '\nOpen a new terminal window to load SSC.\n'
+    if [[ $system == Darwin && ${TERM_PROGRAM:-} != Apple_Terminal ]]; then
+      printf 'Select MesloLGS NF in your terminal profile to see the icons (iTerm2: Settings > Profiles > Text > Font).\n'
+    fi
+  fi
+  return "$status"
+}
+
+main "$@"
+exit 0

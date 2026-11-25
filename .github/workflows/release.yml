@@ -34,28 +34,35 @@ jobs:
           git archive --format=tar.gz --prefix="ssc-$tag/" -o rebuilt.tar.gz HEAD
           cmp "$file" rebuilt.tar.gz
           (cd "extracted/ssc-$tag" && python3 tests/test_privacy.py)
-      - name: Build and verify macOS disk image
+      # The macOS disk image is not published: without an Apple Developer ID
+      # and notarization, Gatekeeper asks for approval in System Settings.
+      # macos/build-dmg.sh stays in the repository for a future signed build.
+      - name: Render the curl installer
         shell: bash
         run: |
-          macos/build-dmg.sh "ssc-$VERSION.tar.gz" "ssc-$VERSION-macos-arm64.dmg"
-          macos/check-quarantine.sh "ssc-$VERSION-macos-arm64.dmg"
+          sum="$(shasum -a 256 "ssc-$VERSION.tar.gz" | cut -d' ' -f1)"
+          sed -e "s/@SSC_VERSION@/$VERSION/" -e "s/@SSC_SHA256@/$sum/" get.sh > get.rendered.sh
+          mv get.rendered.sh get.sh
+          if grep -q '@SSC_' get.sh; then exit 1; fi
+          bash -n get.sh
+          grep -qx "SSC_VERSION='$VERSION'" get.sh
       - name: Generate and verify checksums
         shell: bash
         run: |
-          shasum -a 256 "ssc-$VERSION.tar.gz" "ssc-$VERSION-macos-arm64.dmg" > SHA256SUMS
+          shasum -a 256 "ssc-$VERSION.tar.gz" get.sh > SHA256SUMS
           shasum -a 256 -c SHA256SUMS
       - name: Save the test build
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ssc-macos-test
+          name: ssc-test
           if-no-files-found: error
           path: |
-            ssc-v0.0.0-macos-arm64.dmg
             ssc-v0.0.0.tar.gz
+            get.sh
             SHA256SUMS
       - name: Create draft GitHub Release
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "ssc-$GITHUB_REF_NAME.tar.gz" "ssc-$GITHUB_REF_NAME-macos-arm64.dmg" SHA256SUMS --verify-tag --generate-notes --draft
+        run: gh release create "$GITHUB_REF_NAME" "ssc-$GITHUB_REF_NAME.tar.gz" get.sh SHA256SUMS --verify-tag --generate-notes --draft
