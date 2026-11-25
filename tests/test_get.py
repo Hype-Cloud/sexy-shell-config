@@ -308,6 +308,18 @@ class GetScriptTests(GetScriptBase):
         self.assertFalse((data / "version").exists())
         self.assertTrue(list((self.home / "SSC Backups").glob("*_pre-restore")))
 
+    def test_answers_from_a_redirected_file_are_read_in_order(self):
+        # Reopening /dev/stdin would restart a file at the top for every question.
+        answers = self.root / "answers"
+        answers.write_text("1\n\n")
+        script = self.root / "get.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum, self.brew))
+        with answers.open() as stdin:
+            result = subprocess.run(["bash", script, "--skip-deps"], stdin=stdin, text=True, capture_output=True,
+                                    env=self.env, start_new_session=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("_ssc_force_nano=yes", (self.home / ".zshrc").read_text())
+
     def test_checksum_mismatch_stops_before_anything_runs(self):
         result = self.run_get("1\n\n", "--skip-deps", checksum="0" * 64)
         self.assertNotEqual(result.returncode, 0)

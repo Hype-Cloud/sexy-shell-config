@@ -13,7 +13,9 @@ SSC_VERSION='@SSC_VERSION@'
 SSC_SHA256='@SSC_SHA256@'
 SSC_REPOSITORY='Hype-Cloud/sexy-shell-config'
 ssc_temp=''
-ssc_input=/dev/stdin
+# Answers come from file descriptor 3: stdin, or the terminal (see main). Opened
+# once, because reopening /dev/stdin would read a redirected file from the start.
+exec 3<&0
 # SSC uses only the native Apple silicon Homebrew. An Intel Homebrew in
 # /usr/local is left alone and never used.
 SSC_BREW=/opt/homebrew/bin/brew
@@ -75,7 +77,7 @@ ensure_homebrew() {
   shell_setup=$(mktemp -d)
   printf '%s\n' "eval \"\$(${SSC_BREW} shellenv)\"" >"$shell_setup/.zprofile"
   NONINTERACTIVE=1 SHELL=/bin/zsh ZDOTDIR=$shell_setup PATH="${SSC_BREW%/brew}:$PATH" \
-    /bin/bash -c "$installer" <"$ssc_input" || status=$?
+    /bin/bash -c "$installer" <&3 || status=$?
   kill "$keepalive" 2>/dev/null || true
   sudo -k  # Forget the authorization now that Homebrew is installed.
   rm -rf -- "$shell_setup"
@@ -120,12 +122,12 @@ ensure_python() {
     [[ -x $SSC_BREW ]] || fail 'Python 3.9+ is required. Install Homebrew from brew.sh, then run the SSC installer again.'
     # Homebrew needs no administrator permission for this, so just do it.
     printf '\nInstalling Python with Homebrew for the SSC installer.\n'
-    "$SSC_BREW" install python3 <"$ssc_input" || fail 'Homebrew could not install Python. Read the messages above and run the SSC installer again.'
+    "$SSC_BREW" install python3 <&3 || fail 'Homebrew could not install Python. Read the messages above and run the SSC installer again.'
   else
     ask 'The installer needs Python 3.9 or later. Install it with APT now? It uses sudo. [Y/n] '
     case "$answer" in
       ''|y|Y|yes|YES)
-        if ! as_root apt-get update <"$ssc_input" || ! as_root apt-get install -y python3 <"$ssc_input"; then
+        if ! as_root apt-get update <&3 || ! as_root apt-get install -y python3 <&3; then
           fail 'APT could not install Python.'
         fi ;;
       *) fail 'Python 3.9+ is required. Install it with: sudo apt install python3' ;;
@@ -240,7 +242,7 @@ update_summary() {
 
 ask() {  # ask PROMPT -> sets $answer; Ctrl+D cancels.
   printf '%s' "$1"
-  read -r answer <"$ssc_input" || { printf '\nCanceled.\n'; exit 0; }
+  read -r answer <&3 || { printf '\nCanceled.\n'; exit 0; }
 }
 
 main() {
@@ -248,7 +250,7 @@ main() {
     fail 'Use the get.sh attached to a release. From a checkout, run ./install.sh instead.'
   # With curl URL | bash, stdin is the script itself. Read answers from the
   # terminal instead, without replacing the stdin bash reads the script from.
-  if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then ssc_input=/dev/tty; fi
+  if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then exec 3</dev/tty; fi
   local system data action options=() installed='' python=''
   system=$(uname -s)
   case "$system/$(uname -m)" in
@@ -348,7 +350,7 @@ main() {
 
   local status=0 started
   started=$(date +%Y-%m-%d_%H-%M-%S)
-  "$python" -B -E -s "$data/installer/install.py" "${options[@]}" "$@" <"$ssc_input" || status=$?
+  "$python" -B -E -s "$data/installer/install.py" "${options[@]}" "$@" <&3 || status=$?
   if (( status != 0 )); then
     if [[ -e $data/installer.previous ]]; then
       rm -rf -- "$data/installer"
