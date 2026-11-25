@@ -1,5 +1,49 @@
 # Changelog
 
+## v0.1.11
+
+### Aliases and extras
+
+- `gp` is `git push` again. The old `gp` staged everything, committed with an
+  empty message and pushed, which could publish files such as `.env`.
+- `ipconfig` no longer replaces the macOS command of the same name.
+- `browse` opens the default browser on macOS, Linux and WSL instead of
+  Chrome. `o` also works on WSL. Both explain when nothing can open the file.
+- `ls` (eza) falls back to the system `ls` for options eza does not know, so
+  `ls -ltr` and `ls -lt` work.
+- New `config/extras.zsh` with the narrower aliases: `ohmyzsh`, `softreload`,
+  `d`, `dps`, `publicip`, `lg`, `neo`, `convhtml` (macOS), `ipconfig` (Linux)
+  and the editor shortcuts for `.md`, `.json`, `.cs`, `.ts` and `.html` files.
+  Off for new installations; `--extras` / `--no-extras` turn them on and off and
+  the choice is remembered. The installer names extras aliases that the main
+  configuration replaces. `~/.zshrc.local` now loads after all SSC aliases.
+- Aliases for optional tools (Docker, LazyGit, Neowofetch, `dig`, Fastfetch on
+  macOS) exist only when the tool is installed.
+
+### tips
+
+- `tips` shows the active aliases, keyboard shortcuts, zoxide navigation,
+  configuration and update help, adapted to the terminal width. The installer
+  shows the same alias table and points to `tips`.
+- A short random tip appears below the greeting when a terminal opens. It only
+  mentions features this computer has. `tips off` / `tips on` are remembered.
+
+### Updates and backups
+
+- `ssc-update` updates SSC from the latest release, keeps your choices, says
+  when SSC is already current and prints the old and new version, the backup
+  and how to go back. `ssc-update --extras` / `--no-extras` change extras.
+- Backups go to `~/SSC Backups/<date>_<time>_<reason>/` with a README. Older
+  `~/Dotfiles Backups` folders are left alone. If the backup fails, nothing
+  changes. A failed update keeps the previous installer copy.
+- Updating from older releases adds the new managed files.
+
+### Platforms
+
+- Ubuntu 24.04 and WSL get Fastfetch from its official GitHub `.deb`,
+  pinned to 2.71.0 and verified by SHA-256, installed with APT.
+- The greeting and tip only run in interactive shells.
+
 ## v0.1.10
 
 - The installer logo is centered on the real terminal width on macOS. The
