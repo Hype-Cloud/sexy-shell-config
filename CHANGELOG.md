@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.8
+
+- The installer logo and version line are centered on the terminal width.
+- The version line uses the terminal's own dimmed text color, so it stays
+  readable on the light variant of Apple Terminal's default Basic profile.
+  The last rows of the gradient are darker for the same reason.
+
 ## v0.1.7
 
 ### Install with curl instead of a disk image

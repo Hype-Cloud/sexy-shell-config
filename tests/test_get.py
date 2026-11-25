@@ -129,6 +129,18 @@ class GetScriptTests(unittest.TestCase):
         self.assertNotIn("███", result.stdout)
         self.assertIn(r"/ __| __\ \/ /", result.stdout)  # The ASCII fallback logo.
 
+    def test_banner_is_centered_on_the_terminal_width(self):
+        for columns, art_pad in ((120, 21), (80, 1), (78, 0)):
+            with self.subTest(columns=columns):
+                result = self.run_get("x\n", env={"COLUMNS": str(columns)})
+                lines = result.stdout.splitlines()
+                logo = [line for line in lines if "█" in line or "╚═" in line]
+                self.assertEqual(len(logo), 12)
+                self.assertEqual(len(logo[0]) - len(logo[0].lstrip(" ")), art_pad)
+                version = next(line for line in lines if f"Sexy Shell Config  {VERSION}" in line)
+                self.assertLessEqual(abs(len(version.lstrip()) // 2 + len(version) - len(version.lstrip())
+                                         - columns // 2), 1)
+
     def test_checksum_mismatch_stops_before_anything_runs(self):
         result = self.run_get("1\n\n", "--skip-deps", checksum="0" * 64)
         self.assertNotEqual(result.returncode, 0)

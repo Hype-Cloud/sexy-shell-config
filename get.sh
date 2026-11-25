@@ -41,11 +41,13 @@ iterm2_state() {
 
 # Prints the logo: block letters on wide UTF-8 terminals, ASCII otherwise.
 banner() {
-  local columns color='' reset='' dim='' line index=0 width
+  local columns color='' reset='' dim='' line index=0 width pad
   local -a art colors
   columns=$(tput cols 2>/dev/null || echo 80)
   if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
-    reset=$'\033[0m'; dim=$'\033[2;37m'
+    # Dim the terminal's own text color so the version stays readable on the
+    # light and dark variants of Terminal's default Basic profile.
+    reset=$'\033[0m'; dim=$'\033[2m'
   fi
   if [[ ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} == *[Uu][Tt][Ff]-8* || ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} == *[Uu][Tt][Ff]8* ]] &&
       (( columns >= 78 )); then
@@ -64,7 +66,7 @@ banner() {
       '               ╚██████╗╚██████╔╝██║ ╚████║██║     ██║╚██████╔╝'
       '                ╚═════╝ ╚═════╝ ╚═╝  ╚═══╝╚═╝     ╚═╝ ╚═════╝'
     )
-    colors=(197 198 199 200 201 207 171 135 99 63 69 75)
+    colors=(197 198 199 200 201 165 171 135 99 63 27 26)
   elif (( columns >= 76 )); then
     width=75
     art=(
@@ -73,20 +75,22 @@ banner() {
       '\__ \ _| >  <  \ V /  \__ \ __ | _|| |__| |__  | (_| (_) | .` | _| | | (_ |'
       '|___/___/_/\_\  |_|   |___/_||_|___|____|____|  \___\___/|_|\_|_| |___\___|'
     )
-    colors=(198 201 135 69)
+    colors=(198 201 135 27)
   else
-    width=0
+    width=17
     art=('SEXY SHELL CONFIG')
     colors=(201)
   fi
+  # Center the logo as one block, so its letters stay aligned.
+  pad=$(( columns > width ? (columns - width) / 2 : 0 ))
   printf '\n'
   for line in "${art[@]}"; do
     [[ -z $reset ]] || color=$'\033[1;38;5;'"${colors[index]}m"
-    printf '%s%s%s\n' "$color" "$line" "$reset"
+    printf '%*s%s%s%s\n' "$pad" '' "$color" "$line" "$reset"
     index=$((index + 1))
   done
   line="Sexy Shell Config  $SSC_VERSION"
-  printf '%*s%s%s%s\n\n' $(( width > ${#line} ? (width - ${#line}) / 2 : 0 )) '' "$dim" "$line" "$reset"
+  printf '%*s%s%s%s\n\n' $(( columns > ${#line} ? (columns - ${#line}) / 2 : 0 )) '' "$dim" "$line" "$reset"
 }
 
 ask() {  # ask PROMPT -> sets $answer; Ctrl+D cancels.
