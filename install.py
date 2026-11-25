@@ -569,6 +569,10 @@ def show_iterm2_status(status):
 
 
 def main():
+    # Homebrew asks before installing dependencies unless this is set. The
+    # installer already asked; one more question per package list would stop
+    # an unattended install. It also applies to the iTerm2 cask.
+    os.environ.setdefault("HOMEBREW_NO_ASK", "1")
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("install", "update", "restore", "uninstall", "recover"), nargs="?")
     parser.add_argument("--dry-run", action="store_true")

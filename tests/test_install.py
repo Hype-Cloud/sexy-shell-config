@@ -1,3 +1,4 @@
+import contextlib
 import importlib.util
 import io
 import json
@@ -7,6 +8,7 @@ from pathlib import Path
 import pty
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -87,6 +89,12 @@ class InstallerTests(unittest.TestCase):
         ], env=self.env, check=True, capture_output=True, text=True)
         self.assertIn("toilet", result.stdout)
         self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_homebrew_does_not_ask_again_before_installing(self):
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(sys, "argv", ["install.py", "--help"]):
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                installer.main()
+            self.assertEqual(os.environ.get("HOMEBREW_NO_ASK"), "1")
 
     def test_missing_brew_requires_opt_in(self):
         with mock.patch.object(installer, "find_brew", return_value=None), mock.patch.object(

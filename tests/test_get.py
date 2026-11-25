@@ -670,13 +670,14 @@ class BootstrapTests(GetScriptBase):
     def test_missing_python_on_macos_is_installed_with_homebrew_automatically(self):
         self.tool("xcode-select", "exit 2\n")
         self.brew.parent.mkdir(parents=True)
-        self.brew.write_text(f'#!/bin/sh\necho "brew $*" >> "{self.root}/log"\n'
+        self.brew.write_text(f'#!/bin/sh\necho "brew $* no_ask=$HOMEBREW_NO_ASK" >> "{self.root}/log"\n'
                              f'printf "#!/bin/sh\\nexit 0\\n" > "{self.brew.parent}/python3"\n'
                              f'/bin/chmod +x "{self.brew.parent}/python3"\n')
         self.brew.chmod(0o755)
         result = self.source("system=Darwin; ensure_python; echo \"python=$python\"", "", path=str(self.bin))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.log(), ["brew install python3"])
+        # Without Homebrew's own confirmation prompt.
+        self.assertEqual(self.log(), ["brew install python3 no_ask=1"])
         self.assertIn(f"python={self.brew.parent / 'python3'}", result.stdout)
 
     def test_missing_python_on_ubuntu_is_installed_with_apt_after_consent(self):

@@ -30,6 +30,12 @@
   that this usually takes 5-20 minutes. Homebrew then finds them and no longer
   waits silently. If Apple's service does not offer them, Homebrew tries its
   own way as before.
+- Homebrew no longer stops to ask "Do you want to proceed with the
+  installation?" before installing SSC's tools and their dependencies. Its new
+  default ask mode is turned off for SSC's own installs (`HOMEBREW_NO_ASK`);
+  the installer has already asked.
+- The installer no longer prints a "Terminated: 15" line after installing
+  Homebrew.
 
 ## v0.1.14
 

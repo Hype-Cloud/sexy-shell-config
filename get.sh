@@ -19,6 +19,8 @@ exec 3<&0
 # SSC uses only the native Apple silicon Homebrew. An Intel Homebrew in
 # /usr/local is left alone and never used.
 SSC_BREW=/opt/homebrew/bin/brew
+# Homebrew asks before it installs dependencies. SSC has already asked.
+export HOMEBREW_NO_ASK=1
 SSC_HOMEBREW_INSTALLER=https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh
 # Apple's Command Line Tools, and the file that makes softwareupdate list them.
 SSC_CLT=/Library/Developer/CommandLineTools
@@ -149,7 +151,8 @@ ensure_homebrew() {
   printf '%s\n' "eval \"\$(${SSC_BREW} shellenv)\"" >"$shell_setup/.zprofile"
   NONINTERACTIVE=1 SHELL=/bin/zsh ZDOTDIR=$shell_setup PATH="${SSC_BREW%/brew}:$PATH" \
     /bin/bash -c "$installer" <&3 || status=$?
-  kill "$keepalive" 2>/dev/null || true
+  # Waiting keeps bash from reporting the stopped job ("Terminated: 15").
+  { kill "$keepalive" && wait "$keepalive"; } 2>/dev/null || true
   sudo -k  # Forget the authorization now that Homebrew is installed.
   rm -rf -- "$shell_setup"
   (( status == 0 )) ||
