@@ -43,27 +43,44 @@ ensure_native_mac() {
   fail 'This terminal runs under Rosetta. Run the installer as bash -c "$(curl -fsSL URL)", or turn off "Open using Rosetta" for your terminal app in Finder (Get Info).'
 }
 
-# Runs the official Homebrew installer if the native Homebrew is missing. It
-# asks for your password and installs Apple's Command Line Tools if needed.
+# Installs the native Homebrew with its official installer if it is missing.
+# SSC asks once, then sudo asks for the password in the usual way. Homebrew
+# runs in its official non-interactive mode, which uses that authorization
+# (sudo -n) and does not ask again.
 ensure_homebrew() {
   [[ -x $SSC_BREW ]] && return 0
-  printf '\nHomebrew is not installed. Running the official Homebrew installer from brew.sh.\n'
-  printf 'It asks for your password and installs the Command Line Tools from Apple if they are missing.\n\n'
-  local installer shell_setup status=0
+  printf '\nSSC installs its tools with Homebrew, the standard tool for adding software to a Mac.\n'
+  printf 'SSC needs administrator permission to install Homebrew. This is a one-time setup.\n'
+  printf 'macOS asks for your Mac password. Your password will not be stored.\n'
+  ask 'Install Homebrew now? [Y/n] '
+  case "$answer" in
+    ''|y|Y|yes|YES) ;;
+    *) fail 'SSC needs Homebrew on a Mac. Run the SSC installer again when you are ready.' ;;
+  esac
+  local installer shell_setup keepalive status=0
   installer=$(curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
     "$SSC_HOMEBREW_INSTALLER") || fail 'Could not download the Homebrew installer. Check your internet connection.'
+  sudo -v -p 'Mac password for %u: ' ||
+    fail 'SSC needs an administrator account to install Homebrew. Sign in as an administrator, or ask one to install Homebrew from brew.sh, then run SSC again.'
+  # sudo remembers the password for 5 minutes, and downloading Apple's Command
+  # Line Tools can take longer. Renew the authorization while Homebrew installs.
+  # Detached from the terminal output, so nothing waits for it to end.
+  ( while kill -0 "$$" 2>/dev/null; do sudo -n -v || exit 0; sleep 50; done ) </dev/null >/dev/null 2>&1 &
+  keepalive=$!
   # Homebrew ends with "Next steps" that add it to ~/.zprofile and PATH unless
-  # the shell is already set up. SSC sets it up (in a file ~/.zprofile loads),
-  # and an edited managed ~/.zprofile would stop updates. So tell the installer
+  # the shell already loads it. SSC does that (in a file ~/.zprofile loads), and
+  # an edited managed ~/.zprofile would stop updates. So tell the installer
   # where that line will be: SHELL and ZDOTDIR are used only for this check.
-  # Warnings, errors and password prompts are unchanged.
+  # Warnings, errors and progress are unchanged.
   shell_setup=$(mktemp -d)
   printf '%s\n' "eval \"\$(${SSC_BREW} shellenv)\"" >"$shell_setup/.zprofile"
-  SHELL=/bin/zsh ZDOTDIR=$shell_setup PATH="${SSC_BREW%/brew}:$PATH" \
+  NONINTERACTIVE=1 SHELL=/bin/zsh ZDOTDIR=$shell_setup PATH="${SSC_BREW%/brew}:$PATH" \
     /bin/bash -c "$installer" <"$ssc_input" || status=$?
+  kill "$keepalive" 2>/dev/null || true
+  sudo -k  # Forget the authorization now that Homebrew is installed.
   rm -rf -- "$shell_setup"
   (( status == 0 )) ||
-    fail 'Homebrew could not be installed. Read the messages above, fix the problem and run the SSC installer again. Homebrew needs an administrator account.'
+    fail 'Homebrew could not be installed. Read the messages above, fix the problem and run the SSC installer again.'
   [[ -x $SSC_BREW ]] || fail "Homebrew finished, but ${SSC_BREW%/bin/brew} is missing. SSC needs the native Apple silicon Homebrew."
   printf '\nHomebrew is installed. SSC adds it to your shell, so there is nothing else to set up.\n\n'
 }
@@ -101,11 +118,9 @@ ensure_python() {
   python=$(find_python) && return 0
   if [[ $system == Darwin ]]; then
     [[ -x $SSC_BREW ]] || fail 'Python 3.9+ is required. Install Homebrew from brew.sh, then run the SSC installer again.'
-    ask 'The installer needs Python 3.9 or later. Install it with Homebrew now? [Y/n] '
-    case "$answer" in
-      ''|y|Y|yes|YES) "$SSC_BREW" install python3 <"$ssc_input" || fail 'Homebrew could not install Python.' ;;
-      *) fail 'Python 3.9+ is required. Install it with: brew install python3' ;;
-    esac
+    # Homebrew needs no administrator permission for this, so just do it.
+    printf '\nInstalling Python with Homebrew for the SSC installer.\n'
+    "$SSC_BREW" install python3 <"$ssc_input" || fail 'Homebrew could not install Python. Read the messages above and run the SSC installer again.'
   else
     ask 'The installer needs Python 3.9 or later. Install it with APT now? It uses sudo. [Y/n] '
     case "$answer" in
@@ -140,7 +155,7 @@ iterm2_state() {
 # then reports its 80-column default, so ask the terminal itself first.
 terminal_columns() {
   local size
-  if size=$(stty size </dev/tty 2>/dev/null) && [[ $size =~ ^[0-9]+\ ([0-9]+)$ ]] &&
+  if { size=$(stty size </dev/tty); } 2>/dev/null && [[ $size =~ ^[0-9]+\ ([0-9]+)$ ]] &&
       (( BASH_REMATCH[1] > 0 )); then
     echo "${BASH_REMATCH[1]}"
   elif [[ ${COLUMNS:-} =~ ^[0-9]+$ ]] && (( COLUMNS > 0 )); then

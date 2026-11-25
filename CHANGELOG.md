@@ -5,12 +5,17 @@
 - A new Mac needs nothing but `curl` and an administrator account. On macOS
   the installer runs the official Homebrew installer before it looks for
   Python, so Apple's Command Line Tools are installed first and their Python
-  can run. If no Python 3.9+ works, it offers to install it with Homebrew on
-  macOS or APT on Ubuntu and Debian. `/usr/bin/python3` is no longer started
-  before the Command Line Tools exist, which used to open a dialog and stop.
-  Homebrew's installer no longer ends with steps to edit `~/.zprofile` and
-  PATH: it is told that the shell already loads Homebrew, which SSC sets up.
-  Its warnings, errors and password prompts are unchanged.
+  can run. If no Python 3.9+ works, it installs it with Homebrew on macOS, or
+  offers to install it with APT on Ubuntu and Debian. `/usr/bin/python3` is no
+  longer started before the Command Line Tools exist, which used to open a
+  dialog and stop.
+- Homebrew setup: SSC explains why administrator permission is needed and asks
+  once, then `sudo` asks for the password the standard way. The official
+  installer runs in its `NONINTERACTIVE` mode with that authorization, which
+  is renewed while it runs and forgotten afterwards. It no longer ends with
+  steps to edit `~/.zprofile` and PATH: it is told that the shell already loads
+  Homebrew, which SSC sets up. Its warnings, errors and progress are unchanged.
+  With Homebrew already installed, no password is asked.
 - Apple silicon only, natively: a terminal under Rosetta restarts the
   installer as ARM64, Intel Macs get a clear message, and only the Homebrew in
   `/opt/homebrew` is used. An Intel Homebrew in `/usr/local` is ignored, also by

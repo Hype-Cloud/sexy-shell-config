@@ -420,50 +420,79 @@ class BootstrapTests(GetScriptTests):
     def write_homebrew_installer(self, body):
         (self.release / "install.sh").write_text(body)
 
-    def test_missing_homebrew_runs_the_official_installer(self):
+    def fake_sudo(self, works=True):
+        self.tool("sudo", f'echo "sudo $*" >> "{self.root}/log"\nexit {0 if works else 1}\n')
+
+    def test_missing_homebrew_asks_once_then_installs_without_further_prompts(self):
+        self.fake_sudo()
         # The installer sees a zsh setup that already loads Homebrew, so its
         # "Next steps" do not ask the user to edit ~/.zprofile or PATH.
         self.write_homebrew_installer(
+            f'echo "homebrew-installer" >> "{self.root}/log"\n'
             f'mkdir -p "{self.brew.parent}"; printf "#!/bin/sh\\n" > "{self.brew}"; chmod +x "{self.brew}"\n'
-            f'echo "shell=$SHELL"; echo "path=${{PATH%%:*}}"; echo "zdotdir=$ZDOTDIR"\n'
-            f'echo "zprofile=$(cat "$ZDOTDIR/.zprofile")"; echo official-installer-ran\n')
-        result = self.source("ensure_homebrew")
+            f'echo "noninteractive=$NONINTERACTIVE"; echo "shell=$SHELL"; echo "path=${{PATH%%:*}}"\n'
+            f'echo "zdotdir=$ZDOTDIR"; echo "zprofile=$(cat "$ZDOTDIR/.zprofile")"\n')
+        result = self.source("ensure_homebrew", "\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("official-installer-ran", result.stdout)
+        self.assertIn("SSC needs administrator permission to install Homebrew. This is a one-time setup.",
+                      result.stdout)
+        self.assertIn("Your password will not be stored.", result.stdout)
+        log = self.log()
+        self.assertTrue(log[0].startswith("sudo -v -p "), log)  # The password, asked the standard way.
+        self.assertLess(log.index("homebrew-installer"), log.index("sudo -k"))  # Forgotten afterwards.
+        self.assertIn("noninteractive=1", result.stdout)
         self.assertIn("shell=/bin/zsh", result.stdout)
         self.assertIn(f"path={self.brew.parent}", result.stdout)
         self.assertIn(f'zprofile=eval "$({self.brew} shellenv)"', result.stdout)
         zdotdir = result.stdout.split("zdotdir=")[1].split()[0]
         self.assertFalse(Path(zdotdir).exists())  # Removed afterwards.
-        self.assertNotIn("Next steps", result.stdout)
         self.assertIn("nothing else to set up", result.stdout)
         self.assertEqual((self.root / "urls").read_text().strip(),
                          "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh")
+        # Homebrew present: no question, no sudo, no download.
         (self.root / "urls").unlink()
-        self.assertEqual(self.source("ensure_homebrew").returncode, 0)  # Present: nothing to do.
+        (self.root / "log").unlink()
+        result = self.source("ensure_homebrew")
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
         self.assertFalse((self.root / "urls").exists())
+        self.assertEqual(self.log(), [])
+
+    def test_declining_homebrew_or_lacking_admin_rights_changes_nothing(self):
+        self.fake_sudo()
+        self.write_homebrew_installer(f'echo "homebrew-installer" >> "{self.root}/log"\n')
+        result = self.source("ensure_homebrew", "n\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("SSC needs Homebrew on a Mac", result.stderr)
+        self.assertEqual(self.log(), [])
+        self.fake_sudo(works=False)  # Wrong password or not an administrator.
+        result = self.source("ensure_homebrew", "y\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("needs an administrator account", result.stderr)
+        self.assertNotIn("homebrew-installer", self.log())
 
     def test_homebrew_installer_failures_are_explained(self):
+        self.fake_sudo()
         self.write_homebrew_installer("exit 1\n")
-        result = self.source("ensure_homebrew")
+        result = self.source("ensure_homebrew", "\n")
         self.assertIn("Homebrew could not be installed", result.stderr)
-        self.assertIn("administrator", result.stderr)
+        self.assertIn("sudo -k", self.log())  # Forgotten also after a failure.
         # An installer that ends without the native Homebrew, for example an
         # Intel Homebrew in /usr/local, is not accepted.
         self.write_homebrew_installer("exit 0\n")
-        result = self.source("ensure_homebrew")
+        result = self.source("ensure_homebrew", "\n")
         self.assertIn("SSC needs the native Apple silicon Homebrew", result.stderr)
 
     def test_clean_mac_installs_homebrew_before_it_needs_python(self):
         self.fake_mac()
+        self.fake_sudo()
         self.brew.unlink()
         self.write_homebrew_installer(f'echo "homebrew-installer" >> "{self.root}/log"; '
                                       f'printf "#!/bin/sh\\n" > "{self.brew}"; chmod +x "{self.brew}"\n')
         self.tool("python3", f'[ "$1" = -c ] && {{ echo "python-check" >> "{self.root}/log"; exit 0; }}\n'
                              f'echo "python-run $*" >> "{self.root}/log"\n')
-        result = self.run_get("1\n\n\n")
+        result = self.run_get("1\n\n\n\n")  # Install, Force Nano, no iTerm2, yes to Homebrew.
         self.assertEqual(result.returncode, 0, result.stderr)
-        log = self.log()
+        log = [line for line in self.log() if not line.startswith("sudo")]
         self.assertEqual(log[0], "homebrew-installer")
         self.assertEqual(log[1], "python-check")
         self.assertTrue(log[-1].startswith("python-run "), log)
@@ -495,17 +524,14 @@ class BootstrapTests(GetScriptTests):
             result = self.source("system=Darwin; find_python", path=str(self.bin))
             self.assertEqual(result.stdout.strip(), "/usr/bin/python3")
 
-    def test_missing_python_on_macos_is_installed_with_homebrew_after_consent(self):
+    def test_missing_python_on_macos_is_installed_with_homebrew_automatically(self):
         self.tool("xcode-select", "exit 2\n")
         self.brew.parent.mkdir(parents=True)
         self.brew.write_text(f'#!/bin/sh\necho "brew $*" >> "{self.root}/log"\n'
                              f'printf "#!/bin/sh\\nexit 0\\n" > "{self.brew.parent}/python3"\n'
                              f'/bin/chmod +x "{self.brew.parent}/python3"\n')
         self.brew.chmod(0o755)
-        result = self.source("system=Darwin; ensure_python; echo \"python=$python\"", "n\n", path=str(self.bin))
-        self.assertIn("brew install python3", result.stderr)
-        self.assertEqual(self.log(), [])
-        result = self.source("system=Darwin; ensure_python; echo \"python=$python\"", "\n", path=str(self.bin))
+        result = self.source("system=Darwin; ensure_python; echo \"python=$python\"", "", path=str(self.bin))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.log(), ["brew install python3"])
         self.assertIn(f"python={self.brew.parent / 'python3'}", result.stdout)
