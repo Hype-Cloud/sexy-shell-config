@@ -92,7 +92,7 @@ _ssc_wrap() {
 
 _ssc_startup_tip() {
   [[ ! -e $_ssc_tips_off ]] || return 0
-  local entry width text='' icon='💡 ' i
+  local entry width text='' i
   # Draw random tips until one fits this computer, so only the requirements
   # of the drawn tips are checked. Tips without a requirement always fit.
   for (( i = 0; i < 12; i++ )); do
@@ -105,10 +105,10 @@ _ssc_startup_tip() {
   [[ -n $text ]] || return 0
   _ssc_tips_colors
   width=$(_ssc_width)
-  [[ ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} == *[Uu][Tt][Ff]* ]] || icon=''
   local -a lines
-  lines=("${(@f)$(_ssc_wrap $(( width - 2 )) 3 "${icon}SSC Tip: $text")}")
+  lines=("${(@f)$(_ssc_wrap $(( width - 2 )) 3 "SSC Tip: $text")}")
   lines[1]=${lines[1]/SSC Tip:/$_ssc_c[tip]SSC Tip:$_ssc_c[reset]}
+  print -r -- ""  # One empty line between the greeting and the tip.
   print -rl -- $lines
   if (( width >= 36 )); then
     print -r -- "   $_ssc_c[dim]More: tips · Disable: tips off$_ssc_c[reset]"

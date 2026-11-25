@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.13
+
+- The startup tip has an empty line above it and no icon.
+
 ## v0.1.12
 
 - `myip` is listed in `tips` and in the installer's alias table. It stays in

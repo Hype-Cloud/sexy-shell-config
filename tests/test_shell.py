@@ -211,8 +211,10 @@ class ShellTests(unittest.TestCase):
             self.assertIn(text, tips)
         self.assertIn("Extras", tips)
         self.assertNotIn("\033[", tips)
-        # New installations show startup tips.
-        self.assertIn("SSC Tip:", self.zsh("_ssc_startup_tip").stdout)
+        # New installations show startup tips, after one empty line and without an icon.
+        tip = self.zsh("_ssc_startup_tip").stdout
+        self.assertTrue(tip.startswith("\nSSC Tip: "), repr(tip))
+        self.assertNotIn("💡", tip)
         self.assertIn("Startup tips are off", self.zsh("tips off").stdout)
         self.assertEqual(self.zsh("_ssc_startup_tip").stdout, "")
         self.install("update")  # Updates keep the choice.
@@ -229,7 +231,8 @@ class ShellTests(unittest.TestCase):
             with self.subTest(columns=columns):
                 for _ in range(8):
                     lines = self.zsh(f"COLUMNS={columns} _ssc_startup_tip").stdout.splitlines()
-                    self.assertGreaterEqual(len(lines), 2)
+                    self.assertGreaterEqual(len(lines), 3)
+                    self.assertEqual(lines[0], "")
                     self.assertTrue(all(len(line) <= columns for line in lines), lines)
 
     def test_sourcing_the_configuration_without_an_interactive_shell_prints_nothing(self):
