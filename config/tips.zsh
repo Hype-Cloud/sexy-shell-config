@@ -11,7 +11,7 @@ _ssc_tip_list=(
   "fzf|Press Ctrl+R to search your command history. Type a few letters, then press Enter."
   "fzf|Press Ctrl+T to search for a file and insert its path into your command."
   "linux-fzf|Press Alt+C to search for a folder and jump into it."
-  "zoxide|cd remembers the folders you visit: cd docs jumps to the folder that best matches docs."
+  "zoxide|cd learns the folders you visit. Been in ~/Projects/my-app once? From then on, cd my-app takes you there from anywhere."
   "zoxide-fzf|Type zi to pick one of your recent folders from a list."
   "suggest|Gray text after the cursor is a suggestion from your history. Press → to accept it."
   "omz|Forgot sudo? Press Esc twice to add it to the start of the command."
@@ -34,6 +34,7 @@ _ssc_tip_list=(
   "|Type myip to see your local and public IP address."
   "|Type gp to send your commits to GitHub. It is short for git push."
   "|Type tips to see every SSC alias and keyboard shortcut."
+  "|Type aliases to see just the table of SSC aliases."
 )
 
 _ssc_tip_available() {
@@ -277,7 +278,7 @@ _ssc_tips_show() {
   print -r -- ""
 
   if (( $+functions[__zoxide_z] )); then
-    folders=("cd docs" "Jump to the folder you use most that matches docs (zoxide)"
+    folders=("cd my-app" "Jump to a folder you visited before, from anywhere, by part of its name (zoxide)"
              "cd -" "Go back to the previous folder")
     (( ! $+functions[__zoxide_zi] )) || folders+=("zi" "Pick one of your recent folders from a list")
     print -r -- "$_ssc_c[head]Folders$_ssc_c[reset]"
@@ -304,6 +305,12 @@ _ssc_tips_show() {
   fi
   _ssc_tips_rows "${update[@]}"
   print -r -- ""
+}
+
+# The alias table on its own, as the installer shows it.
+aliases() {
+  _ssc_tips_colors
+  _ssc_tips_aliases
 }
 
 tips() {

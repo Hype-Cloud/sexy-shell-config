@@ -138,6 +138,13 @@ class ShellTests(unittest.TestCase):
         self.assertNotIn("python", self.aliases())
         self.env["PATH"] = hidden
 
+    def test_aliases_shows_the_alias_table_alone(self):
+        self.install()
+        result = self.zsh("aliases")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Restart Zsh", result.stdout)
+        self.assertNotIn("Keyboard shortcuts", result.stdout)
+
     # browse and o
 
     def test_browse_opens_the_default_browser_on_each_platform(self):

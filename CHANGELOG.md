@@ -47,6 +47,9 @@
   before.
 - `python` runs `python3` where there is no `python` command, as on a new Mac.
   A `python` of its own (virtual environment, pyenv, system) is left alone.
+- `aliases` shows just the alias table, as the installer does.
+- The zoxide tip and `tips` use `cd my-app` as the example instead of
+  `cd docs`, which is also the name of the `docs` alias.
 
 ## v0.1.14
 
