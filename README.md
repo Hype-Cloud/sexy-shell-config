@@ -25,8 +25,13 @@ MesloLGS NF fonts for your account:
   If you decline, only the font step is rolled back.
 - **iTerm2**: if you run the installer in iTerm2, or iTerm2 is already
   installed, nothing more happens. Otherwise the installer offers to install
-  it through Homebrew (default: no). In iTerm2, select **MesloLGS NF** under
-  **Settings → Profiles → Text → Font**.
+  it through Homebrew (default: no). The installer adds a **Sexy Shell Config**
+  iTerm2 profile with MesloLGS NF that inherits everything else from your
+  default profile. If iTerm2 is not running, it becomes the default profile.
+  If you run the installer inside iTerm2, the current tab switches to it, and
+  you can make it the default under **Settings → Profiles → Other Actions →
+  Set as Default**. Restore removes the profile and your previous default
+  profile comes back.
 
 Files that curl downloads are not quarantined, so macOS Gatekeeper does not
 ask about them. You do not need to change any security setting. Other dialogs

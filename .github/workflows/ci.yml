@@ -46,6 +46,19 @@ jobs:
           cmp "$HOME/original-zshrc" "$HOME/.zshrc"
           test "$(stat -f %Lp "$HOME/.zshrc")" = 640
           test ! -e "$HOME/.p10k.zsh"
+
+          # The iTerm2 profile against the real defaults command and plist format.
+          key='Default Bookmark Guid'
+          guid=5EC5C0F1-55C0-4C0F-9A11-5E5C0F1C0F1E
+          profile="$HOME/Library/Application Support/iTerm2/DynamicProfiles/sexy-shell-config.json"
+          defaults write com.googlecode.iterm2 "$key" -string CI-ORIGINAL
+          ./install.sh install --yes --skip-deps --iterm2-profile
+          python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "$profile"
+          test "$(defaults read com.googlecode.iterm2 "$key")" = "$guid"
+          ./install.sh restore
+          test ! -e "$profile"
+          test "$(defaults read com.googlecode.iterm2 "$key")" = CI-ORIGINAL
+          defaults delete com.googlecode.iterm2 "$key"
   linux:
     runs-on: ubuntu-24.04
     strategy:

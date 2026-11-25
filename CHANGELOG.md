@@ -3,6 +3,12 @@
 ## v0.1.8
 
 - The installer logo and version line are centered on the terminal width.
+- iTerm2 gets a **Sexy Shell Config** profile with MesloLGS NF, so the icons
+  work without changing fonts by hand. It is an iTerm2 Dynamic Profile that
+  inherits everything else from your default profile. When iTerm2 is not
+  running it becomes the default; when the installer runs inside iTerm2, the
+  current tab switches to it. Restore removes it and brings back your
+  previous default profile.
 - After installing, the installer shows how to load SSC right away
   (`exec zsh -l`) and introduces the `reload` alias, highlighted like the
   alias table.

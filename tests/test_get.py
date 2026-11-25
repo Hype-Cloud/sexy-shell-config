@@ -171,13 +171,13 @@ class GetScriptTests(unittest.TestCase):
         base = "install --yes {} --install-homebrew {}"
         cases = [
             ("missing, accepted", {"TERM_PROGRAM": "Apple_Terminal"}, "1\n\ny\n",
-             base.format("--force-nano", "--macos-terminal --with-iterm2"), True),
+             base.format("--force-nano", "--macos-terminal --with-iterm2 --iterm2-profile"), True),
             ("missing, default no", {"TERM_PROGRAM": "Apple_Terminal"}, "1\n\n\n",
              base.format("--force-nano", "--macos-terminal"), True),
             ("running in iTerm2", {"TERM_PROGRAM": "iTerm.app"}, "1\nn\n",
-             base.format("--no-force-nano", "--fonts"), False),
+             base.format("--no-force-nano", "--fonts --iterm2-profile"), False),
             ("iTerm2 inside tmux", {"TERM_PROGRAM": "tmux", "LC_TERMINAL": "iTerm2"}, "1\n\n",
-             base.format("--force-nano", "--fonts"), False),
+             base.format("--force-nano", "--fonts --iterm2-profile"), False),
         ]
         for name, env, answers, expected, asked in cases:
             with self.subTest(name):
@@ -190,7 +190,7 @@ class GetScriptTests(unittest.TestCase):
         (self.home / "Applications/iTerm.app").mkdir(parents=True)
         (self.root / "python-calls").unlink()
         result = self.run_get("1\n\n", env={"TERM_PROGRAM": "Apple_Terminal"})
-        self.assertEqual(self.calls(), [base.format("--force-nano", "--macos-terminal")])
+        self.assertEqual(self.calls(), [base.format("--force-nano", "--macos-terminal --iterm2-profile")])
         self.assertNotIn("Install iTerm2 through Homebrew?", result.stdout)
         self.assertIn("iTerm2 is installed", result.stdout)
 

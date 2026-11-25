@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import shutil
@@ -84,6 +85,85 @@ class TerminalSetupTests(unittest.TestCase):
         self.assertEqual(set(command[1:-2:2]), {"-e"})
         self.assertEqual(statements[0], "-- Terminal.sdef codes let this compile on runners without a logged-in Terminal.")
         self.assertIn("end run", statements)
+
+    def fake_iterm2(self, default="G-USER", running=False):
+        """Simulate iTerm2's preferences domain and process for the profile helpers."""
+        import plistlib
+        state = {"default": default, "running": running, "writes": []}
+
+        def run(command, **kwargs):
+            if command[:2] == ["/usr/bin/defaults", "export"]:
+                preferences = {"New Bookmarks": [{"Name": "My Profile", "Guid": "G-USER"}]}
+                if state["default"] is not None:
+                    preferences["Default Bookmark Guid"] = state["default"]
+                return subprocess.CompletedProcess(command, 0, plistlib.dumps(preferences), b"")
+            if command[:2] == ["/usr/bin/defaults", "write"]:
+                state["default"] = command[-1]
+                state["writes"].append(command[-1])
+            elif command[:2] == ["/usr/bin/defaults", "delete"]:
+                state["default"] = None
+                state["writes"].append(None)
+            elif command[0] == "/usr/bin/pgrep":
+                return subprocess.CompletedProcess(command, 0 if state["running"] else 1)
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        return state, patch.object(terminal_setup.subprocess, "run", side_effect=run)
+
+    def test_iterm2_profile_becomes_default_and_restores_the_previous_one(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home, record = Path(temp), Path(temp) / "data/iterm2-profile.json"
+            state, mocked = self.fake_iterm2()
+            with mocked:
+                self.assertEqual(terminal_setup.setup_iterm2_profile(home, record), "default")
+                profile = json.loads(terminal_setup.iterm2_profile_path(home).read_text())["Profiles"][0]
+                self.assertEqual(profile["Guid"], terminal_setup.ITERM2_GUID)
+                self.assertEqual(profile["Normal Font"], "MesloLGS-NF-Regular 13")
+                self.assertEqual(profile["Dynamic Profile Parent Name"], "My Profile")
+                self.assertEqual(state["default"], terminal_setup.ITERM2_GUID)
+                # An update keeps the original default and parent in the record.
+                self.assertEqual(terminal_setup.setup_iterm2_profile(home, record), "default")
+                self.assertEqual(json.loads(record.read_text())["previous_default"], "G-USER")
+                self.assertEqual(terminal_setup.remove_iterm2_profile(home, record), "restored")
+            self.assertEqual(state["default"], "G-USER")
+            self.assertFalse(terminal_setup.iterm2_profile_path(home).exists())
+            self.assertFalse(record.exists())
+            with mocked:
+                self.assertIsNone(terminal_setup.remove_iterm2_profile(home, record))
+
+    def test_iterm2_profile_leaves_the_default_alone_while_iterm2_runs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home, record = Path(temp), Path(temp) / "data/iterm2-profile.json"
+            state, mocked = self.fake_iterm2(running=True)
+            with mocked:
+                self.assertEqual(terminal_setup.setup_iterm2_profile(home, record), "added")
+                self.assertEqual(state["writes"], [])
+                self.assertTrue(terminal_setup.iterm2_profile_path(home).exists())
+                state["default"] = terminal_setup.ITERM2_GUID  # The user set it as default by hand.
+                self.assertEqual(terminal_setup.remove_iterm2_profile(home, record), "manual")
+                self.assertEqual(state["writes"], [])
+
+    def test_iterm2_profile_on_a_fresh_iterm2_has_no_parent_and_restore_clears_the_default(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home, record = Path(temp), Path(temp) / "data/iterm2-profile.json"
+            state, mocked = self.fake_iterm2(default=None)
+            with mocked:
+                terminal_setup.setup_iterm2_profile(home, record)
+                profile = json.loads(terminal_setup.iterm2_profile_path(home).read_text())["Profiles"][0]
+                self.assertNotIn("Dynamic Profile Parent Name", profile)
+                terminal_setup.remove_iterm2_profile(home, record)
+            self.assertEqual(state["writes"], [terminal_setup.ITERM2_GUID, None])
+
+    def test_installer_adds_and_restore_removes_the_iterm2_profile(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            state, mocked = self.fake_iterm2()
+            with mocked, patch.dict(os.environ, {"TERM_PROGRAM": "Apple_Terminal"}):
+                self.run_installer(home, "--iterm2-profile")
+                self.assertTrue(terminal_setup.iterm2_profile_path(home).exists())
+                self.assertEqual(len(list((home / "Library/Fonts").glob("*.ttf"))), 4)
+                self.run_installer(home, "restore")
+            self.assertFalse(terminal_setup.iterm2_profile_path(home).exists())
+            self.assertEqual(state["default"], "G-USER")
 
     def test_iterm2_installs_or_upgrades_the_stable_cask(self):
         for installed, expected in [

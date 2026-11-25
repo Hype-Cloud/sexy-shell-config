@@ -445,6 +445,31 @@ def build_plan(home, previous, backups, command, allow_restore_edits=False, forc
     return changes, updated, originals
 
 
+def show_iterm2_status(status):
+    from terminal_setup import ITERM2_PROFILE, inside_iterm2
+
+    settings = "iTerm2 > Settings > Profiles"
+    if status == "default":
+        print(f"New iTerm2 windows use the {ITERM2_PROFILE!r} profile with MesloLGS NF.")
+    elif status == "added":
+        print(f"Added the {ITERM2_PROFILE!r} iTerm2 profile with MesloLGS NF. To use it for new windows, "
+              f"open {settings}, select it, and choose Other Actions > Set as Default.")
+    elif status == "restored":
+        print("Removed the Sexy Shell Config iTerm2 profile and restored your default profile.")
+    elif status == "manual":
+        print(f"Removed the Sexy Shell Config iTerm2 profile. Choose your previous default in {settings} "
+              "> Other Actions > Set as Default.")
+    if status in ("default", "added") and inside_iterm2() and not os.environ.get("TMUX") \
+            and sys.stdout.isatty():
+        # iTerm2's escape sequence for switching the current session's profile,
+        # so the icons appear right away. Give iTerm2 a moment to load the file.
+        import time
+
+        time.sleep(1)
+        print(f"\033]1337;SetProfile={ITERM2_PROFILE}\a", end="", flush=True)
+        print("This tab switched to the new profile.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("install", "update", "restore", "uninstall", "recover"), nargs="?")
@@ -460,14 +485,16 @@ def main():
     parser.add_argument("--macos-terminal", action="store_true", help="Manage Apple Terminal profile fonts.")
     parser.add_argument("--fonts", action="store_true",
                         help="Install the bundled MesloLGS NF fonts for your account (macOS).")
+    parser.add_argument("--iterm2-profile", action="store_true",
+                        help="Add an iTerm2 profile with MesloLGS NF and make it the default (macOS).")
     parser.add_argument("--with-iterm2", action="store_true", help="Install or update stable iTerm2 first.")
     args = parser.parse_args()
     if (args.skip_deps or args.command in ("uninstall", "restore", "recover")) and (args.install_homebrew or args.with_tools):
         parser.error("--install-homebrew and --with-tools require dependency installation")
     print(detect_platform())
     mac = platform.system() == "Darwin"
-    if not mac and (args.macos_terminal or args.with_iterm2 or args.fonts):
-        parser.error("--macos-terminal, --fonts and --with-iterm2 require macOS.")
+    if not mac and (args.macos_terminal or args.with_iterm2 or args.fonts or args.iterm2_profile):
+        parser.error("--macos-terminal, --fonts, --iterm2-profile and --with-iterm2 require macOS.")
     if args.with_iterm2 and (args.skip_deps or args.command in ("uninstall", "restore", "recover")):
         parser.error("--with-iterm2 requires dependency installation")
     if args.install_homebrew and not mac:
@@ -483,6 +510,7 @@ def main():
         state = data / "state.json"
         pending = data / "write-in-progress"
         font_record = data / "terminal-fonts.json"
+        iterm2_record = data / "iterm2-profile.json"
         allowed = {home / target for target in FILES}
         allowed.update(data / "original" / source for source in FILES.values())
         allowed.update((state, font_record))
@@ -559,8 +587,12 @@ def main():
                 print("Would install or update stable iTerm2 through Homebrew first.")
             if args.macos_terminal:
                 print(f"Would {'restore' if restoring else 'configure'} Apple Terminal profile fonts.")
-            elif args.fonts and args.command != "uninstall":
+            elif (args.fonts or args.iterm2_profile) and args.command != "uninstall":
                 print(f"Would install MesloLGS NF into {home / 'Library/Fonts'}")
+            if args.iterm2_profile and args.command != "uninstall":
+                print("Would add the Sexy Shell Config profile to iTerm2 and make it the default.")
+            if args.command == "uninstall" and mac and iterm2_record.exists():
+                print("Would remove the Sexy Shell Config iTerm2 profile.")
             return
         replacing = [path.name for path, before in managed_changes if before is not None]
         if replacing and not manifest and not args.yes:
@@ -582,7 +614,7 @@ def main():
             cancel_hint("Checking and installing dependencies.")
             install_dependencies(data, args.install_homebrew, args.with_tools)
         profiles = []
-        if args.fonts and not args.macos_terminal and args.command != "uninstall":
+        if (args.fonts or args.iterm2_profile) and not args.macos_terminal and args.command != "uninstall":
             from terminal_setup import install_fonts
 
             install_fonts(home)
@@ -618,7 +650,20 @@ def main():
                     with finish_rollback():
                         recover_transaction(json.loads(journal), pending, allowed, False)
                 raise
+        iterm2_status = None
+        if mac and (args.iterm2_profile or args.command == "uninstall"):
+            import terminal_setup
+
+            try:
+                if args.command == "uninstall":
+                    iterm2_status = terminal_setup.remove_iterm2_profile(home, iterm2_record)
+                else:
+                    iterm2_status = terminal_setup.setup_iterm2_profile(home, iterm2_record)
+            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                print(f"The iTerm2 profile could not be updated. {error}", file=sys.stderr)
     print("Done.")
+    if iterm2_status:
+        show_iterm2_status(iterm2_status)
     if args.command != "uninstall":
         show_shortcuts(shortcuts)
         print()

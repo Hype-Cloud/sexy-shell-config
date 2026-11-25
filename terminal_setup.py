@@ -1,6 +1,8 @@
-"""Install bundled fonts and manage the Apple Terminal profile font."""
+"""Install bundled fonts, manage the Apple Terminal profile font and the iTerm2 profile."""
 import json
+import os
 from pathlib import Path
+import plistlib
 import subprocess
 
 from install import ROOT, bootstrap_brew, find_brew, snapshot, write
@@ -70,3 +72,91 @@ def install_fonts(home):
 def set_profile_font(profile, font):
     if terminal_font("set", profile, font) != font:
         raise ValueError(f"Terminal did not set the requested font in profile {profile!r}.")
+
+
+# iTerm2 profile with MesloLGS NF. It is a Dynamic Profile: one JSON file that
+# iTerm2 loads by itself and that never edits the user's existing profiles.
+ITERM2_DOMAIN = "com.googlecode.iterm2"
+ITERM2_PROFILE = "Sexy Shell Config"
+ITERM2_GUID = "5EC5C0F1-55C0-4C0F-9A11-5E5C0F1C0F1E"
+ITERM2_FONT = "MesloLGS-NF-Regular 13"
+
+
+def iterm2_profile_path(home):
+    return home / "Library/Application Support/iTerm2/DynamicProfiles/sexy-shell-config.json"
+
+
+def iterm2_preferences():
+    result = subprocess.run(["/usr/bin/defaults", "export", ITERM2_DOMAIN, "-"], capture_output=True)
+    if result.returncode:
+        return {}
+    try:
+        preferences = plistlib.loads(result.stdout)
+    except (plistlib.InvalidFileException, ValueError):
+        return {}
+    return preferences if isinstance(preferences, dict) else {}
+
+
+def iterm2_running():
+    return subprocess.run(["/usr/bin/pgrep", "-xq", "iTerm2"]).returncode == 0
+
+
+def inside_iterm2():
+    return os.environ.get("TERM_PROGRAM") == "iTerm.app" or os.environ.get("LC_TERMINAL") == "iTerm2"
+
+
+def set_iterm2_default(guid):
+    if guid is None:
+        subprocess.run(["/usr/bin/defaults", "delete", ITERM2_DOMAIN, "Default Bookmark Guid"],
+                       capture_output=True)
+    else:
+        subprocess.run(["/usr/bin/defaults", "write", ITERM2_DOMAIN, "Default Bookmark Guid",
+                        "-string", guid], check=True)
+
+
+def setup_iterm2_profile(home, record_path):
+    """Add the profile and make it the default while iTerm2 is not running.
+
+    Returns "default" when the profile is (now) the default for new windows,
+    or "added" when iTerm2 is running and would overwrite the change on quit.
+    """
+    previous = snapshot(record_path)
+    record = json.loads(previous[0]) if previous else {}
+    preferences = iterm2_preferences()
+    current = preferences.get("Default Bookmark Guid")
+    if "previous_default" not in record:
+        record["previous_default"] = current if current != ITERM2_GUID else None
+        record["parent"] = next((profile.get("Name") for profile in preferences.get("New Bookmarks", [])
+                                 if isinstance(profile, dict) and profile.get("Guid") == current), None)
+    profile = {"Name": ITERM2_PROFILE, "Guid": ITERM2_GUID,
+               "Normal Font": ITERM2_FONT, "Non Ascii Font": ITERM2_FONT}
+    if record["parent"]:
+        # Inherit colors and everything else from the profile the user had as default.
+        profile["Dynamic Profile Parent Name"] = record["parent"]
+    write(record_path, (json.dumps(record).encode(), 0o600))
+    write(iterm2_profile_path(home), (json.dumps({"Profiles": [profile]}, indent=2).encode() + b"\n", 0o644))
+    if current == ITERM2_GUID:
+        return "default"
+    if iterm2_running():
+        return "added"
+    set_iterm2_default(ITERM2_GUID)
+    return "default"
+
+
+def remove_iterm2_profile(home, record_path):
+    """Undo setup_iterm2_profile. Returns None, "restored" or "manual"."""
+    previous = snapshot(record_path)
+    if previous is None:
+        return None
+    record = json.loads(previous[0])
+    path = iterm2_profile_path(home)
+    if path.is_file() and ITERM2_GUID in path.read_text(encoding="utf-8", errors="replace"):
+        path.unlink()
+    result = "restored"
+    if iterm2_preferences().get("Default Bookmark Guid") == ITERM2_GUID:
+        if iterm2_running():
+            result = "manual"
+        else:
+            set_iterm2_default(record.get("previous_default"))
+    write(record_path, None)
+    return result

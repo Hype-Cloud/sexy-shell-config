@@ -143,9 +143,12 @@ main() {
       case "$(iterm2_state)" in
         missing)
           ask 'iTerm2 is a terminal app that shows this setup at its best. Install iTerm2 through Homebrew? [y/N] '
-          case "$answer" in y|Y|yes|YES) options+=(--with-iterm2) ;; esac ;;
+          case "$answer" in y|Y|yes|YES) options+=(--with-iterm2 --iterm2-profile) ;; esac ;;
         installed)
+          options+=(--iterm2-profile)
           printf 'iTerm2 is installed. For the best experience, run SSC in iTerm2 after the installation.\n' ;;
+        running)
+          options+=(--iterm2-profile) ;;
       esac
     fi
   else
@@ -190,8 +193,8 @@ main() {
     # This shell still runs the old configuration, so the reload alias does not exist here yet.
     printf '\nOpen a new terminal window or run %sexec zsh -l%s to load SSC.\n' "$cyan" "$plain"
     printf 'From then on, your new alias %sreload%s restarts the shell the same way.\n' "$cyan" "$plain"
-    if [[ $system == Darwin && ${TERM_PROGRAM:-} != Apple_Terminal ]]; then
-      printf 'Select MesloLGS NF in your terminal profile to see the icons (iTerm2: Settings > Profiles > Text > Font).\n'
+    if [[ $system == Darwin && ${TERM_PROGRAM:-} != Apple_Terminal && $(iterm2_state) != running ]]; then
+      printf 'Select MesloLGS NF in your terminal profile to see the icons.\n'
     fi
   fi
   return "$status"
