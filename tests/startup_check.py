@@ -66,6 +66,27 @@ def session(commands, columns=120, settle=5.0):
     return ANSI.sub("", output.decode("utf-8", "replace"))
 
 
+def median_ms(command, runs):
+    import statistics
+    times = []
+    for _ in range(runs):
+        start = time.perf_counter()
+        subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=60)
+        times.append((time.perf_counter() - start) * 1000)
+    return statistics.median(times)
+
+
+def report_startup_time():
+    """Print the shell start time. Without a terminal the greeting is skipped,
+    so the Fastfetch time is measured separately and added."""
+    subprocess.run([zsh(), "-lic", "exit"], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    shell = median_ms([zsh(), "-lic", "exit"], 15)
+    greeting = median_ms(["fastfetch", "--pipe", "false"], 5) if shutil.which("fastfetch") else 0
+    print(f"Startup time: shell {shell:.0f} ms + Fastfetch {greeting:.0f} ms "
+          f"= about {shell + greeting:.0f} ms (median)")
+
+
 def main():
     if not shutil.which("fastfetch", path=subprocess.check_output(
             [zsh(), "-lc", "print -r -- $PATH"], text=True).strip()):
@@ -109,6 +130,7 @@ def main():
         expect(f"{name} stays quiet", MARKER not in result.stdout + result.stderr,
                result.stdout + result.stderr)
 
+    report_startup_time()
     if failures:
         sys.exit(f"{len(failures)} startup check(s) failed.")
     print("All startup checks passed.")
