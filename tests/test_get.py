@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,7 @@ def render(template, version, checksum, brew=None):
         # The Command Line Tools and their request file are system paths too.
         script = script.replace("SSC_CLT=/Library/Developer/CommandLineTools", f"SSC_CLT={root}/clt")
         script = script.replace("SSC_CLT_REQUEST=/tmp/", f"SSC_CLT_REQUEST={root}/")
+        script = script.replace("SSC_CLT_SEARCH_LIMIT=600", "SSC_CLT_SEARCH_LIMIT=2")
     return script
 
 
@@ -585,6 +587,29 @@ class BootstrapTests(GetScriptBase):
         log = self.log()
         self.assertNotIn("softwareupdate -i", "\n".join(log))
         self.assertIn("homebrew-installer clt=", log)
+
+    def test_a_search_apple_never_answers_is_stopped(self):
+        self.fake_command_line_tools()
+        self.tool("softwareupdate", f'echo "softwareupdate $*" >> "{self.root}/log"; exec sleep 30\n')
+        started = time.monotonic()
+        result = self.source("ensure_command_line_tools")
+        self.assertLess(time.monotonic() - started, 15)  # The limit is 2 seconds in tests.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Homebrew tries another way next", result.stdout)
+
+    def test_manual_download_page_opens_and_the_installer_waits_for_the_tools(self):
+        self.fake_command_line_tools(offered=False)
+        self.tool("sw_vers", 'echo 26.1\n')
+        # The person installs the package from the page; here, "open" does it.
+        self.tool("open", f'echo "open $*" >> "{self.root}/log"; mkdir -p "{self.clt_git.parent}"; '
+                          f'(sleep 1; touch "{self.clt_git}") &\n')
+        result = self.source("wait_for_manual_command_line_tools")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("open https://developer.apple.com/download/all/?q=Command%20Line%20Tools%20for%20Xcode%2026",
+                      self.log())
+        self.assertIn('Download the newest "Command Line Tools for Xcode 26.x"', result.stdout)
+        self.assertIn("SSC waits here and continues by itself", result.stdout)
+        self.assertTrue(self.clt_git.exists())
 
     def test_installed_command_line_tools_are_not_searched_for(self):
         self.fake_sudo()

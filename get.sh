@@ -25,6 +25,7 @@ SSC_HOMEBREW_INSTALLER=https://raw.githubusercontent.com/Homebrew/install/HEAD/i
 # Apple's Command Line Tools, and the file that makes softwareupdate list them.
 SSC_CLT=/Library/Developer/CommandLineTools
 SSC_CLT_REQUEST=/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
+SSC_CLT_SEARCH_LIMIT=600  # Seconds before SSC stops waiting for Apple's answer.
 
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
@@ -50,15 +51,23 @@ ensure_native_mac() {
   fail 'This terminal runs under Rosetta. Run the installer as bash -c "$(curl -fsSL URL)", or turn off "Open using Rosetta" for your terminal app in Finder (Get Info).'
 }
 
-# progress MESSAGE PID [LOG]: waits for PID and returns its exit status. In a
-# terminal it shows a moving bar and the elapsed time, so a long silent step
-# does not look stuck. When LOG reports a percentage, the bar shows it instead.
+# progress MESSAGE PID [LOG] [LIMIT]: waits for PID and returns its exit
+# status. In a terminal it shows a moving bar and the elapsed time, so a long
+# silent step does not look stuck. When LOG reports a percentage, the bar shows
+# it instead. After LIMIT seconds (if set) it stops PID and returns 124.
 progress() {
-  local message=$1 pid=$2 log=${3:-} start=$SECONDS width=20 position=0 step=1 percent filled bar line columns
-  if [[ -t 1 ]]; then
-    columns=$(terminal_columns)
-    # ps, not kill -0: the process may run as root through sudo.
-    while ps -p "$pid" >/dev/null 2>&1; do
+  local message=$1 pid=$2 log=${3:-} limit=${4:-0} start=$SECONDS width=20 position=0 step=1
+  local percent filled bar line columns='' tty=''
+  if [[ -t 1 ]]; then tty=yes; columns=$(terminal_columns); fi
+  # ps, not kill -0: the process may run as root through sudo.
+  while ps -p "$pid" >/dev/null 2>&1; do
+    if (( limit > 0 && SECONDS - start >= limit )); then
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      [[ -z $tty ]] || printf '\r\033[K'
+      return 124
+    fi
+    if [[ -n $tty ]]; then
       percent=''
       if [[ -n $log && -r $log ]]; then
         percent=$(LC_ALL=C tr '\r' '\n' <"$log" | grep -Eo '[0-9]{1,3}(\.[0-9]+)?%' | tail -n 1 | cut -d. -f1 | tr -d %)
@@ -78,17 +87,18 @@ progress() {
       # One line that fits, so \r can redraw it.
       (( columns < 2 )) || line=${line:0:columns-1}
       printf '\r\033[K%s' "$line"
-      sleep 1
-    done
-    printf '\r\033[K'
-  fi
+    fi
+    sleep 1
+  done
+  [[ -z $tty ]] || printf '\r\033[K'
   wait "$pid"
 }
 
 # Installs Apple's Command Line Tools the way Homebrew does, with the same
 # administrator authorization, but with visible progress: Apple's update
 # service can take minutes to answer and Homebrew prints nothing meanwhile.
-# If this does not work, Homebrew tries again with its own fallback.
+# When the service does not offer them, a person at the terminal is guided
+# through Apple's download page; without one, Homebrew tries its own way.
 ensure_command_line_tools() {
   [[ -e $SSC_CLT/usr/bin/git ]] && return 0
   local log label start=$SECONDS
@@ -98,22 +108,46 @@ ensure_command_line_tools() {
   log=$(mktemp)
   touch "$SSC_CLT_REQUEST" 2>/dev/null || sudo -n touch "$SSC_CLT_REQUEST" 2>/dev/null || true
   softwareupdate -l >"$log" 2>&1 &
-  progress "Searching Apple's servers" $! || true
+  # Apple's service sometimes never answers. Give up after a while instead.
+  progress "Searching Apple's servers" $! '' "$SSC_CLT_SEARCH_LIMIT" || true
   label=$(grep -B 1 -E 'Command Line Tools' "$log" | awk -F'*' '/^ *\*/ {print $2}' |
     sed -e 's/^ *Label: //' -e 's/^ *//' | sort -V | tail -n 1) || label=''
   if [[ -n $label ]]; then
     # shellcheck disable=SC2024 # The log belongs to the user on purpose.
     sudo -n softwareupdate -i "$label" >"$log" 2>&1 &
     progress 'Downloading and installing' $! "$log" || true
-    [[ ! -e $SSC_CLT/usr/bin/git ]] || sudo -n xcode-select --switch "$SSC_CLT" >/dev/null 2>&1 || true
   fi
   rm -f -- "$SSC_CLT_REQUEST" 2>/dev/null || sudo -n rm -f -- "$SSC_CLT_REQUEST" 2>/dev/null || true
   rm -f -- "$log"
-  if [[ -e $SSC_CLT/usr/bin/git ]]; then
-    printf 'Command Line Tools installed in %d:%02d.\n' $(( (SECONDS - start) / 60 )) $(( (SECONDS - start) % 60 ))
-  else
-    printf "Apple's update service did not install the Command Line Tools. Homebrew tries another way next.\n"
+  if [[ ! -e $SSC_CLT/usr/bin/git ]]; then
+    if [[ -t 3 && -t 1 ]]; then
+      wait_for_manual_command_line_tools
+    else
+      printf "Apple's update service did not install the Command Line Tools. Homebrew tries another way next.\n"
+      return 0
+    fi
   fi
+  sudo -n xcode-select --switch "$SSC_CLT" >/dev/null 2>&1 || true
+  printf 'Command Line Tools installed in %d:%02d.\n' $(( (SECONDS - start) / 60 )) $(( (SECONDS - start) % 60 ))
+}
+
+# The last resort: Apple's download page, opened in the default browser. SSC
+# waits until the tools are installed and then continues by itself.
+wait_for_manual_command_line_tools() {
+  local major url
+  major=$(sw_vers -productVersion 2>/dev/null) || major=''
+  major=${major%%.*}
+  url="https://developer.apple.com/download/all/?q=Command%20Line%20Tools%20for%20Xcode%20${major}"
+  printf "\nApple's update service does not offer the Command Line Tools for this Mac right now.\n"
+  printf 'Install them by hand instead, which takes about 5 minutes:\n'
+  printf '  1. Sign in with your Apple ID on the page that opens. It is free.\n'
+  printf '  2. Download the newest "Command Line Tools for Xcode %s.x" that is not a beta.\n' "${major:-}"
+  printf '  3. Open the downloaded file, then "Command Line Tools.pkg" in it, and install.\n'
+  printf 'The page: %s\n' "$url"
+  printf 'SSC waits here and continues by itself. To stop, press Ctrl+C and run SSC again later.\n'
+  open "$url" >/dev/null 2>&1 || true
+  ( while [[ ! -e $SSC_CLT/usr/bin/git ]]; do sleep 2; done ) &
+  progress 'Waiting for the Command Line Tools' $!
 }
 
 # Installs the native Homebrew with its official installer if it is missing.

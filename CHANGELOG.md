@@ -28,8 +28,10 @@
   bar with the elapsed time while Apple's update service searches, the
   percentage while they download when macOS reports it, and a note up front
   that this usually takes 5-20 minutes. Homebrew then finds them and no longer
-  waits silently. If Apple's service does not offer them, Homebrew tries its
-  own way as before.
+  waits silently. The search stops after 10 minutes. When Apple's service does
+  not offer them (seen twice on a macOS 26.1 Mac), SSC opens Apple's download
+  page, says which package to install and continues by itself once they are
+  installed. Without a terminal, Homebrew tries its own way as before.
 - Homebrew no longer stops to ask "Do you want to proceed with the
   installation?" before installing SSC's tools and their dependencies. Its new
   default ask mode is turned off for SSC's own installs (`HOMEBREW_NO_ASK`);
