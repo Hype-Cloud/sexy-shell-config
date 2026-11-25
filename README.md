@@ -7,25 +7,55 @@ A Zsh setup built around Powerlevel10k, Oh My Zsh, Fastfetch, eza, zoxide, and f
 ### macOS disk image
 
 On Apple Silicon, download the `macos-arm64.dmg` from Releases and verify its
-SHA-256 against `SHA256SUMS`. Open the disk image and choose one installer:
+SHA-256 against `SHA256SUMS`. Open the disk image and double-click
+**Install Sexy Shell Config**, the only item on it. A menu in Terminal offers:
 
-- **Install Config** installs Zsh and sets up MesloLGS NF in Apple Terminal.
-- **Install Config with iTerm2** first installs or upgrades stable iTerm2
-  through Homebrew, then installs the same shell configuration. We recommend
-  this option for the best experience. For an existing copy installed outside
-  Homebrew, use **iTerm2 → Check for Updates**. Choose **MesloLGS NF** in
-  iTerm2 or use the bundled profile described below.
+1. **Install or update** installs Zsh and sets up MesloLGS NF in Apple Terminal.
+2. **Install or update, and install or update iTerm2** first installs or
+   upgrades stable iTerm2 through Homebrew, then installs the same shell
+   configuration. We recommend this option for the best experience. For an
+   existing copy installed outside Homebrew, use **iTerm2 → Check for Updates**.
+   Choose **MesloLGS NF** in iTerm2 or use the bundled profile described below.
+3. **Restore your original shell configuration** restores the shell
+   configuration and the previous Apple Terminal profile fonts. Font files,
+   Homebrew packages, and iTerm2 stay installed.
 
-Both options install the bundled fonts for your account and set the font
-in Apple Terminal's default and startup profiles. Open a new Terminal window
-afterward. macOS may ask whether to allow the installer to control Terminal.
+The install options install the bundled fonts for your account and set the
+font in Apple Terminal's default and startup profiles. Open a new terminal
+window afterward.
 
-The disk image is unsigned. Check Apple's guidance if macOS asks you to
-confirm the first launch. The installer prints the restore command when it
-finishes. To undo the setup, mount the image and run
-`"/Volumes/Sexy Shell Config/.ssc/macos/Restore Config.command"` in Terminal.
-This restores the shell configuration and the previous Apple Terminal profile
-fonts. Font files, Homebrew packages, and iTerm2 stay installed.
+#### First launch and Gatekeeper
+
+The disk image is not signed with an Apple Developer ID and not notarized, so
+macOS cannot verify it. macOS asks for your approval once, the standard way:
+
+1. Double-click **Install Sexy Shell Config**. macOS reports that it could not
+   verify the item. Choose **Done** (not **Move to Trash**).
+2. Open **System Settings → Privacy & Security**, scroll to **Security**, and
+   click **Open Anyway** next to *Install Sexy Shell Config*. Confirm with
+   your password or Touch ID, then choose **Open Anyway** again.
+
+The launcher is the only executable file on the disk image. It hands the rest
+of the installer to the system's `python3` and `osascript` as data, so macOS has
+nothing else from this project to assess. You do not need to disable Gatekeeper
+or remove quarantine attributes, and you should not. Other dialogs you may see
+come from macOS itself, not Gatekeeper:
+
+- **Command Line Developer Tools**: if `python3` is not installed yet, macOS
+  offers to install it. Finish that, then open the launcher again.
+- **"Terminal" wants to control "Terminal"** (or iTerm2 wants to control
+  Terminal): the Automation permission used to set the Terminal profile font.
+  If you decline, only the font step fails and is rolled back.
+- **Homebrew** asks for your password the first time it installs itself.
+- **iTerm2** (option 2) shows the standard first-launch confirmation for apps
+  downloaded from the internet. iTerm2 is notarized by its developer.
+
+macOS may ask once again for a newly downloaded copy of the disk image, for
+example a later release.
+
+To avoid Gatekeeper entirely, use the command-line installation below. Files
+downloaded with `curl` in Terminal are not marked as quarantined, which is the
+same mechanism Homebrew's own installer relies on.
 
 [Apple's guidance on opening downloaded software](https://support.apple.com/en-us/102445)
 
@@ -41,6 +71,16 @@ Fastfetch is installed when available, including on Ubuntu 26.04 and Debian 13.
 On Ubuntu 24.04 the greeting is skipped unless Fastfetch is already available.
 
 Download and extract a release, or clone this repository. From its directory run:
+
+```sh
+version=v0.1.7
+curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/ssc-$version.tar.gz"
+curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/SHA256SUMS"
+grep "ssc-$version.tar.gz" SHA256SUMS | shasum -a 256 -c
+tar -xzf "ssc-$version.tar.gz" && cd "ssc-$version"
+```
+
+Then run:
 
 ```sh
 ./install.sh --dry-run
@@ -153,7 +193,12 @@ under the installer's data directory.
 
 ## Development and releases
 
-Run `python3 tests/test_install.py` and `shellcheck install.sh`.
+Run `python3 -m unittest discover -s tests` and `shellcheck install.sh macos/*.sh`.
+After installing into a test `HOME`, `python3 tests/startup_check.py` drives real
+login shells through a pseudo-terminal and checks the Fastfetch greeting with
+Powerlevel10k's instant prompt, `reload`, `status`, the compact layout and
+non-interactive shells. CI runs it on macOS and Linux. Release archives are
+built with `git archive` and are byte-for-byte reproducible from the tag.
 A `vMAJOR.MINOR.PATCH` tag runs CI and creates a draft release with a tarball
 and `SHA256SUMS`. Verify downloads using `shasum -a 256 -c SHA256SUMS` on macOS
 or `sha256sum -c SHA256SUMS` on Linux.

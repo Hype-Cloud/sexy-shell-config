@@ -25,10 +25,11 @@ def install_iterm2(home):
 
 
 def terminal_font(*args):
-    return subprocess.check_output(
-        ["/usr/bin/osascript", ROOT / "macos" / "terminal-font.applescript", *args],
-        text=True,
-    ).rstrip("\n")
+    # Pass the script as -e statements instead of a file path, so osascript
+    # never opens a file from the (possibly quarantined) disk image itself.
+    script = (ROOT / "macos" / "terminal-font.applescript").read_text(encoding="utf-8")
+    statements = [part for line in script.splitlines() if line.strip() for part in ("-e", line)]
+    return subprocess.check_output(["/usr/bin/osascript", *statements, *args], text=True).rstrip("\n")
 
 
 def font_plan(record, restore):

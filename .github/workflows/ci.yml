@@ -11,7 +11,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: brew install shellcheck gitleaks
-      - run: shellcheck install.sh macos/*.sh macos/*.command
+      - run: shellcheck install.sh macos/*.sh
       - run: osacompile -o "$RUNNER_TEMP/dotfiles-terminal-font.scpt" macos/terminal-font.applescript
       - run: |
           for file in config/zshrc config/zprofile config/*.zsh; do
@@ -41,6 +41,7 @@ jobs:
               [[ -r "$ZSH/oh-my-zsh.sh" ]] &&
               fastfetch --version >/dev/null
           '
+          python3 tests/startup_check.py
           ./install.sh restore
           cmp "$HOME/original-zshrc" "$HOME/.zshrc"
           test "$(stat -f %Lp "$HOME/.zshrc")" = 640
@@ -70,6 +71,7 @@ jobs:
               grep -iq "\"type\"[[:space:]]*:[[:space:]]*\"Disk\"" "$HOME/status-output" || { echo "Missing disk row"; exit 1; }
               if grep -iq "\"type\"[[:space:]]*:[[:space:]]*\"LocalIp\"" "$HOME/status-output"; then exit 1; fi
             fi
+            python3 tests/startup_check.py
             ./install.sh restore
             grep -qx "# original" "$HOME/.zshrc"
             test ! -e "$HOME/.p10k.zsh"

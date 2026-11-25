@@ -614,10 +614,14 @@ def main():
     if args.command != "uninstall":
         show_shortcuts(shortcuts)
         print()
-        restore = [sys.executable, str(ROOT / "install.py"), "restore"]
-        if args.macos_terminal:
-            restore.append("--macos-terminal")
-        print(f"Restore your original shell: {shlex.join(restore)}")
+        if os.environ.get("SSC_LAUNCHER") == "disk-image":
+            print("To restore your original shell, open the disk image again and choose "
+                  "3) Restore your original shell configuration.")
+        else:
+            restore = [sys.executable, str(ROOT / "install.py"), "restore"]
+            if args.macos_terminal:
+                restore.append("--macos-terminal")
+            print(f"Restore your original shell: {shlex.join(restore)}")
     elif restoring and manifest:
         print("Open a new terminal tab to load your restored configuration.")
 

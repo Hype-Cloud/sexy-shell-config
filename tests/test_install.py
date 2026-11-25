@@ -53,6 +53,15 @@ class InstallerTests(unittest.TestCase):
         result = self.execute("restore")
         self.assertNotIn("SSC aliases", result.stdout)
 
+    def test_restore_hint_points_to_the_disk_image_menu_when_launched_from_it(self):
+        result = self.execute("install")
+        self.assertIn(f"{self.repo / 'install.py'} restore", result.stdout)
+        self.execute("restore")
+        self.env["SSC_LAUNCHER"] = "disk-image"
+        result = self.execute("install")
+        self.assertIn("open the disk image again and choose 3) Restore", result.stdout)
+        self.assertNotIn(str(self.repo), result.stdout.split("Configuration backup")[0])
+
     def test_alias_summary_colors_and_platform_commands(self):
         for mac, command in [(True, "ifconfig"), (False, "ip address")]:
             output = io.StringIO()
