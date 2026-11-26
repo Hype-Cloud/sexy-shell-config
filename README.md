@@ -1,299 +1,269 @@
 # Sexy Shell Config (SSC)
 
-A Zsh setup built around Powerlevel10k, Oh My Zsh, Fastfetch, eza, zoxide, and fzf.
+**Lower the learning curve, not the capabilities.**
+
+SSC turns the plain macOS or Linux terminal into a friendly, good-looking and
+fully capable Zsh setup in one step. It is made for people who are new to the
+terminal: beginners, students and vibe coders who work with AI coding
+assistants. It is the same toolset professionals use, without weeks of setting
+it up.
+
+- **Zero prerequisites. One command.** Nothing to install by hand first. SSC
+  brings what it needs, including Homebrew on a Mac. *Zero prerequisites* means
+  no tools you have to install yourself. SSC still installs dependencies, and
+  macOS may ask for your administrator password once.
+- **Apple Silicon native. No Rosetta required.** Every tool runs as a native
+  ARM64 build on M1 and later Macs.
+- **Safe to try.** SSC backs up your current shell settings before it changes
+  anything, rolls back if you cancel, and `ssc-restore` brings your original
+  setup back at any time.
 
 ## Install
 
-### Quick install (macOS and Linux)
-
-Open Terminal (or iTerm2) and run:
+Open **Terminal** (or iTerm2) and paste:
 
 ```sh
 bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh)"
 ```
 
-A menu offers **1) Install or update** and **2) Restore your original shell
-configuration**. `get.sh` downloads the release archive it was built for,
-checks its SHA-256 (pinned inside `get.sh` by the release build), keeps a copy
-of the installer in `~/.local/share/ssc/installer` and runs it.
+Choose **1) Install or update**, answer a few questions (pressing Enter picks
+the recommended answer), and open a new terminal window when it finishes.
+That's it.
 
-#### What a new computer needs
+### What the installer asks
 
-- **Mac:** Apple silicon (M1 or later) and an administrator account. Nothing
-  else: if Homebrew is missing, the installer asks once, then macOS asks for
-  your password through `sudo` (SSC does not store it). SSC installs Homebrew
-  from its official package, after checking that it is signed by Homebrew and
-  notarized by Apple. Apple's Command Line Tools and Xcode are not needed:
-  Homebrew installs ready-made packages without them. SSC adds Homebrew to your
-  shell, so there are no PATH steps to follow, and installs Python and Git with
-  Homebrew when needed. If Homebrew is already installed, no password is needed.
-- **Apple Command Line Tools (optional, recommended):** compilers, `make` and
-  Apple's Git, which many developer tools and AI coding assistants expect. On a
-  first installation SSC asks about them with its other questions. They are
-  installed right after Homebrew, with the same password: SSC searches Apple's
-  servers for up to two minutes and shows the download progress, and S or
-  Ctrl+C skips at any time. Then SSC forgets the administrator permission and
-  installs everything else without it. If Apple's service fails, SSC can open
-  Apple's own installation window instead and continues without waiting for
-  it. SSC never depends on them. Install them later with
-  `xcode-select --install` or from
-  [Apple Developer Downloads](https://developer.apple.com/download/all/);
-  `tips` shows whether they are installed.
-- **Windows with WSL, Ubuntu or Debian:** x86-64. If Python 3 is missing, the
-  installer offers to install it with APT, which asks for your password.
+1. **Force Nano?** Nano is a terminal text editor so simple even your grandma
+   can quit it. With Yes (recommended), Git, `sudoedit` and SSC's shortcuts use
+   Nano. Choose No to keep your own editor.
+2. **iTerm2?** (Mac, only if it is not installed.) A terminal app that shows
+   this setup at its best. Optional; SSC works in Apple Terminal too.
+3. **Apple Command Line Tools?** (Mac, first installation, only if they are
+   missing.) Compilers, `make` and Git that many developer tools and AI coding
+   assistants expect. Recommended, never required.
+4. **Homebrew?** (Mac, only if it is missing.) The standard tool for adding
+   software to a Mac. SSC needs it.
 
-SSC uses only the native Homebrew in `/opt/homebrew` and installs Apple silicon
-builds. If your terminal runs under Rosetta, the installer starts itself again
-natively. An Intel Homebrew in `/usr/local` is left alone and not used, and the
-shell prefers the native one. Homebrew installs native ARM64 builds of the shell
-tools, Python and Docker Desktop. iTerm2 ships one Universal app that includes
-ARM64. Intel Macs and ARM64 Linux are not supported.
+### Supported systems
 
-On macOS it also installs Homebrew if needed, the shell dependencies, and the
-MesloLGS NF fonts for your account:
+| System | Notes |
+| --- | --- |
+| **macOS on Apple Silicon** (M1 or later) | Main platform. An administrator account is needed once, if Homebrew or the Command Line Tools are installed. |
+| **Ubuntu or Debian** (x86-64) | Uses the system's APT packages. |
+| **Windows with WSL** (Ubuntu or Debian, x86-64) | As above, inside WSL. |
 
-- **In Apple Terminal**, it sets MesloLGS NF in Terminal's default and startup
-  profiles. macOS asks once whether Terminal may control Terminal (Automation).
-  If you decline, only the font step is rolled back.
-- **iTerm2**: if you run the installer in iTerm2, or iTerm2 is already
-  installed, nothing more happens. Otherwise the installer offers to install
-  it through Homebrew (default: no). The installer adds a **Sexy Shell Config**
-  iTerm2 profile with MesloLGS NF that inherits everything else from your
-  default profile. If iTerm2 is not running, it becomes the default profile.
-  If you run the installer inside iTerm2, the current tab switches to it, and
-  you can make it the default under **Settings → Profiles → Other Actions →
-  Set as Default**. Restore removes the profile and your previous default
-  profile comes back.
+Intel Macs and ARM64 Linux are not supported.
 
-Files that curl downloads are not quarantined, so macOS Gatekeeper does not
-ask about them. You do not need to change any security setting. Other dialogs
-come from macOS itself: the Command Line Developer Tools (for `python3`), the
-Homebrew password, and iTerm2's first launch confirmation.
+## What you get
 
-To review before running, download `get.sh` from the release, read it, and run
-`bash get.sh`. Verify it with `SHA256SUMS` from the same release. To remove
-SSC later, type `ssc-restore`. If the shell no longer starts, the kept
-installer copy does the same from any terminal, offline:
+- **A clear prompt** (Powerlevel10k) that shows the folder, Git status and
+  more, with icons from the bundled **MesloLGS NF** font.
+- **A system overview** (Fastfetch) and **one short tip** when a terminal opens.
+- **Smarter everyday commands**: `ls` with icons (eza), `cd` that jumps to
+  folders you visited by part of their name (zoxide), and fuzzy search of
+  your command history with Ctrl+R (fzf).
+- **Suggestions as you type** from your history, and **syntax highlighting**
+  that shows a mistyped command in red before you run it.
+- **Reminders** when you type a full command that has a shorter alias.
+- **Terminal setup** on a Mac: the font is set in Apple Terminal, and iTerm2
+  gets its own **Sexy Shell Config** profile.
 
-```sh
-~/.local/share/ssc/installer/install.sh restore
-```
+### Commands to remember
 
-#### Why there is no disk image
+Type **`tips`** at any time. It lists the aliases, keyboard shortcuts and
+settings that work on your computer. Ctrl+X or q closes it.
 
-Releases up to v0.1.6 shipped a macOS disk image. Without an Apple Developer ID
-and notarization, current macOS versions require approving each unsigned item
-in **System Settings → Privacy & Security**, and Chrome may block the download.
-The disk image build (`macos/build-dmg.sh`) stays in the repository for a
-future signed and notarized release.
+| Command | What it does |
+| --- | --- |
+| `tips` | Help: aliases, shortcuts, navigation, settings |
+| `aliases` | All aliases in one list |
+| `ec` | Edit your own settings (`~/.zshrc.local`) |
+| `ecx` | See the optional extras aliases |
+| `reload` | Restart the shell after a change |
+| `o` / `browse` | Open a file, folder or URL / open it in the browser |
+| `docs` | Go to Documents |
+| `myip` | Your local and public IP address |
+| `gp` | `git push` |
+| `status` | Show the system overview again |
+| `upgrade` | Update everything Homebrew installed (macOS) |
+| `ssc-update` | Update SSC to the latest release |
+| `ssc-restore` | Remove SSC and bring back your original shell setup |
 
-### Manual installation from a release or checkout
+`status off` / `status on` and `tips off` / `tips on` turn the overview and
+the startup tip off and on. Your choice is kept across sessions and updates.
 
-Use Bash and a system Python 3.9+. The installer detects Apple Silicon macOS
-and x86-64 Ubuntu or Debian, including WSL2. macOS uses Homebrew. Linux uses
-the distribution's APT repositories, with pinned upstream checkouts for Oh My
-Zsh and Powerlevel10k. Older APT versions of fzf use pinned shell integration
-scripts from upstream. Run the installer as your normal user. On Linux it uses
-sudo for APT when packages are needed. Install Python 3 first if it is missing.
-Fastfetch comes from APT where available, including on Ubuntu 26.04 and Debian 13.
-Ubuntu 24.04, the default WSL release, has no Fastfetch package. There the
-installer uses the official Fastfetch 2.71.0 `.deb` from the Fastfetch GitHub
-release, verified by a pinned SHA-256 checksum, and installs it with APT. It
-adds no package repository.
+## Make it yours
 
-Download and extract a release, or clone this repository. From its directory run:
+Type `ec` to open `~/.zshrc.local`, your own settings file. SSC loads it last
+and never changes it, so your aliases and settings survive every update. The
+first time, `ec` creates it so that only you can read it. Keep passwords and
+API keys in your keychain or password manager, not in shell files.
 
-```sh
-version=v0.1.7
-curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/ssc-$version.tar.gz"
-curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/SHA256SUMS"
-grep "ssc-$version.tar.gz" SHA256SUMS | shasum -a 256 -c
-tar -xzf "ssc-$version.tar.gz" && cd "ssc-$version"
-```
+**Extras** are more aliases for Docker, LazyGit, `dig` and other narrower
+tasks ([`config/extras.zsh`](config/extras.zsh)). They are off by default.
+Turn them on with `ssc-update --extras` and off with `ssc-update --no-extras`.
 
-Then run:
+When the same alias exists in several places, `~/.zshrc.local` wins over the
+main configuration, which wins over extras.
 
-```sh
-./install.sh --dry-run
-./install.sh install
-```
-
-If managed paths already contain configuration, review the dry run and rerun with
-`--yes` to authorize backups and replacement. The installer leaves your login
-shell setting alone. Run `zsh -l` to start a session.
-
-For Powerlevel10k icons, open and install the four `.ttf` files in
-[`fonts/meslo/`](fonts/meslo/) on the computer running your terminal:
-
-- **WSL in Windows Terminal:** Install the fonts in Windows, then open
-  **Settings → Profiles → Ubuntu (or Debian) → Appearance → Font face** and
-  select **MesloLGS NF**. Save and open a new tab with that profile.
-- **macOS Terminal:** Install the fonts with Font Book, then select
-  **Terminal → Settings → Profiles → Text → Font → Change** and choose
-  **MesloLGS NF** in the profile you use. This also applies to SSH sessions.
-- **iTerm2:** Select **MesloLGS NF** in your profile's text settings.
-  For the bundled profile, copy `config/iterm2.json` into iTerm2's
-  DynamicProfiles directory.
-
-Screenshots of the Fastfetch title can reveal the live machine's username and
-hostname.
-
-Keep machine-specific aliases in `~/.zshrc.local`: type `ec` (or `zshconfig`)
-to open it. The first time, `ec` creates it with permissions only you can read.
-SSC loads it last and never changes it, so updates keep your edits. Keep credentials in your operating system keychain or
-password manager. The `myip` helper queries api.ipify.org when invoked.
-
-## Aliases, extras and tips
-
-Type `tips` for an overview of the aliases, keyboard shortcuts, folder
-navigation, your configuration and updates. It lists only what works on your
-computer. When a terminal opens, SSC shows the system overview (Fastfetch) and
-one short tip below it. `status off` / `status on` and `tips off` / `tips on`
-turn each of them off and on, independently; the choices are kept across
-sessions and updates. `status` shows the overview any time, and Ctrl+L cleans
-the terminal.
-
-The main configuration improves a few everyday commands: `ls` uses eza with
-icons (options eza does not know, such as `ls -ltr`, fall back to the system
-`ls`), and `cd` uses zoxide, which also jumps to folders you visited by part
-of their name. Other main aliases: `reload`, `ec`/`zshconfig`, `docs`, `o`,
-`browse` (default browser on macOS, Linux and WSL), `myip` (local and public
-IP address, online only when you run it), `gp` (`git push`),
-`status`, and `upgrade` on macOS.
-
-Extras are more aliases for Docker, LazyGit, Neowofetch, `dig` and a few
-narrow tasks, in [`config/extras.zsh`](config/extras.zsh). They are off for new
-installations. Turn them on with `ssc-update --extras` (or install with
-`--extras`) and off with `ssc-update --no-extras`. The installer remembers the
-choice. Aliases for optional tools appear only when the tool is installed.
-
-When the same alias name has different commands, `~/.zshrc.local` wins over the
-main configuration, which wins over extras. The installer names an extras
-alias that the main configuration replaces. Aliases may use each other across
-these files, for example `alias e=ec` in `~/.zshrc.local`.
-
-### Choose your editor
-
-The installer defaults to **Force Nano**. This overrides editor preferences
-for interactive Zsh, Git commits and rebases, `sudoedit`, and the bundled
-editor shortcuts. Answer **No** at the installer prompt or pass
-`./install.sh install --no-force-nano` to keep your preferred editor.
-The installer remembers your choice across updates. To change it later,
-run `./install.sh update --no-force-nano` or `./install.sh update --force-nano`,
-then open a new terminal tab.
-
-With Force Nano disabled, you can choose Vim for your shell and shortcuts
-by adding the following to `~/.zshrc.local`:
+**Another editor:** answer No to *Force Nano*, or change it later with
+`ssc-update --no-force-nano` (and back with `--force-nano`). Then set your
+editor in `~/.zshrc.local`:
 
 ```zsh
 export EDITOR=vim
 export VISUAL=vim
 ```
 
-In this mode, Git keeps its own editor settings, including `core.editor` for commit messages
-and `sequence.editor` for interactive rebase. `sudoedit` also respects a
-configured `SUDO_EDITOR`.
+Git keeps its own `core.editor` and `sequence.editor` in this mode, and
+`sudoedit` respects `SUDO_EDITOR`.
 
-## Homebrew and general-purpose tools
+## Update, cancel and restore
 
-Pass `--install-homebrew` to run [Homebrew's official installer](https://brew.sh/)
-when brew is missing. Its normal setup prompts and any required elevation still
-apply. When Homebrew already exists, the bootstrap is skipped.
+- **Update:** type `ssc-update`. It keeps your choices and `~/.zshrc.local`,
+  says if you are already up to date, and never runs in the background or
+  upgrades other software. Afterwards it shows the old and new version and
+  where the backup is.
+- **Cancel:** press **Ctrl+C** (or type **X** at a question). Configuration
+  changes from that attempt are rolled back. Packages and fonts that were
+  already installed may stay.
+- **Restore:** type `ssc-restore` to return to the shell you had before SSC.
+  If the shell no longer starts, the same works from any terminal, offline:
+
+  ```sh
+  ~/.local/share/ssc/installer/install.sh restore
+  ```
+
+**Backups.** Before every change, SSC saves the files it is about to change in
+`~/SSC Backups`, in a new folder named after the time and the reason, for
+example `2026-11-25_14-30-00_pre-update`. Nothing is overwritten. Each folder
+has a `README.txt` that explains how to go back by hand. Backups stay on your
+computer, are private to your user and never include your shell history or
+`~/.zshrc.local`. If a backup cannot be written, nothing is changed.
+
+A backup folder holds the configuration from just before one change;
+`ssc-restore` returns to the shell from before the first SSC installation.
+Homebrew, packages, fonts and apps that SSC installed stay installed.
+
+If the terminal closes in the middle of a change, the next run of the
+installer offers to recover.
+
+## Good to know on a Mac
+
+- **Homebrew** is installed from its official package after SSC checks that
+  it is signed by Homebrew and notarized by Apple. macOS asks for your
+  password once; SSC does not store it. SSC adds Homebrew to your shell, so
+  there are no PATH steps to follow. If Homebrew is already installed, no
+  password is needed.
+- **Apple Command Line Tools** are optional. If you say yes, SSC searches
+  Apple's servers for up to two minutes and shows the download progress;
+  **S** or Ctrl+C skips at any time and SSC continues. If Apple's service
+  fails, SSC can open Apple's own installation window (it may appear behind
+  your terminal). Install them later with `xcode-select --install` or from
+  [Apple Developer Downloads](https://developer.apple.com/download/all/).
+  `tips` shows whether they are installed.
+- **Rosetta:** if your terminal runs under Rosetta, the installer restarts
+  itself natively. An Intel Homebrew in `/usr/local` is left alone and not used.
+- **Apple Terminal:** SSC sets MesloLGS NF in Terminal's default and startup
+  profiles. macOS asks once whether Terminal may control Terminal
+  (Automation). If you decline, only the font step is rolled back.
+- **iTerm2:** the **Sexy Shell Config** profile inherits everything else from
+  your default profile. If iTerm2 is not running during the installation, it
+  becomes the default; otherwise choose **Settings → Profiles → Other Actions
+  → Set as Default**. Restore brings your previous default back.
+- **Security settings:** files downloaded with curl are not quarantined, so
+  you do not need to change any security setting.
+
+## Fonts on other terminals
+
+For the icons, the terminal app needs the **MesloLGS NF** font. SSC sets it up
+in Apple Terminal and iTerm2. Elsewhere, install the four `.ttf` files from
+[`fonts/meslo/`](fonts/meslo/) on the computer that runs the terminal:
+
+- **Windows Terminal (WSL):** install the fonts in Windows, then open
+  **Settings → Profiles → Ubuntu (or Debian) → Appearance → Font face** and
+  select **MesloLGS NF**.
+- **Other terminals and SSH:** select **MesloLGS NF** in the profile of the
+  terminal on your own computer.
+
+## Privacy
+
+SSC has no telemetry and sends nothing about you anywhere. `myip` contacts
+api.ipify.org only when you run it. Screenshots of the system overview can
+show your username and computer name.
+
+## Advanced
+
+### Review before running
+
+Download `get.sh` from the release, read it, verify it with `SHA256SUMS` from
+the same release, and run `bash get.sh`. `get.sh` downloads the release
+archive it was built for, checks its SHA-256, keeps a copy of the installer
+in `~/.local/share/ssc/installer` and runs it.
+
+### Manual installation from a release or checkout
+
+Needs Bash and Python 3.9 or later. On a Mac, Homebrew must already be
+installed (`get.sh` installs it for you). On Linux, the installer uses `sudo`
+for APT when packages are missing.
 
 ```sh
-./install.sh --dry-run --install-homebrew --with-tools
-./install.sh install --install-homebrew --with-tools
+version=v1.0.0
+curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/ssc-$version.tar.gz"
+curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/SHA256SUMS"
+grep "ssc-$version.tar.gz" SHA256SUMS | shasum -a 256 -c
+tar -xzf "ssc-$version.tar.gz" && cd "ssc-$version"
+./install.sh --dry-run
+./install.sh install
 ```
 
-`--with-tools` adds Python, toilet, jq, ripgrep, fd, bat, lazygit, and Docker.
-On macOS it installs or upgrades selected Homebrew packages and Docker Desktop.
-Launch Docker Desktop once to finish its setup. On Linux it installs missing
-APT packages and selects a Compose package when available. A working Docker
-CLI, including one provided by Docker Desktop's WSL integration, is reused.
-On Ubuntu and Debian, omit `--install-homebrew`. Use the distribution's normal
-upgrade process for APT packages.
+If files SSC manages already exist, review the dry run and run again with
+`--yes` to allow the backup and replacement. The installer does not change
+your login shell; run `zsh -l` to start a session. From a checkout,
+`./install.sh update`, `./install.sh restore` and
+`./install.sh recover [--dry-run]` do what `ssc-update`, `ssc-restore` and the
+recovery offer do.
 
-## Update and uninstall
+Options:
 
-Running `./install.sh` again in an interactive terminal offers **1) Update**
-or **2) Restore** if a previous installation was recorded. A first install,
-dry run, or explicit command skips this menu.
+- `--with-tools` adds Python, toilet, jq, ripgrep, fd, bat, lazygit and
+  Docker (Docker Desktop on macOS; launch it once to finish its setup). On
+  Linux a working Docker CLI, including Docker Desktop's WSL integration, is
+  reused.
+- `--extras` / `--no-extras`, `--force-nano` / `--no-force-nano`: as above.
+- `--skip-deps`: provide the dependencies yourself. Missing optional
+  integrations are skipped by the shell.
 
-Press **Ctrl+C** to cancel an installation or update. At a prompt, you can also
-enter **X**. Once config changes start, cancellation rolls back that attempt,
-including Apple Terminal profile fonts changed by the macOS installer.
-Packages and font files that were already installed may remain.
+### How dependencies are installed
 
-If the terminal closes or the process is killed before rollback finishes,
-the next interactive run offers to recover. You can also run
-`./install.sh recover --dry-run` to preview recovery and `./install.sh recover`
-to apply it. Recovery leaves edits made after the interruption for manual review.
+- **macOS:** Homebrew in `/opt/homebrew` only, with native ARM64 builds of the
+  shell tools, Python and Docker Desktop. iTerm2 ships one Universal app.
+- **Ubuntu and Debian:** the distribution's APT packages, with pinned
+  upstream checkouts of Oh My Zsh and Powerlevel10k, and pinned fzf shell
+  integration where the APT version is old. Ubuntu 24.04 (the default WSL
+  release) has no Fastfetch package, so SSC installs the official Fastfetch
+  2.71.0 `.deb`, verified by a pinned SHA-256 checksum, without adding a
+  package repository.
 
-Type `ssc-update` to update SSC itself to the latest release. It downloads
-the release's `get.sh`, which checks the archive's SHA-256, and keeps your
-choices for Force Nano, extras and startup tips as well as `~/.zshrc.local`.
-If SSC is already up to date, it says so. It never runs in the background and
-does not upgrade other software. After an update it prints the old and new
-version and where the backup is. From a checkout, download and extract the new
-release, then run `./install.sh update` from it.
+### Development and releases
 
-Type `ssc-restore` to restore the shell configuration from before the first
-install, including original file permissions. It asks first and then runs the
-installer's restore. From a checkout, run `./install.sh restore` (or
-`./install.sh uninstall`) instead. Open a fresh terminal tab to load it. If you edited a managed file and still
-want to revert, run `./install.sh restore --yes` to save those edits first and
-then restore the original. Your `~/.zshrc.local` stays in place.
+Run `python3 -m unittest discover -s tests` and
+`shellcheck get.sh install.sh`. After installing into a test
+`HOME`, `python3 tests/startup_check.py` drives real login shells through a
+pseudo-terminal and checks the startup overview with Powerlevel10k's instant
+prompt, `reload`, `status`, the compact layout and non-interactive shells.
 
-Before it changes configuration or installs dependencies, the installer saves
-a backup in `~/SSC Backups` and prints its full path. Each backup has its own
-folder named after the time and the reason, for example
-`2026-11-25_14-30-00_pre-update`, so no backup is overwritten. The first
-installation's backup ends in `_pre-install`. A folder holds the managed files
-(`home/`), the SSC settings that belong to them (`ssc-data/`), `backup.json`
-with the original permissions, and a `README.txt` that explains how to go back
-to that configuration by hand. Backups stay on your computer and the folder is
-private to your user. They never include shell history or `~/.zshrc.local`.
-If the backup cannot be written, nothing is changed.
+A `vMAJOR.MINOR.PATCH` tag runs CI and creates a draft release with the
+archive, `get.sh` and `SHA256SUMS`. Archives are built with `git archive` and
+are byte-for-byte reproducible from the tag. Verify downloads with
+`shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux.
 
-Two kinds of going back: a backup folder holds the configuration from just
-before one change, while `ssc-restore` returns to the shell from before the
-first SSC installation.
-Keep the installer's data directory for automatic restore
-(`${XDG_DATA_HOME:-$HOME/.local/share}/ssc`).
-
-Restore covers shell configuration and removes files created by the installer
-where no original exists. Homebrew, installed or upgraded packages, Docker, and
-the Oh My Zsh checkout stay installed.
-
-Use `--skip-deps` when providing dependencies yourself. The shell handles missing
-optional integrations. The Oh My Zsh checkout, if provided separately, should be
-under the installer's data directory.
-
-## Development and releases
-
-Run `python3 -m unittest discover -s tests` and `shellcheck install.sh macos/*.sh`.
-After installing into a test `HOME`, `python3 tests/startup_check.py` drives real
-login shells through a pseudo-terminal and checks the Fastfetch greeting with
-Powerlevel10k's instant prompt, `reload`, `status`, the compact layout and
-non-interactive shells. CI runs it on macOS and Linux. Release archives are
-built with `git archive` and are byte-for-byte reproducible from the tag.
-A `vMAJOR.MINOR.PATCH` tag runs CI and creates a draft release with a tarball
-and `SHA256SUMS`. Verify downloads using `shasum -a 256 -c SHA256SUMS` on macOS
-or `sha256sum -c SHA256SUMS` on Linux.
-
-The installer lifecycle has been tested on Apple Silicon macOS. Ubuntu and
-Debian container jobs exercise the APT installation path. The v0.1.1 release archive was also tested on
-Ubuntu 26.04.1 LTS (x86-64) under WSL2 with dependency installation enabled.
-Using a temporary home directory on an existing Ubuntu installation, the test
-verified installation, repeat installation, the update command, shell startup,
-Fastfetch status output, and restoration of the original configuration.
+## License and credits
 
 Project code is MIT licensed. The Powerlevel10k configuration derives from its
-MIT-licensed template. See `LICENSE-powerlevel10k`. Oh My Zsh is MIT licensed.
-Dependency code is installed independently from upstream, including the
-GPL-3.0-only zsh-you-should-use plugin. See upstream projects for their licenses.
-
-## Font credits
+MIT-licensed template; see `LICENSE-powerlevel10k`. Oh My Zsh is MIT licensed.
+Dependencies are installed independently from upstream, including the
+GPL-3.0-only zsh-you-should-use plugin; see the upstream projects for their
+licenses.
 
 [MesloLGS NF](https://github.com/romkatv/powerlevel10k/blob/master/font.md) is
 based on Jim Lyles's Bitstream typeface and his adaptation for Apple, with

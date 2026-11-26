@@ -1,114 +1,89 @@
 # Changelog
 
-## v0.1.15
+## v1.0.0
+
+The first stable release. It brings together the unreleased v0.1.13 to
+v0.1.15 work.
+
+### Installation on a new Mac
+
+- **Zero prerequisites, one command.** A new Mac needs nothing but `curl` and
+  an administrator account. Homebrew is installed from its official package,
+  only after macOS accepts it as notarized and Homebrew's Developer ID
+  (927JGANW46) signed it. The password is asked once and forgotten when the
+  administrator steps end; Homebrew's updates, Python and SSC itself install
+  without it. With Homebrew already installed, no password is needed. SSC adds
+  Homebrew to the shell, so there are no PATH steps to follow.
+- Apple's Command Line Tools are no longer needed. On a macOS 26.1 Mac, Apple's
+  update service did not offer them at all and its search could hang for over
+  20 minutes. Homebrew installs bottles and casks without them on Apple
+  silicon, and Git and Python come from Homebrew. The `/usr/bin/git` stub,
+  which only opens Apple's install dialog, is no longer taken for a working
+  Git. The earlier approach is kept on the `variant/clt-bootstrap` branch.
+- The Command Line Tools are optional and recommended for development. On a
+  first interactive installation without them, SSC asks with its other
+  questions and installs them right after Homebrew with the same password.
+  It searches for up to two minutes and shows the download progress; S or
+  Ctrl+C skips at any time, and five minutes without progress end the wait.
+  After a technical failure, SSC can open Apple's installation window (it may
+  appear behind the terminal) and continues without waiting. The step never
+  stops SSC's installation. Without the tools, the installer ends with how to
+  install them later, and `tips` shows their state.
+- **Apple Silicon native, no Rosetta.** A terminal under Rosetta restarts the
+  installer as ARM64, Intel Macs get a clear message, and only the Homebrew in
+  `/opt/homebrew` is used, also by the shell. Unsupported Linux architectures
+  are refused before any download. CI checks that the tools are ARM64 builds.
+- If no Python 3.9+ works, the installer installs it with Homebrew on macOS,
+  or offers to install it with APT on Ubuntu and Debian.
+- Quieter Homebrew through its official settings (`HOMEBREW_NO_ASK`,
+  `HOMEBREW_NO_ENV_HINTS`, `HOMEBREW_NO_PATH_SHADOW_CHECK`,
+  `HOMEBREW_NO_UPDATE_REPORT_NEW`): no "Do you want to proceed?" after the
+  installer has already asked, and no hints about steps SSC has done.
+  Download progress, package names, warnings and errors stay visible. SSC says
+  that Homebrew's notes about adding plugin lines to `~/.zshrc` need no action.
+- iTerm2's settings are read with macOS's `plutil`, so SSC also works with a
+  Homebrew Python that cannot load its XML module (seen on macOS 26.1).
+- Apple Terminal fonts: SSC waits up to 10 seconds for macOS to register the
+  just-installed MesloLGS NF instead of rolling the installation back.
+
+### Installer look
+
+- One consistent style: pink section headings, dim explanations above short
+  questions, cyan commands, colored progress bars, and plain text without a
+  terminal or with `NO_COLOR`.
+- The installer ends with "Open a new terminal window or run exec zsh -l" in
+  red, so nobody thinks nothing changed. No more "Terminated: 15" line.
+
+### Shell
 
 - `ec` and `zshconfig` open `~/.zshrc.local`, your own settings, instead of the
-  managed `~/.zshrc`. The first time they create it, readable only by you.
-  Editing the managed file used to make later updates stop.
-- `ssc-restore` restores the shell from before SSC. It asks first and runs the
-  installer's existing restore. If the shell does not start, the installer
-  copy's `install.sh restore` still works from any terminal; backups and
-  `tips` say both.
-- Everything is named after SSC: data in `~/.local/share/ssc`, Homebrew setup
-  in `~/.ssc-brew.zsh`, and `_ssc_` functions and variables. Installations of
-  earlier test releases use the old names and need a fresh install after
-  restoring with their own installer.
-- The `get.sh` tests no longer run twice.
+  managed `~/.zshrc`, which used to make later updates stop. The first time
+  they create it, readable only by you.
+- `ecx` shows the extras aliases read-only and explains how to change one.
+- `ssc-restore` restores the shell from before SSC; the installer copy's
+  `install.sh restore` still works from any terminal if the shell does not
+  start.
 - `status off` / `status on` choose whether the system overview shows when a
-  terminal opens, independently of `tips off` / `tips on`. Both are kept
-  across updates and in backups; `status` still shows it by hand.
+  terminal opens, independently of `tips off` / `tips on`.
 - Below the startup tip: `More: tips · Disable: tips off · Clean terminal:
-  Ctrl+L`, with commands and keys in their usual colors. The empty line above
-  the tip only appears below a greeting.
-- `tips` lists Ctrl+W, Ctrl+U, Ctrl+Q, Ctrl+L and, on Linux, Ctrl+← / Ctrl+→,
-  each only when the shell has that key bound. The installer ends with the
-  startup screen controls from the same code.
-- Homebrew is installed from its official macOS package instead of its install
-  script, so a new Mac no longer needs Apple's Command Line Tools. On a macOS
-  26.1 Mac, Apple's update service did not offer them at all, and its search
-  could hang for over 20 minutes. Homebrew supports bottles and casks without
-  them on Apple silicon; its package needs no Git. SSC installs the package only
-  when macOS accepts it as notarized and Homebrew's Developer ID (927JGANW46)
-  signed it, asks for the password once for the package installer, and sets up
-  Homebrew's update history right away. Git comes from Homebrew: the
-  `/usr/bin/git` stub, which only opens Apple's install dialog, is no longer
-  taken for a working Git. The earlier approach is kept on the
-  `variant/clt-bootstrap` branch.
-- Apple's Command Line Tools, recommended for development, are optional. On a
-  first interactive installation on a Mac without them or Xcode, SSC asks with
-  its other questions (`Install Apple Command Line Tools (recommended for
-  development)? [Y/n]`). They are installed right after the Homebrew package,
-  with the same password: the authorization is kept alive only for this step
-  and forgotten right after it, before Homebrew's first update, the tools and
-  the configuration run. With Homebrew already installed, the password is
-  asked only when Apple offers a package. SSC searches without sudo for up to
-  120 seconds and shows the download progress. S or Ctrl+C skips at any time
-  without further offers; during the installation, they and five minutes
-  without progress only end SSC's waiting. After a technical failure, SSC can
-  open Apple's installation window, warns that it may appear behind the
-  terminal and continues without waiting for it. The step never stops SSC's
-  installation; a failure's log is kept. Without the tools, the installer ends
-  with how to install them later; `tips` shows their state.
-- Homebrew supports the latest update of each macOS version. On macOS 26.1,
-  its Python could not load its XML module, which a newer system library
-  provides, and SSC stopped while reading iTerm2's settings. SSC now reads them
-  with macOS's `plutil` and no longer needs that module. If Homebrew's Python
-  does not run at all, SSC says to install the macOS updates.
-- Homebrew no longer stops to ask "Do you want to proceed with the
-  installation?" before installing SSC's tools and their dependencies. Its new
-  default ask mode is turned off for SSC's own installs (`HOMEBREW_NO_ASK`);
-  the installer has already asked.
-- The installer no longer prints a "Terminated: 15" line after installing
-  Homebrew.
-- Apple Terminal fonts: macOS registers the just installed MesloLGS NF in the
-  background, so the first try to use it could fail on a new Mac and roll the
-  whole installation back. SSC now tries again for up to 10 seconds. After a
-  rollback the message no longer says the installation was interrupted.
-- The installer ends with "Open a new terminal window or run exec zsh -l" in
-  red, with the command in the command color, so nobody thinks nothing changed.
-- `tips` taller than the window opens from the top in `less`, which says how to
-  scroll and leaves the text on screen. The line below it says, in pink,
-  "Ctrl+X or q to close (Ctrl+X also closes Nano)" (just q with an older less).
-  In a tall window it prints as before.
-- `python` runs `python3` where there is no `python` command, as on a new Mac.
-  A `python` of its own (virtual environment, pyenv, system) is left alone.
-- `ls -ltr` and other `ls` options eza reads differently work again with eza
-  0.23 and later, which reports them with exit code 2 instead of 3.
-- `tips` and a startup tip explain that Ctrl+D on an empty line closes the
-  shell and its window.
-- `ecx` shows the extras aliases read-only in Nano and explains how to change
-  one in `~/.zshrc.local`. The extras file itself stays managed by SSC.
-- `aliases` shows just the alias table, as the installer does.
-- The zoxide tip and `tips` use `cd my-app` as the example instead of
-  `cd docs`, which is also the name of the `docs` alias.
+  Ctrl+L`. The tip has an empty line above it and no icon.
+- `tips` lists the shell's real key bindings (Ctrl+W, Ctrl+U, Ctrl+Q, Ctrl+L,
+  Ctrl+D) and opens in a pager when it is taller than the window ("Ctrl+X or q
+  to close (Ctrl+X also closes Nano)"). `aliases` shows just the alias table.
+- `python` runs `python3` where there is no `python` command; a `python` of
+  its own (virtual environment, pyenv, system) is left alone.
+- `ls -ltr` and other options eza reads differently work again with eza 0.23
+  and later.
+- Everything is named after SSC: data in `~/.local/share/ssc`, Homebrew setup
+  in `~/.ssc-brew.zsh`, and `_ssc_` functions. Installations of earlier test
+  releases need a restore with their own installer and a fresh install.
 
-## v0.1.14
+### Removed
 
-- A new Mac needs nothing but `curl` and an administrator account. On macOS
-  the installer runs the official Homebrew installer before it looks for
-  Python, so Apple's Command Line Tools are installed first and their Python
-  can run. If no Python 3.9+ works, it installs it with Homebrew on macOS, or
-  offers to install it with APT on Ubuntu and Debian. `/usr/bin/python3` is no
-  longer started before the Command Line Tools exist, which used to open a
-  dialog and stop.
-- Homebrew setup: SSC explains why administrator permission is needed and asks
-  once, then `sudo` asks for the password the standard way. The official
-  installer runs in its `NONINTERACTIVE` mode with that authorization, which
-  is renewed while it runs and forgotten afterwards. It no longer ends with
-  steps to edit `~/.zprofile` and PATH: it is told that the shell already loads
-  Homebrew, which SSC sets up. Its warnings, errors and progress are unchanged.
-  With Homebrew already installed, no password is asked.
-- Apple silicon only, natively: a terminal under Rosetta restarts the
-  installer as ARM64, Intel Macs get a clear message, and only the Homebrew in
-  `/opt/homebrew` is used. An Intel Homebrew in `/usr/local` is ignored, also by
-  the shell. Unsupported Linux architectures are refused before any download.
-- CI checks that the shell tools are ARM64 builds from the native Homebrew.
-  A new workflow installs SSC with `get.sh` on a macOS runner whose Homebrew
-  was moved away.
-
-## v0.1.13
-
-- The startup tip has an empty line above it and no icon.
+- The unsigned macOS disk image build and its helpers. The one-line `get.sh`
+  installation replaces it.
+- `--install-homebrew`, which ran Homebrew's install script. It is still
+  accepted and ignored, so older commands keep working.
 
 ## v0.1.12
 

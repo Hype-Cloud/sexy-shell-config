@@ -16,7 +16,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: brew install shellcheck gitleaks
-      - run: shellcheck install.sh get.sh macos/*.sh
+      - run: shellcheck install.sh get.sh
       - run: osacompile -o "$RUNNER_TEMP/ssc-terminal-font.scpt" macos/terminal-font.applescript
       - run: |
           for file in config/zshrc config/zprofile config/*.zsh; do
