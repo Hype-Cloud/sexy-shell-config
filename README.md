@@ -283,8 +283,12 @@ To be transparent about the scope:
 
 **Linux and WSL**
 
-- Ubuntu and Debian are tested in containers. An earlier release was tested
-  by hand on Ubuntu under WSL2.
+- A full installation on Ubuntu 24.04 was run in clean Docker containers as a
+  normal user with `sudo`, starting without Python and `tzdata`: once without
+  a time zone and once with one already chosen, which the installation kept.
+  This is a Linux test, not a WSL test.
+- The automated tests cover the APT installation path on Ubuntu and Debian.
+- WSL: an earlier release was tested by hand on Ubuntu under WSL2.
 
 If something does not work on your computer, please
 [open an issue](https://github.com/Hype-Cloud/sexy-shell-config/issues).
