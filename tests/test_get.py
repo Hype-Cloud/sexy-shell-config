@@ -804,7 +804,7 @@ class BootstrapTests(GetScriptBase):
             output += chunk
         os.waitpid(pid, 0)
         raw = output.decode()
-        self.assertIn("\x1b[1;38;5;201m[", raw)  # The bar has the SSC heading color.
+        self.assertIn("\x1b[1;38;5;163m[", raw)  # The bar has the SSC heading color.
         text = re.sub(r"\x1b\[[0-9;]*m", "", raw)
         self.assertIn("[#########...........] 45% 0:0", text)
         self.assertIn("Working", text)

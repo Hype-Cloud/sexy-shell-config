@@ -54,9 +54,12 @@ v0.1.15 work.
 
 - One consistent style: pink section headings, dim explanations above short
   questions, cyan commands, colored progress bars, red only for errors, and
-  plain text without a terminal or with `NO_COLOR`. Commands and warnings
-  use 256-color shades that stay readable on light backgrounds, where bold
-  basic cyan and yellow turn bright in Terminal and iTerm2. Explanations and
+  plain text without a terminal or with `NO_COLOR`. The installer, `tips`,
+  the alias tables and the startup tip use the same pink, purple, cyan and
+  amber in 256-color shades with about 4.5:1 contrast on white and on black
+  (bold basic cyan and yellow turned bright and unreadable on light
+  backgrounds); descriptions use the terminal's own text color. `NO_COLOR`
+  now also turns off the colors of the system overview. Explanations and
   messages fit an 80-column window, and in a narrow window the progress line
   shortens the step name, never the "Press S" hint.
 - Plainer questions and steps: "Use Nano as your default terminal editor?"

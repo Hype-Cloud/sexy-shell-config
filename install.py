@@ -435,7 +435,7 @@ def heading(text, hint=""):
     on its own line when both do not fit the window."""
     gap = "  " if len(text) + 2 + len(hint) < shutil.get_terminal_size((80, 24)).columns else "\n"
     if styled():
-        print(f"\n\033[1;38;5;201m{text}\033[0m" + (f"{gap}\033[2m{hint}\033[0m" if hint else ""), flush=True)
+        print(f"\n\033[1;38;5;163m{text}\033[0m" + (f"{gap}\033[38;5;243m{hint}\033[0m" if hint else ""), flush=True)
     else:
         print(f"\n{text}" + (f"{gap}{hint}" if hint else ""), flush=True)
 
@@ -448,7 +448,7 @@ def show_next_step(purpose="to start using SSC", window="Or open a new terminal 
     # The installer cannot change the running shell, and on Linux a new window may
     # still start Bash, so the command comes first.
     # The same command color as get.sh, readable on light and dark backgrounds.
-    bold, command, reset = ("\033[1m", "\033[1;38;5;31m", "\033[0m") if styled() else ("", "", "")
+    bold, command, reset = ("\033[1m", "\033[1;38;5;30m", "\033[0m") if styled() else ("", "", "")
     heading("Next step")
     print(f"{bold}Run this command {purpose}:{reset}")
     print(f"  {command}exec zsh -l{reset}")

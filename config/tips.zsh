@@ -76,8 +76,11 @@ _ssc_fzf_keys() {
 _ssc_tips_colors() {
   typeset -gA _ssc_c
   if [[ ( -t 1 || -n ${_ssc_tips_tty-} ) && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
-    _ssc_c=(reset $'\e[0m' dim $'\e[2m' title $'\e[1;38;5;201m' head $'\e[1;38;5;135m'
-            name $'\e[36m' desc $'\e[32m' cmd $'\e[33m' key $'\e[1;36m' tip $'\e[1;38;5;213m')
+    # SSC's pink, purple and cyan in 256-color shades with about 4.5:1 contrast on
+    # white and on black; bold basic cyan turns bright and unreadable on white.
+    # Descriptions keep the terminal's own text color, readable on any background.
+    _ssc_c=(reset $'\e[0m' dim $'\e[38;5;243m' title $'\e[1;38;5;163m' head $'\e[1;38;5;98m'
+            name $'\e[38;5;30m' desc '' cmd $'\e[38;5;130m' key $'\e[1;38;5;30m' tip $'\e[1;38;5;163m')
   else
     _ssc_c=(reset '' dim '' title '' head '' name '' desc '' cmd '' key '' tip '')
   fi

@@ -371,6 +371,11 @@ class ShellTests(unittest.TestCase):
         # By hand, status still shows the overview and passes arguments on.
         self.assertEqual(self.zsh("status --format json").returncode, 0)
         self.assertTrue(self.calls()[-1].endswith("--format json"), self.calls())
+        # NO_COLOR reaches Fastfetch too: a last --pipe true turns its colors off.
+        self.zsh("NO_COLOR=1 status")
+        self.assertTrue(self.calls()[-1].endswith("--pipe true"), self.calls())
+        self.zsh("status")
+        self.assertNotIn("--pipe true", self.calls()[-1])
         self.assertIn("status on", self.zsh("COLUMNS=100 tips").stdout)
         self.assertIn("shows again", self.zsh("status on").stdout)
         self.assertFalse(off.exists())
@@ -398,9 +403,9 @@ class ShellTests(unittest.TestCase):
         finally:
             os.close(master)
         text = output.decode()
-        self.assertIn("\033[36mtips\033[0m", text)     # A command: the alias color.
-        self.assertIn("\033[1;36mCtrl+L\033[0m", text)  # A key: the shortcut color.
-        self.assertIn("\033[2mMore:", text)             # Explanations are dimmed.
+        self.assertIn("\033[38;5;30mtips\033[0m", text)     # A command: the alias color.
+        self.assertIn("\033[1;38;5;30mCtrl+L\033[0m", text)  # A key: the shortcut color.
+        self.assertIn("\033[38;5;243mMore:", text)          # Explanations in the secondary gray.
 
     # Updates and backups
 

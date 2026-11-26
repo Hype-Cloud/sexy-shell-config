@@ -44,14 +44,15 @@ fail() {
 
 # One look for every step: pink headings like the logo and `tips`, dim
 # explanations, cyan commands, green success, orange warnings, red errors.
-# Commands and warnings use 256-color shades: bold basic cyan and yellow turn
-# bright in Terminal and iTerm2 and become unreadable on a light background.
+# The same 256-color shades as tips, about 4.5:1 on white and on black: bold
+# basic cyan and yellow turn bright in Terminal and iTerm2 and become
+# unreadable on a light background.
 # Plain text without a terminal or with NO_COLOR.
 style() {
   S_RESET='' S_BOLD='' S_DIM='' S_HEAD='' S_CMD='' S_OK='' S_WARN='' S_RED=''
   if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
-    S_RESET=$'\033[0m' S_BOLD=$'\033[1m' S_DIM=$'\033[2m' S_HEAD=$'\033[1;38;5;201m' S_CMD=$'\033[1;38;5;31m'
-    S_OK=$'\033[32m' S_WARN=$'\033[1;38;5;166m' S_RED=$'\033[1;31m'
+    S_RESET=$'\033[0m' S_BOLD=$'\033[1m' S_DIM=$'\033[38;5;243m' S_HEAD=$'\033[1;38;5;163m' S_CMD=$'\033[1;38;5;30m'
+    S_OK=$'\033[38;5;28m' S_WARN=$'\033[1;38;5;130m' S_RED=$'\033[1;31m'
   fi
 }
 style
