@@ -154,6 +154,21 @@ class ShellTests(unittest.TestCase):
         self.assertIn("copy its line", result.stdout)
         self.assertIn("See the extras aliases (read-only)", self.zsh("_ssc_tips_aliases").stdout)
 
+    def test_tips_explain_apples_command_line_tools_on_macos(self):
+        self.install()
+        clt = self.root / "clt"
+        self.tool("xcode-select", f'[ -x "{clt}/usr/bin/git" ] && echo "{clt}" && exit 0; exit 2')
+        missing = self.zsh("_ssc_platform=Darwin; tips").stdout
+        self.assertIn("Developer tools", missing)
+        self.assertIn("xcode-select --install", missing)
+        self.assertEqual(self.zsh("_ssc_platform=Darwin; _ssc_tip_available no-clt && echo tip").stdout.strip(), "tip")
+        (clt / "usr/bin").mkdir(parents=True)
+        (clt / "usr/bin/git").write_text("#!/bin/sh\n")
+        (clt / "usr/bin/git").chmod(0o755)
+        self.assertIn("Command Line Tools are installed", self.zsh("_ssc_platform=Darwin; tips").stdout)
+        self.assertEqual(self.zsh("_ssc_platform=Darwin; _ssc_tip_available no-clt && echo tip").stdout.strip(), "")
+        self.assertNotIn("Developer tools", self.zsh("_ssc_platform=Linux; tips").stdout)
+
     # browse and o
 
     def test_browse_opens_the_default_browser_on_each_platform(self):

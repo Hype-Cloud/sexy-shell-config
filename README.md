@@ -27,6 +27,15 @@ of the installer in `~/.local/share/ssc/installer` and runs it.
   Homebrew installs ready-made packages without them. SSC adds Homebrew to your
   shell, so there are no PATH steps to follow, and installs Python and Git with
   Homebrew when needed. If Homebrew is already installed, no password is needed.
+- **Apple Command Line Tools (optional, recommended):** compilers, `make` and
+  Apple's Git, which many developer tools and AI coding assistants expect. After
+  a first installation SSC offers them: it looks on Apple's servers for up to two
+  minutes and shows the download progress, and S skips at any time. If that does
+  not work, it can open Apple's own installation window instead. SSC never
+  depends on them and never waits for that window. Install them later with
+  `xcode-select --install` or from
+  [Apple Developer Downloads](https://developer.apple.com/download/all/);
+  `tips` shows whether they are installed.
 - **Windows with WSL, Ubuntu or Debian:** x86-64. If Python 3 is missing, the
   installer offers to install it with APT, which asks for your password.
 

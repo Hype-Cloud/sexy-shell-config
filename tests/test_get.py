@@ -4,6 +4,7 @@ import os
 import pty
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tarfile
 import tempfile
@@ -19,6 +20,10 @@ def render(template, version, checksum, brew=None):
     script = template.replace("@SSC_VERSION@", version).replace("@SSC_SHA256@", checksum)
     if brew:  # Tests cannot create /opt/homebrew, so point the script elsewhere.
         script = script.replace("SSC_BREW=/opt/homebrew/bin/brew", f"SSC_BREW={brew}")
+        root = Path(brew).parents[2]
+        script = script.replace("SSC_CLT_REQUEST=/tmp/", f"SSC_CLT_REQUEST={root}/")
+        script = script.replace("SSC_CLT_SEARCH_LIMIT=120", "SSC_CLT_SEARCH_LIMIT=2")
+        script = script.replace("SSC_CLT_STALL_LIMIT=300", "SSC_CLT_STALL_LIMIT=2")
     return script
 
 
@@ -567,6 +572,148 @@ class BootstrapTests(GetScriptBase):
         result = self.source("ensure_homebrew", "\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Homebrew works. Setting up its updates did not finish", result.stdout)
+
+    # Optional Command Line Tools after the installation
+
+    def fake_clt(self, offered=True, search="answers", install="works"):
+        """Apple's tools around the Command Line Tools, with sudo -n running commands."""
+        clt = self.root / "clt"
+        request = self.root / ".com.apple.dt.CommandLineTools.installondemand.in-progress"
+        self.tool("xcode-select", f"""echo "xcode-select $*" >> "{self.root}/log"
+            case "$1" in
+              -p) [ -x "{clt}/usr/bin/git" ] && echo "{clt}" && exit 0; exit 2 ;;
+            esac\n""")
+        listing = ("* Label: Command Line Tools for Xcode-26.1\\n"
+                   "\\tTitle: Command Line Tools for Xcode, Version: 26.1\\n") if offered else ""
+        installs = {
+            "works": f'printf "Downloading: 50.00%%\\\\r"; mkdir -p "{clt}/usr/bin"; '
+                     f'printf "#!/bin/sh\\\\n" > "{clt}/usr/bin/git"; chmod +x "{clt}/usr/bin/git"',
+            "fails": 'echo "Error installing updates." >&2; exit 1',
+            "stalls": 'printf "Downloading: 10.00%%\\\\r"; exec sleep 30',
+            "slow": 'i=0; while [ $i -lt 30 ]; do printf "Downloading: $i%%\\\\r"; i=$((i+1)); sleep 1; done',
+        }[install]
+        self.tool("softwareupdate", f"""echo "softwareupdate $* request=$(test -e "{request}" && echo yes)" >> "{self.root}/log"
+            case "$1" in
+              -l) {"exec sleep 30" if search == "hangs" else f"printf '{listing}'"} ;;
+              -i) {installs} ;;
+            esac\n""")
+        self.tool("sudo", f'echo "sudo $*" >> "{self.root}/log"\n[ "$1" = -n ] || exit 0\nshift\nexec "$@"\n')
+        self.tool("open", f'echo "open $*" >> "{self.root}/log"\n')
+        (self.root / "data").mkdir(exist_ok=True)
+        return clt, request
+
+    def offer(self, answers):
+        """offer_command_line_tools at a terminal, after a successful installation."""
+        return self.source(f'interactive() {{ return 0; }}; data="{self.root}/data"; '
+                           'offer_command_line_tools; echo "rc=$?"', answers)
+
+    def test_command_line_tools_install_after_one_yes(self):
+        clt, request = self.fake_clt()
+        result = self.offer("\n")
+        self.assertIn("rc=0", result.stdout)
+        self.assertIn("Install Apple Command Line Tools (recommended for development)? [Y/n]", result.stdout)
+        self.assertIn("Apple Command Line Tools are installed.", result.stdout)
+        log = self.log()
+        self.assertIn("softwareupdate -l request=yes", log)
+        self.assertIn("sudo -n softwareupdate -i Command Line Tools for Xcode-26.1", log)
+        self.assertIn(f"sudo -n xcode-select --switch {clt}", log)
+        self.assertEqual(log[-1], "sudo -k")  # Forgotten afterwards.
+        self.assertFalse(request.exists())
+        self.assertFalse((self.root / "data/command-line-tools.log").exists())
+
+    def test_existing_tools_or_no_terminal_skip_the_question(self):
+        clt, _ = self.fake_clt()
+        result = self.source(f'data="{self.root}/data"; offer_command_line_tools; echo "rc=$?"', "\n")
+        self.assertEqual(result.stdout.strip(), "rc=0")  # Not at a terminal: nothing asked.
+        (clt / "usr/bin").mkdir(parents=True)
+        (clt / "usr/bin/git").write_text("#!/bin/sh\n")
+        (clt / "usr/bin/git").chmod(0o755)
+        result = self.offer("\n")
+        self.assertEqual(result.stdout.strip(), "rc=0")
+        self.assertFalse(any(line.startswith(("sudo", "softwareupdate")) for line in self.log()))
+
+    def test_declining_points_to_the_later_install(self):
+        self.fake_clt()
+        result = self.offer("n\n")
+        self.assertIn("rc=0", result.stdout)
+        self.assertIn("run xcode-select --install", result.stdout)
+        self.assertIn("https://developer.apple.com/download/all/", result.stdout)
+        # Only sudo -k, which never asks: no password and no Software Update.
+        self.assertEqual([line for line in self.log() if line.startswith(("sudo", "softwareupdate"))], ["sudo -k"])
+
+    def test_failed_update_offers_apples_window_without_waiting_for_it(self):
+        _, request = self.fake_clt(install="fails")
+        result = self.offer("\n\n")
+        self.assertIn("rc=0", result.stdout)
+        self.assertIn("The automatic installation did not finish.", result.stdout)
+        self.assertIn("It may appear behind your terminal.", result.stdout)
+        self.assertIn("minimize this window or check your other windows", result.stdout)
+        self.assertIn("xcode-select --install", self.log())
+        self.assertIn("open -b com.apple.dt.CommandLineTools.installondemand", self.log())
+        details = self.root / "data/command-line-tools.log"
+        self.assertIn("Error installing updates.", details.read_text())  # Kept for diagnosis.
+        self.assertIn(f"Details: {details}", result.stdout)
+        self.assertFalse(request.exists())
+        self.assertIn("sudo -k", self.log())
+
+    def test_nothing_offered_or_a_search_without_answer_falls_back(self):
+        for options, message in (({"offered": False}, "does not offer the Command Line Tools"),
+                                 ({"search": "hangs"}, "did not answer within 2 seconds")):
+            with self.subTest(options=options):
+                self.fake_clt(**options)
+                started = time.monotonic()
+                result = self.offer("\nn\n")  # Yes to the tools, no to Apple's window.
+                self.assertLess(time.monotonic() - started, 15)
+                self.assertIn("rc=0", result.stdout)
+                self.assertIn(message, result.stdout)
+                self.assertIn("Open Apple's installation window instead? [Y/n]", result.stdout)
+                self.assertNotIn("xcode-select --install", self.log())
+                (self.root / "log").unlink()
+
+    def test_s_skips_the_search_and_leaves_a_running_installation_alone(self):
+        self.fake_clt(search="hangs")
+        result = self.offer("\nsn\n")
+        self.assertIn("Skipped the automatic installation.", result.stdout)
+        self.assertIn("rc=0", result.stdout)
+        # During the installation, S only ends SSC's waiting.
+        (self.root / "log").unlink()
+        self.fake_clt(install="slow")
+        result = self.offer("\ns")
+        self.assertIn("rc=0", result.stdout)
+        self.assertIn("The installation can continue in the background", result.stdout)
+        installer = f"{self.bin}/softwareupdate -i"
+        running = subprocess.run(["pgrep", "-f", installer], capture_output=True)
+        self.assertEqual(running.returncode, 0)  # Still installing.
+        subprocess.run(["pkill", "-f", installer])
+
+    def test_an_installation_without_progress_stops_the_waiting_only(self):
+        self.fake_clt(install="stalls")
+        result = self.offer("\n")
+        self.assertIn("rc=0", result.stdout)
+        self.assertIn("SSC stopped waiting. The installation can continue in the background", result.stdout)
+        self.assertNotIn("Open Apple's installation window", result.stdout)
+        subprocess.run(["pkill", "-f", f"{self.bin}/softwareupdate"])
+
+    def test_ctrl_c_ends_the_optional_step_but_not_the_installer(self):
+        self.fake_clt(search="hangs")
+        script = self.root / "functions.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum, self.brew))
+        process = subprocess.Popen(
+            ["/bin/bash", "-c", f'source "{script}"; interactive() {{ return 0; }}; data="{self.root}/data"; '
+                                'offer_command_line_tools; echo "rc=$?"'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env)
+        process.stdin.write("\n")
+        process.stdin.flush()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and "softwareupdate -l request=yes" not in self.log():
+            time.sleep(0.2)
+        os.kill(process.pid, signal.SIGINT)
+        stdout, _ = process.communicate(timeout=20)
+        self.assertEqual(process.returncode, 0)
+        self.assertIn("Skipped the Command Line Tools.", stdout)
+        self.assertIn("rc=0", stdout)
+        self.assertIn("sudo -k", self.log())
+        subprocess.run(["pkill", "-f", f"{self.bin}/softwareupdate"])
 
     def test_progress_shows_a_bar_and_the_exit_status_in_a_terminal(self):
         script = self.root / "progress.sh"

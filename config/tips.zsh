@@ -34,9 +34,16 @@ _ssc_tip_list=(
   "|Type browse example.com to open a website in your default browser."
   "|Type myip to see your local and public IP address."
   "|Type gp to send your commits to GitHub. It is short for git push."
+  "no-clt|Apple's Command Line Tools add compilers, make and Git for development. Install them with: xcode-select --install"
   "|Type tips to see every SSC alias and keyboard shortcut."
   "|Type aliases to see just the table of SSC aliases."
 )
+
+# Apple's Command Line Tools or Xcode, with a real Git (not the dialog stub).
+_ssc_developer_tools() {
+  local folder
+  folder=$(command xcode-select -p 2>/dev/null) && [[ -x $folder/usr/bin/git ]]
+}
 
 _ssc_tip_available() {
   local data=$_ssc_data
@@ -52,6 +59,7 @@ _ssc_tip_available() {
     omz) [[ -r $data/oh-my-zsh/oh-my-zsh.sh ]] ;;
     linux-omz) [[ $_ssc_platform == Linux && -r $data/oh-my-zsh/oh-my-zsh.sh ]] ;;
     update) [[ -r $data/installer/install.py ]] ;;
+    no-clt) [[ $_ssc_platform == Darwin ]] && ! _ssc_developer_tools ;;
     *) return 1 ;;
   esac
 }
@@ -291,7 +299,9 @@ _ssc_tips_show() {
   print -r -- "$_ssc_c[head]Your configuration$_ssc_c[reset]"
   _ssc_tips_rows \
     "~/.zshrc.local" "Your own aliases and settings, for example: alias gs='git status'. It wins over SSC and updates never change it. Open it with: ec" \
-    "Extras" "$( [[ ${_ssc_extras:-no} == yes ]] && print 'On. Turn them off with: ssc-update --no-extras' || print 'Off. More aliases for Docker, LazyGit and more: ssc-update --extras' )"
+    "Extras" "$( [[ ${_ssc_extras:-no} == yes ]] && print 'On. Turn them off with: ssc-update --no-extras' || print 'Off. More aliases for Docker, LazyGit and more: ssc-update --extras' )" \
+    ${${(M)_ssc_platform:#Darwin}:+"Developer tools"} \
+    ${${(M)_ssc_platform:#Darwin}:+"$( _ssc_developer_tools && print "Apple's Command Line Tools are installed." || print "Not installed. Compilers, make and Apple's Git for development: xcode-select --install" )"}
   print -r -- ""
 
   _ssc_tips_controls

@@ -27,6 +27,12 @@ export HOMEBREW_NO_ASK=1
 # accepts it as notarized and it is signed by Homebrew's Developer ID below.
 SSC_HOMEBREW_PKG=https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg
 SSC_HOMEBREW_TEAM=927JGANW46
+# Optional Apple Command Line Tools after the installation: the file that makes
+# softwareupdate list them, and how long SSC looks for them.
+SSC_CLT_REQUEST=/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
+SSC_CLT_SEARCH_LIMIT=120
+SSC_CLT_STALL_LIMIT=300  # Seconds without download progress before SSC stops waiting.
+SSC_CLT_DOWNLOADS=https://developer.apple.com/download/all/
 
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
@@ -52,21 +58,40 @@ ensure_native_mac() {
   fail 'This terminal runs under Rosetta. Run the installer as bash -c "$(curl -fsSL URL)", or turn off "Open using Rosetta" for your terminal app in Finder (Get Info).'
 }
 
-# progress MESSAGE PID [LOG] [LIMIT]: waits for PID and returns its exit
-# status. In a terminal it shows a moving bar and the elapsed time, so a long
-# silent step does not look stuck. When LOG reports a percentage, the bar shows
-# it instead. After LIMIT seconds (if set) it stops PID and returns 124.
+# progress MESSAGE PID [LOG] [LIMIT] [SKIP] [STALL]: waits for PID and returns
+# its exit status. In a terminal it shows a moving bar and the elapsed time, so
+# a long silent step does not look stuck; when LOG reports a percentage, the bar
+# shows it. It stops waiting early and returns:
+#   124 after LIMIT seconds, and stops PID;
+#   125 when LOG has not changed for STALL seconds, and leaves PID running;
+#   130 when S is pressed (SKIP=stop stops PID, SKIP=leave leaves it running),
+#       or after Ctrl+C (ssc_interrupted), which always leaves PID running.
+# S is read from the answers on fd 3.
 progress() {
-  local message=$1 pid=$2 log=${3:-} limit=${4:-0} start=$SECONDS width=20 position=0 step=1
-  local percent filled bar line columns='' tty=''
+  local message=$1 pid=$2 log=${3:-} limit=${4:-0} skip=${5:-} stall=${6:-0}
+  local start=$SECONDS width=20 position=0 step=1 size=-1 changed=$SECONDS current
+  local percent filled bar line columns='' tty='' key='' hint=''
   if [[ -t 1 ]]; then tty=yes; columns=$(terminal_columns); fi
+  [[ -z $skip ]] || hint='  Press S to skip'
   # ps, not kill -0: the process may run as root through sudo.
   while ps -p "$pid" >/dev/null 2>&1; do
+    if [[ -n ${ssc_interrupted:-} ]]; then
+      [[ -z $tty ]] || printf '\r\033[K'
+      return 130
+    fi
     if (( limit > 0 && SECONDS - start >= limit )); then
       kill "$pid" 2>/dev/null || true
       wait "$pid" 2>/dev/null || true
       [[ -z $tty ]] || printf '\r\033[K'
       return 124
+    fi
+    if (( stall > 0 )) && [[ -n $log ]]; then
+      current=$(wc -c <"$log" 2>/dev/null || echo 0)
+      if (( current != size )); then size=$current; changed=$SECONDS; fi
+      if (( SECONDS - changed >= stall )); then
+        [[ -z $tty ]] || printf '\r\033[K'
+        return 125
+      fi
     fi
     if [[ -n $tty ]]; then
       percent=''
@@ -84,12 +109,26 @@ progress() {
         (( position += step ))
         if (( position <= 0 || position >= width - 4 )); then (( step = -step )); fi
       fi
-      printf -v line '  %s %d:%02d %s' "$line" $(( (SECONDS - start) / 60 )) $(( (SECONDS - start) % 60 )) "$message"
+      printf -v line '  %s %d:%02d %s%s' "$line" $(( (SECONDS - start) / 60 )) $(( (SECONDS - start) % 60 )) \
+        "$message" "$hint"
       # One line that fits, so \r can redraw it.
       (( columns < 2 )) || line=${line:0:columns-1}
       printf '\r\033[K%s' "$line"
     fi
-    sleep 1
+    if [[ -n $skip ]]; then
+      key=''
+      read -r -s -n 1 -t 1 key <&3 || true
+      if [[ $key == [sS] ]]; then
+        if [[ $skip == stop ]]; then
+          kill "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+        fi
+        [[ -z $tty ]] || printf '\r\033[K'
+        return 130
+      fi
+    else
+      sleep 1
+    fi
   done
   [[ -z $tty ]] || printf '\r\033[K'
   wait "$pid"
@@ -151,6 +190,131 @@ ensure_homebrew() {
     printf 'Details: %s\n' "$log"
   fi
   printf '\nHomebrew is installed. SSC adds it to your shell, so there is nothing else to set up.\n\n'
+}
+
+# Working Command Line Tools or Xcode: xcode-select points at developer tools
+# that contain Git. Without them, /usr/bin/git only opens Apple's dialog.
+developer_tools_ready() {
+  local folder
+  folder=$(xcode-select -p 2>/dev/null) && [[ -x $folder/usr/bin/git ]]
+}
+
+# Answers can be read and progress shown: a person at a terminal.
+interactive() { [[ -t 3 && -t 1 ]]; }
+
+clt_later() {
+  printf 'To install them later, run xcode-select --install, or download\n'
+  printf '"Command Line Tools for Xcode" from %s\n' "$SSC_CLT_DOWNLOADS"
+}
+
+# Like ask, but Ctrl+D or Ctrl+C count as no instead of ending the installer.
+clt_ask() {
+  printf '%s' "$1"
+  answer=''
+  read -r answer <&3 || { printf '\n'; return 1; }
+  [[ -z ${ssc_interrupted:-} ]] || return 1
+  case "$answer" in ''|y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
+}
+
+# Recommended, never required: after SSC is installed, offer Apple's Command
+# Line Tools (compilers, make, Apple's Git). Whatever happens here, including
+# S, Ctrl+C, a timeout or an error, SSC stays installed, the installer still
+# succeeds, and a running system installation is never stopped.
+offer_command_line_tools() {
+  developer_tools_ready && return 0
+  interactive || return 0
+  ssc_interrupted=''
+  trap 'ssc_interrupted=yes' INT
+  offer_command_line_tools_steps || true
+  trap - INT
+  rm -f -- "$SSC_CLT_REQUEST" 2>/dev/null || sudo -n rm -f -- "$SSC_CLT_REQUEST" 2>/dev/null || true
+  sudo -k
+  return 0
+}
+
+offer_command_line_tools_steps() {
+  local bold='' plain='' yellow='' log label='' keepalive='' code=0 installing=''
+  if [[ ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
+    bold=$'\033[1m'; plain=$'\033[0m'; yellow=$'\033[1;33m'
+  fi
+  printf '\n%sApple Command Line Tools%s add compilers, make and Git, which many developer\n' "$bold" "$plain"
+  printf 'tools and AI coding assistants expect. SSC works without them.\n'
+  clt_ask 'Install Apple Command Line Tools (recommended for development)? [Y/n] ' || { clt_later; return 0; }
+  log=$(mktemp)
+  if sudo -v -p 'Mac password for %u (for the Command Line Tools): ' && [[ -z $ssc_interrupted ]]; then
+    ( while kill -0 "$$" 2>/dev/null; do sudo -n -v || exit 0; sleep 50; done ) </dev/null >/dev/null 2>&1 &
+    keepalive=$!
+    touch "$SSC_CLT_REQUEST" 2>/dev/null || sudo -n touch "$SSC_CLT_REQUEST" 2>/dev/null || true
+    softwareupdate -l >"$log" 2>&1 &
+    progress "Searching Apple's servers" $! '' "$SSC_CLT_SEARCH_LIMIT" stop || code=$?
+    if (( code == 0 )); then
+      label=$(grep -B 1 -E 'Command Line Tools' "$log" | awk -F'*' '/^ *\*/ {print $2}' |
+        sed -e 's/^ *Label: //' -e 's/^ *//' | sort -V | tail -n 1) || label=''
+    fi
+    if [[ -n $label ]]; then
+      printf 'Installing %s. This usually takes 5-15 minutes.\n' "$label"
+      # Once it runs, the system installation is never stopped: S, Ctrl+C or
+      # 5 minutes without progress only end SSC's waiting.
+      # Its own process group (set -m) keeps the terminal's Ctrl+C away from it;
+      # the same terminal keeps sudo's authorization valid.
+      set -m
+      # shellcheck disable=SC2024 # The log belongs to the user on purpose.
+      ( trap '' INT; exec sudo -n softwareupdate -i "$label" ) >>"$log" 2>&1 &
+      installing=$!
+      set +m
+      code=0
+      progress 'Downloading and installing' "$installing" "$log" 0 leave "$SSC_CLT_STALL_LIMIT" || code=$?
+    fi
+    { kill "$keepalive" && wait "$keepalive"; } 2>/dev/null || true
+  elif [[ -z $ssc_interrupted ]]; then
+    printf 'No administrator permission, so SSC did not install them itself.\n'
+  fi
+
+  if developer_tools_ready; then
+    sudo -n xcode-select --switch "$(xcode-select -p)" >/dev/null 2>&1 || true
+    rm -f -- "$log"
+    printf 'Apple Command Line Tools are installed.\n'
+    return 0
+  fi
+  if [[ -n $installing ]] && ps -p "$installing" >/dev/null 2>&1; then
+    # Stopped waiting (S, Ctrl+C or no progress) while macOS still installs.
+    rm -f -- "$log"
+    printf '\nSSC stopped waiting. The installation can continue in the background and finish on its own.\n'
+    printf 'Check later with: xcode-select -p\n'
+    clt_later
+    return 0
+  fi
+  if [[ -n $ssc_interrupted ]]; then
+    rm -f -- "$log"
+    printf '\nSkipped the Command Line Tools.\n'
+    clt_later
+    return 0
+  fi
+  case $code in
+    124) printf "Apple's servers did not answer within %d seconds.\n" "$SSC_CLT_SEARCH_LIMIT" ;;
+    130) printf 'Skipped the automatic installation.\n' ;;
+    *) [[ -n $installing ]] && printf 'The automatic installation did not finish.\n' ||
+         printf "Apple's update service does not offer the Command Line Tools for this Mac right now.\n" ;;
+  esac
+  if [[ -s $log ]] && mv -f -- "$log" "$data/command-line-tools.log" 2>/dev/null; then
+    printf 'Details: %s\n' "$data/command-line-tools.log"
+  else
+    rm -f -- "$log"
+  fi
+  if clt_ask $'\nOpen Apple'"'"'s installation window instead? [Y/n] '; then
+    printf '\n%smacOS will open a separate installation window. It may appear behind your terminal.\n' "$yellow"
+    printf "If you don't see it, minimize this window or check your other windows.%s\n" "$plain"
+    if xcode-select --install >/dev/null 2>&1; then
+      # Bring Apple's installer to the front once it has started; harmless if it has not.
+      sleep 2
+      open -b com.apple.dt.CommandLineTools.installondemand >/dev/null 2>&1 || true
+      printf 'SSC is done; finish the installation in that window.\n'
+    else
+      printf 'macOS did not open the installation window.\n'
+    fi
+  fi
+  clt_later
+  return 0
 }
 
 # Prints a Python 3.9+ to run the installer with, preferring the native Homebrew
@@ -440,6 +604,10 @@ main() {
   [[ $action == restore ]] || printf '%s\n' "$SSC_VERSION" >"$data/version"
   if [[ $action == update ]]; then
     update_summary "$installed" "$started"
+  fi
+  # Only on a first installation, never on updates or reinstalls.
+  if [[ $action == install && -z $installed && $system == Darwin && $status == 0 ]]; then
+    offer_command_line_tools || true
   fi
   if [[ $action == install ]]; then
     local cyan='' plain='' red=''
