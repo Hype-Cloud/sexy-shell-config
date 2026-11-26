@@ -152,7 +152,7 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls(), [f"{self.bin / 'nano'} -v -- {self.home / '.ssc-extras.zsh'}"])
         self.assertIn("copy its line", result.stdout)
-        self.assertIn("See the extras aliases (read-only)", self.zsh("_ssc_tips_aliases").stdout)
+        self.assertIn("View optional shortcuts (read-only)", self.zsh("_ssc_tips_aliases").stdout)
 
     def test_tips_explain_apples_command_line_tools_on_macos(self):
         self.install()
@@ -278,7 +278,7 @@ class ShellTests(unittest.TestCase):
         tip = self.zsh("_ssc_startup_tip").stdout
         self.assertTrue(tip.startswith("SSC Tip: "), repr(tip))
         self.assertTrue(self.zsh("_ssc_greeted=1; _ssc_startup_tip").stdout.startswith("\nSSC Tip: "))
-        self.assertIn("More: tips · Disable: tips off · Clean terminal: Ctrl+L", self.zsh("COLUMNS=100 _ssc_startup_tip").stdout)
+        self.assertIn("More: tips · Disable: tips off · Clear screen: Ctrl+L", self.zsh("COLUMNS=100 _ssc_startup_tip").stdout)
         self.assertNotIn("💡", tip)
         self.assertIn("Startup tips are off", self.zsh("tips off").stdout)
         self.assertEqual(self.zsh("_ssc_startup_tip").stdout, "")

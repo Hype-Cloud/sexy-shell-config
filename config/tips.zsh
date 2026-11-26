@@ -11,18 +11,18 @@ _ssc_tip_list=(
   "fzf|Press Ctrl+R to search your command history. Type a few letters, then press Enter."
   "fzf|Press Ctrl+T to search for a file and insert its path into your command."
   "linux-fzf|Press Alt+C to search for a folder and jump into it."
-  "zoxide|cd learns the folders you visit. Been in ~/Projects/my-app once? From then on, cd my-app takes you there from anywhere."
+  "zoxide|Your cd command remembers folders you visit. After visiting ~/Projects/my-app, try cd my-app from another folder."
   "zoxide-fzf|Type zi to pick one of your recent folders from a list."
-  "suggest|Gray text after the cursor is a suggestion from your history. Press → to accept it."
-  "omz|Forgot sudo? Press Esc twice to add it to the start of the command."
+  "suggest|Faded text after the cursor is a suggestion from your command history. Press → to accept it."
+  "omz|Need to run a command as administrator? Press Esc twice to add sudo."
   "linux-omz|Press Alt+← and Alt+→ to go back and forward between folders."
   "|Press Tab to complete commands, file names and options."
   "|Press Ctrl+A to jump to the start of the line and Ctrl+E to jump to the end."
   "linux|Press Ctrl+← and Ctrl+→ to move the cursor one word at a time."
   "|Press Ctrl+W to delete the word before the cursor, or Ctrl+U to delete the whole line."
   "|Need another command first? Press Ctrl+Q, run it, and the one you were typing comes back."
-  "|Press Ctrl+L to clean the terminal."
-  "|Ctrl+D on an empty line closes the shell and its window. To stop a command, press Ctrl+C instead."
+  "|Press Ctrl+L to clear the screen."
+  "|Press Ctrl+D on an empty line to exit the shell. Press Ctrl+C to stop a running command."
   "|Type status off to skip the system overview when a terminal opens. status on brings it back."
   "|Type reload to restart the shell after you change your settings."
   "|Type ec to add your own aliases in ~/.zshrc.local. SSC updates never change that file."
@@ -32,8 +32,8 @@ _ssc_tip_list=(
   "|Type docs to jump to your Documents folder."
   "|Type o . to open the current folder in your file manager."
   "|Type browse example.com to open a website in your default browser."
-  "|Type myip to see your local and public IP address."
-  "|Type gp to send your commits to GitHub. It is short for git push."
+  "|Type myip to see your local and public IP address. It uses api.ipify.org to look up your public IP."
+  "|Type gp to push your commits to your Git remote. It is short for git push."
   "no-clt|Apple's Command Line Tools add compilers, make and Git for development. Install them with: xcode-select --install"
   "|Type tips to see every SSC alias and keyboard shortcut."
   "|Type aliases to see just the table of SSC aliases."
@@ -131,7 +131,7 @@ _ssc_startup_tip() {
   # Commands in the alias color, keys in the shortcut color, the rest dimmed.
   local d=$_ssc_c[dim] c=$_ssc_c[name] k=$_ssc_c[key] r=$_ssc_c[reset]
   local more="${d}More:$r ${c}tips$r $d· Disable:$r ${c}tips off$r"
-  local clean="${d}Clean terminal:$r ${k}Ctrl+L$r"
+  local clean="${d}Clear screen:$r ${k}Ctrl+L$r"
   if (( width >= 60 )); then
     print -r -- "   $more $d·$r $clean"
   elif (( width >= 36 )); then
@@ -242,10 +242,34 @@ _ssc_tips_controls() {
   else
     rows+=("tips off" "Skip the short tip when a terminal opens")
   fi
-  [[ ${1:-} != --install ]] ||
-    rows+=("Ctrl+L" "Clean the terminal" "tips" "See all aliases, keyboard shortcuts and settings")
   print -r -- "$_ssc_c[head]Startup screen$_ssc_c[reset]"
   _ssc_tips_rows "${rows[@]}"
+}
+
+# The installer's short list of first commands: _ssc_tips_welcome [RESTORE_COMMAND].
+# Only commands this computer has; the full tables stay in tips and aliases.
+_ssc_tips_welcome() {
+  _ssc_tips_colors
+  local -a rows=("tips" "Explore your new terminal" "reload" "Restart Zsh")
+  if (( $+commands[fastfetch] )); then
+    if [[ -e $_ssc_status_off ]]; then
+      rows+=("status on" "Show the system overview at startup again")
+    else
+      rows+=("status off" "Hide the system overview at startup")
+    fi
+  fi
+  if [[ -e $_ssc_tips_off ]]; then
+    rows+=("tips on" "Show startup tips again")
+  else
+    rows+=("tips off" "Hide startup tips")
+  fi
+  local restore=${1:-ssc-restore}
+  [[ $restore != ssc-restore ]] || rows+=("ssc-restore" "Restore your original shell configuration")
+  print -r -- "$_ssc_c[head]Make yourself at home$_ssc_c[reset]"
+  _ssc_tips_rows "${rows[@]}"
+  # A checkout's long restore command gets its own line instead of widening the table.
+  [[ $restore == ssc-restore ]] ||
+    print -rl -- "" "To restore your original shell configuration, run:" "  $_ssc_c[name]$restore$_ssc_c[reset]"
 }
 
 _ssc_tips_show() {
@@ -267,7 +291,7 @@ _ssc_tips_show() {
   [[ $_ssc_platform != Linux ]] || (( ! $+widgets[fzf-cd-widget] )) ||
     keys+=("$alt+C" "Search for a folder and jump into it (fzf)")
   (( ! $+functions[_zsh_autosuggest_start] )) ||
-    keys+=("→" "Accept the gray suggestion from your history")
+    keys+=("→" "Accept the faded suggestion from your history")
   (( ! $+widgets[sudo-command-line] )) || keys+=("Esc Esc" "Add sudo to the start of the command")
   [[ $_ssc_platform != Linux ]] || (( ! $+widgets[dirhistory_zle_dirhistory_back] )) ||
     keys+=("$alt+← / →" "Go back and forward between folders")
@@ -280,9 +304,9 @@ _ssc_tips_show() {
   ! _ssc_bound '^W' backward-kill-word || keys+=("Ctrl+W" "Delete the word before the cursor")
   ! _ssc_bound '^U' kill-whole-line || keys+=("Ctrl+U" "Delete the whole line")
   ! _ssc_bound '^Q' push-line || keys+=("Ctrl+Q" "Put the line aside, run another command, then get it back")
-  ! _ssc_bound '^L' clear-screen || keys+=("Ctrl+L" "Clean the terminal")
+  ! _ssc_bound '^L' clear-screen || keys+=("Ctrl+L" "Clear the screen")
   keys+=("Ctrl+C" "Cancel the running command or clear the line")
-  keys+=("Ctrl+D" "On an empty line: close this shell and its window")
+  keys+=("Ctrl+D" "On an empty line: exit the shell")
   print -r -- "$_ssc_c[head]Keyboard shortcuts$_ssc_c[reset]"
   _ssc_tips_rows "${keys[@]}"
   print -r -- ""

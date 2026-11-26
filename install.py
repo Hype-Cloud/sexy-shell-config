@@ -426,13 +426,30 @@ def finish_rollback():
             signal.signal(sig, handler)
 
 
-def cancel_hint(stage):
-    hint = "Ctrl+C to cancel and roll back configuration changes."
-    if sys.stdout.isatty() and os.environ.get("TERM") != "dumb" and "NO_COLOR" not in os.environ:
-        # The same look as get.sh: a pink heading and a dim explanation.
-        print(f"\n\033[1;38;5;201m{stage}\033[0m  \033[2m{hint}\033[0m", flush=True)
+def styled():
+    return sys.stdout.isatty() and os.environ.get("TERM") != "dumb" and "NO_COLOR" not in os.environ
+
+
+def heading(text, hint=""):
+    """A step heading in get.sh's look: pink, with an optional dim explanation."""
+    if styled():
+        print(f"\n\033[1;38;5;201m{text}\033[0m" + (f"  \033[2m{hint}\033[0m" if hint else ""), flush=True)
     else:
-        print(f"\n{stage}  {hint}", flush=True)
+        print(f"\n{text}" + (f"  {hint}" if hint else ""), flush=True)
+
+
+def cancel_hint(stage):
+    heading(stage, "Ctrl+C to cancel and roll back configuration changes.")
+
+
+def show_next_step():
+    # The installer cannot change the running shell, and on Linux a new window may
+    # still start Bash, so the command comes first.
+    bold, command, reset = ("\033[1m", "\033[1;36m", "\033[0m") if styled() else ("", "", "")
+    heading("Next step")
+    print(f"{bold}Run this command to start using SSC:{reset}")
+    print(f"  {command}exec zsh -l{reset}")
+    print("Or open a new terminal window that starts Zsh.")
 
 
 def choose_action():
@@ -449,12 +466,13 @@ def choose_action():
 
 
 def choose_nano():
-    print("By default, SSC uses Nano instead of your configured editor in Zsh, Git, and sudoedit.")
+    print("Nano is a terminal text editor so simple even your grandma can quit it.")
+    print("Yes uses Nano in your shell, Git and sudoedit.\nNo keeps your current editor preferences.")
+    print("If you're unsure, press Enter.")
     while True:
         try:
             answer = input(
-                "Force Nano? [Y/n] (Nano is a terminal text editor so simple even your grandma can quit it. "
-                "If you're unsure, choose Y or press Enter.) (X or Ctrl+C to cancel): "
+                "Use Nano as your default terminal editor? [Y/n] (X or Ctrl+C to cancel): "
             ).strip().lower()
         except (EOFError, KeyboardInterrupt):
             return None
@@ -499,14 +517,14 @@ def extras_conflicts(mac):
                   if name in main and main[name] != command)
 
 
-def show_aliases():
-    """Show the aliases and the startup screen controls with the same code as
-    `tips`, so they match exactly what the new shell has."""
+def show_welcome(restore):
+    """The first commands to try, from the same code as `tips`, so they match
+    exactly what the new shell has. tips and aliases keep the full tables."""
     print()
     zsh = shutil.which("zsh")
     script = ('source "${ZDOTDIR:-$HOME}/.zshrc" >/dev/null 2>&1 </dev/null; '
-              '(( $+functions[_ssc_tips_controls] )) || exit 1; '
-              '_ssc_tips_aliases; print; _ssc_tips_controls --install')
+              '(( $+functions[_ssc_tips_welcome] )) || exit 1; '
+              '_ssc_tips_welcome ' + shlex.quote(restore))
     sys.stdout.flush()
     if not zsh or subprocess.run([zsh, "-c", script], stdin=subprocess.DEVNULL).returncode:
         print("Type tips in a new terminal window to see your aliases, keyboard shortcuts and more.")
@@ -741,7 +759,7 @@ def main():
                     if isinstance(error, subprocess.CalledProcessError) and error.returncode in (-signal.SIGINT, 130):
                         raise KeyboardInterrupt from error
                     print(f"iTerm2 setup failed. Continuing with the shell configuration. {error}", file=sys.stderr)
-            cancel_hint("Checking and installing dependencies")
+            cancel_hint("Setting up required tools")
             install_dependencies(data, args.with_tools)
         profiles = []
         if (args.fonts or args.iterm2_profile) and not args.macos_terminal and args.command != "uninstall":
@@ -761,7 +779,7 @@ def main():
         if manifest != after_state:
             changes.append((state, manifest, after_state))
         if changes or profiles:
-            cancel_hint("Applying configuration")
+            cancel_hint("Restoring your shell configuration" if args.command == "uninstall" else "Setting up your shell")
             backup = backup or save_recovery_copy(home, originals, data, reason)
             journal = transaction_record(backup, changes, profiles)
             try:
@@ -793,19 +811,28 @@ def main():
                     iterm2_status = terminal_setup.setup_iterm2_profile(home, iterm2_record)
             except (OSError, ValueError, subprocess.CalledProcessError) as error:
                 print(f"The iTerm2 profile could not be updated. {error}", file=sys.stderr)
-    print("Done.")
+    applied = bool(changes or profiles)
+    if args.command == "install":
+        heading("Installation complete")
+        print("Your shell configuration is ready." if applied else "Your shell configuration was already up to date.")
+        print(f"Backup: {backup}" if backup else "No backup was needed: your configuration files did not change.")
+    elif args.command == "update":
+        print("Shell configuration applied." if applied else "Your shell configuration did not change.")
+    elif manifest:
+        print("Original shell configuration restored.")
+    else:
+        print("Done.")
     if iterm2_status:
         show_iterm2_status(iterm2_status)
-    if args.command != "uninstall":
-        show_aliases()
-        print()
+    if args.command == "install":
+        show_next_step()
         if kept_installer(data):
-            print("To restore your shell from before SSC, type: ssc-restore")
+            restore = "ssc-restore"
         else:
-            restore = [str(ROOT / "install.sh"), "restore"] + (["--macos-terminal"] if args.macos_terminal else [])
-            print(f"To restore your shell from before SSC, run: {shlex.join(restore)}")
-    elif restoring and manifest:
-        print("Open a new terminal tab to load your restored configuration.")
+            restore = shlex.join([str(ROOT / "install.sh"), "restore"] + (["--macos-terminal"] if args.macos_terminal else []))
+        show_welcome(restore)
+    elif args.command == "uninstall" and manifest:
+        print("Run exec zsh -l or open a new terminal window to load it.")
 
 
 if __name__ == "__main__":

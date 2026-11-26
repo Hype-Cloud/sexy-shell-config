@@ -114,12 +114,16 @@ class GetScriptTests(GetScriptBase):
         installer = self.home / ".local/share/ssc/installer"
         self.assertTrue((installer / "install.py").is_file())
         self.assertEqual((self.home / ".zshrc").read_bytes(), (ROOT / "config/zshrc").read_bytes())
-        self.assertIn("To restore your shell from before SSC, type: ssc-restore", result.stdout)
+        # The end of the installation: what happened, the one command to run, then the first commands.
+        self.assertIn("Installation complete\nYour shell configuration is ready.\nBackup: ", result.stdout)
+        self.assertIn("ssc-restore  Restore your original shell configuration", result.stdout)
+        self.assertNotIn("\nAliases\n", result.stdout)  # The full table stays in tips and aliases.
         backup_readme = next((self.home / "SSC Backups").glob("*_pre-install")).joinpath("README.txt").read_text()
         self.assertIn("type ssc-restore in a terminal", backup_readme)
         self.assertIn(f"If the shell does not start, run:\n  {installer / 'install.sh'} restore", backup_readme)
-        self.assertIn("run exec zsh -l to load SSC", result.stdout)
-        self.assertIn("your new alias reload restarts the shell", result.stdout)
+        self.assertIn("Next step\nRun this command to start using SSC:\n  exec zsh -l\n", result.stdout)
+        self.assertIn("reload       Restart Zsh", result.stdout)
+        self.assertLess(result.stdout.index("Next step"), result.stdout.index("Make yourself at home"))
         self.assertEqual(list((self.home / ".local/share/ssc").glob("download.*")), [])
         self.assertEqual((self.root / "urls").read_text().strip(),
                          f"https://github.com/Hype-Cloud/sexy-shell-config/releases/download/"
@@ -162,7 +166,7 @@ class GetScriptTests(GetScriptBase):
         os.waitpid(pid, 0)
         os.close(fd)
         self.assertFalse(still_running, "get.sh kept waiting for input after the installation")
-        self.assertIn("Done.", output.decode(errors="replace"))
+        self.assertIn("Installation complete", output.decode(errors="replace"))
         self.assertTrue((self.home / ".zshrc").exists())
 
     def test_banner_shows_the_version_without_escape_codes_off_a_terminal(self):
@@ -242,9 +246,13 @@ class GetScriptTests(GetScriptBase):
         self.assertIn(f"Updated Sexy Shell Config from {VERSION} to v9.9.10.", result.stdout)
         backup = next((self.home / "SSC Backups").glob("*_pre-update"))
         self.assertIn(f"Backup of your current configuration: {backup}", result.stdout)
-        self.assertIn(f"saved in:\n  {backup}", result.stdout)
-        self.assertEqual(result.stdout.count("ssc-restore"), 1)  # install.py says it; the summary does not repeat it.
-        self.assertLess(result.stdout.index("Backup of your current"), result.stdout.index("Applying configuration"))
+        self.assertIn(f"Update complete\nUpdated Sexy Shell Config from {VERSION} to v9.9.10.\nBackup: {backup}\n", result.stdout)
+        self.assertIn("Shell configuration applied.", result.stdout)
+        self.assertIn("Next step\nRun this command to load the update:\n  exec zsh -l\n", result.stdout)
+        # An update reports what changed; it does not repeat the first-run list or the restore hint.
+        self.assertNotIn("Make yourself at home", result.stdout)
+        self.assertNotIn("ssc-restore", result.stdout)
+        self.assertLess(result.stdout.index("Backup of your current"), result.stdout.index("Setting up your shell"))
         self.assertEqual((data / "version").read_text().strip(), "v9.9.10")
         rc = (self.home / ".zshrc").read_text()
         self.assertIn("# A change in the new release", rc)
@@ -331,7 +339,7 @@ class GetScriptTests(GetScriptBase):
     def test_checksum_mismatch_stops_before_anything_runs(self):
         result = self.run_get("1\n\n", "--skip-deps", checksum="0" * 64)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("does not match its SHA-256", result.stderr)
+        self.assertIn("Download verification failed (SHA-256 mismatch). SSC stopped before running", result.stderr)
         self.assertFalse((self.home / ".local/share/ssc/installer").exists())
         self.assertFalse((self.home / ".zshrc").exists())
 
@@ -511,9 +519,9 @@ class BootstrapTests(GetScriptBase):
         self.fake_homebrew_package()
         result = self.source("ensure_homebrew", "\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("SSC needs administrator permission to install Homebrew. This is a one-time setup.",
-                      result.stdout)
-        self.assertIn("Your password will not be stored.", result.stdout)
+        self.assertIn("SSC needs administrator permission to install Homebrew. This is a one-time\n"
+                      "setup. macOS may ask for your administrator password.\n"
+                      "Nothing appears while you type it. SSC does not store your password.", result.stdout)
         self.assertIn("signed by Homebrew and notarized by Apple", result.stdout)
         self.assertIn("nothing else to set up", result.stdout)
         self.assertEqual((self.root / "urls").read_text().strip(),
@@ -700,7 +708,7 @@ class BootstrapTests(GetScriptBase):
 
     def test_nothing_offered_or_a_search_without_answer_falls_back(self):
         for options, message in (({"offered": False}, "does not offer the Command Line Tools"),
-                                 ({"search": "hangs"}, "did not answer within 2 seconds")):
+                                 ({"search": "hangs"}, "did not respond within 2 seconds. SSC can continue without the developer tools.")):
             with self.subTest(options=options):
                 self.fake_clt(**options)
                 started = time.monotonic()
@@ -763,7 +771,10 @@ class BootstrapTests(GetScriptBase):
         body = (f'source "{script}"; log=$(mktemp); '
                 '( printf "Downloading: 45.50%%\\r" >"$log"; sleep 2; exit 3 ) & '
                 'progress Working $! "$log" || echo "status=$?"; '
-                '( sleep 2 ) & progress Searching $! && echo "status=0"')
+                '( sleep 2 ) & progress Searching $! && echo "status=0"; '
+                # S skips a step that has not started, but only stops waiting for one that runs on.
+                '( sleep 1 ) & progress Find $! "" 0 stop 3</dev/null; '
+                '( sleep 1 ) & progress Run $! "" 0 leave 3</dev/null')
         pid, fd = pty.fork()
         if pid == 0:
             os.execve("/bin/bash", ["/bin/bash", "-c", body], dict(self.env, TERM="xterm", COLUMNS="60"))
@@ -785,6 +796,8 @@ class BootstrapTests(GetScriptBase):
         self.assertIn("status=3", text)
         self.assertRegex(text, r"\[\.*####\.*\] 0:0\d Searching")
         self.assertIn("status=0", text)
+        self.assertRegex(text, r"Find  Press S to skip")
+        self.assertRegex(text, r"Run  Press S to stop waiting")
         for frame in text.split("\r"):
             self.assertLessEqual(len(frame.replace("\x1b[K", "").rstrip("\n")), 80)
 

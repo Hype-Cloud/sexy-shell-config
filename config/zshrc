@@ -38,7 +38,7 @@ _ssc_status() {
   fi
   _ssc_fastfetch "$@"
 }
-alias status='_ssc_status' # Show system information
+alias status='_ssc_status' # Show the system overview
 if [[ -o interactive && -t 1 ]]; then
   _ssc_greeted=0
   if [[ ! -e $_ssc_status_off ]] && (( $+commands[fastfetch] )); then
@@ -169,12 +169,12 @@ if [[ $_ssc_extras == yes && -r ${ZDOTDIR:-$HOME}/.ssc-extras.zsh ]]; then
   source "${ZDOTDIR:-$HOME}/.ssc-extras.zsh"
 fi
 
-alias zshconfig='_ssc_edit_local' # Edit your own settings in ~/.zshrc.local
+alias zshconfig='_ssc_edit_local' # Edit your personal shell settings
 alias docs='cd ~/Documents' # Go to Documents
-alias ec=zshconfig # Edit your own settings in ~/.zshrc.local
-alias ecx='_ssc_view_extras' # See the extras aliases (read-only)
+alias ec=zshconfig # Edit your personal shell settings
+alias ecx='_ssc_view_extras' # View optional shortcuts (read-only)
 alias reload='exec zsh -l' # Restart Zsh
-alias gp='git push' # Send your commits to GitHub (git push)
+alias gp='git push' # Push commits to your Git remote (git push)
 alias o='_ssc_open' # Open a file, folder or URL
 alias browse='_ssc_browse' # Open a website or file in your browser
 alias myip='_ssc_myip' # Show your local and public IP address
@@ -190,7 +190,7 @@ fi
 if [[ $_ssc_platform == Darwin ]]; then
   [[ ! -r $HOME/.iterm2_shell_integration.zsh ]] || source "$HOME/.iterm2_shell_integration.zsh"
 fi
-[[ $_ssc_platform != Darwin ]] || alias upgrade='brew update && brew upgrade && brew cleanup' # macOS: Update and clean up Homebrew
+[[ $_ssc_platform != Darwin ]] || alias upgrade='brew update && brew upgrade && brew cleanup' # macOS: Update and clean up Homebrew packages
 
 if [[ $_ssc_platform == Darwin ]]; then
   _ssc_theme="${HOMEBREW_PREFIX:-}/share/powerlevel10k/powerlevel10k.zsh-theme"
@@ -228,7 +228,8 @@ ssc-update() {
       print -u2 'ssc-update: The SSC installer copy is missing. Run the SSC installer again.'
       return 1
     fi
-    python3 -B -E -s "$installer/install.py" update --yes "$@"
+    python3 -B -E -s "$installer/install.py" update --yes "$@" || return
+    print -r -- 'Type reload to load the change.'
     return
   fi
   script=$(curl -fsSL --proto '=https' --proto-redir '=https' \

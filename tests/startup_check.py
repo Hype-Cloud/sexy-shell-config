@@ -145,7 +145,7 @@ def main():
     text = session(["exit"])
     expect("an empty line between the greeting and the tip",
            re.search(r"\n[ \t]*\n[ \t]*SSC Tip:", text.replace("\r", "")) is not None, text)
-    expect("Ctrl+L is shown below the tip", "Clean terminal: Ctrl+L" in text, text)
+    expect("Ctrl+L is shown below the tip", "Clear screen: Ctrl+L" in text, text)
     text = session(["tips", "exit"], columns=100)
     expect("tips lists aliases and shortcuts", "Aliases" in text and "Keyboard shortcuts" in text
            and "reload" in text, text)

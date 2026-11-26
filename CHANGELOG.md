@@ -50,16 +50,34 @@ v0.1.15 work.
 - Apple Terminal fonts: SSC waits up to 10 seconds for macOS to register the
   just-installed MesloLGS NF instead of rolling the installation back.
 
-### Installer look
+### Installer look and wording
 
 - One consistent style: pink section headings, dim explanations above short
-  questions, cyan commands, colored progress bars, and plain text without a
-  terminal or with `NO_COLOR`.
-- The installer ends with "Open a new terminal window or run exec zsh -l" in
-  red, so nobody thinks nothing changed. No more "Terminated: 15" line.
+  questions, cyan commands, colored progress bars, red only for errors, and
+  plain text without a terminal or with `NO_COLOR`. Explanations fit an
+  80-column window.
+- Plainer questions and steps: "Use Nano as your default terminal editor?"
+  (with what Yes and No change), iTerm2 as optional, Homebrew and the Command
+  Line Tools explained by what they are for, "Nothing appears while you type
+  it" for the password, and the steps "Setting up required tools" and
+  "Setting up your shell".
+- The end of an installation is short: "Installation complete" with the
+  backup that was made (or that none was needed), the next step with
+  `exec zsh -l` in the command color, and a few first commands. The full alias
+  table stays in `tips` and `aliases`. An update shows the old and new
+  version, the backup or that none was needed, and the next step. A restore
+  says "Original shell configuration restored."
+- While the Command Line Tools install, S says "Press S to stop waiting": it
+  ends SSC's waiting, not Apple's installation. A search timeout is reported
+  in minutes, and a failed download check says that SSC stopped before
+  running anything. No more "Terminated: 15" line.
 
 ### Shell
 
+- Clearer help texts: "Clear screen" for Ctrl+L, Ctrl+D "exits the shell",
+  `gp` pushes to "your Git remote" (not only GitHub), the faded suggestion,
+  and `myip` names the service it uses. `ssc-update --extras` and similar
+  options end with "Type reload to load the change."
 - `ec` and `zshconfig` open `~/.zshrc.local`, your own settings, instead of the
   managed `~/.zshrc`, which used to make later updates stop. The first time
   they create it, readable only by you.

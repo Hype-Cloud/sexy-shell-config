@@ -6,6 +6,7 @@ import os
 import platform
 from pathlib import Path
 import pty
+import re
 import shutil
 import subprocess
 import sys
@@ -42,26 +43,39 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(list(self.home.iterdir()), [])
         self.assertNotIn("SSC aliases", result.stdout)
 
-    def test_alias_summary_after_install_only(self):
+    def test_install_ends_with_the_next_step_and_the_first_commands(self):
         config = self.repo / "config" / "zshrc"
         with config.open("a") as file:
             file.write("\nalias example='printf test' # Example shortcut\n")
-        result = self.execute("install")
-        self.assertIn("Aliases", result.stdout)
-        self.assertIn("Restart Zsh", result.stdout)
-        self.assertIn("Example shortcut", result.stdout)
-        self.assertIn("printf test", result.stdout)
-        self.assertIn("Startup screen", result.stdout)  # Post-install help for the controls.
-        for control in ("status off", "tips off", "Ctrl+L", "See all aliases, keyboard shortcuts and settings"):
-            self.assertEqual(result.stdout.count(control), 1, control)
-        self.assertNotIn("Open the Oh My Zsh startup file", result.stdout)  # Extras are off.
-        self.assertNotIn("\033[", result.stdout)
-        result = self.execute("restore")
+        (self.home / ".zshrc").write_text("# original\n")
+        result = self.execute("install", "--yes")
+        backup = next((self.home / "SSC Backups").glob("*_pre-install"))
+        self.assertIn(f"Installation complete\nYour shell configuration is ready.\nBackup: {backup}\n", result.stdout)
+        self.assertIn("Next step\nRun this command to start using SSC:\n  exec zsh -l\n"
+                      "Or open a new terminal window that starts Zsh.\n", result.stdout)
+        self.assertIn("Make yourself at home", result.stdout)
+        for command in ("tips", "reload", "tips off"):
+            self.assertEqual(len(re.findall(rf"^  {command} +[A-Z]", result.stdout, re.M)), 1, command)
+        # Only commands this computer has: status off needs Fastfetch.
+        self.assertEqual("status off" in result.stdout, bool(shutil.which("fastfetch", path=self.env["PATH"])))
+        # From a checkout, restore runs its install.sh.
+        self.assertIn(f"To restore your original shell configuration, run:\n  {self.repo / 'install.sh'} restore\n",
+                      result.stdout)
+        # The full alias table stays in tips and aliases.
+        self.assertNotIn("Example shortcut", result.stdout)
         self.assertNotIn("Aliases", result.stdout)
-
-    def test_restore_hint_from_a_checkout_names_its_install_sh(self):
+        self.assertNotIn("\033[", result.stdout)
         result = self.execute("install")
-        self.assertIn(f"run: {self.repo / 'install.sh'} restore", result.stdout)
+        self.assertIn("Your shell configuration was already up to date.\n"
+                      "No backup was needed: your configuration files did not change.", result.stdout)
+        result = self.execute("update")
+        self.assertIn("Your shell configuration did not change.", result.stdout)
+        self.assertNotIn("Make yourself at home", result.stdout)
+        result = self.execute("restore")
+        self.assertIn("Restoring your shell configuration", result.stdout)
+        self.assertIn("Original shell configuration restored.\n"
+                      "Run exec zsh -l or open a new terminal window to load it.", result.stdout)
+        self.assertNotIn("Make yourself at home", result.stdout)
 
     def test_alias_rows_split_between_main_and_extras_by_platform(self):
         for mac in (True, False):
@@ -299,8 +313,7 @@ class InstallerTests(unittest.TestCase):
             installer.main()
             prompt.assert_called_once()
             nano_prompt, = prompt.call_args.args
-            self.assertIn("Force Nano? [Y/n]", nano_prompt)
-            self.assertIn("If you're unsure, choose Y or press Enter.", nano_prompt)
+            self.assertIn("Use Nano as your default terminal editor? [Y/n]", nano_prompt)
             installer.main()
             self.assertEqual(prompt.call_count, 2)
             self.assertEqual(prompt.call_args.args, ("Your choice [1/2]: ",))

@@ -37,15 +37,18 @@ SSC_CLT_SEARCH_LIMIT=120
 SSC_CLT_STALL_LIMIT=300  # Seconds without download progress before SSC stops waiting.
 SSC_CLT_DOWNLOADS=https://developer.apple.com/download/all/
 
-fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+fail() {
+  if [[ -t 2 ]]; then printf '%sError:%s %s\n' "${S_RED:-}" "${S_RESET:-}" "$*" >&2; else printf 'Error: %s\n' "$*" >&2; fi
+  exit 1
+}
 
 # One look for every step: pink headings like the logo and `tips`, dim
 # explanations, cyan commands, green success, yellow warnings, red for what
 # must not be missed. Plain text without a terminal or with NO_COLOR.
 style() {
-  S_RESET='' S_DIM='' S_HEAD='' S_CMD='' S_OK='' S_WARN='' S_RED=''
+  S_RESET='' S_BOLD='' S_DIM='' S_HEAD='' S_CMD='' S_OK='' S_WARN='' S_RED=''
   if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
-    S_RESET=$'\033[0m' S_DIM=$'\033[2m' S_HEAD=$'\033[1;38;5;201m' S_CMD=$'\033[1;36m'
+    S_RESET=$'\033[0m' S_BOLD=$'\033[1m' S_DIM=$'\033[2m' S_HEAD=$'\033[1;38;5;201m' S_CMD=$'\033[1;36m'
     S_OK=$'\033[32m' S_WARN=$'\033[1;33m' S_RED=$'\033[1;31m'
   fi
 }
@@ -89,7 +92,11 @@ progress() {
   local start=$SECONDS width=20 position=0 step=1 size=-1 changed=$SECONDS current
   local percent filled bar line elapsed plain columns='' tty='' key='' hint=''
   if [[ -t 1 ]]; then tty=yes; columns=$(terminal_columns); fi
-  [[ -z $skip ]] || hint='  Press S to skip'
+  # S skips a step that has not started, or only ends SSC's waiting for one that runs on.
+  case $skip in
+    stop) hint='  Press S to skip' ;;
+    leave) hint='  Press S to stop waiting' ;;
+  esac
   # ps, not kill -0: the process may run as root through sudo.
   while ps -p "$pid" >/dev/null 2>&1; do
     if [[ -n ${ssc_interrupted:-} ]]; then
@@ -172,9 +179,10 @@ verify_homebrew_pkg() {
 ensure_homebrew() {
   [[ -x $SSC_BREW ]] && return 0
   section 'Homebrew'
-  explain 'SSC installs its tools with Homebrew, the standard tool for adding software to a Mac.'
-  explain 'SSC needs administrator permission to install Homebrew. This is a one-time setup.'
-  explain 'macOS asks for your Mac password. Your password will not be stored.'
+  explain 'Homebrew installs and manages the command-line tools SSC needs.'
+  explain 'SSC needs administrator permission to install Homebrew. This is a one-time'
+  explain 'setup. macOS may ask for your administrator password.'
+  explain 'Nothing appears while you type it. SSC does not store your password.'
   ask 'Install Homebrew now? [Y/n] '
   case "$answer" in
     ''|y|Y|yes|YES) ;;
@@ -260,8 +268,8 @@ ask_command_line_tools() {
   developer_tools_ready && return 0
   interactive || return 0
   printf '\n'
-  explain 'Apple Command Line Tools add compilers, make and Git, which developer tools and AI'
-  explain 'coding assistants expect. SSC works without them.'
+  explain 'Recommended if you write code or use AI coding assistants.'
+  explain 'Includes compilers, make and Git. SSC also works without them.'
   ask 'Install Apple Command Line Tools (recommended for development)? [Y/n] '
   case "$answer" in ''|y|Y|yes|YES) clt_wanted=yes ;; esac
 }
@@ -311,7 +319,7 @@ install_command_line_tools_steps() {
       installing=$!
       set +m
       code=0
-      progress 'Downloading and installing' "$installing" "$log" 0 leave "$SSC_CLT_STALL_LIMIT" || code=$?
+      progress 'Installing' "$installing" "$log" 0 leave "$SSC_CLT_STALL_LIMIT" || code=$?
     elif [[ -z $ssc_interrupted ]]; then
       failed='No administrator permission, so SSC did not install them itself.'
     fi
@@ -341,7 +349,12 @@ install_command_line_tools_steps() {
   if [[ -n $failed ]]; then
     printf '%s\n' "$failed"
   elif (( code == 124 )); then
-    printf "Apple's servers did not answer within %d seconds.\n" "$SSC_CLT_SEARCH_LIMIT"
+    if (( SSC_CLT_SEARCH_LIMIT % 60 == 0 )); then
+      printf "Apple's update service did not respond within %d minutes." $(( SSC_CLT_SEARCH_LIMIT / 60 ))
+    else
+      printf "Apple's update service did not respond within %d seconds." "$SSC_CLT_SEARCH_LIMIT"
+    fi
+    printf ' SSC can continue without the developer tools.\n'
   elif [[ -n $installing ]]; then
     printf 'The automatic installation did not finish.\n'
   else
@@ -518,16 +531,18 @@ update_summary() {
     # Folder names start with their time, so this run's backup sorts after START_TIME.
     if [[ -d $folder && ${folder##*/} > "$2" ]]; then backup=$folder; fi
   done
-  section 'Update summary'
+  section 'Update complete'
   printf 'Updated Sexy Shell Config from %s to %s.\n' "${1:-an earlier version}" "$SSC_VERSION"
   if [[ -n $backup ]]; then
-    printf 'Your configuration from before this update is saved in:\n  %s\n' "$backup"
-    printf 'To go back to it, follow README.txt in that folder.\n'
+    printf 'Backup: %s\n' "$backup"
+    printf 'To go back to that configuration, follow README.txt in that folder.\n'
   else
     printf 'Your configuration files did not change, so no backup was needed.\n'
   fi
-  printf '\n%sOpen a new terminal window or run %sexec zsh -l%s%s to load the update.%s\n' \
-    "$S_RED" "$S_CMD" "$S_RESET" "$S_RED" "$S_RESET"
+  section 'Next step'
+  printf '%sRun this command to load the update:%s\n' "$S_BOLD" "$S_RESET"
+  printf '  %sexec zsh -l%s\n' "$S_CMD" "$S_RESET"
+  printf 'Or open a new terminal window that starts Zsh.\n'
 }
 
 ask() {  # ask PROMPT -> sets $answer; Ctrl+D cancels.
@@ -579,15 +594,18 @@ main() {
 
   if [[ $action == install ]]; then
     section 'Your setup'
-    explain 'SSC backs up your current shell settings to ~/SSC Backups before it changes anything.'
+    explain 'SSC backs up your existing shell configuration to ~/SSC Backups'
+    explain 'before replacing it.'
     if [[ $system == Darwin ]]; then
-      explain 'It installs its tools through Homebrew (and Homebrew itself if it is missing) and'
-      explain 'the MesloLGS NF fonts for your account.'
+      explain 'It installs its tools through Homebrew (and Homebrew itself if it is'
+      explain 'missing) and the MesloLGS NF fonts for your account.'
     fi
     printf '\n'
     explain 'Nano is a terminal text editor so simple even your grandma can quit it.'
-    explain "If you're unsure, choose Y or press Enter."
-    ask 'Force Nano? [Y/n] (X or Ctrl+C to cancel) '
+    explain 'Yes uses Nano in your shell, Git and sudoedit.'
+    explain 'No keeps your current editor preferences.'
+    explain "If you're unsure, press Enter."
+    ask 'Use Nano as your default terminal editor? [Y/n] (X or Ctrl+C to cancel) '
     case "$answer" in
       ''|y|Y|yes|YES) options+=(--force-nano) ;;
       n|N|no|NO) options+=(--no-force-nano) ;;
@@ -602,13 +620,15 @@ main() {
       case "$(iterm2_state)" in
         missing)
           printf '\n'
-          explain 'iTerm2 is a terminal app that shows this setup at its best.'
+          explain 'iTerm2 is an optional terminal app for macOS.'
+          explain 'SSC also works with the built-in Terminal.'
           ask 'Install iTerm2 through Homebrew? [y/N] '
           case "$answer" in y|Y|yes|YES) options+=(--with-iterm2 --iterm2-profile) ;; esac ;;
         installed)
           options+=(--iterm2-profile)
           printf '\n'
-          explain 'iTerm2 is installed. For the best experience, run SSC in iTerm2 after the installation.' ;;
+          explain 'iTerm2 is installed. For the best experience, run SSC in iTerm2'
+          explain 'after the installation.' ;;
         running)
           options+=(--iterm2-profile) ;;
       esac
@@ -640,7 +660,8 @@ main() {
   printf 'Downloading SSC %s...\n' "$SSC_VERSION"
   curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --output "$archive" \
     "https://github.com/$SSC_REPOSITORY/releases/download/$SSC_VERSION/ssc-$SSC_VERSION.tar.gz"
-  [[ $(sha256 "$archive") == "$SSC_SHA256" ]] || fail 'The downloaded archive does not match its SHA-256 checksum.'
+  [[ $(sha256 "$archive") == "$SSC_SHA256" ]] ||
+    fail 'Download verification failed (SHA-256 mismatch). SSC stopped before running the downloaded installer.'
   tar -xzf "$archive" -C "$ssc_temp"
   [[ -f $ssc_temp/ssc-$SSC_VERSION/install.py ]] || fail 'The downloaded archive is incomplete.'
 
@@ -667,14 +688,10 @@ main() {
     update_summary "$installed" "$started"
   fi
   if [[ $action == install ]]; then
-    section 'Next step'
-    # This shell still runs the old configuration, so the reload alias does not
-    # exist here yet. In red, so nobody thinks the installation changed nothing.
-    printf '%sOpen a new terminal window or run %sexec zsh -l%s%s to load SSC.%s\n' \
-      "$S_RED" "$S_CMD" "$S_RESET" "$S_RED" "$S_RESET"
-    printf 'From then on, your new alias %sreload%s restarts the shell the same way.\n' "$S_CMD" "$S_RESET"
+    # install.py ends with the next step (exec zsh -l) and the first commands to
+    # try; what only get.sh knows follows as reminders.
     if [[ $system == Darwin && ${TERM_PROGRAM:-} != Apple_Terminal && $(iterm2_state) != running ]]; then
-      printf 'Select MesloLGS NF in your terminal profile to see the icons.\n'
+      printf '\nSelect MesloLGS NF in your terminal profile to see the icons.\n'
     fi
     if [[ $system == Darwin && -z $clt_background ]] && ! developer_tools_ready; then
       printf '\n%sApple Command Line Tools are not installed.%s They are recommended for development:\n' \
