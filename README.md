@@ -257,6 +257,38 @@ archive, `get.sh` and `SHA256SUMS`. Archives are built with `git archive` and
 are byte-for-byte reproducible from the tag. Verify downloads with
 `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux.
 
+## How v1.0.0 was tested
+
+SSC is tested automatically on every change, and by hand on real computers.
+To be transparent about the scope:
+
+**Tested by hand on real Macs (Apple silicon)**
+
+- A clean MacBook Air M4 with macOS 26.1 and 27, without Apple's Command Line
+  Tools: installing Homebrew from its signed package with one password, the
+  full SSC installation without the Command Line Tools, the terminal fonts and
+  iTerm2 profile, the aliases, `tips`, startup controls and `ssc-restore`, and
+  installing the Command Line Tools through Apple's update service.
+- A MacBook Pro M3 Pro with macOS 27.2.1 and an existing Zsh configuration:
+  first installation with a backup, update, reinstallation, and the final
+  look of the installer.
+
+**Covered by automated tests only**
+
+- The final order on a clean Mac, where one password covers both Homebrew and
+  the Command Line Tools. Earlier builds tested by hand asked for it twice.
+- The Command Line Tools error paths: no package offered, a timeout, S or
+  Ctrl+C, a failed installation and Apple's installation window as a fallback.
+- Refusing a Homebrew package with a wrong signature, and non-interactive runs.
+
+**Linux and WSL**
+
+- Ubuntu and Debian are tested in containers. An earlier release was tested
+  by hand on Ubuntu under WSL2.
+
+If something does not work on your computer, please
+[open an issue](https://github.com/Hype-Cloud/sexy-shell-config/issues).
+
 ## License and credits
 
 Project code is MIT licensed. The Powerlevel10k configuration derives from its
