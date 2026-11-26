@@ -523,9 +523,6 @@ update_summary() {
   else
     printf 'Your configuration files did not change, so no backup was needed.\n'
   fi
-  printf 'To remove SSC and restore your shell from before the first SSC installation, type %sssc-restore%s.\n' \
-    "$S_CMD" "$S_RESET"
-  printf 'Packages, fonts and apps that SSC installed stay installed either way.\n'
   printf '\n%sOpen a new terminal window or run %sexec zsh -l%s%s to load the update.%s\n' \
     "$S_RED" "$S_CMD" "$S_RESET" "$S_RED" "$S_RESET"
 }
