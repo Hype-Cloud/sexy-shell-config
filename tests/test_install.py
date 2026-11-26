@@ -59,14 +59,9 @@ class InstallerTests(unittest.TestCase):
         result = self.execute("restore")
         self.assertNotIn("Aliases", result.stdout)
 
-    def test_restore_hint_points_to_the_disk_image_menu_when_launched_from_it(self):
+    def test_restore_hint_from_a_checkout_names_its_install_sh(self):
         result = self.execute("install")
         self.assertIn(f"run: {self.repo / 'install.sh'} restore", result.stdout)
-        self.execute("restore")
-        self.env["SSC_LAUNCHER"] = "disk-image"
-        result = self.execute("install")
-        self.assertIn("open the disk image again and choose 3) Restore", result.stdout)
-        self.assertNotIn(str(self.repo), result.stdout.split("Configuration backup")[0])
 
     def test_alias_rows_split_between_main_and_extras_by_platform(self):
         for mac in (True, False):

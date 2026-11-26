@@ -515,7 +515,7 @@ update_summary() {
     # Folder names start with their time, so this run's backup sorts after START_TIME.
     if [[ -d $folder && ${folder##*/} > "$2" ]]; then backup=$folder; fi
   done
-  section 'Done'
+  section 'Update summary'
   printf 'Updated Sexy Shell Config from %s to %s.\n' "${1:-an earlier version}" "$SSC_VERSION"
   if [[ -n $backup ]]; then
     printf 'Your configuration from before this update is saved in:\n  %s\n' "$backup"
@@ -667,7 +667,7 @@ main() {
     update_summary "$installed" "$started"
   fi
   if [[ $action == install ]]; then
-    section 'Done'
+    section 'Next step'
     # This shell still runs the old configuration, so the reload alias does not
     # exist here yet. In red, so nobody thinks the installation changed nothing.
     printf '%sOpen a new terminal window or run %sexec zsh -l%s%s to load SSC.%s\n' \

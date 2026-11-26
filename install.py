@@ -226,7 +226,9 @@ def install_checkout(destination, git, upstream, revision):
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         checkout = Path(temp) / "checkout"
         subprocess.run([git, "init", "-q", checkout], check=True)
-        subprocess.run([git, "-C", checkout, "fetch", "--depth=1",
+        # Quiet: a few MB in seconds; Git's own errors still show.
+        print(f"Downloading {destination.name}...", flush=True)
+        subprocess.run([git, "-C", checkout, "fetch", "--quiet", "--depth=1",
                         upstream, revision], check=True)
         subprocess.run([git, "-C", checkout, "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
         checkout.rename(destination)
@@ -497,6 +499,7 @@ def extras_conflicts(mac):
 def show_aliases():
     """Show the aliases and the startup screen controls with the same code as
     `tips`, so they match exactly what the new shell has."""
+    print()
     zsh = shutil.which("zsh")
     script = ('source "${ZDOTDIR:-$HOME}/.zshrc" >/dev/null 2>&1 </dev/null; '
               '(( $+functions[_ssc_tips_controls] )) || exit 1; '
@@ -793,10 +796,7 @@ def main():
     if args.command != "uninstall":
         show_aliases()
         print()
-        if os.environ.get("SSC_LAUNCHER") == "disk-image":
-            print("To restore your original shell, open the disk image again and choose "
-                  "3) Restore your original shell configuration.")
-        elif kept_installer(data):
+        if kept_installer(data):
             print("To restore your shell from before SSC, type: ssc-restore")
         else:
             restore = [str(ROOT / "install.sh"), "restore"] + (["--macos-terminal"] if args.macos_terminal else [])
