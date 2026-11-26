@@ -5,14 +5,16 @@ from pathlib import Path
 import subprocess
 import time
 
-from install import ROOT, bootstrap_brew, find_brew, snapshot, write
+from install import HOMEBREW_MISSING, ROOT, find_brew, snapshot, write
 
 FONT_NAME = "MesloLGS-NF-Regular"
 FONTS = tuple(f"MesloLGS NF {style}.ttf" for style in ("Regular", "Bold", "Italic", "Bold Italic"))
 
 
 def install_iterm2(home):
-    brew = find_brew() or bootstrap_brew()
+    brew = find_brew()
+    if not brew:
+        raise ValueError(HOMEBREW_MISSING)
     casks = subprocess.check_output([brew, "list", "--cask"], text=True).splitlines()
     managed = "iterm2" in casks
     if not managed and any((apps / name).exists()

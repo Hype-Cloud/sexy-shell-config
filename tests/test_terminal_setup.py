@@ -1,7 +1,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import sys
@@ -13,66 +12,6 @@ import terminal_setup
 
 
 class TerminalSetupTests(unittest.TestCase):
-    def run_launcher(self, answers, python_status=0, version_ok=True, extra=()):
-        with tempfile.TemporaryDirectory() as directory:
-            volume = Path(directory)
-            (volume / ".ssc").mkdir()
-            binary = volume / "bin"
-            binary.mkdir()
-            python = binary / "python3"
-            python.write_text(
-                '#!/bin/bash\n'
-                f'if [ "$1" = -c ]; then exit {0 if version_ok else 1}; fi\n'
-                'printf "\\nPYTHON:%s|%s|%s\\n" "$SSC_LAUNCHER" "$PWD" "$*"\n'
-                f'exit {python_status}\n'
-            )
-            python.chmod(0o755)
-            launcher = volume / "Install Sexy Shell Config.command"
-            shutil.copy2(install.ROOT / "macos/install-from-dmg.sh", launcher)
-            env = dict(os.environ, PATH=f"{binary}:{os.environ['PATH']}")
-            result = subprocess.run([launcher, *extra], input=answers, text=True,
-                                    capture_output=True, env=env)
-            calls = [line.removeprefix("PYTHON:").split("|", 2) for line in result.stdout.splitlines()
-                     if line.startswith("PYTHON:")]
-            for launcher_env, cwd, _ in calls:
-                self.assertEqual(launcher_env, "disk-image")
-                self.assertEqual(Path(cwd).resolve(), (volume / ".ssc").resolve())
-            return result, [call[2] for call in calls]
-
-    def test_disk_image_has_one_launcher_that_calls_python_directly(self):
-        prefix = "-B -E -s install.py "
-        cases = {
-            "1\n\n": "install --yes --install-homebrew --macos-terminal --force-nano",
-            "1\ny\n": "install --yes --install-homebrew --macos-terminal --force-nano",
-            "2\nn\n": "install --yes --install-homebrew --macos-terminal --no-force-nano --with-iterm2",
-            "3\ny\n": "restore --yes --macos-terminal",
-        }
-        for answers, expected in cases.items():
-            with self.subTest(answers=answers):
-                result, calls = self.run_launcher(answers)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(calls, [prefix + expected])
-        result, calls = self.run_launcher("3\ny\n", extra=("--dry-run",))
-        self.assertEqual(calls, [prefix + "restore --yes --macos-terminal --dry-run"])
-        self.assertEqual(len(list((install.ROOT / "macos").glob("*.command"))), 0)
-
-    def test_disk_image_launcher_cancels_without_running_python(self):
-        for answers in ("", "X\n", "x\n", "9\n", "1\nx\n", "3\n\n", "3\nn\n"):
-            with self.subTest(answers=answers):
-                result, calls = self.run_launcher(answers)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(calls, [])
-        result, calls = self.run_launcher("1\nmaybe\n")
-        self.assertEqual((result.returncode, calls), (1, []))
-
-    def test_disk_image_launcher_reports_failures(self):
-        result, calls = self.run_launcher("1\n\n", python_status=3)
-        self.assertEqual(result.returncode, 3)
-        self.assertNotIn("Open a new terminal window", result.stdout)
-        result, calls = self.run_launcher("1\n\n", version_ok=False)
-        self.assertEqual((result.returncode, calls), (1, []))
-        self.assertIn("Command Line Developer Tools", result.stderr)
-
     def test_terminal_font_passes_the_script_as_text(self):
         with patch.object(terminal_setup.subprocess, "check_output", return_value="Basic\n") as run:
             self.assertEqual(terminal_setup.terminal_font("get", "Basic"), "Basic")

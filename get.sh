@@ -570,7 +570,6 @@ main() {
     esac
     options=(install --yes "${options[@]}")
     if [[ $system == Darwin ]]; then
-      options+=(--install-homebrew)
       # Changing Apple Terminal profiles needs Terminal's Automation consent,
       # so do it only when the installer actually runs in Apple Terminal.
       if [[ ${TERM_PROGRAM:-} == Apple_Terminal ]]; then options+=(--macos-terminal); else options+=(--fonts); fi

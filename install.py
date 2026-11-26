@@ -40,7 +40,6 @@ APT_PACKAGES = (
 APT_TOOLS = ("python3", "toilet", "jq", "ripgrep", "fd-find", "bat", "lazygit")
 FZF_LEGACY_VERSION = "d7d2ac39513f2068f70fbe717d212c9bce8750ed"
 P10K_VERSION = "35833ea15f14b71dbcebc7e54c104d8d56ca5268"
-BREW_INSTALLER = "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
 NATIVE_BREW = "/opt/homebrew/bin/brew"
 OMZ_VERSION = "d745fbf3bd49a5038e089d7d343ca89db0cbaaff"
 # Ubuntu 24.04 (the default WSL release) has no Fastfetch package. Use the
@@ -76,26 +75,14 @@ def find_brew():
     return NATIVE_BREW if os.access(NATIVE_BREW, os.X_OK) else None
 
 
-def bootstrap_brew():
-    with tempfile.TemporaryDirectory(prefix="ssc-brew-") as temp:
-        installer = Path(temp) / "install.sh"
-        subprocess.run([
-            "curl", "--fail", "--silent", "--show-error", "--location",
-            "--proto", "=https", "--proto-redir", "=https", "--output", installer, BREW_INSTALLER,
-        ], check=True)
-        subprocess.run(["/bin/bash", installer], check=True)
-    brew = find_brew()
-    if not brew:
-        raise ValueError(f"Homebrew finished, but {NATIVE_BREW} is missing. SSC needs the native Apple silicon Homebrew.")
-    return brew
+HOMEBREW_MISSING = ("Homebrew is missing. The SSC installer (get.sh) installs it, "
+                    "or install it from brew.sh and run this again.")
 
 
-def install_brew_dependencies(allow_bootstrap, with_tools):
+def install_brew_dependencies(with_tools):
     brew = find_brew()
     if not brew:
-        if not allow_bootstrap:
-            raise ValueError("Homebrew is missing. Rerun with --install-homebrew to run its official installer.")
-        brew = bootstrap_brew()
+        raise ValueError(HOMEBREW_MISSING)
 
     env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_INSTALL_CLEANUP="1",
                HOMEBREW_NO_UPGRADE="1")
@@ -204,9 +191,9 @@ def install_fastfetch_deb(prefix):
                        check=True)
 
 
-def install_dependencies(data, allow_bootstrap, with_tools):
+def install_dependencies(data, with_tools):
     if platform.system() == "Darwin":
-        git = install_brew_dependencies(allow_bootstrap, with_tools)
+        git = install_brew_dependencies(with_tools)
     else:
         install_apt_dependencies(with_tools)
         git = "git"
@@ -588,8 +575,8 @@ def main():
     parser.add_argument("command", choices=("install", "update", "restore", "uninstall", "recover"), nargs="?")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-deps", action="store_true", help="Use existing dependencies.")
-    parser.add_argument("--install-homebrew", action="store_true",
-                        help="Run the official Homebrew installer if brew is missing.")
+    # Accepted from installers up to v0.1.15; Homebrew now comes from get.sh only.
+    parser.add_argument("--install-homebrew", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--with-tools", action="store_true",
                         help="Install and update general-purpose tools and shell dependencies.")
     parser.add_argument("--yes", action="store_true", help="Allow backing up and replacing existing files.")
@@ -604,16 +591,14 @@ def main():
                         help="Add an iTerm2 profile with MesloLGS NF and make it the default (macOS).")
     parser.add_argument("--with-iterm2", action="store_true", help="Install or update stable iTerm2 first.")
     args = parser.parse_args()
-    if (args.skip_deps or args.command in ("uninstall", "restore", "recover")) and (args.install_homebrew or args.with_tools):
-        parser.error("--install-homebrew and --with-tools require dependency installation")
+    if (args.skip_deps or args.command in ("uninstall", "restore", "recover")) and args.with_tools:
+        parser.error("--with-tools requires dependency installation")
     print(detect_platform())
     mac = platform.system() == "Darwin"
     if not mac and (args.macos_terminal or args.with_iterm2 or args.fonts or args.iterm2_profile):
         parser.error("--macos-terminal, --fonts, --iterm2-profile and --with-iterm2 require macOS.")
     if args.with_iterm2 and (args.skip_deps or args.command in ("uninstall", "restore", "recover")):
         parser.error("--with-iterm2 requires dependency installation")
-    if args.install_homebrew and not mac:
-        parser.error("--install-homebrew is for macOS. Ubuntu and Debian use APT.")
     home = Path.home().resolve()
     if os.environ.get("ZDOTDIR") and Path(os.environ["ZDOTDIR"]).expanduser().resolve() != home:
         raise ValueError("Unset ZDOTDIR or use HOME as ZDOTDIR before installing.")
@@ -658,7 +643,7 @@ def main():
                 print("Canceled.")
                 return
         restoring = args.command == "restore"
-        if restoring and (args.install_homebrew or args.with_tools):
+        if restoring and args.with_tools:
             parser.error("restore does not install dependencies")
         args.command = "uninstall" if restoring else (args.command or "install")
         if args.command == "update" and not manifest:
@@ -700,8 +685,7 @@ def main():
                 print(f"{'write' if after else 'remove'} {path}")
             if args.command != "uninstall" and not args.skip_deps:
                 if mac and not find_brew():
-                    print("Run the official Homebrew installer." if args.install_homebrew
-                          else "Homebrew is missing. Use --install-homebrew to enable bootstrap.")
+                    print(HOMEBREW_MISSING)
                 print("Check Homebrew shell dependencies." if mac else
                       "Install missing APT shell dependencies and pinned Powerlevel10k.")
                 print("Check pinned Oh My Zsh checkout.")
@@ -741,7 +725,7 @@ def main():
                         raise KeyboardInterrupt from error
                     print(f"iTerm2 setup failed. Continuing with the shell configuration. {error}", file=sys.stderr)
             cancel_hint("Checking and installing dependencies.")
-            install_dependencies(data, args.install_homebrew, args.with_tools)
+            install_dependencies(data, args.with_tools)
         profiles = []
         if (args.fonts or args.iterm2_profile) and not args.macos_terminal and args.command != "uninstall":
             from terminal_setup import install_fonts

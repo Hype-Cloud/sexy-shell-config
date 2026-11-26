@@ -352,7 +352,7 @@ class GetScriptTests(GetScriptBase):
 
     def test_macos_offers_iterm2_only_when_it_is_missing(self):
         self.fake_mac()
-        base = "install --yes {} --install-homebrew {}"
+        base = "install --yes {} {}"
         cases = [
             ("missing, accepted", {"TERM_PROGRAM": "Apple_Terminal"}, "1\n\ny\n",
              base.format("--force-nano", "--macos-terminal --with-iterm2 --iterm2-profile"), True),

@@ -112,15 +112,12 @@ class InstallerTests(unittest.TestCase):
                 mock.patch.object(installer.platform, "system", return_value="Linux"):
             self.assertEqual(installer.system_tool("git"), "/usr/bin/git")
 
-    def test_missing_brew_requires_opt_in(self):
-        with mock.patch.object(installer, "find_brew", return_value=None), mock.patch.object(
-            installer, "bootstrap_brew"
-        ) as bootstrap:
-            with self.assertRaisesRegex(ValueError, "--install-homebrew"):
-                installer.install_brew_dependencies(False, False)
-            bootstrap.assert_not_called()
+    def test_missing_brew_points_to_the_ssc_installer(self):
+        with mock.patch.object(installer, "find_brew", return_value=None):
+            with self.assertRaisesRegex(ValueError, "get.sh"):
+                installer.install_brew_dependencies(False)
 
-    def test_opted_in_bootstrap_and_scoped_macos_upgrades(self):
+    def test_scoped_macos_upgrades(self):
         (self.home / "oh-my-zsh").mkdir()
 
         def packages(command, **kwargs):
@@ -135,16 +132,13 @@ class InstallerTests(unittest.TestCase):
                 return listings[tuple(command[1:])]
             return installer.OMZ_VERSION
 
-        with mock.patch.object(installer, "find_brew", return_value=None), mock.patch.object(
-            installer, "bootstrap_brew", return_value="brew"
-        ) as bootstrap, mock.patch.object(
+        with mock.patch.object(installer, "find_brew", return_value="brew"), mock.patch.object(
             installer.subprocess, "check_output", side_effect=packages
         ), mock.patch.object(installer.shutil, "which", return_value=None), mock.patch.object(
             installer.subprocess, "run"
         ) as run:
-            git = installer.install_brew_dependencies(True, True)
+            git = installer.install_brew_dependencies(True)
 
-        bootstrap.assert_called_once()
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(commands[0], ["brew", "update"])
         self.assertIn("git", commands[1])

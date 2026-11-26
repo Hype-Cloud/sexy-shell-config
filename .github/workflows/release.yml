@@ -34,9 +34,6 @@ jobs:
           git archive --format=tar.gz --prefix="ssc-$tag/" -o rebuilt.tar.gz HEAD
           cmp "$file" rebuilt.tar.gz
           (cd "extracted/ssc-$tag" && python3 tests/test_privacy.py)
-      # The macOS disk image is not published: without an Apple Developer ID
-      # and notarization, Gatekeeper asks for approval in System Settings.
-      # macos/build-dmg.sh stays in the repository for a future signed build.
       - name: Render the curl installer
         shell: bash
         run: |
