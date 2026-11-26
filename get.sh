@@ -117,7 +117,8 @@ progress() {
     fi
     if [[ -n $skip ]]; then
       key=''
-      read -r -s -n 1 -t 1 key <&3 || true
+      # A timeout returns more than 128; a closed input returns at once.
+      read -r -s -n 1 -t 1 key <&3 || (( $? > 128 )) || sleep 1
       if [[ $key == [sS] ]]; then
         if [[ $skip == stop ]]; then
           kill "$pid" 2>/dev/null || true
@@ -216,47 +217,57 @@ clt_ask() {
   case "$answer" in ''|y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
 }
 
-# Recommended, never required: after SSC is installed, offer Apple's Command
-# Line Tools (compilers, make, Apple's Git). Whatever happens here, including
-# S, Ctrl+C, a timeout or an error, SSC stays installed, the installer still
-# succeeds, and a running system installation is never stopped.
-offer_command_line_tools() {
+# Recommended, never required: Apple's Command Line Tools (compilers, make,
+# Apple's Git). Asked with the other questions on a first interactive
+# installation; the answer holds for this run only.
+ask_command_line_tools() {
+  clt_wanted=''
   developer_tools_ready && return 0
   interactive || return 0
+  ask 'Install Apple Command Line Tools (recommended for development)? [Y/n] '
+  case "$answer" in ''|y|Y|yes|YES) clt_wanted=yes ;; esac
+}
+
+# The last, optional step after SSC is installed. Whatever happens here,
+# including S, Ctrl+C, a timeout or an error, SSC stays installed, the
+# installer still succeeds, and a running system installation is never stopped.
+install_command_line_tools() {
+  developer_tools_ready && return 0
   ssc_interrupted=''
   trap 'ssc_interrupted=yes' INT
-  offer_command_line_tools_steps || true
+  install_command_line_tools_steps || true
   trap - INT
-  rm -f -- "$SSC_CLT_REQUEST" 2>/dev/null || sudo -n rm -f -- "$SSC_CLT_REQUEST" 2>/dev/null || true
+  rm -f -- "$SSC_CLT_REQUEST" 2>/dev/null || true
   sudo -k
   return 0
 }
 
-offer_command_line_tools_steps() {
-  local bold='' plain='' yellow='' log label='' keepalive='' code=0 installing=''
+install_command_line_tools_steps() {
+  local bold='' plain='' yellow='' log label='' code=0 installing='' failed=''
   if [[ ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
     bold=$'\033[1m'; plain=$'\033[0m'; yellow=$'\033[1;33m'
   fi
-  printf '\n%sApple Command Line Tools%s add compilers, make and Git, which many developer\n' "$bold" "$plain"
-  printf 'tools and AI coding assistants expect. SSC works without them.\n'
-  clt_ask 'Install Apple Command Line Tools (recommended for development)? [Y/n] ' || { clt_later; return 0; }
+  printf '\n%sApple Command Line Tools%s: compilers, make and Git for development. SSC is\n' "$bold" "$plain"
+  printf 'already installed and works without them.\n'
   log=$(mktemp)
-  if sudo -v -p 'Mac password for %u (for the Command Line Tools): ' && [[ -z $ssc_interrupted ]]; then
-    ( while kill -0 "$$" 2>/dev/null; do sudo -n -v || exit 0; sleep 50; done ) </dev/null >/dev/null 2>&1 &
-    keepalive=$!
-    touch "$SSC_CLT_REQUEST" 2>/dev/null || sudo -n touch "$SSC_CLT_REQUEST" 2>/dev/null || true
-    softwareupdate -l >"$log" 2>&1 &
-    progress "Searching Apple's servers" $! '' "$SSC_CLT_SEARCH_LIMIT" stop || code=$?
-    if (( code == 0 )); then
-      label=$(grep -B 1 -E 'Command Line Tools' "$log" | awk -F'*' '/^ *\*/ {print $2}' |
-        sed -e 's/^ *Label: //' -e 's/^ *//' | sort -V | tail -n 1) || label=''
-    fi
-    if [[ -n $label ]]; then
+  # Searching needs no administrator permission, only this request file.
+  touch "$SSC_CLT_REQUEST" 2>/dev/null || true
+  softwareupdate -l >"$log" 2>&1 &
+  progress "Searching Apple's servers" $! '' "$SSC_CLT_SEARCH_LIMIT" stop || code=$?
+  if (( code == 0 )); then
+    label=$(grep -B 1 -E 'Command Line Tools' "$log" | awk -F'*' '/^ *\*/ {print $2}' |
+      sed -e 's/^ *Label: //' -e 's/^ *//' | sort -V | tail -n 1) || label=''
+  fi
+  if [[ -n $label ]]; then
+    # The password only now that there is something to install. A still valid
+    # authorization is used as it is; nothing keeps it alive.
+    printf 'Installing %s needs your Mac password.\n' "$label"
+    if sudo -v -p 'Mac password for %u: ' && [[ -z $ssc_interrupted ]]; then
       printf 'Installing %s. This usually takes 5-15 minutes.\n' "$label"
       # Once it runs, the system installation is never stopped: S, Ctrl+C or
-      # 5 minutes without progress only end SSC's waiting.
-      # Its own process group (set -m) keeps the terminal's Ctrl+C away from it;
-      # the same terminal keeps sudo's authorization valid.
+      # 5 minutes without progress only end SSC's waiting. Its own process
+      # group (set -m) keeps the terminal's Ctrl+C away from it; the same
+      # terminal keeps sudo's authorization valid.
       set -m
       # shellcheck disable=SC2024 # The log belongs to the user on purpose.
       ( trap '' INT; exec sudo -n softwareupdate -i "$label" ) >>"$log" 2>&1 &
@@ -264,10 +275,9 @@ offer_command_line_tools_steps() {
       set +m
       code=0
       progress 'Downloading and installing' "$installing" "$log" 0 leave "$SSC_CLT_STALL_LIMIT" || code=$?
+    elif [[ -z $ssc_interrupted ]]; then
+      failed='No administrator permission, so SSC did not install them itself.'
     fi
-    { kill "$keepalive" && wait "$keepalive"; } 2>/dev/null || true
-  elif [[ -z $ssc_interrupted ]]; then
-    printf 'No administrator permission, so SSC did not install them itself.\n'
   fi
 
   if developer_tools_ready; then
@@ -284,18 +294,23 @@ offer_command_line_tools_steps() {
     clt_later
     return 0
   fi
-  if [[ -n $ssc_interrupted ]]; then
+  if [[ -n $ssc_interrupted ]] || (( code == 130 )); then
+    # Skipped on purpose: no further offers.
     rm -f -- "$log"
     printf '\nSkipped the Command Line Tools.\n'
     clt_later
     return 0
   fi
-  case $code in
-    124) printf "Apple's servers did not answer within %d seconds.\n" "$SSC_CLT_SEARCH_LIMIT" ;;
-    130) printf 'Skipped the automatic installation.\n' ;;
-    *) [[ -n $installing ]] && printf 'The automatic installation did not finish.\n' ||
-         printf "Apple's update service does not offer the Command Line Tools for this Mac right now.\n" ;;
-  esac
+  # A technical failure: say what happened, keep the log, offer Apple's window.
+  if [[ -n $failed ]]; then
+    printf '%s\n' "$failed"
+  elif (( code == 124 )); then
+    printf "Apple's servers did not answer within %d seconds.\n" "$SSC_CLT_SEARCH_LIMIT"
+  elif [[ -n $installing ]]; then
+    printf 'The automatic installation did not finish.\n'
+  else
+    printf "Apple's update service does not offer the Command Line Tools for this Mac right now.\n"
+  fi
   if [[ -s $log ]] && mv -f -- "$log" "$data/command-line-tools.log" 2>/dev/null; then
     printf 'Details: %s\n' "$data/command-line-tools.log"
   else
@@ -492,7 +507,7 @@ main() {
   # With curl URL | bash, stdin is the script itself. Read answers from the
   # terminal instead, without replacing the stdin bash reads the script from.
   if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then exec 3</dev/tty; fi
-  local system data action options=() installed='' python=''
+  local system data action options=() installed='' python='' clt_wanted=''
   system=$(uname -s)
   case "$system/$(uname -m)" in
     Darwin/*) ensure_native_mac "$@" ;;
@@ -557,6 +572,8 @@ main() {
         running)
           options+=(--iterm2-profile) ;;
       esac
+      # Asked now with the other questions, installed after SSC (see the end).
+      [[ -n $installed ]] || ask_command_line_tools
     fi
   elif [[ $action == restore ]]; then
     ask $'\nRestore your original shell configuration? [y/N] '
@@ -605,9 +622,9 @@ main() {
   if [[ $action == update ]]; then
     update_summary "$installed" "$started"
   fi
-  # Only on a first installation, never on updates or reinstalls.
-  if [[ $action == install && -z $installed && $system == Darwin && $status == 0 ]]; then
-    offer_command_line_tools || true
+  # The optional last step, only when SSC itself was installed.
+  if [[ $clt_wanted == yes && $status == 0 ]]; then
+    install_command_line_tools || true
   fi
   if [[ $action == install ]]; then
     local cyan='' plain='' red=''

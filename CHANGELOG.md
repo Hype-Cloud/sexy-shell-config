@@ -34,16 +34,18 @@
   `/usr/bin/git` stub, which only opens Apple's install dialog, is no longer
   taken for a working Git. The earlier approach is kept on the
   `variant/clt-bootstrap` branch.
-- After a first installation on a Mac without them, SSC offers Apple's Command
-  Line Tools, recommended for development: `Install Apple Command Line Tools
-  (recommended for development)? [Y/n]`. It searches Apple's servers for up to
-  120 seconds and shows download progress; S skips at any time, and five
-  minutes without progress, S or Ctrl+C during the installation only end SSC's
-  waiting. If it does not work, SSC can open Apple's installation window, warns
-  that it may appear behind the terminal and does not wait for it. A failure
-  never changes the installation's result; its log is kept. Not offered on
-  updates, reinstalls, without a terminal, or when the tools or Xcode exist.
-  `tips` shows their state and how to install them later.
+- Apple's Command Line Tools, recommended for development, are optional. On a
+  first interactive installation on a Mac without them or Xcode, SSC asks with
+  its other questions (`Install Apple Command Line Tools (recommended for
+  development)? [Y/n]`) and installs them as the last step, after SSC itself.
+  It searches Apple's servers without sudo for up to 120 seconds and asks for
+  the password only when a package is found, without keeping it alive. S or
+  Ctrl+C skips at any time without further offers; during the installation,
+  they and five minutes without progress only end SSC's waiting. After a
+  technical failure, SSC can open Apple's installation window, warns that it
+  may appear behind the terminal and does not wait for it. The step never
+  changes the installation's result; a failure's log is kept. `tips` shows
+  their state and how to install them later.
 - Homebrew supports the latest update of each macOS version. On macOS 26.1,
   its Python could not load its XML module, which a newer system library
   provides, and SSC stopped while reading iTerm2's settings. SSC now reads them

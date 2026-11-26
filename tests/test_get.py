@@ -603,47 +603,55 @@ class BootstrapTests(GetScriptBase):
         return clt, request
 
     def offer(self, answers):
-        """offer_command_line_tools at a terminal, after a successful installation."""
+        """The optional last step after a yes to the question, at a terminal."""
         return self.source(f'interactive() {{ return 0; }}; data="{self.root}/data"; '
-                           'offer_command_line_tools; echo "rc=$?"', answers)
+                           'install_command_line_tools; echo "rc=$?"', answers)
 
-    def test_command_line_tools_install_after_one_yes(self):
-        clt, request = self.fake_clt()
-        result = self.offer("\n")
-        self.assertIn("rc=0", result.stdout)
+    def ask_clt(self, answers, interactive=True):
+        override = "interactive() { return 0; }; " if interactive else ""
+        return self.source(f'{override}ask_command_line_tools; echo "wanted=$clt_wanted"', answers)
+
+    def test_the_question_comes_only_at_a_terminal_without_developer_tools(self):
+        clt, _ = self.fake_clt()
+        result = self.ask_clt("\n")
         self.assertIn("Install Apple Command Line Tools (recommended for development)? [Y/n]", result.stdout)
+        self.assertIn("wanted=yes", result.stdout)
+        self.assertIn("wanted=\n", self.ask_clt("n\n").stdout + "\n")
+        result = self.ask_clt("\n", interactive=False)
+        self.assertNotIn("Install Apple Command Line Tools", result.stdout)
+        self.assertIn("wanted=\n", result.stdout + "\n")
+        (clt / "usr/bin").mkdir(parents=True)
+        (clt / "usr/bin/git").write_text("#!/bin/sh\n")
+        (clt / "usr/bin/git").chmod(0o755)
+        result = self.ask_clt("\n")
+        self.assertNotIn("Install Apple Command Line Tools", result.stdout)
+        # Nothing was searched, installed or asked with sudo while asking.
+        self.assertFalse(any(line.startswith(("sudo", "softwareupdate")) for line in self.log()))
+
+    def test_command_line_tools_install_as_the_last_step(self):
+        clt, request = self.fake_clt()
+        result = self.offer("")
+        self.assertIn("rc=0", result.stdout)
         self.assertIn("Apple Command Line Tools are installed.", result.stdout)
         log = self.log()
-        self.assertIn("softwareupdate -l request=yes", log)
+        search = log.index("softwareupdate -l request=yes")
+        password = next(i for i, line in enumerate(log) if line.startswith("sudo -v"))
+        self.assertLess(search, password)  # Searched without sudo; the password only for installing.
         self.assertIn("sudo -n softwareupdate -i Command Line Tools for Xcode-26.1", log)
         self.assertIn(f"sudo -n xcode-select --switch {clt}", log)
         self.assertEqual(log[-1], "sudo -k")  # Forgotten afterwards.
         self.assertFalse(request.exists())
         self.assertFalse((self.root / "data/command-line-tools.log").exists())
 
-    def test_existing_tools_or_no_terminal_skip_the_question(self):
-        clt, _ = self.fake_clt()
-        result = self.source(f'data="{self.root}/data"; offer_command_line_tools; echo "rc=$?"', "\n")
-        self.assertEqual(result.stdout.strip(), "rc=0")  # Not at a terminal: nothing asked.
-        (clt / "usr/bin").mkdir(parents=True)
-        (clt / "usr/bin/git").write_text("#!/bin/sh\n")
-        (clt / "usr/bin/git").chmod(0o755)
-        result = self.offer("\n")
-        self.assertEqual(result.stdout.strip(), "rc=0")
-        self.assertFalse(any(line.startswith(("sudo", "softwareupdate")) for line in self.log()))
-
-    def test_declining_points_to_the_later_install(self):
-        self.fake_clt()
+    def test_nothing_offered_needs_no_password(self):
+        self.fake_clt(offered=False)
         result = self.offer("n\n")
-        self.assertIn("rc=0", result.stdout)
-        self.assertIn("run xcode-select --install", result.stdout)
-        self.assertIn("https://developer.apple.com/download/all/", result.stdout)
-        # Only sudo -k, which never asks: no password and no Software Update.
-        self.assertEqual([line for line in self.log() if line.startswith(("sudo", "softwareupdate"))], ["sudo -k"])
+        self.assertIn("does not offer the Command Line Tools", result.stdout)
+        self.assertFalse(any(line.startswith("sudo -v") for line in self.log()))
 
     def test_failed_update_offers_apples_window_without_waiting_for_it(self):
         _, request = self.fake_clt(install="fails")
-        result = self.offer("\n\n")
+        result = self.offer("\n")
         self.assertIn("rc=0", result.stdout)
         self.assertIn("The automatic installation did not finish.", result.stdout)
         self.assertIn("It may appear behind your terminal.", result.stdout)
@@ -653,6 +661,7 @@ class BootstrapTests(GetScriptBase):
         details = self.root / "data/command-line-tools.log"
         self.assertIn("Error installing updates.", details.read_text())  # Kept for diagnosis.
         self.assertIn(f"Details: {details}", result.stdout)
+        self.assertIn("run xcode-select --install", result.stdout)
         self.assertFalse(request.exists())
         self.assertIn("sudo -k", self.log())
 
@@ -662,7 +671,7 @@ class BootstrapTests(GetScriptBase):
             with self.subTest(options=options):
                 self.fake_clt(**options)
                 started = time.monotonic()
-                result = self.offer("\nn\n")  # Yes to the tools, no to Apple's window.
+                result = self.offer("n\n")  # No to Apple's window.
                 self.assertLess(time.monotonic() - started, 15)
                 self.assertIn("rc=0", result.stdout)
                 self.assertIn(message, result.stdout)
@@ -670,15 +679,16 @@ class BootstrapTests(GetScriptBase):
                 self.assertNotIn("xcode-select --install", self.log())
                 (self.root / "log").unlink()
 
-    def test_s_skips_the_search_and_leaves_a_running_installation_alone(self):
+    def test_s_skips_without_further_offers_and_leaves_an_installation_alone(self):
         self.fake_clt(search="hangs")
-        result = self.offer("\nsn\n")
-        self.assertIn("Skipped the automatic installation.", result.stdout)
+        result = self.offer("s")
+        self.assertIn("Skipped the Command Line Tools.", result.stdout)
+        self.assertNotIn("installation window", result.stdout)
         self.assertIn("rc=0", result.stdout)
         # During the installation, S only ends SSC's waiting.
         (self.root / "log").unlink()
         self.fake_clt(install="slow")
-        result = self.offer("\ns")
+        result = self.offer("s")
         self.assertIn("rc=0", result.stdout)
         self.assertIn("The installation can continue in the background", result.stdout)
         installer = f"{self.bin}/softwareupdate -i"
@@ -688,7 +698,7 @@ class BootstrapTests(GetScriptBase):
 
     def test_an_installation_without_progress_stops_the_waiting_only(self):
         self.fake_clt(install="stalls")
-        result = self.offer("\n")
+        result = self.offer("")
         self.assertIn("rc=0", result.stdout)
         self.assertIn("SSC stopped waiting. The installation can continue in the background", result.stdout)
         self.assertNotIn("Open Apple's installation window", result.stdout)
@@ -700,10 +710,8 @@ class BootstrapTests(GetScriptBase):
         script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum, self.brew))
         process = subprocess.Popen(
             ["/bin/bash", "-c", f'source "{script}"; interactive() {{ return 0; }}; data="{self.root}/data"; '
-                                'offer_command_line_tools; echo "rc=$?"'],
+                                'install_command_line_tools; echo "rc=$?"'],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env)
-        process.stdin.write("\n")
-        process.stdin.flush()
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and "softwareupdate -l request=yes" not in self.log():
             time.sleep(0.2)
@@ -711,6 +719,7 @@ class BootstrapTests(GetScriptBase):
         stdout, _ = process.communicate(timeout=20)
         self.assertEqual(process.returncode, 0)
         self.assertIn("Skipped the Command Line Tools.", stdout)
+        self.assertNotIn("installation window", stdout)
         self.assertIn("rc=0", stdout)
         self.assertIn("sudo -k", self.log())
         subprocess.run(["pkill", "-f", f"{self.bin}/softwareupdate"])
