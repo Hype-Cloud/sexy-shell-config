@@ -475,12 +475,15 @@ class BootstrapTests(GetScriptBase):
         "    3. Apple Root CA\n"
     )
 
-    def stateful_sudo(self):
-        """sudo that remembers a password like the real one: -v stores it, -k forgets it."""
+    def stateful_sudo(self, works=True):
+        """sudo that remembers a password like the real one: -v stores it, -k forgets it.
+
+        works=False: a wrong password or an account that is not an administrator.
+        """
         ticket = self.root / "sudo-ticket"
         self.tool("sudo", f'''echo "sudo $*" >> "{self.root}/log"
             case "$1" in
-              -v) touch "{ticket}"; exit 0 ;;
+              -v) {f'touch "{ticket}"; exit 0' if works else "exit 1"} ;;
               -k) rm -f "{ticket}"; exit 0 ;;
               -n) shift; if [ "$1" = -v ]; then [ -e "{ticket}" ]; exit $?; fi; exec "$@" ;;
             esac\n''')
@@ -502,9 +505,6 @@ class BootstrapTests(GetScriptBase):
         self.stateful_sudo()
         if self.brew.exists():
             self.brew.unlink()
-
-    def fake_sudo(self, works=True):
-        self.tool("sudo", f'echo "sudo $*" >> "{self.root}/log"\nexit {0 if works else 1}\n')
 
     def test_missing_homebrew_installs_the_verified_package_with_one_password(self):
         self.fake_homebrew_package()
@@ -550,7 +550,7 @@ class BootstrapTests(GetScriptBase):
         self.assertIn("SSC needs Homebrew on a Mac", result.stderr)
         self.assertFalse((self.root / "urls").exists())
         self.assertEqual(self.log(), [])
-        self.fake_sudo(works=False)  # Wrong password or not an administrator.
+        self.stateful_sudo(works=False)  # Wrong password or not an administrator.
         result = self.source("ensure_homebrew", "y\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("needs an administrator account", result.stderr)
