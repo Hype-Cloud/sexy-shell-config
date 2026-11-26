@@ -1,0 +1,23 @@
+// SSC's compact system overview on Linux and WSL.
+{
+  "logo": {
+    "type": "small"
+  },
+  "modules": [
+    "title",
+    "separator",
+    "os",
+    "kernel",
+    "uptime",
+    "shell",
+    "cpu",
+    "gpu",
+    "memory",
+    {
+      // Only the system disk (and /home when it is its own partition): on WSL
+      // the default also lists every Windows drive and read-only system mount.
+      "type": "disk",
+      "folders": "/:/home"
+    }
+  ]
+}

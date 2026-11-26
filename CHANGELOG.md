@@ -74,6 +74,10 @@ v0.1.15 work.
 - `tips` lists the shell's real key bindings (Ctrl+W, Ctrl+U, Ctrl+Q, Ctrl+L,
   Ctrl+D) and opens in a pager when it is taller than the window ("Ctrl+X or q
   to close (Ctrl+X also closes Nano)"). `aliases` shows just the alias table.
+- The Linux and WSL system overview shows only the system disk (and `/home`
+  when it is its own partition). On WSL it used to list every Windows drive
+  and read-only system mount, and the longest line was cut off. The layout is
+  in `~/.config/fastfetch/linux.jsonc`, managed by SSC like the macOS one.
 - `python` runs `python3` where there is no `python` command; a `python` of
   its own (virtual environment, pyenv, system) is left alone.
 - `ls -ltr` and other options eza reads differently work again with eza 0.23

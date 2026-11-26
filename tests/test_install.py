@@ -354,6 +354,20 @@ class InstallerTests(unittest.TestCase):
         self.execute("uninstall", success=False)
         self.assertEqual(rc.read_text(), "# user edit\n")
 
+    def test_linux_overview_shows_only_the_system_disk(self):
+        # On WSL, Fastfetch's default disk list adds every Windows drive and
+        # read-only system mount. SSC's Linux layout limits it to / and /home.
+        text = (ROOT / "config/fastfetch/linux.jsonc").read_text()
+        layout = json.loads("\n".join(line for line in text.splitlines() if not line.strip().startswith("//")))
+        self.assertEqual(installer.FILES[".config/fastfetch/linux.jsonc"], "fastfetch/linux.jsonc")
+        disk = [module for module in layout["modules"] if isinstance(module, dict) and module["type"] == "disk"]
+        self.assertEqual(disk, [{"type": "disk", "folders": "/:/home"}])
+        self.assertEqual(layout["logo"], {"type": "small"})
+        zshrc = (ROOT / "config/zshrc").read_text()
+        self.assertIn('fastfetch --config "$HOME/.config/fastfetch/linux.jsonc"', zshrc)
+        self.execute("install")
+        self.assertEqual((self.home / ".config/fastfetch/linux.jsonc").read_text(), text)
+
     def test_invalid_target_stops_before_any_configuration_write(self):
         target = self.home / ".config/fastfetch/compact.jsonc"
         target.mkdir(parents=True)

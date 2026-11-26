@@ -10,7 +10,9 @@ _ssc_data="${XDG_DATA_HOME:-$HOME/.local/share}/ssc"  # Oh My Zsh, the installer
 [[ ! -r ${ZDOTDIR:-$HOME}/.ssc-tips.zsh ]] || source "${ZDOTDIR:-$HOME}/.ssc-tips.zsh"
 # Fastfetch with SSC's layout: compact on Linux, Fastfetch's own on macOS.
 _ssc_fastfetch() {
-  if [[ $_ssc_platform == Linux ]]; then
+  if [[ $_ssc_platform == Linux && -r $HOME/.config/fastfetch/linux.jsonc ]]; then
+    command fastfetch --config "$HOME/.config/fastfetch/linux.jsonc" "$@"
+  elif [[ $_ssc_platform == Linux ]]; then
     command fastfetch --config none --logo-type small \
       --structure title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk "$@"
   else

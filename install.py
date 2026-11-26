@@ -24,6 +24,7 @@ FILES = {
     ".ssc-brew.zsh": "ssc-brew.zsh",
     ".p10k.zsh": "p10k.zsh",
     ".config/fastfetch/compact.jsonc": "fastfetch/compact.jsonc",
+    ".config/fastfetch/linux.jsonc": "fastfetch/linux.jsonc",
     ".ssc-tips.zsh": "tips.zsh",
     ".ssc-extras.zsh": "extras.zsh",
 }
