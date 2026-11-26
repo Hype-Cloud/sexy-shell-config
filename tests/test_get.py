@@ -649,6 +649,19 @@ class BootstrapTests(GetScriptBase):
         self.assertEqual(self.log(), ["brew install python3 no_ask=1"])
         self.assertIn(f"python={self.brew.parent / 'python3'}", result.stdout)
 
+    def test_a_homebrew_python_that_does_not_run_on_this_macos_asks_for_the_update(self):
+        self.tool("xcode-select", "exit 2\n")
+        self.tool("sw_vers", "echo 26.1\n")
+        self.brew.parent.mkdir(parents=True)
+        # Python starts, but its XML module needs a newer macOS (as on 26.1).
+        self.brew.write_text(f'#!/bin/sh\nprintf "#!/bin/sh\\nexit 1\\n" > "{self.brew.parent}/python3"; '
+                             f'/bin/chmod +x "{self.brew.parent}/python3"\n')
+        self.brew.chmod(0o755)
+        result = self.source("system=Darwin; ensure_python", "", path=str(self.bin))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("does not run on macOS 26.1", result.stderr)
+        self.assertIn("Software Update", result.stderr)
+
     def test_missing_python_on_ubuntu_is_installed_with_apt_after_consent(self):
         self.log_tool("sudo", 'exec "$@"\n')
         self.log_tool("id", 'echo 1000\n')

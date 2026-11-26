@@ -169,7 +169,7 @@ find_python() {
   fi
   for candidate in "${candidates[@]}"; do
     if [[ -n $candidate && -x $candidate ]] &&
-        "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+        "$candidate" -c 'import sys, plistlib; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
       printf '%s\n' "$candidate"
       return 0
     fi
@@ -199,7 +199,13 @@ ensure_python() {
       *) fail 'Python 3.9+ is required. Install it with: sudo apt install python3' ;;
     esac
   fi
-  python=$(find_python) || fail 'Python was installed, but a working Python 3.9+ was not found.'
+  python=$(find_python) && return 0
+  # Homebrew supports the latest update of each macOS version. Its bottles can
+  # need system libraries an older update lacks (seen with Python on 26.1).
+  if [[ $system == Darwin && -x ${SSC_BREW%/brew}/python3 ]]; then
+    fail "Homebrew's Python does not run on macOS $(sw_vers -productVersion 2>/dev/null). Homebrew supports the latest update of each macOS version. Install the updates in System Settings > General > Software Update, then run SSC again."
+  fi
+  fail 'Python was installed, but a working Python 3.9+ was not found.'
 }
 
 # Prints running, installed or missing.
