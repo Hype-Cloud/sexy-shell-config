@@ -161,7 +161,7 @@ ensure_homebrew() {
   # The package installs Homebrew for the account logged in at the Mac's screen.
   [[ $(stat -f '%Su' /dev/console 2>/dev/null) == "$(id -un)" ]] ||
     fail 'Run SSC from the account that is logged in at this Mac, not over SSH or as another user.'
-  local folder package log status=0
+  local folder package log status=0 keepalive
   folder=$(mktemp -d)
   package="$folder/Homebrew.pkg"
   printf '\nDownloading Homebrew from github.com/Homebrew/brew...\n'
@@ -174,11 +174,23 @@ ensure_homebrew() {
   sudo -v -p 'Mac password for %u: ' ||
     { rm -rf -- "$folder"; fail 'SSC needs an administrator account to install Homebrew. Sign in as an administrator, or ask one to install Homebrew from brew.sh, then run SSC again.'; }
   sudo -n installer -pkg "$package" -target / </dev/null || status=$?
-  sudo -k  # Forget the authorization now that Homebrew is installed.
   rm -rf -- "$folder"
-  (( status == 0 )) ||
-    fail 'Homebrew could not be installed. Read the messages above, fix the problem and run the SSC installer again.'
-  [[ -x $SSC_BREW ]] || fail "Homebrew finished, but ${SSC_BREW%/bin/brew} is missing. SSC needs the native Apple silicon Homebrew."
+  if (( status != 0 )) || [[ ! -x $SSC_BREW ]]; then
+    sudo -k
+    (( status == 0 )) ||
+      fail 'Homebrew could not be installed. Read the messages above, fix the problem and run the SSC installer again.'
+    fail "Homebrew finished, but ${SSC_BREW%/bin/brew} is missing. SSC needs the native Apple silicon Homebrew."
+  fi
+  # The optional Command Line Tools use the same password. The authorization
+  # is kept alive only for that step and forgotten right after it, before
+  # Homebrew or any other code from the internet runs.
+  if [[ ${clt_wanted:-} == yes ]]; then
+    ( while kill -0 "$$" 2>/dev/null; do sudo -n -v || exit 0; sleep 50; done ) </dev/null >/dev/null 2>&1 &
+    keepalive=$!
+    install_command_line_tools
+    { kill "$keepalive" && wait "$keepalive"; } 2>/dev/null || true
+  fi
+  sudo -k  # Forget the authorization now that Homebrew is installed.
   # The package has no update history yet. The first brew update sets it up
   # (and installs Homebrew's own Git); do it now, quietly, so a later update
   # does not surprise anyone with messages about it.
@@ -232,6 +244,7 @@ ask_command_line_tools() {
 # including S, Ctrl+C, a timeout or an error, SSC stays installed, the
 # installer still succeeds, and a running system installation is never stopped.
 install_command_line_tools() {
+  clt_wanted=tried  # One attempt per run.
   developer_tools_ready && return 0
   ssc_interrupted=''
   trap 'ssc_interrupted=yes' INT
@@ -247,8 +260,8 @@ install_command_line_tools_steps() {
   if [[ ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
     bold=$'\033[1m'; plain=$'\033[0m'; yellow=$'\033[1;33m'
   fi
-  printf '\n%sApple Command Line Tools%s: compilers, make and Git for development. SSC is\n' "$bold" "$plain"
-  printf 'already installed and works without them.\n'
+  printf '\n%sApple Command Line Tools%s: compilers, make and Git for development.\n' "$bold" "$plain"
+  printf 'Optional: SSC works without them and continues either way.\n'
   log=$(mktemp)
   # Searching needs no administrator permission, only this request file.
   touch "$SSC_CLT_REQUEST" 2>/dev/null || true
@@ -259,10 +272,11 @@ install_command_line_tools_steps() {
       sed -e 's/^ *Label: //' -e 's/^ *//' | sort -V | tail -n 1) || label=''
   fi
   if [[ -n $label ]]; then
-    # The password only now that there is something to install. A still valid
-    # authorization is used as it is; nothing keeps it alive.
-    printf 'Installing %s needs your Mac password.\n' "$label"
-    if sudo -v -p 'Mac password for %u: ' && [[ -z $ssc_interrupted ]]; then
+    # The password only now that there is something to install, and only if
+    # the one given for Homebrew is not still valid.
+    if { sudo -n -v 2>/dev/null ||
+         { printf 'Installing %s needs your Mac password.\n' "$label"; sudo -v -p 'Mac password for %u: '; }; } &&
+        [[ -z $ssc_interrupted ]]; then
       printf 'Installing %s. This usually takes 5-15 minutes.\n' "$label"
       # Once it runs, the system installation is never stopped: S, Ctrl+C or
       # 5 minutes without progress only end SSC's waiting. Its own process
@@ -291,14 +305,13 @@ install_command_line_tools_steps() {
     rm -f -- "$log"
     printf '\nSSC stopped waiting. The installation can continue in the background and finish on its own.\n'
     printf 'Check later with: xcode-select -p\n'
-    clt_later
+    clt_background=yes
     return 0
   fi
   if [[ -n $ssc_interrupted ]] || (( code == 130 )); then
     # Skipped on purpose: no further offers.
     rm -f -- "$log"
     printf '\nSkipped the Command Line Tools.\n'
-    clt_later
     return 0
   fi
   # A technical failure: say what happened, keep the log, offer Apple's window.
@@ -311,7 +324,7 @@ install_command_line_tools_steps() {
   else
     printf "Apple's update service does not offer the Command Line Tools for this Mac right now.\n"
   fi
-  if [[ -s $log ]] && mv -f -- "$log" "$data/command-line-tools.log" 2>/dev/null; then
+  if [[ -s $log ]] && mkdir -p "$data" 2>/dev/null && mv -f -- "$log" "$data/command-line-tools.log" 2>/dev/null; then
     printf 'Details: %s\n' "$data/command-line-tools.log"
   else
     rm -f -- "$log"
@@ -323,12 +336,11 @@ install_command_line_tools_steps() {
       # Bring Apple's installer to the front once it has started; harmless if it has not.
       sleep 2
       open -b com.apple.dt.CommandLineTools.installondemand >/dev/null 2>&1 || true
-      printf 'SSC is done; finish the installation in that window.\n'
+      printf 'SSC continues. Finish the installation in that window.\n'
     else
       printf 'macOS did not open the installation window.\n'
     fi
   fi
-  clt_later
   return 0
 }
 
@@ -507,7 +519,7 @@ main() {
   # With curl URL | bash, stdin is the script itself. Read answers from the
   # terminal instead, without replacing the stdin bash reads the script from.
   if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then exec 3</dev/tty; fi
-  local system data action options=() installed='' python='' clt_wanted=''
+  local system data action options=() installed='' python='' clt_wanted='' clt_background=''
   system=$(uname -s)
   case "$system/$(uname -m)" in
     Darwin/*) ensure_native_mac "$@" ;;
@@ -585,6 +597,9 @@ main() {
   # Homebrew comes first on macOS: without Apple's Command Line Tools the
   # system Python is only an install dialog, and Homebrew provides a native one.
   if [[ $system == Darwin && $action != restore ]]; then ensure_homebrew; fi
+  # Homebrew was already there: the optional step still comes before SSC, and
+  # asks for a password only if Apple offers a package.
+  if [[ $clt_wanted == yes ]]; then install_command_line_tools; fi
   ensure_python
 
   local archive
@@ -622,10 +637,6 @@ main() {
   if [[ $action == update ]]; then
     update_summary "$installed" "$started"
   fi
-  # The optional last step, only when SSC itself was installed.
-  if [[ $clt_wanted == yes && $status == 0 ]]; then
-    install_command_line_tools || true
-  fi
   if [[ $action == install ]]; then
     local cyan='' plain='' red=''
     if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
@@ -638,6 +649,10 @@ main() {
     printf 'From then on, your new alias %sreload%s restarts the shell the same way.\n' "$cyan" "$plain"
     if [[ $system == Darwin && ${TERM_PROGRAM:-} != Apple_Terminal && $(iterm2_state) != running ]]; then
       printf 'Select MesloLGS NF in your terminal profile to see the icons.\n'
+    fi
+    if [[ $system == Darwin && -z $clt_background ]] && ! developer_tools_ready; then
+      printf '\nApple Command Line Tools are not installed. They are recommended for development:\n'
+      clt_later
     fi
   fi
   return "$status"

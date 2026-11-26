@@ -37,15 +37,18 @@
 - Apple's Command Line Tools, recommended for development, are optional. On a
   first interactive installation on a Mac without them or Xcode, SSC asks with
   its other questions (`Install Apple Command Line Tools (recommended for
-  development)? [Y/n]`) and installs them as the last step, after SSC itself.
-  It searches Apple's servers without sudo for up to 120 seconds and asks for
-  the password only when a package is found, without keeping it alive. S or
-  Ctrl+C skips at any time without further offers; during the installation,
-  they and five minutes without progress only end SSC's waiting. After a
-  technical failure, SSC can open Apple's installation window, warns that it
-  may appear behind the terminal and does not wait for it. The step never
-  changes the installation's result; a failure's log is kept. `tips` shows
-  their state and how to install them later.
+  development)? [Y/n]`). They are installed right after the Homebrew package,
+  with the same password: the authorization is kept alive only for this step
+  and forgotten right after it, before Homebrew's first update, the tools and
+  the configuration run. With Homebrew already installed, the password is
+  asked only when Apple offers a package. SSC searches without sudo for up to
+  120 seconds and shows the download progress. S or Ctrl+C skips at any time
+  without further offers; during the installation, they and five minutes
+  without progress only end SSC's waiting. After a technical failure, SSC can
+  open Apple's installation window, warns that it may appear behind the
+  terminal and continues without waiting for it. The step never stops SSC's
+  installation; a failure's log is kept. Without the tools, the installer ends
+  with how to install them later; `tips` shows their state.
 - Homebrew supports the latest update of each macOS version. On macOS 26.1,
   its Python could not load its XML module, which a newer system library
   provides, and SSC stopped while reading iTerm2's settings. SSC now reads them

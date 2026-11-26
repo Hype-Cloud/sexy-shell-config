@@ -475,6 +475,16 @@ class BootstrapTests(GetScriptBase):
         "    3. Apple Root CA\n"
     )
 
+    def stateful_sudo(self):
+        """sudo that remembers a password like the real one: -v stores it, -k forgets it."""
+        ticket = self.root / "sudo-ticket"
+        self.tool("sudo", f'''echo "sudo $*" >> "{self.root}/log"
+            case "$1" in
+              -v) touch "{ticket}"; exit 0 ;;
+              -k) rm -f "{ticket}"; exit 0 ;;
+              -n) shift; if [ "$1" = -v ]; then [ -e "{ticket}" ]; exit $?; fi; exec "$@" ;;
+            esac\n''')
+
     def fake_homebrew_package(self, team="927JGANW46", notarized=True, accepted=True, console=None,
                               installs=True):
         """Homebrew.pkg, the macOS tools that check it, and its installer."""
@@ -489,8 +499,7 @@ class BootstrapTests(GetScriptBase):
         brew = (f'mkdir -p "{self.brew.parent}"; printf "#!/bin/sh\\necho \\"brew \\$*\\" >> {self.root}/log\\n" '
                 f'> "{self.brew}"; chmod +x "{self.brew}"') if installs else ":"
         self.tool("installer", f'echo "installer $*" >> "{self.root}/log"; {brew}\n')
-        # sudo -v asks for the password; sudo -n runs the command as authorized.
-        self.tool("sudo", f'echo "sudo $*" >> "{self.root}/log"\n[ "$1" = -n ] || exit 0\nshift\nexec "$@"\n')
+        self.stateful_sudo()
         if self.brew.exists():
             self.brew.unlink()
 
@@ -597,13 +606,13 @@ class BootstrapTests(GetScriptBase):
               -l) {"exec sleep 30" if search == "hangs" else f"printf '{listing}'"} ;;
               -i) {installs} ;;
             esac\n""")
-        self.tool("sudo", f'echo "sudo $*" >> "{self.root}/log"\n[ "$1" = -n ] || exit 0\nshift\nexec "$@"\n')
+        self.stateful_sudo()
         self.tool("open", f'echo "open $*" >> "{self.root}/log"\n')
         (self.root / "data").mkdir(exist_ok=True)
         return clt, request
 
     def offer(self, answers):
-        """The optional last step after a yes to the question, at a terminal."""
+        """The optional step after a yes, with Homebrew already installed, at a terminal."""
         return self.source(f'interactive() {{ return 0; }}; data="{self.root}/data"; '
                            'install_command_line_tools; echo "rc=$?"', answers)
 
@@ -628,7 +637,7 @@ class BootstrapTests(GetScriptBase):
         # Nothing was searched, installed or asked with sudo while asking.
         self.assertFalse(any(line.startswith(("sudo", "softwareupdate")) for line in self.log()))
 
-    def test_command_line_tools_install_as_the_last_step(self):
+    def test_with_homebrew_installed_the_password_is_asked_only_for_a_package(self):
         clt, request = self.fake_clt()
         result = self.offer("")
         self.assertIn("rc=0", result.stdout)
@@ -642,6 +651,29 @@ class BootstrapTests(GetScriptBase):
         self.assertEqual(log[-1], "sudo -k")  # Forgotten afterwards.
         self.assertFalse(request.exists())
         self.assertFalse((self.root / "data/command-line-tools.log").exists())
+
+    def test_one_password_covers_homebrew_and_the_tools_then_is_forgotten(self):
+        self.fake_homebrew_package()
+        clt, _ = self.fake_clt()
+        result = self.source(f'interactive() {{ return 0; }}; data="{self.root}/data"; clt_wanted=yes; '
+                             'ensure_homebrew; echo "rc=$? wanted=$clt_wanted"', "\n")
+        self.assertIn("rc=0 wanted=tried", result.stdout)  # Not offered a second time in this run.
+        self.assertIn("Apple Command Line Tools are installed.", result.stdout)
+        self.assertNotIn("needs your Mac password", result.stdout)
+        log = self.log()
+        self.assertEqual(sum(line.startswith("sudo -v") for line in log), 1, log)  # One password.
+        order = [next(i for i, line in enumerate(log) if line.startswith(prefix))
+                 for prefix in ("sudo -v", "installer -pkg", "softwareupdate -l", "sudo -n softwareupdate -i")]
+        self.assertEqual(order, sorted(order), log)
+        # Forgotten before Homebrew or anything else from the internet runs.
+        self.assertLess(len(log) - 1 - log[::-1].index("sudo -k"), log.index("brew update --quiet"))
+        self.assertFalse((self.root / "sudo-ticket").exists())
+
+    def test_the_end_reminds_of_xcode_select_install_without_the_tools(self):
+        self.fake_clt()
+        result = self.source('system=Darwin; clt_background=; '
+                             'if [[ $system == Darwin && -z $clt_background ]] && ! developer_tools_ready; then clt_later; fi')
+        self.assertIn("xcode-select --install", result.stdout)
 
     def test_nothing_offered_needs_no_password(self):
         self.fake_clt(offered=False)
@@ -661,7 +693,7 @@ class BootstrapTests(GetScriptBase):
         details = self.root / "data/command-line-tools.log"
         self.assertIn("Error installing updates.", details.read_text())  # Kept for diagnosis.
         self.assertIn(f"Details: {details}", result.stdout)
-        self.assertIn("run xcode-select --install", result.stdout)
+        self.assertIn("SSC continues.", result.stdout)
         self.assertFalse(request.exists())
         self.assertIn("sudo -k", self.log())
 

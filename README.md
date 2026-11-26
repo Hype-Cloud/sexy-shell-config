@@ -29,12 +29,13 @@ of the installer in `~/.local/share/ssc/installer` and runs it.
   Homebrew when needed. If Homebrew is already installed, no password is needed.
 - **Apple Command Line Tools (optional, recommended):** compilers, `make` and
   Apple's Git, which many developer tools and AI coding assistants expect. On a
-  first installation SSC asks about them with its other questions and installs
-  them last, after SSC itself: it searches Apple's servers for up to two
-  minutes, asks for the password only when there is something to install, and
-  shows the download progress. S or Ctrl+C skips at any time. If Apple's
-  service fails, SSC can open Apple's own installation window instead. SSC never
-  depends on them and never waits for that window. Install them later with
+  first installation SSC asks about them with its other questions. They are
+  installed right after Homebrew, with the same password: SSC searches Apple's
+  servers for up to two minutes and shows the download progress, and S or
+  Ctrl+C skips at any time. Then SSC forgets the administrator permission and
+  installs everything else without it. If Apple's service fails, SSC can open
+  Apple's own installation window instead and continues without waiting for
+  it. SSC never depends on them. Install them later with
   `xcode-select --install` or from
   [Apple Developer Downloads](https://developer.apple.com/download/all/);
   `tips` shows whether they are installed.
