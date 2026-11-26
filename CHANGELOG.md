@@ -35,6 +35,10 @@ v0.1.15 work.
   are refused before any download. CI checks that the tools are ARM64 builds.
 - If no Python 3.9+ works, the installer installs it with Homebrew on macOS,
   or offers to install it with APT on Ubuntu and Debian.
+- APT installs no longer stop at a package's setup question: on a minimal
+  Ubuntu, installing Python pulled in `tzdata`, which waited for a time zone.
+  Each `apt-get install` runs with `DEBIAN_FRONTEND=noninteractive` for that
+  command only; SSC changes no system setting or time zone.
 - Quieter Homebrew through its official settings (`HOMEBREW_NO_ASK`,
   `HOMEBREW_NO_ENV_HINTS`, `HOMEBREW_NO_PATH_SHADOW_CHECK`,
   `HOMEBREW_NO_UPDATE_REPORT_NEW`): no "Do you want to proceed?" after the
