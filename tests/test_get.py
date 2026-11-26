@@ -856,11 +856,16 @@ class BootstrapTests(GetScriptBase):
     def test_missing_python_on_ubuntu_is_installed_with_apt_after_consent(self):
         self.log_tool("sudo", 'exec "$@"\n')
         self.log_tool("id", 'echo 1000\n')
-        self.log_tool("apt-get", f'[ "$1" = install ] && printf "#!/bin/sh\\nexit 0\\n" > "{self.bin}/python3" '
+        self.log_tool("apt-get", f'echo "apt frontend=${{DEBIAN_FRONTEND:-unset}}" >> "{self.root}/log"; '
+                                 f'[ "$1" = install ] && printf "#!/bin/sh\\nexit 0\\n" > "{self.bin}/python3" '
                                  f'&& /bin/chmod +x "{self.bin}/python3"; exit 0\n')
         result = self.source("system=Linux; ensure_python", "no\n", path=str(self.bin))
         self.assertIn("sudo apt install python3", result.stderr)
         result = self.source("system=Linux; ensure_python; echo \"python=$python\"", "y\n", path=str(self.bin))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("sudo apt-get install -y python3", self.log())
+        log = self.log()
+        self.assertIn("sudo /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y python3", log)
+        # Only the install command is noninteractive; apt-get update and the shell keep their settings.
+        self.assertEqual(log.count("apt frontend=noninteractive"), 1)
+        self.assertEqual(log.count("apt frontend=unset"), 1)
         self.assertIn(f"python={self.bin / 'python3'}", result.stdout)

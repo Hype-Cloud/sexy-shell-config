@@ -162,8 +162,9 @@ class InstallerTests(unittest.TestCase):
 
         commands = [call.args[0] for call in run.call_args_list]
         self.assertIn(["sudo", "apt-get", "update"], commands)
-        self.assertEqual(commands[-1], ["sudo", "apt-get", "install", "-y",
-                         "--no-install-recommends", *[p for p in installer.APT_PACKAGES if p != "git"]])
+        self.assertEqual(commands[-1], ["sudo", "/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "apt-get",
+                         "install", "-y", "--no-install-recommends",
+                         *[p for p in installer.APT_PACKAGES if p != "git"]])
         deb.assert_called_once_with(["sudo"])
 
     def test_only_the_native_homebrew_is_used(self):
@@ -209,7 +210,8 @@ class InstallerTests(unittest.TestCase):
                 installer.install_fastfetch_deb(["sudo"])
             curl, apt = [call.args[0] for call in run.call_args_list]
             self.assertIn("=https", curl)
-            self.assertEqual(apt[:5], ["sudo", "apt-get", "install", "-y", "--no-install-recommends"])
+            self.assertEqual(apt[:7], ["sudo", "/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "apt-get",
+                                       "install", "-y", "--no-install-recommends"])
             self.assertTrue(apt[-1].endswith("fastfetch-linux-amd64.deb"))
             with mock.patch.object(installer.subprocess, "run", side_effect=fake_run(b"tampered")) as run:
                 with self.assertRaisesRegex(ValueError, "does not match its checksum"):

@@ -37,6 +37,10 @@ APT_PACKAGES = (
     "zsh", "git", "curl", "ca-certificates", "nano", "eza", "fzf", "zoxide",
     "zsh-autosuggestions", "zsh-syntax-highlighting",
 )
+# For the install command only: a package's setup question (tzdata on a minimal
+# system) takes its default instead of waiting. Through env, so sudo keeps it;
+# nothing is exported and no system setting changes.
+APT_INSTALL = ("/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--no-install-recommends")
 APT_TOOLS = ("python3", "toilet", "jq", "ripgrep", "fd-find", "bat", "lazygit")
 FZF_LEGACY_VERSION = "d7d2ac39513f2068f70fbe717d212c9bce8750ed"
 P10K_VERSION = "35833ea15f14b71dbcebc7e54c104d8d56ca5268"
@@ -175,8 +179,7 @@ def install_apt_dependencies(with_tools):
         if compose and not any(installed(package) for package in optional[1:]):
             missing.append(compose)
     if missing:
-        subprocess.run([*prefix, "apt-get", "install", "-y", "--no-install-recommends", *missing],
-                       check=True)
+        subprocess.run([*prefix, *APT_INSTALL, *missing], check=True)
     if "fastfetch" not in available and not shutil.which("fastfetch"):
         install_fastfetch_deb(prefix)
 
@@ -198,8 +201,7 @@ def install_fastfetch_deb(prefix):
             raise ValueError("The downloaded Fastfetch package does not match its checksum. Nothing was installed.")
         os.chmod(temp, 0o755)  # apt reads the file as its own user.
         package.chmod(0o644)
-        subprocess.run([*prefix, "apt-get", "install", "-y", "--no-install-recommends", str(package)],
-                       check=True)
+        subprocess.run([*prefix, *APT_INSTALL, str(package)], check=True)
 
 
 def install_dependencies(data, with_tools):

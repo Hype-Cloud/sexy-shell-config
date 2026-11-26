@@ -408,7 +408,10 @@ ensure_python() {
     ask 'The installer needs Python 3.9 or later. Install it with APT now? It uses sudo. [Y/n] '
     case "$answer" in
       ''|y|Y|yes|YES)
-        if ! as_root apt-get update <&3 || ! as_root apt-get install -y python3 <&3; then
+        # Noninteractive for this command only, so a package's setup question
+        # (tzdata on a minimal system) takes its default instead of waiting.
+        if ! as_root apt-get update <&3 ||
+          ! as_root /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y python3 <&3; then
           fail 'APT could not install Python.'
         fi ;;
       *) fail 'Python 3.9+ is required. Install it with: sudo apt install python3' ;;
