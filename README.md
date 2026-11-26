@@ -102,8 +102,8 @@ Every change is backed up in `~/SSC Backups`. Details:
 ## Safety and privacy
 
 - Homebrew is installed only after macOS confirms Apple's notarization and
-  Homebrew's signature. The SSC download is checked against its SHA-256 before
-  anything runs. [What these checks mean](docs/INSTALLATION.md#review-the-installer-before-running-it).
+  Homebrew's signature. The SSC archive is checked against its SHA-256 before
+  anything from it runs. [What these checks mean](docs/INSTALLATION.md#review-the-installer-before-running-it).
 - SSC does not require changes to macOS security settings and does not store
   your password.
 - SSC collects no telemetry of its own. Installation downloads software from

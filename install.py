@@ -431,25 +431,28 @@ def styled():
 
 
 def heading(text, hint=""):
-    """A step heading in get.sh's look: pink, with an optional dim explanation."""
+    """A step heading in get.sh's look: pink, with an optional dim explanation,
+    on its own line when both do not fit the window."""
+    gap = "  " if len(text) + 2 + len(hint) < shutil.get_terminal_size((80, 24)).columns else "\n"
     if styled():
-        print(f"\n\033[1;38;5;201m{text}\033[0m" + (f"  \033[2m{hint}\033[0m" if hint else ""), flush=True)
+        print(f"\n\033[1;38;5;201m{text}\033[0m" + (f"{gap}\033[2m{hint}\033[0m" if hint else ""), flush=True)
     else:
-        print(f"\n{text}" + (f"  {hint}" if hint else ""), flush=True)
+        print(f"\n{text}" + (f"{gap}{hint}" if hint else ""), flush=True)
 
 
 def cancel_hint(stage):
     heading(stage, "Ctrl+C to cancel and roll back configuration changes.")
 
 
-def show_next_step():
+def show_next_step(purpose="to start using SSC", window="Or open a new terminal window that starts Zsh."):
     # The installer cannot change the running shell, and on Linux a new window may
     # still start Bash, so the command comes first.
-    bold, command, reset = ("\033[1m", "\033[1;36m", "\033[0m") if styled() else ("", "", "")
+    # The same command color as get.sh, readable on light and dark backgrounds.
+    bold, command, reset = ("\033[1m", "\033[1;38;5;31m", "\033[0m") if styled() else ("", "", "")
     heading("Next step")
-    print(f"{bold}Run this command to start using SSC:{reset}")
+    print(f"{bold}Run this command {purpose}:{reset}")
     print(f"  {command}exec zsh -l{reset}")
-    print("Or open a new terminal window that starts Zsh.")
+    print(window)
 
 
 def choose_action():
@@ -527,7 +530,9 @@ def show_welcome(restore):
               '_ssc_tips_welcome ' + shlex.quote(restore))
     sys.stdout.flush()
     if not zsh or subprocess.run([zsh, "-c", script], stdin=subprocess.DEVNULL).returncode:
+        # Without the new shell's list, still say how to get help and how to go back.
         print("Type tips in a new terminal window to see your aliases, keyboard shortcuts and more.")
+        print(f"To restore your original shell configuration, run: {restore}")
 
 
 def build_plan(home, previous, backups, command, allow_restore_edits=False, force_nano=True, extras=False):
@@ -694,7 +699,8 @@ def main():
                 else:
                     force_nano = previous.get(".zshrc", {}).get("force_nano", True)
             if force_nano:
-                print("Nano will override editor preferences in Zsh, Git, and sudoedit. Use --no-force-nano to keep them.")
+                print("Nano will override editor preferences in Zsh, Git, and sudoedit.\n"
+                      "Use --no-force-nano to keep them.")
             else:
                 print("Existing editor preferences will take precedence over Nano.")
         extras = args.extras
@@ -819,6 +825,7 @@ def main():
     elif args.command == "update":
         print("Shell configuration applied." if applied else "Your shell configuration did not change.")
     elif manifest:
+        heading("Restore complete")
         print("Original shell configuration restored.")
     else:
         print("Done.")
@@ -832,7 +839,7 @@ def main():
             restore = shlex.join([str(ROOT / "install.sh"), "restore"] + (["--macos-terminal"] if args.macos_terminal else []))
         show_welcome(restore)
     elif args.command == "uninstall" and manifest:
-        print("Run exec zsh -l or open a new terminal window to load it.")
+        show_next_step("to load it", "Or open a new terminal window.")
 
 
 if __name__ == "__main__":

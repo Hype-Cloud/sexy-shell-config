@@ -75,8 +75,12 @@ sha256sum -c SHA256SUMS          # Linux
 
 What the checks mean:
 
-- `get.sh` contains the SHA-256 of the release archive it was built for and
-  stops before running anything if the download does not match.
+- `get.sh` contains the SHA-256 of the release archive it was built for. It
+  checks the downloaded SSC archive before running anything from it, and stops
+  if it does not match. The steps before that download (Homebrew, Apple's
+  Command Line Tools and Python on a Mac, Python on Linux) have run already;
+  they come from Homebrew, Apple and your distribution, and Homebrew's package
+  has its own signature check.
 - A checksum shows that a file is intact and matches the expected hash. When
   the checksums come from the same release as the file, they are not an
   independent proof of who published it.

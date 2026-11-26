@@ -43,13 +43,15 @@ fail() {
 }
 
 # One look for every step: pink headings like the logo and `tips`, dim
-# explanations, cyan commands, green success, yellow warnings, red for what
-# must not be missed. Plain text without a terminal or with NO_COLOR.
+# explanations, cyan commands, green success, orange warnings, red errors.
+# Commands and warnings use 256-color shades: bold basic cyan and yellow turn
+# bright in Terminal and iTerm2 and become unreadable on a light background.
+# Plain text without a terminal or with NO_COLOR.
 style() {
   S_RESET='' S_BOLD='' S_DIM='' S_HEAD='' S_CMD='' S_OK='' S_WARN='' S_RED=''
   if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
-    S_RESET=$'\033[0m' S_BOLD=$'\033[1m' S_DIM=$'\033[2m' S_HEAD=$'\033[1;38;5;201m' S_CMD=$'\033[1;36m'
-    S_OK=$'\033[32m' S_WARN=$'\033[1;33m' S_RED=$'\033[1;31m'
+    S_RESET=$'\033[0m' S_BOLD=$'\033[1m' S_DIM=$'\033[2m' S_HEAD=$'\033[1;38;5;201m' S_CMD=$'\033[1;38;5;31m'
+    S_OK=$'\033[32m' S_WARN=$'\033[1;38;5;166m' S_RED=$'\033[1;31m'
   fi
 }
 style
@@ -90,7 +92,7 @@ ensure_native_mac() {
 progress() {
   local message=$1 pid=$2 log=${3:-} limit=${4:-0} skip=${5:-} stall=${6:-0}
   local start=$SECONDS width=20 position=0 step=1 size=-1 changed=$SECONDS current
-  local percent filled bar line elapsed plain columns='' tty='' key='' hint=''
+  local percent filled bar line elapsed plain shown room columns='' tty='' key='' hint=''
   if [[ -t 1 ]]; then tty=yes; columns=$(terminal_columns); fi
   # S skips a step that has not started, or only ends SSC's waiting for one that runs on.
   case $skip in
@@ -134,12 +136,19 @@ progress() {
         if (( position <= 0 || position >= width - 4 )); then (( step = -step )); fi
       fi
       printf -v elapsed '%d:%02d' $(( (SECONDS - start) / 60 )) $(( (SECONDS - start) % 60 ))
-      plain="  $line $elapsed $message$hint"
-      # One line that fits, so \r can redraw it; colored only when it fits whole.
+      # One line that fits, so \r can redraw it. In a narrow window the message
+      # gets shorter or goes first: the S hint is how to leave an optional step.
+      shown=" $message"
+      plain="  $line $elapsed$shown$hint"
+      if (( columns >= 2 && ${#plain} > columns - 1 )); then
+        room=$(( ${#shown} - (${#plain} - (columns - 1)) ))
+        if (( room >= 6 )); then shown="${shown:0:room-3}..."; else shown=''; fi
+        plain="  $line $elapsed$shown$hint"
+      fi
       if (( columns >= 2 && ${#plain} > columns - 1 )); then
         line=${plain:0:columns-1}
       else
-        line="  $S_HEAD$line$S_RESET $S_DIM$elapsed$S_RESET $message${hint:+$S_DIM$hint$S_RESET}"
+        line="  $S_HEAD$line$S_RESET $S_DIM$elapsed$S_RESET$shown${hint:+$S_DIM$hint$S_RESET}"
       fi
       printf '\r\033[K%s' "$line"
     fi
@@ -229,10 +238,10 @@ ensure_homebrew() {
   if progress 'Setting up Homebrew updates' $!; then
     rm -f -- "$log"
   else
-    printf 'Homebrew works. Setting up its updates did not finish; the next brew update tries again.\n'
+    printf 'Homebrew works. Setting up its updates did not finish;\nthe next brew update tries again.\n'
     printf 'Details: %s\n' "$log"
   fi
-  printf '%sHomebrew is installed.%s SSC adds it to your shell, so there is nothing else to set up.\n' \
+  printf '%sHomebrew is installed.%s SSC adds it to your shell,\nso there is nothing else to set up.\n' \
     "$S_OK" "$S_RESET"
 }
 
@@ -334,7 +343,7 @@ install_command_line_tools_steps() {
   if [[ -n $installing ]] && ps -p "$installing" >/dev/null 2>&1; then
     # Stopped waiting (S, Ctrl+C or no progress) while macOS still installs.
     rm -f -- "$log"
-    printf '\nSSC stopped waiting. The installation can continue in the background and finish on its own.\n'
+    printf '\nSSC stopped waiting. The installation can continue in the background\nand finish on its own.\n'
     printf 'Check later with: xcode-select -p\n'
     clt_background=yes
     return 0
@@ -354,11 +363,11 @@ install_command_line_tools_steps() {
     else
       printf "Apple's update service did not respond within %d seconds." "$SSC_CLT_SEARCH_LIMIT"
     fi
-    printf ' SSC can continue without the developer tools.\n'
+    printf '\nSSC can continue without the developer tools.\n'
   elif [[ -n $installing ]]; then
     printf 'The automatic installation did not finish.\n'
   else
-    printf "Apple's update service does not offer the Command Line Tools for this Mac right now.\n"
+    printf "Apple's update service does not offer the Command Line Tools\nfor this Mac right now.\n"
   fi
   if [[ -s $log ]] && mkdir -p "$data" 2>/dev/null && mv -f -- "$log" "$data/command-line-tools.log" 2>/dev/null; then
     printf 'Details: %s\n' "$data/command-line-tools.log"
@@ -366,7 +375,8 @@ install_command_line_tools_steps() {
     rm -f -- "$log"
   fi
   if clt_ask $'\nOpen Apple'"'"'s installation window instead? [Y/n] '; then
-    printf '\n%smacOS will open a separate installation window. It may appear behind your terminal.\n' "$S_WARN"
+    printf '\n%smacOS will open a separate installation window.\n' "$S_WARN"
+    printf 'It may appear behind your terminal.\n'
     printf "If you don't see it, minimize this window or check your other windows.%s\n" "$S_RESET"
     if xcode-select --install >/dev/null 2>&1; then
       # Bring Apple's installer to the front once it has started; harmless if it has not.
@@ -661,7 +671,7 @@ main() {
   curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --output "$archive" \
     "https://github.com/$SSC_REPOSITORY/releases/download/$SSC_VERSION/ssc-$SSC_VERSION.tar.gz"
   [[ $(sha256 "$archive") == "$SSC_SHA256" ]] ||
-    fail 'Download verification failed (SHA-256 mismatch). SSC stopped before running the downloaded installer.'
+    fail 'Download verification failed (SHA-256 mismatch). SSC stopped before running anything from the downloaded archive.'
   tar -xzf "$archive" -C "$ssc_temp"
   [[ -f $ssc_temp/ssc-$SSC_VERSION/install.py ]] || fail 'The downloaded archive is incomplete.'
 
@@ -694,7 +704,7 @@ main() {
       printf '\nSelect MesloLGS NF in your terminal profile to see the icons.\n'
     fi
     if [[ $system == Darwin && -z $clt_background ]] && ! developer_tools_ready; then
-      printf '\n%sApple Command Line Tools are not installed.%s They are recommended for development:\n' \
+      printf '\n%sApple Command Line Tools are not installed.%s\nThey are recommended for development.\n' \
         "$S_WARN" "$S_RESET"
       clt_later
     fi

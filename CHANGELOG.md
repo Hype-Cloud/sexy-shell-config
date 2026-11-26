@@ -54,8 +54,11 @@ v0.1.15 work.
 
 - One consistent style: pink section headings, dim explanations above short
   questions, cyan commands, colored progress bars, red only for errors, and
-  plain text without a terminal or with `NO_COLOR`. Explanations fit an
-  80-column window.
+  plain text without a terminal or with `NO_COLOR`. Commands and warnings
+  use 256-color shades that stay readable on light backgrounds, where bold
+  basic cyan and yellow turn bright in Terminal and iTerm2. Explanations and
+  messages fit an 80-column window, and in a narrow window the progress line
+  shortens the step name, never the "Press S" hint.
 - Plainer questions and steps: "Use Nano as your default terminal editor?"
   (with what Yes and No change), iTerm2 as optional, Homebrew and the Command
   Line Tools explained by what they are for, "Nothing appears while you type
@@ -70,7 +73,7 @@ v0.1.15 work.
 - While the Command Line Tools install, S says "Press S to stop waiting": it
   ends SSC's waiting, not Apple's installation. A search timeout is reported
   in minutes, and a failed download check says that SSC stopped before
-  running anything. No more "Terminated: 15" line.
+  running anything from the downloaded archive. No more "Terminated: 15" line.
 
 ### Shell
 

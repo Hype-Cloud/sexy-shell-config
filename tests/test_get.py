@@ -339,7 +339,7 @@ class GetScriptTests(GetScriptBase):
     def test_checksum_mismatch_stops_before_anything_runs(self):
         result = self.run_get("1\n\n", "--skip-deps", checksum="0" * 64)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Download verification failed (SHA-256 mismatch). SSC stopped before running", result.stderr)
+        self.assertIn("Download verification failed (SHA-256 mismatch). SSC stopped before running anything from the downloaded archive.", result.stderr)
         self.assertFalse((self.home / ".local/share/ssc/installer").exists())
         self.assertFalse((self.home / ".zshrc").exists())
 
@@ -390,6 +390,18 @@ class GetScriptTests(GetScriptBase):
         (self.root / "python-calls").unlink()
         self.run_get("2\ny\n")
         self.assertEqual(self.calls(), ["restore --yes --macos-terminal"])
+
+    def test_mac_reminders_follow_the_end_of_the_installation(self):
+        # The shorter final screen keeps what only get.sh knows: the font and the missing tools.
+        self.fake_mac()
+        result = self.run_get("1\n\n\n", env={"TERM_PROGRAM": "vscode"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Select MesloLGS NF in your terminal profile to see the icons.", result.stdout)
+        self.assertIn("Apple Command Line Tools are not installed.\nThey are recommended for development.\n"
+                      "To install them later, run xcode-select --install", result.stdout)
+        result = self.run_get("1\n\n\n", env={"TERM_PROGRAM": "Apple_Terminal"})
+        self.assertNotIn("Select MesloLGS NF", result.stdout)  # SSC sets the font in Apple Terminal.
+        self.assertIn("Apple Command Line Tools are not installed.", result.stdout)
 
     def test_install_py_accepts_the_options_get_sh_passes(self):
         result = subprocess.run(
@@ -696,7 +708,8 @@ class BootstrapTests(GetScriptBase):
         self.assertIn("rc=0", result.stdout)
         self.assertIn("The automatic installation did not finish.", result.stdout)
         self.assertIn("It may appear behind your terminal.", result.stdout)
-        self.assertIn("minimize this window or check your other windows", result.stdout)
+        self.assertIn("macOS will open a separate installation window.\nIt may appear behind your terminal.\n"
+                      "If you don't see it, minimize this window or check your other windows.", result.stdout)
         self.assertIn("xcode-select --install", self.log())
         self.assertIn("open -b com.apple.dt.CommandLineTools.installondemand", self.log())
         details = self.root / "data/command-line-tools.log"
@@ -708,7 +721,7 @@ class BootstrapTests(GetScriptBase):
 
     def test_nothing_offered_or_a_search_without_answer_falls_back(self):
         for options, message in (({"offered": False}, "does not offer the Command Line Tools"),
-                                 ({"search": "hangs"}, "did not respond within 2 seconds. SSC can continue without the developer tools.")):
+                                 ({"search": "hangs"}, "did not respond within 2 seconds.\nSSC can continue without the developer tools.")):
             with self.subTest(options=options):
                 self.fake_clt(**options)
                 started = time.monotonic()
@@ -774,7 +787,9 @@ class BootstrapTests(GetScriptBase):
                 '( sleep 2 ) & progress Searching $! && echo "status=0"; '
                 # S skips a step that has not started, but only stops waiting for one that runs on.
                 '( sleep 1 ) & progress Find $! "" 0 stop 3</dev/null; '
-                '( sleep 1 ) & progress Run $! "" 0 leave 3</dev/null')
+                '( sleep 1 ) & progress Run $! "" 0 leave 3</dev/null; '
+                # In a narrow window the message gets shorter, never the way out.
+                '( sleep 1 ) & progress "Downloading and installing a very long step name" $! "" 0 leave 3</dev/null')
         pid, fd = pty.fork()
         if pid == 0:
             os.execve("/bin/bash", ["/bin/bash", "-c", body], dict(self.env, TERM="xterm", COLUMNS="60"))
@@ -798,6 +813,7 @@ class BootstrapTests(GetScriptBase):
         self.assertIn("status=0", text)
         self.assertRegex(text, r"Find  Press S to skip")
         self.assertRegex(text, r"Run  Press S to stop waiting")
+        self.assertRegex(text, r"\] 0:0\d  Press S to stop waiting")
         for frame in text.split("\r"):
             self.assertLessEqual(len(frame.replace("\x1b[K", "").rstrip("\n")), 80)
 

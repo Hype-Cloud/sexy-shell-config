@@ -65,6 +65,12 @@ class InstallerTests(unittest.TestCase):
         self.assertNotIn("Example shortcut", result.stdout)
         self.assertNotIn("Aliases", result.stdout)
         self.assertNotIn("\033[", result.stdout)
+        # Without zsh's list, the installer still says how to get help and how to go back.
+        with mock.patch.object(installer.shutil, "which", return_value=None), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+            installer.show_welcome("ssc-restore")
+        self.assertIn("Type tips in a new terminal window", output.getvalue())
+        self.assertIn("To restore your original shell configuration, run: ssc-restore", output.getvalue())
         result = self.execute("install")
         self.assertIn("Your shell configuration was already up to date.\n"
                       "No backup was needed: your configuration files did not change.", result.stdout)
@@ -73,8 +79,9 @@ class InstallerTests(unittest.TestCase):
         self.assertNotIn("Make yourself at home", result.stdout)
         result = self.execute("restore")
         self.assertIn("Restoring your shell configuration", result.stdout)
-        self.assertIn("Original shell configuration restored.\n"
-                      "Run exec zsh -l or open a new terminal window to load it.", result.stdout)
+        self.assertIn("Restore complete\nOriginal shell configuration restored.\n\n"
+                      "Next step\nRun this command to load it:\n  exec zsh -l\nOr open a new terminal window.\n",
+                      result.stdout)
         self.assertNotIn("Make yourself at home", result.stdout)
 
     def test_alias_rows_split_between_main_and_extras_by_platform(self):
