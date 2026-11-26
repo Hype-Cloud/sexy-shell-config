@@ -243,7 +243,7 @@ class GetScriptTests(GetScriptBase):
         backup = next((self.home / "SSC Backups").glob("*_pre-update"))
         self.assertIn(f"Backup of your current configuration: {backup}", result.stdout)
         self.assertIn(f"saved in:\n  {backup}", result.stdout)
-        self.assertIn("first SSC installation, type ssc-restore", result.stdout)
+        self.assertEqual(result.stdout.count("ssc-restore"), 1)  # install.py says it; the summary does not repeat it.
         self.assertLess(result.stdout.index("Backup of your current"), result.stdout.index("Applying configuration"))
         self.assertEqual((data / "version").read_text().strip(), "v9.9.10")
         rc = (self.home / ".zshrc").read_text()
