@@ -1,0 +1,110 @@
+# Using SSC
+
+[← Back to the README](../README.md)
+
+## Help in the terminal
+
+Type **`tips`** at any time. It lists the aliases, keyboard shortcuts and
+settings that work on your computer. In a short window it opens in a pager:
+Ctrl+X or q closes it. `aliases` shows just the alias table.
+
+| Command | What it does |
+| --- | --- |
+| `tips` | Help: aliases, shortcuts, navigation, settings |
+| `aliases` | All aliases in one list |
+| `ec` | Edit your personal shell settings (`~/.zshrc.local`) |
+| `ecx` | View optional shortcuts (read-only) |
+| `reload` | Restart Zsh, for example after a change |
+| `o` / `browse` | Open a file, folder or URL / open it in your browser |
+| `docs` | Go to Documents |
+| `myip` | Your local and public IP address (uses api.ipify.org) |
+| `gp` | Push commits to your Git remote (`git push`) |
+| `status` | Show the system overview again |
+| `upgrade` | Update and clean up Homebrew packages (macOS) |
+| `ssc-update` | Update SSC to the latest release |
+| `ssc-restore` | Restore your original shell configuration |
+
+### Startup screen
+
+When a terminal opens, SSC shows the system overview (Fastfetch) and one
+short startup tip. `status off` / `status on` and `tips off` / `tips on` turn
+them off and on, independently. Your choice is kept across sessions and
+updates. `status` shows the overview at any time, and Ctrl+L clears the screen.
+
+### Everyday shortcuts
+
+- **Ctrl+R** searches your command history (fzf). Type a few letters, then
+  press Enter.
+- **`cd my-app`** jumps to a folder you visited before, from anywhere
+  (zoxide). It only knows folders you have already visited; `zi` picks one of
+  your recent folders from a list.
+- **→** accepts the faded suggestion from your command history.
+- **Esc Esc** adds `sudo` to the start of the command.
+- **Ctrl+D** on an empty line exits the shell; **Ctrl+C** stops a running
+  command.
+
+## Your personal settings
+
+Type `ec` to open `~/.zshrc.local`, your personal settings file. SSC loads it
+last and never changes it, so your aliases and settings survive every update.
+The first time, `ec` creates it so that only you can read it. Keep passwords
+and API keys in your keychain or password manager, not in shell files.
+
+When the same alias exists in several places, `~/.zshrc.local` wins over the
+main configuration, which wins over extras. Aliases may use each other across
+these files, for example `alias e=ec` in `~/.zshrc.local`.
+
+## Extras
+
+Extras are more aliases for Docker, LazyGit, `dig` and a few narrower tasks
+([`config/extras.zsh`](../config/extras.zsh)). They are off for new
+installations. `ecx` shows them read-only. Turn them on with
+`ssc-update --extras` and off with `ssc-update --no-extras`; SSC remembers the
+choice. Aliases for optional tools appear only when the tool is installed.
+
+## Editor
+
+The installer asks **Use Nano as your default terminal editor?** (default:
+Yes). Nano is a terminal text editor so simple even your grandma can quit it.
+With Yes, Nano is used in interactive Zsh, for Git commits and rebases, for
+`sudoedit` and in SSC's editor shortcuts. With No, your current editor
+preferences stay. The setting is called *Force Nano*; change it later with
+`ssc-update --no-force-nano` (and back with `ssc-update --force-nano`), then
+type `reload`.
+
+With Nano off, you can choose another editor in `~/.zshrc.local`:
+
+```zsh
+export EDITOR=vim
+export VISUAL=vim
+```
+
+In this mode Git keeps its own `core.editor` and `sequence.editor`, and
+`sudoedit` respects `SUDO_EDITOR`.
+
+## Fonts and terminals
+
+For the icons, the terminal app needs the **MesloLGS NF** font.
+
+- **Apple Terminal:** SSC sets MesloLGS NF in Terminal's default and startup
+  profiles. macOS asks once whether Terminal may control Terminal
+  (Automation). If you decline, only the font step is rolled back.
+- **iTerm2:** SSC adds a **Sexy Shell Config** profile with MesloLGS NF that
+  inherits everything else from your default profile. If iTerm2 is not running
+  during the installation, it becomes the default profile; otherwise choose
+  **Settings → Profiles → Other Actions → Set as Default**. Restore brings your
+  previous default back.
+- **Windows Terminal (WSL):** install the four `.ttf` files from
+  [`fonts/meslo/`](../fonts/meslo/) in Windows (right-click → Install), then
+  open **Settings → Profiles → Ubuntu (or Debian) → Appearance → Font face**
+  and select **MesloLGS NF**. Open a new tab with that profile.
+- **Other terminals and SSH:** install the fonts on the computer that runs the
+  terminal app and select **MesloLGS NF** in its profile.
+
+## Privacy
+
+SSC collects no telemetry of its own. Installation downloads software from
+third-party services (GitHub, Homebrew, Apple and your Linux distribution's
+package servers). The optional `myip` command contacts api.ipify.org when you
+run it. Screenshots of the system overview can show your username and
+computer name.

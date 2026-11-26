@@ -104,6 +104,18 @@ v0.1.15 work.
   in `~/.ssc-brew.zsh`, and `_ssc_` functions. Installations of earlier test
   releases need a restore with their own installer and a fresh install.
 
+### Documentation
+
+- A shorter README for new users: the motto, the install command, four
+  benefits, first things to try, compatibility, update and restore, safety and
+  privacy, and a summary of the testing scope. The details moved to `docs/`:
+  [Using SSC](docs/USAGE.md), [Installation, backups and recovery](docs/INSTALLATION.md),
+  [How v1.0.0 was tested](docs/TESTING.md) and [Development](docs/DEVELOPMENT.md).
+- More precise claims: no telemetry *of SSC's own* (installation downloads
+  from third-party services), what checksums do and do not prove, that the
+  Command Line Tools may still need administrator permission when Homebrew is
+  installed, and which platforms were tested how.
+
 ### Removed
 
 - The unsigned macOS disk image build and its helpers. The one-line `get.sh`

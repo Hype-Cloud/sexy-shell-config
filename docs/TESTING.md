@@ -1,0 +1,76 @@
+# How v1.0.0 was tested
+
+[← Back to the README](../README.md)
+
+SSC includes automated regression tests and has also been tested by hand on
+real Macs, in Ubuntu containers and under WSL2. This page lists exactly what
+was tested and how, so nobody has to guess. Practical tests used release
+candidates of v1.0.0; later changes before the release were covered by the
+automated tests. The detailed record is in
+[issue #3](https://github.com/Hype-Cloud/sexy-shell-config/issues/3).
+
+## macOS on Apple Silicon (primary platform)
+
+**Tested by hand on real Macs**
+
+- A clean MacBook Air M4 with macOS 26.1 and 27, without Apple's Command Line
+  Tools (earlier release candidates): installing Homebrew from its signed
+  package, the full SSC installation without the Command Line Tools, the
+  terminal fonts and iTerm2 profile, the aliases, `tips`, startup controls and
+  `ssc-restore`, and installing the Command Line Tools through Apple's update
+  service.
+- A MacBook Pro M3 Pro with macOS 27.2.1, with Homebrew, the Command Line Tools
+  and an existing Zsh configuration (later release candidates): first
+  installation with a backup, update, reinstallation, and the final look of
+  the installer.
+
+**Covered by automated tests only (simulated)**
+
+- The final order on a clean Mac, where one password covers both Homebrew and
+  the Command Line Tools. Earlier builds tested by hand asked for it twice.
+- The Command Line Tools error, skip and fallback paths: no package offered, a
+  timeout, S or Ctrl+C, a failed installation, and Apple's installation window
+  as a fallback.
+- Refusing a Homebrew package with a wrong signature, and non-interactive runs.
+
+No further test on a clean Mac is planned for v1.0.0.
+
+## Ubuntu (x86-64)
+
+- A full installation on Ubuntu 24.04 in clean Docker containers, as a normal
+  user with `sudo`, starting without Python and `tzdata`: once without a time
+  zone and once with one already chosen, which the installation kept. Global
+  system configuration was compared before and after and did not change.
+  This is a Linux test, not a WSL test.
+- The Linux system overview layout was checked with Fastfetch 2.71.0 (Ubuntu
+  24.04) and 2.57.1 (Ubuntu 26.04).
+
+## Ubuntu under WSL2 (x86-64)
+
+- Tested by hand on Ubuntu 26.04.1 under WSL2, over SSH (release candidates
+  rc11 and rc12): installation, the new shell, `tips`, `aliases`,
+  `ssc-restore`, and the system overview showing only the system disk.
+- Not verified: opening files and websites in Windows (`o`, `browse`) and the
+  font setup in Windows Terminal.
+
+## Debian (x86-64)
+
+- Supported and covered by the automated tests of the APT installation path.
+- Not practically validated for v1.0.0. The Linux overview layout was not
+  checked with Debian 13's Fastfetch, because the Debian package archive was
+  not reachable from the test environment.
+
+## Not supported
+
+Intel Macs and ARM64 Linux. Other Linux distributions than Ubuntu and Debian
+are not supported.
+
+## Automated tests
+
+The local regression suite (`python3 -m unittest discover -s tests`) and
+ShellCheck pass for the code in this repository. GitHub Actions have not run
+on the final changes, so no CI result is claimed here. See
+[Development](DEVELOPMENT.md).
+
+If something does not work on your computer, please
+[open an issue](https://github.com/Hype-Cloud/sexy-shell-config/issues).

@@ -1,0 +1,174 @@
+# Installation, backups and recovery
+
+[← Back to the README](../README.md)
+
+## What a computer needs
+
+| System | Notes |
+| --- | --- |
+| **macOS on Apple Silicon** (M1 or later) | Primary platform. An administrator account, if Homebrew or the optional Command Line Tools are installed. |
+| **Ubuntu or Debian** (x86-64) | Uses the distribution's APT packages. `sudo` is used for APT when packages are missing. |
+| **Windows with WSL2** (Ubuntu or Debian, x86-64) | As above, inside WSL. For icons, set the font in Windows Terminal ([how](USAGE.md#fonts-and-terminals)). |
+
+Intel Macs and ARM64 Linux are not supported. The one-line installer needs
+`bash` and `curl`, which these systems include.
+
+*Zero prerequisites* means there are no tools to install by hand first. It
+does not mean zero dependencies: SSC installs what it needs, and macOS may ask
+for your administrator password.
+
+## What the installer does
+
+1. **Asks its questions first:** Nano as your default terminal editor, iTerm2
+   (Mac, only if it is missing, default No), Apple's Command Line Tools (Mac,
+   first installation, only if they are missing) and Homebrew (Mac, only if it
+   is missing).
+2. **Homebrew (Mac):** downloads Homebrew's official package and installs it
+   only after macOS accepts it as notarized and Homebrew's Developer ID
+   (927JGANW46) signed it. macOS may ask for your administrator password;
+   nothing appears while you type it, and SSC does not store it. SSC adds
+   Homebrew to your shell, so there are no PATH steps to follow. If Homebrew is
+   already installed, no password is needed for Homebrew. Installing Apple's
+   optional Command Line Tools may still require administrator permission.
+3. **Apple Command Line Tools (optional, Mac):** compilers, `make` and Git,
+   recommended if you write code or use AI coding assistants. SSC searches
+   Apple's update service for up to two minutes and shows the progress. **S**
+   or Ctrl+C skips the search; once Apple's installation runs, S only stops
+   SSC's waiting. If Apple's service fails, SSC can open Apple's own
+   installation window, which may appear behind your terminal. SSC never
+   depends on them. Install them later with `xcode-select --install` or from
+   [Apple Developer Downloads](https://developer.apple.com/download/all/).
+   After this step SSC drops the administrator permission.
+4. **Python:** if no Python 3.9+ works, SSC installs it with Homebrew on macOS
+   or offers to install it with APT on Ubuntu and Debian.
+5. **SSC itself:** downloads the release archive the installer was built for,
+   checks its SHA-256, backs up your existing shell configuration, installs
+   the shell tools, and writes the configuration.
+
+SSC uses only the native Homebrew in `/opt/homebrew` and native Apple Silicon
+builds of its shell tools. If your terminal runs under Rosetta, the installer
+starts itself again natively. An Intel Homebrew in `/usr/local` is left alone
+and not used. iTerm2 ships one Universal app.
+
+SSC does not require changes to macOS security settings.
+
+### How dependencies are installed
+
+- **macOS:** Homebrew formulae and casks.
+- **Ubuntu and Debian:** the distribution's APT packages, with pinned upstream
+  checkouts of Oh My Zsh and Powerlevel10k, and pinned fzf shell integration
+  where the APT version is old. Ubuntu 24.04 LTS has no Fastfetch package, so
+  SSC installs the official Fastfetch 2.71.0 `.deb`, verified by a pinned
+  SHA-256 checksum, without adding a package repository. APT installs run
+  without setup questions (`DEBIAN_FRONTEND=noninteractive` for that command
+  only).
+
+## Review the installer before running it
+
+Download `get.sh` from the release, read it, and run `bash get.sh`. You can
+compare it with `SHA256SUMS` from the same release:
+
+```sh
+shasum -a 256 -c SHA256SUMS      # macOS
+sha256sum -c SHA256SUMS          # Linux
+```
+
+What the checks mean:
+
+- `get.sh` contains the SHA-256 of the release archive it was built for and
+  stops before running anything if the download does not match.
+- A checksum shows that a file is intact and matches the expected hash. When
+  the checksums come from the same release as the file, they are not an
+  independent proof of who published it.
+- On a Mac, Homebrew's package is additionally checked for Apple notarization
+  and Homebrew's Developer ID signature.
+
+No check guarantees complete security; reading the installer is the best way
+to know what it does.
+
+## Manual installation from a release or checkout
+
+Needs Bash and Python 3.9 or later. On a Mac, Homebrew must already be
+installed (`get.sh` installs it for you).
+
+```sh
+version=v1.0.0
+curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/ssc-$version.tar.gz"
+curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/SHA256SUMS"
+grep "ssc-$version.tar.gz" SHA256SUMS | shasum -a 256 -c
+tar -xzf "ssc-$version.tar.gz" && cd "ssc-$version"
+./install.sh --dry-run
+./install.sh install
+```
+
+If files SSC manages already exist, review the dry run and run again with
+`--yes` to allow the backup and replacement. The installer does not change
+your login shell; run `exec zsh -l` to start using SSC. From a checkout,
+`./install.sh update`, `./install.sh restore` and
+`./install.sh recover [--dry-run]` do what `ssc-update`, `ssc-restore` and the
+recovery offer do.
+
+Options:
+
+- `--with-tools` adds Python, toilet, jq, ripgrep, fd, bat, lazygit and
+  Docker (Docker Desktop on macOS; launch it once to finish its setup). On
+  Linux a working Docker CLI, including Docker Desktop's WSL integration, is
+  reused.
+- `--extras` / `--no-extras` and `--force-nano` / `--no-force-nano`: see
+  [Using SSC](USAGE.md).
+- `--skip-deps`: provide the dependencies yourself. The shell skips missing
+  optional integrations.
+
+## Update
+
+Type `ssc-update` to update SSC to the latest release. It downloads the
+release's `get.sh`, which checks the archive's SHA-256, and keeps your
+choices (Nano, extras, startup tips) and `~/.zshrc.local`. If SSC is already up
+to date, it says so. It never runs in the background and does not upgrade
+other software. Afterwards it shows the old and new version and where the
+backup is, or that none was needed.
+
+## Cancel
+
+Press **Ctrl+C**, or type **X** at a question. Once configuration changes have
+started, cancelling rolls back the shell configuration changes of that
+attempt, including Apple Terminal profile fonts. Already installed packages and
+fonts may remain.
+
+If the terminal closes or the process is killed before the rollback finishes,
+the next run of the installer offers to recover.
+
+## Backups
+
+Before SSC replaces your shell configuration, it saves the files it is about
+to change in `~/SSC Backups`, in a new folder named after the time and the
+reason, for example `2026-11-25_14-30-00_pre-update`. The first installation's
+backup ends in `_pre-install`. Nothing is overwritten.
+
+Each folder holds the managed files (`home/`), the SSC settings that belong to
+them (`ssc-data/`), `backup.json` with the original permissions, and a
+`README.txt` that explains how to go back to that configuration by hand.
+Backups stay on your computer, are private to your user and never include your
+shell history or `~/.zshrc.local`. If a backup cannot be written, nothing is
+changed.
+
+## Restore
+
+Type `ssc-restore` to restore your original shell configuration, the one from
+before the first SSC installation, including the original file permissions.
+It asks first. If the shell no longer starts, the same works from any
+terminal, offline:
+
+```sh
+~/.local/share/ssc/installer/install.sh restore
+```
+
+A backup folder holds the configuration from just before one change;
+`ssc-restore` returns to the configuration from before the first SSC
+installation. Homebrew, packages, fonts, apps and the Oh My Zsh checkout that
+SSC installed stay installed. Your `~/.zshrc.local` stays in place. If you
+edited a managed file and still want to restore, run
+`./install.sh restore --yes` from the installer copy to save those edits first.
+
+Keep the installer's data directory (`~/.local/share/ssc`) for restore and
+recovery.
