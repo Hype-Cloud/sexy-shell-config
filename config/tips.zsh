@@ -325,17 +325,17 @@ tips() {
         text=$(_ssc_tips_tty=1 _ssc_tips_show)
         if (( ${#${(f)text}} >= LINES )); then
           # Ctrl+X closes it, the same key that closes Nano, and so does q.
-          # Older less without --lesskey-src keeps just q.
-          local keys ctrl_x=
-          if keys=$(command mktemp "${TMPDIR:-/tmp}/ssc-tips.XXXXXX"); then
-            print -r -- $'#command\n^X quit' >| "$keys" &&
-              [[ -z $(command less "--lesskey-src=$keys" /dev/null </dev/null 2>&1 >/dev/null) ]] && ctrl_x=yes
-          fi
-          if [[ -n $ctrl_x ]]; then
-            print -r -- "$text" | command less -R -X -K "--lesskey-src=$keys" \
-              -P ' tips  -  Space or arrows to scroll, Ctrl+X or q to close (Ctrl+X also closes Nano) '
+          # The hint below the text stands out in SSC's pink. An older less
+          # without these options gets just q and its usual prompt style.
+          local keys
+          local -a styled=(--use-color --color=PkM)
+          if keys=$(command mktemp "${TMPDIR:-/tmp}/ssc-tips.XXXXXX") &&
+              print -r -- $'#command\n^X quit' >| "$keys" &&
+              [[ -z $(command less "--lesskey-src=$keys" $styled /dev/null </dev/null 2>&1 >/dev/null) ]]; then
+            print -r -- "$text"$'\n' | command less -R -X -K "--lesskey-src=$keys" $styled \
+              -P ' Ctrl+X or q to close (Ctrl+X also closes Nano) '
           else
-            print -r -- "$text" | command less -R -X -K -P ' tips  -  Space or arrows to scroll, q to close '
+            print -r -- "$text"$'\n' | command less -R -X -K -P ' q to close '
           fi
           [[ -z $keys ]] || command rm -f -- "$keys"
           return 0

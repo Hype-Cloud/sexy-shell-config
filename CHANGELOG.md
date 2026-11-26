@@ -52,9 +52,9 @@
 - The installer ends with "Open a new terminal window or run exec zsh -l" in
   red, with the command in the command color, so nobody thinks nothing changed.
 - `tips` taller than the window opens from the top in `less`, which says how to
-  scroll and close and leaves the text on screen. Ctrl+X closes it, the same
-  key that closes Nano, and so does q (just q with an older less). In a tall
-  window it prints as before.
+  scroll and leaves the text on screen. The line below it says, in pink,
+  "Ctrl+X or q to close (Ctrl+X also closes Nano)" (just q with an older less).
+  In a tall window it prints as before.
 - `python` runs `python3` where there is no `python` command, as on a new Mac.
   A `python` of its own (virtual environment, pyenv, system) is left alone.
 - `ls -ltr` and other `ls` options eza reads differently work again with eza
