@@ -19,8 +19,11 @@ exec 3<&0
 # SSC uses only the native Apple silicon Homebrew. An Intel Homebrew in
 # /usr/local is left alone and never used.
 SSC_BREW=/opt/homebrew/bin/brew
-# Homebrew asks before it installs dependencies. SSC has already asked.
-export HOMEBREW_NO_ASK=1
+# Homebrew's official settings for a quieter install: no extra question (SSC
+# has asked), no hints about its environment variables, no notes about
+# /usr/bin tools that SSC's PATH puts after Homebrew's, and no list of new
+# packages after an update. Progress, package names, warnings and errors stay.
+export HOMEBREW_NO_ASK=1 HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_PATH_SHADOW_CHECK=1 HOMEBREW_NO_UPDATE_REPORT_NEW=1
 # Homebrew's official macOS installer package. On Apple silicon it needs neither
 # Git nor Apple's Command Line Tools, and Homebrew installs bottles and casks
 # without them (docs.brew.sh/Installation). SSC installs it only when macOS

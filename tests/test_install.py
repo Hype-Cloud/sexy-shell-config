@@ -90,11 +90,13 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("toilet", result.stdout)
         self.assertEqual(list(self.home.iterdir()), [])
 
-    def test_homebrew_does_not_ask_again_before_installing(self):
+    def test_homebrew_runs_with_its_quiet_settings(self):
         with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(sys, "argv", ["install.py", "--help"]):
             with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
                 installer.main()
-            self.assertEqual(os.environ.get("HOMEBREW_NO_ASK"), "1")
+            for name in ("HOMEBREW_NO_ASK", "HOMEBREW_NO_ENV_HINTS", "HOMEBREW_NO_PATH_SHADOW_CHECK",
+                         "HOMEBREW_NO_UPDATE_REPORT_NEW"):
+                self.assertEqual(os.environ.get(name), "1", name)
 
     def test_the_git_stub_of_macos_without_developer_tools_is_not_used(self):
         def xcode_select(installed):
@@ -137,7 +139,10 @@ class InstallerTests(unittest.TestCase):
         ), mock.patch.object(installer.shutil, "which", return_value=None), mock.patch.object(
             installer.subprocess, "run"
         ) as run:
-            git = installer.install_brew_dependencies(True)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                git = installer.install_brew_dependencies(True)
+        self.assertIn("Homebrew's notes about adding lines to ~/.zshrc need no action", output.getvalue())
 
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(commands[0], ["brew", "update"])

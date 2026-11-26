@@ -75,6 +75,14 @@ def find_brew():
     return NATIVE_BREW if os.access(NATIVE_BREW, os.X_OK) else None
 
 
+# Homebrew's official settings for a quieter install, as in get.sh: no extra
+# question (the installer already asked, also for the iTerm2 cask), no hints
+# about its environment variables, no notes about /usr/bin tools that SSC's
+# PATH puts after Homebrew's, and no list of new packages after an update.
+HOMEBREW_QUIET = ("HOMEBREW_NO_ASK", "HOMEBREW_NO_ENV_HINTS", "HOMEBREW_NO_PATH_SHADOW_CHECK",
+                  "HOMEBREW_NO_UPDATE_REPORT_NEW")
+# Homebrew ends their installation with notes to add lines to ~/.zshrc.
+SHELL_PLUGINS = ("powerlevel10k", "zsh-autosuggestions", "zsh-syntax-highlighting", "zsh-you-should-use", "fzf")
 HOMEBREW_MISSING = ("Homebrew is missing. The SSC installer (get.sh) installs it, "
                     "or install it from brew.sh and run this again.")
 
@@ -105,6 +113,9 @@ def install_brew_dependencies(with_tools):
     ]
     if missing:
         run("install", *missing)
+        if set(missing) & set(SHELL_PLUGINS):
+            print("SSC already loads these in its shell configuration, so Homebrew's notes about "
+                  "adding lines to ~/.zshrc need no action.")
 
     if with_tools:
         outdated = list_packages("outdated", "--formula", "--quiet")
@@ -567,10 +578,8 @@ def show_iterm2_status(status):
 
 
 def main():
-    # Homebrew asks before installing dependencies unless this is set. The
-    # installer already asked; one more question per package list would stop
-    # an unattended install. It also applies to the iTerm2 cask.
-    os.environ.setdefault("HOMEBREW_NO_ASK", "1")
+    for name in HOMEBREW_QUIET:
+        os.environ.setdefault(name, "1")
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("install", "update", "restore", "uninstall", "recover"), nargs="?")
     parser.add_argument("--dry-run", action="store_true")
