@@ -1,6 +1,7 @@
 """Tests for the curl bootstrap (get.sh) against a locally built release."""
 import hashlib
 import os
+import re
 import pty
 from pathlib import Path
 import shutil
@@ -776,7 +777,9 @@ class BootstrapTests(GetScriptBase):
                 break
             output += chunk
         os.waitpid(pid, 0)
-        text = output.decode()
+        raw = output.decode()
+        self.assertIn("\x1b[1;38;5;201m[", raw)  # The bar has the SSC heading color.
+        text = re.sub(r"\x1b\[[0-9;]*m", "", raw)
         self.assertIn("[#########...........] 45% 0:0", text)
         self.assertIn("Working", text)
         self.assertIn("status=3", text)

@@ -422,10 +422,12 @@ def finish_rollback():
 
 
 def cancel_hint(stage):
-    hint = f"{stage}  Ctrl+C to cancel and roll back configuration changes."
+    hint = "Ctrl+C to cancel and roll back configuration changes."
     if sys.stdout.isatty() and os.environ.get("TERM") != "dumb" and "NO_COLOR" not in os.environ:
-        hint = f"\033[1;36m{hint}\033[0m"
-    print(hint, flush=True)
+        # The same look as get.sh: a pink heading and a dim explanation.
+        print(f"\n\033[1;38;5;201m{stage}\033[0m  \033[2m{hint}\033[0m", flush=True)
+    else:
+        print(f"\n{stage}  {hint}", flush=True)
 
 
 def choose_action():
@@ -726,14 +728,14 @@ def main():
             if args.with_iterm2:
                 from terminal_setup import install_iterm2
 
-                cancel_hint("Installing or updating iTerm2.")
+                cancel_hint("Installing or updating iTerm2")
                 try:
                     install_iterm2(home)
                 except (OSError, ValueError, subprocess.CalledProcessError) as error:
                     if isinstance(error, subprocess.CalledProcessError) and error.returncode in (-signal.SIGINT, 130):
                         raise KeyboardInterrupt from error
                     print(f"iTerm2 setup failed. Continuing with the shell configuration. {error}", file=sys.stderr)
-            cancel_hint("Checking and installing dependencies.")
+            cancel_hint("Checking and installing dependencies")
             install_dependencies(data, args.with_tools)
         profiles = []
         if (args.fonts or args.iterm2_profile) and not args.macos_terminal and args.command != "uninstall":
@@ -743,7 +745,7 @@ def main():
         if args.macos_terminal:
             from terminal_setup import font_plan, install_fonts, set_profile_font, terminal_font
 
-            cancel_hint("Preparing Apple Terminal profiles.")
+            cancel_hint("Preparing Apple Terminal profiles")
             if args.command != "uninstall":
                 install_fonts(home)
             profiles, font_change = font_plan(font_record, args.command == "uninstall")
@@ -753,7 +755,7 @@ def main():
         if manifest != after_state:
             changes.append((state, manifest, after_state))
         if changes or profiles:
-            cancel_hint("Applying configuration.")
+            cancel_hint("Applying configuration")
             backup = backup or save_recovery_copy(home, originals, data, reason)
             journal = transaction_record(backup, changes, profiles)
             try:
