@@ -18,12 +18,7 @@ IGNORED = {".git", "__pycache__", "dist"}
 def render(template, version, checksum, brew=None):
     script = template.replace("@SSC_VERSION@", version).replace("@SSC_SHA256@", checksum)
     if brew:  # Tests cannot create /opt/homebrew, so point the script elsewhere.
-        root = Path(brew).parents[2]
         script = script.replace("SSC_BREW=/opt/homebrew/bin/brew", f"SSC_BREW={brew}")
-        # The Command Line Tools and their request file are system paths too.
-        script = script.replace("SSC_CLT=/Library/Developer/CommandLineTools", f"SSC_CLT={root}/clt")
-        script = script.replace("SSC_CLT_REQUEST=/tmp/", f"SSC_CLT_REQUEST={root}/")
-        script = script.replace("SSC_CLT_SEARCH_LIMIT=600", "SSC_CLT_SEARCH_LIMIT=2")
     return script
 
 
@@ -41,10 +36,6 @@ class GetScriptBase(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.brew = self.root / "homebrew/bin/brew"
-        # Apple's Command Line Tools are installed unless a test removes them.
-        self.clt_git = self.root / "clt/usr/bin/git"
-        self.clt_git.parent.mkdir(parents=True)
-        self.clt_git.touch()
         self.tool("curl", f'''
             out=-
             while [ $# -gt 1 ]; do [ "$1" = --output ] && out=$2; shift; done
@@ -469,38 +460,57 @@ class BootstrapTests(GetScriptBase):
 
     # Homebrew
 
-    def write_homebrew_installer(self, body):
-        (self.release / "install.sh").write_text(body)
+    SIGNATURE = (
+        'Package "Homebrew.pkg":\n'
+        "   Status: signed by a developer certificate issued by Apple for distribution\n"
+        "   Notarization: trusted by the Apple notary service\n"
+        "   Certificate Chain:\n"
+        "    1. Developer ID Installer: Homebrew Maintainer ({team})\n"
+        "    2. Developer ID Certification Authority\n"
+        "    3. Apple Root CA\n"
+    )
+
+    def fake_homebrew_package(self, team="927JGANW46", notarized=True, accepted=True, console=None,
+                              installs=True):
+        """Homebrew.pkg, the macOS tools that check it, and its installer."""
+        (self.release / "Homebrew.pkg").write_text("package")
+        signature = self.SIGNATURE.format(team=team)
+        if not notarized:
+            signature = signature.replace("   Notarization: trusted by the Apple notary service\n", "")
+        self.tool("pkgutil", f'[ "$1" = --check-signature ] && printf "%s" \'{signature}\'\n')
+        self.tool("spctl", f'echo "spctl $*" >> "{self.root}/log"; exit {0 if accepted else 3}\n')
+        self.tool("stat", f'echo "{console or os.environ.get("USER") or "tester"}"\n')
+        self.tool("id", f'[ "$1" = -un ] && echo "{os.environ.get("USER") or "tester"}" || /usr/bin/id "$@"\n')
+        brew = (f'mkdir -p "{self.brew.parent}"; printf "#!/bin/sh\\necho \\"brew \\$*\\" >> {self.root}/log\\n" '
+                f'> "{self.brew}"; chmod +x "{self.brew}"') if installs else ":"
+        self.tool("installer", f'echo "installer $*" >> "{self.root}/log"; {brew}\n')
+        # sudo -v asks for the password; sudo -n runs the command as authorized.
+        self.tool("sudo", f'echo "sudo $*" >> "{self.root}/log"\n[ "$1" = -n ] || exit 0\nshift\nexec "$@"\n')
+        if self.brew.exists():
+            self.brew.unlink()
 
     def fake_sudo(self, works=True):
         self.tool("sudo", f'echo "sudo $*" >> "{self.root}/log"\nexit {0 if works else 1}\n')
 
-    def test_missing_homebrew_asks_once_then_installs_without_further_prompts(self):
-        self.fake_sudo()
-        # The installer sees a zsh setup that already loads Homebrew, so its
-        # "Next steps" do not ask the user to edit ~/.zprofile or PATH.
-        self.write_homebrew_installer(
-            f'echo "homebrew-installer" >> "{self.root}/log"\n'
-            f'mkdir -p "{self.brew.parent}"; printf "#!/bin/sh\\n" > "{self.brew}"; chmod +x "{self.brew}"\n'
-            f'echo "noninteractive=$NONINTERACTIVE"; echo "shell=$SHELL"; echo "path=${{PATH%%:*}}"\n'
-            f'echo "zdotdir=$ZDOTDIR"; echo "zprofile=$(cat "$ZDOTDIR/.zprofile")"\n')
+    def test_missing_homebrew_installs_the_verified_package_with_one_password(self):
+        self.fake_homebrew_package()
         result = self.source("ensure_homebrew", "\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("SSC needs administrator permission to install Homebrew. This is a one-time setup.",
                       result.stdout)
         self.assertIn("Your password will not be stored.", result.stdout)
-        log = self.log()
-        self.assertTrue(log[0].startswith("sudo -v -p "), log)  # The password, asked the standard way.
-        self.assertLess(log.index("homebrew-installer"), log.index("sudo -k"))  # Forgotten afterwards.
-        self.assertIn("noninteractive=1", result.stdout)
-        self.assertIn("shell=/bin/zsh", result.stdout)
-        self.assertIn(f"path={self.brew.parent}", result.stdout)
-        self.assertIn(f'zprofile=eval "$({self.brew} shellenv)"', result.stdout)
-        zdotdir = result.stdout.split("zdotdir=")[1].split()[0]
-        self.assertFalse(Path(zdotdir).exists())  # Removed afterwards.
+        self.assertIn("signed by Homebrew and notarized by Apple", result.stdout)
         self.assertIn("nothing else to set up", result.stdout)
         self.assertEqual((self.root / "urls").read_text().strip(),
-                         "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh")
+                         "https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg")
+        log = self.log()
+        self.assertTrue(log[0].startswith("spctl --assess --type install "), log)  # Checked before any sudo.
+        self.assertTrue(log[1].startswith("sudo -v -p "), log)  # The password, asked the standard way, once.
+        self.assertTrue(log[2].startswith("sudo -n installer -pkg ") and log[2].endswith(" -target /"), log)
+        self.assertEqual(log[4], "sudo -k")  # Forgotten afterwards.
+        self.assertEqual(log[5], "brew update --quiet")  # Update history set up during the install.
+        # The downloaded package is removed.
+        self.assertFalse(Path(log[2].split()[4]).exists())
         # Homebrew present: no question, no sudo, no download.
         (self.root / "urls").unlink()
         (self.root / "log").unlink()
@@ -509,117 +519,54 @@ class BootstrapTests(GetScriptBase):
         self.assertFalse((self.root / "urls").exists())
         self.assertEqual(self.log(), [])
 
+    def test_a_package_not_signed_by_homebrew_or_not_notarized_is_not_installed(self):
+        for options in ({"team": "ABCDE12345"}, {"notarized": False}, {"accepted": False}):
+            with self.subTest(options=options):
+                self.fake_homebrew_package(**options)
+                result = self.source("ensure_homebrew", "\n")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("not signed by Homebrew and notarized by Apple", result.stderr)
+                self.assertFalse(any(line.startswith(("sudo", "installer")) for line in self.log()))
+                (self.root / "log").unlink(missing_ok=True)
+
     def test_declining_homebrew_or_lacking_admin_rights_changes_nothing(self):
-        self.fake_sudo()
-        self.write_homebrew_installer(f'echo "homebrew-installer" >> "{self.root}/log"\n')
+        self.fake_homebrew_package()
         result = self.source("ensure_homebrew", "n\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("SSC needs Homebrew on a Mac", result.stderr)
+        self.assertFalse((self.root / "urls").exists())
         self.assertEqual(self.log(), [])
         self.fake_sudo(works=False)  # Wrong password or not an administrator.
         result = self.source("ensure_homebrew", "y\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("needs an administrator account", result.stderr)
-        self.assertNotIn("homebrew-installer", self.log())
+        self.assertFalse(any(line.startswith("installer") for line in self.log()))
 
-    def test_homebrew_installer_failures_are_explained(self):
-        self.fake_sudo()
-        self.write_homebrew_installer("exit 1\n")
+    def test_another_account_at_the_screen_is_refused_before_downloading(self):
+        self.fake_homebrew_package(console="someone-else")
+        result = self.source("ensure_homebrew", "\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("logged in at this Mac", result.stderr)
+        self.assertFalse((self.root / "urls").exists())
+
+    def test_homebrew_package_failures_are_explained(self):
+        self.fake_homebrew_package()
+        self.tool("installer", "exit 1\n")
         result = self.source("ensure_homebrew", "\n")
         self.assertIn("Homebrew could not be installed", result.stderr)
         self.assertIn("sudo -k", self.log())  # Forgotten also after a failure.
-        # An installer that ends without the native Homebrew, for example an
-        # Intel Homebrew in /usr/local, is not accepted.
-        self.write_homebrew_installer("exit 0\n")
+        # A package that ends without the native Homebrew is not accepted.
+        self.fake_homebrew_package(installs=False)
         result = self.source("ensure_homebrew", "\n")
         self.assertIn("SSC needs the native Apple silicon Homebrew", result.stderr)
 
-    # Command Line Tools
-
-    def fake_command_line_tools(self, offered=True):
-        """A Mac without the Command Line Tools whose update service offers them."""
-        self.clt_git.unlink()
-        listing = ("Software Update found the following new or updated software:\n"
-                   "* Label: Command Line Tools for Xcode-26.1\n"
-                   "\tTitle: Command Line Tools for Xcode, Version: 26.1, Size: 900000KiB\n") if offered else ""
-        self.tool("softwareupdate", f'''
-            echo "softwareupdate $* request=$(test -e "{self.root}/.com.apple.dt.CommandLineTools.installondemand.in-progress" && echo yes)" >> "{self.root}/log"
-            case "$1" in
-              -l) printf '{listing}' ;;
-              -i) printf 'Downloading: 50.00%%\\r'; mkdir -p "{self.clt_git.parent}"; touch "{self.clt_git}" ;;
-            esac
-        ''')
-        self.tool("xcode-select", f'echo "xcode-select $*" >> "{self.root}/log"\n')
-        # sudo -n runs the command, like a remembered authorization.
-        self.tool("sudo", f'echo "sudo $*" >> "{self.root}/log"\n[ "$1" = -n ] || exit 0\nshift\nexec "$@"\n')
-        self.write_homebrew_installer(
-            f'echo "homebrew-installer clt=$(test -e "{self.clt_git}" && echo yes)" >> "{self.root}/log"\n'
-            f'mkdir -p "{self.brew.parent}"; printf "#!/bin/sh\\n" > "{self.brew}"; chmod +x "{self.brew}"\n')
-
-    def test_command_line_tools_are_installed_with_progress_before_homebrew(self):
-        self.fake_command_line_tools()
+    def test_a_failed_first_update_does_not_stop_the_installation(self):
+        self.fake_homebrew_package()
+        self.tool("installer", f'mkdir -p "{self.brew.parent}"; printf "#!/bin/sh\\nexit 1\\n" > "{self.brew}"; '
+                               f'chmod +x "{self.brew}"\n')
         result = self.source("ensure_homebrew", "\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        # Without the password prompt and the keepalive, which runs on its own schedule.
-        log = [line for line in self.log() if line not in ("sudo -k", "sudo -n -v") and not line.startswith("sudo -v")]
-        self.assertEqual(log, [
-            "softwareupdate -l request=yes",
-            "sudo -n softwareupdate -i Command Line Tools for Xcode-26.1",
-            "softwareupdate -i Command Line Tools for Xcode-26.1 request=yes",
-            f"sudo -n xcode-select --switch {self.root / 'clt'}",
-            "xcode-select --switch " + str(self.root / "clt"),
-            "homebrew-installer clt=yes",  # Homebrew finds them and does not search again.
-        ])
-        self.assertFalse((self.root / ".com.apple.dt.CommandLineTools.installondemand.in-progress").exists())
-        self.assertIn("Step 1 of 2: Apple's Command Line Tools", result.stdout)
-        self.assertIn("This usually takes 5-20 minutes", result.stdout)
-        self.assertIn("keep this window open", result.stdout)
-        self.assertIn("Command Line Tools installed in 0:0", result.stdout)
-        self.assertIn("Step 2 of 2: Homebrew", result.stdout)
-        # Without a terminal there is no animation.
-        self.assertNotIn("\r", result.stdout)
-
-    def test_homebrew_gets_its_own_chance_when_apple_offers_no_tools(self):
-        self.fake_command_line_tools(offered=False)
-        result = self.source("ensure_homebrew", "\n")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Homebrew tries another way next", result.stdout)
-        log = self.log()
-        self.assertNotIn("softwareupdate -i", "\n".join(log))
-        self.assertIn("homebrew-installer clt=", log)
-
-    def test_a_search_apple_never_answers_is_stopped(self):
-        self.fake_command_line_tools()
-        self.tool("softwareupdate", f'echo "softwareupdate $*" >> "{self.root}/log"; exec sleep 30\n')
-        started = time.monotonic()
-        result = self.source("ensure_command_line_tools")
-        self.assertLess(time.monotonic() - started, 15)  # The limit is 2 seconds in tests.
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Homebrew tries another way next", result.stdout)
-
-    def test_manual_download_page_opens_and_the_installer_waits_for_the_tools(self):
-        self.fake_command_line_tools(offered=False)
-        self.tool("sw_vers", 'echo 26.1\n')
-        # The person installs the package from the page; here, "open" does it.
-        self.tool("open", f'echo "open $*" >> "{self.root}/log"; mkdir -p "{self.clt_git.parent}"; '
-                          f'(sleep 1; touch "{self.clt_git}") &\n')
-        result = self.source("wait_for_manual_command_line_tools")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("open https://developer.apple.com/download/all/?q=Command%20Line%20Tools%20for%20Xcode%2026",
-                      self.log())
-        self.assertIn('Download the newest "Command Line Tools for Xcode 26.x"', result.stdout)
-        self.assertIn("SSC waits here and continues by itself", result.stdout)
-        self.assertTrue(self.clt_git.exists())
-
-    def test_installed_command_line_tools_are_not_searched_for(self):
-        self.fake_sudo()
-        self.log_tool("softwareupdate")
-        self.write_homebrew_installer(f'mkdir -p "{self.brew.parent}"; printf "#!/bin/sh\\n" > "{self.brew}"; '
-                                      f'chmod +x "{self.brew}"\n')
-        result = self.source("ensure_homebrew", "\n")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("Step 1 of 2", result.stdout)
-        self.assertFalse(any(line.startswith("softwareupdate") for line in self.log()))
+        self.assertIn("Homebrew works. Setting up its updates did not finish", result.stdout)
 
     def test_progress_shows_a_bar_and_the_exit_status_in_a_terminal(self):
         script = self.root / "progress.sh"
@@ -652,16 +599,13 @@ class BootstrapTests(GetScriptBase):
 
     def test_clean_mac_installs_homebrew_before_it_needs_python(self):
         self.fake_mac()
-        self.fake_sudo()
-        self.brew.unlink()
-        self.write_homebrew_installer(f'echo "homebrew-installer" >> "{self.root}/log"; '
-                                      f'printf "#!/bin/sh\\n" > "{self.brew}"; chmod +x "{self.brew}"\n')
+        self.fake_homebrew_package()
         self.tool("python3", f'[ "$1" = -c ] && {{ echo "python-check" >> "{self.root}/log"; exit 0; }}\n'
                              f'echo "python-run $*" >> "{self.root}/log"\n')
         result = self.run_get("1\n\n\n\n")  # Install, Force Nano, no iTerm2, yes to Homebrew.
         self.assertEqual(result.returncode, 0, result.stderr)
-        log = [line for line in self.log() if not line.startswith("sudo")]
-        self.assertEqual(log[0], "homebrew-installer")
+        log = [line for line in self.log() if not line.startswith(("sudo", "spctl", "brew"))]
+        self.assertTrue(log[0].startswith("installer -pkg "), log)
         self.assertEqual(log[1], "python-check")
         self.assertTrue(log[-1].startswith("python-run "), log)
 

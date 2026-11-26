@@ -96,6 +96,22 @@ class InstallerTests(unittest.TestCase):
                 installer.main()
             self.assertEqual(os.environ.get("HOMEBREW_NO_ASK"), "1")
 
+    def test_the_git_stub_of_macos_without_developer_tools_is_not_used(self):
+        def xcode_select(installed):
+            return mock.Mock(returncode=0 if installed else 2)
+
+        with mock.patch.object(installer.shutil, "which", return_value="/usr/bin/git"), \
+                mock.patch.object(installer.platform, "system", return_value="Darwin"), \
+                mock.patch.object(installer.os.path, "realpath", side_effect=lambda path: path):
+            with mock.patch.object(installer.subprocess, "run", return_value=xcode_select(False)):
+                self.assertIsNone(installer.system_tool("git"))  # Only the install dialog stub.
+                self.assertEqual(installer.system_tool("curl"), "/usr/bin/git")  # Other tools are real.
+            with mock.patch.object(installer.subprocess, "run", return_value=xcode_select(True)):
+                self.assertEqual(installer.system_tool("git"), "/usr/bin/git")
+        with mock.patch.object(installer.shutil, "which", return_value="/usr/bin/git"), \
+                mock.patch.object(installer.platform, "system", return_value="Linux"):
+            self.assertEqual(installer.system_tool("git"), "/usr/bin/git")
+
     def test_missing_brew_requires_opt_in(self):
         with mock.patch.object(installer, "find_brew", return_value=None), mock.patch.object(
             installer, "bootstrap_brew"

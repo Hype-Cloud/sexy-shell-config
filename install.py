@@ -114,7 +114,7 @@ def install_brew_dependencies(allow_bootstrap, with_tools):
     missing = [
         formula for formula in selected
         if formula not in installed
-        and not (formula in ("zsh", "git", "curl") and shutil.which(formula))
+        and not (formula in ("zsh", "git", "curl") and system_tool(formula))
     ]
     if missing:
         run("install", *missing)
@@ -130,11 +130,22 @@ def install_brew_dependencies(allow_bootstrap, with_tools):
                 run("upgrade", "--cask", "--greedy", "docker-desktop")
         elif not Path("/Applications/Docker.app").exists() and not (Path.home() / "Applications/Docker.app").exists():
             run("install", "--cask", "docker-desktop")
-    git = shutil.which("git")
+    git = system_tool("git")
     if not git:
         prefix = subprocess.check_output([brew, "--prefix", "git"], text=True, env=env).strip()
         git = Path(prefix) / "bin/git"
     return git
+
+
+def system_tool(name):
+    """The tool on PATH, except macOS's /usr/bin/git without Apple's Command
+    Line Tools: that is only a stub that opens their install dialog."""
+    path = shutil.which(name)
+    if (path and name == "git" and platform.system() == "Darwin"
+            and os.path.realpath(path) == "/usr/bin/git"
+            and subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True).returncode != 0):
+        return None
+    return path
 
 
 def install_apt_dependencies(with_tools):

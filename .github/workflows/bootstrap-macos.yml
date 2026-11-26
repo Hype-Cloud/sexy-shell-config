@@ -1,9 +1,8 @@
 name: Bootstrap on macOS without Homebrew
 # Runs get.sh the way a user does, on an Apple silicon runner whose Homebrew is
-# moved away first: the official Homebrew installer runs, then SSC installs its
-# tools natively. The runner keeps Xcode, so Apple's Command Line Tools and
-# /usr/bin/python3 are already there; that part of a clean Mac is covered by
-# simulated tests only.
+# moved away first: SSC installs the official Homebrew package, then its tools
+# natively. The runner keeps Xcode; a Mac without Apple's Command Line Tools
+# was tested by hand (macOS 26.1) and is covered by simulated tests.
 # Manual only: a macOS job costs ten times the minutes of a Linux job.
 on: workflow_dispatch
 permissions:

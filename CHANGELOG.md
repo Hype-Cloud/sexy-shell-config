@@ -23,15 +23,17 @@
 - `tips` lists Ctrl+W, Ctrl+U, Ctrl+Q, Ctrl+L and, on Linux, Ctrl+← / Ctrl+→,
   each only when the shell has that key bound. The installer ends with the
   startup screen controls from the same code.
-- On a Mac without Apple's Command Line Tools, SSC installs them before
-  Homebrew, the same way Homebrew does, and shows that it is working: a moving
-  bar with the elapsed time while Apple's update service searches, the
-  percentage while they download when macOS reports it, and a note up front
-  that this usually takes 5-20 minutes. Homebrew then finds them and no longer
-  waits silently. The search stops after 10 minutes. When Apple's service does
-  not offer them (seen twice on a macOS 26.1 Mac), SSC opens Apple's download
-  page, says which package to install and continues by itself once they are
-  installed. Without a terminal, Homebrew tries its own way as before.
+- Homebrew is installed from its official macOS package instead of its install
+  script, so a new Mac no longer needs Apple's Command Line Tools. On a macOS
+  26.1 Mac, Apple's update service did not offer them at all, and its search
+  could hang for over 20 minutes. Homebrew supports bottles and casks without
+  them on Apple silicon; its package needs no Git. SSC installs the package only
+  when macOS accepts it as notarized and Homebrew's Developer ID (927JGANW46)
+  signed it, asks for the password once for the package installer, and sets up
+  Homebrew's update history right away. Git comes from Homebrew: the
+  `/usr/bin/git` stub, which only opens Apple's install dialog, is no longer
+  taken for a working Git. The earlier approach is kept on the
+  `variant/clt-bootstrap` branch.
 - Homebrew no longer stops to ask "Do you want to proceed with the
   installation?" before installing SSC's tools and their dependencies. Its new
   default ask mode is turned off for SSC's own installs (`HOMEBREW_NO_ASK`);

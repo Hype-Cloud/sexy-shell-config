@@ -21,12 +21,12 @@ of the installer in `~/.local/share/ssc/installer` and runs it.
 
 - **Mac:** Apple silicon (M1 or later) and an administrator account. Nothing
   else: if Homebrew is missing, the installer asks once, then macOS asks for
-  your password through `sudo` (SSC does not store it). The official Homebrew
-  installer then runs in its non-interactive mode and installs Apple's Command
-  Line Tools (not Xcode). SSC adds Homebrew to your shell, so there are no PATH
-  steps to follow. Python comes with those tools; if no Python 3.9+ works, SSC
-  installs it with Homebrew. If Homebrew is already installed, no password is
-  needed.
+  your password through `sudo` (SSC does not store it). SSC installs Homebrew
+  from its official package, after checking that it is signed by Homebrew and
+  notarized by Apple. Apple's Command Line Tools and Xcode are not needed:
+  Homebrew installs ready-made packages without them. SSC adds Homebrew to your
+  shell, so there are no PATH steps to follow, and installs Python and Git with
+  Homebrew when needed. If Homebrew is already installed, no password is needed.
 - **Windows with WSL, Ubuntu or Debian:** x86-64. If Python 3 is missing, the
   installer offers to install it with APT, which asks for your password.
 

@@ -21,11 +21,12 @@ exec 3<&0
 SSC_BREW=/opt/homebrew/bin/brew
 # Homebrew asks before it installs dependencies. SSC has already asked.
 export HOMEBREW_NO_ASK=1
-SSC_HOMEBREW_INSTALLER=https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh
-# Apple's Command Line Tools, and the file that makes softwareupdate list them.
-SSC_CLT=/Library/Developer/CommandLineTools
-SSC_CLT_REQUEST=/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
-SSC_CLT_SEARCH_LIMIT=600  # Seconds before SSC stops waiting for Apple's answer.
+# Homebrew's official macOS installer package. On Apple silicon it needs neither
+# Git nor Apple's Command Line Tools, and Homebrew installs bottles and casks
+# without them (docs.brew.sh/Installation). SSC installs it only when macOS
+# accepts it as notarized and it is signed by Homebrew's Developer ID below.
+SSC_HOMEBREW_PKG=https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg
+SSC_HOMEBREW_TEAM=927JGANW46
 
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
@@ -94,66 +95,19 @@ progress() {
   wait "$pid"
 }
 
-# Installs Apple's Command Line Tools the way Homebrew does, with the same
-# administrator authorization, but with visible progress: Apple's update
-# service can take minutes to answer and Homebrew prints nothing meanwhile.
-# When the service does not offer them, a person at the terminal is guided
-# through Apple's download page; without one, Homebrew tries its own way.
-ensure_command_line_tools() {
-  [[ -e $SSC_CLT/usr/bin/git ]] && return 0
-  local log label start=$SECONDS
-  printf "\nStep 1 of 2: Apple's Command Line Tools, which Homebrew needs.\n"
-  printf "This usually takes 5-20 minutes, depending on Apple's servers. Finding them\n"
-  printf "can take several minutes on its own. That is normal: keep this window open.\n"
-  log=$(mktemp)
-  touch "$SSC_CLT_REQUEST" 2>/dev/null || sudo -n touch "$SSC_CLT_REQUEST" 2>/dev/null || true
-  softwareupdate -l >"$log" 2>&1 &
-  # Apple's service sometimes never answers. Give up after a while instead.
-  progress "Searching Apple's servers" $! '' "$SSC_CLT_SEARCH_LIMIT" || true
-  label=$(grep -B 1 -E 'Command Line Tools' "$log" | awk -F'*' '/^ *\*/ {print $2}' |
-    sed -e 's/^ *Label: //' -e 's/^ *//' | sort -V | tail -n 1) || label=''
-  if [[ -n $label ]]; then
-    # shellcheck disable=SC2024 # The log belongs to the user on purpose.
-    sudo -n softwareupdate -i "$label" >"$log" 2>&1 &
-    progress 'Downloading and installing' $! "$log" || true
-  fi
-  rm -f -- "$SSC_CLT_REQUEST" 2>/dev/null || sudo -n rm -f -- "$SSC_CLT_REQUEST" 2>/dev/null || true
-  rm -f -- "$log"
-  if [[ ! -e $SSC_CLT/usr/bin/git ]]; then
-    if [[ -t 3 && -t 1 ]]; then
-      wait_for_manual_command_line_tools
-    else
-      printf "Apple's update service did not install the Command Line Tools. Homebrew tries another way next.\n"
-      return 0
-    fi
-  fi
-  sudo -n xcode-select --switch "$SSC_CLT" >/dev/null 2>&1 || true
-  printf 'Command Line Tools installed in %d:%02d.\n' $(( (SECONDS - start) / 60 )) $(( (SECONDS - start) % 60 ))
+# Succeeds when macOS accepts PKG as notarized and Homebrew's Developer ID
+# Installer certificate signed it.
+verify_homebrew_pkg() {
+  local signature
+  spctl --assess --type install "$1" >/dev/null 2>&1 || return 1
+  signature=$(pkgutil --check-signature "$1" 2>/dev/null) || return 1
+  grep -q 'Notarization: trusted by the Apple notary service' <<<"$signature" &&
+    grep -Eq "^ *1\. Developer ID Installer: .+ \(${SSC_HOMEBREW_TEAM}\)\$" <<<"$signature"
 }
 
-# The last resort: Apple's download page, opened in the default browser. SSC
-# waits until the tools are installed and then continues by itself.
-wait_for_manual_command_line_tools() {
-  local major url
-  major=$(sw_vers -productVersion 2>/dev/null) || major=''
-  major=${major%%.*}
-  url="https://developer.apple.com/download/all/?q=Command%20Line%20Tools%20for%20Xcode%20${major}"
-  printf "\nApple's update service does not offer the Command Line Tools for this Mac right now.\n"
-  printf 'Install them by hand instead, which takes about 5 minutes:\n'
-  printf '  1. Sign in with your Apple ID on the page that opens. It is free.\n'
-  printf '  2. Download the newest "Command Line Tools for Xcode %s.x" that is not a beta.\n' "${major:-}"
-  printf '  3. Open the downloaded file, then "Command Line Tools.pkg" in it, and install.\n'
-  printf 'The page: %s\n' "$url"
-  printf 'SSC waits here and continues by itself. To stop, press Ctrl+C and run SSC again later.\n'
-  open "$url" >/dev/null 2>&1 || true
-  ( while [[ ! -e $SSC_CLT/usr/bin/git ]]; do sleep 2; done ) &
-  progress 'Waiting for the Command Line Tools' $!
-}
-
-# Installs the native Homebrew with its official installer if it is missing.
-# SSC asks once, then sudo asks for the password in the usual way. Homebrew
-# runs in its official non-interactive mode, which uses that authorization
-# (sudo -n) and does not ask again.
+# Installs the native Homebrew from its official package if it is missing.
+# SSC asks once, then sudo asks for the password in the usual way, only for
+# the package installer. Apple's Command Line Tools are not needed.
 ensure_homebrew() {
   [[ -x $SSC_BREW ]] && return 0
   printf '\nSSC installs its tools with Homebrew, the standard tool for adding software to a Mac.\n'
@@ -164,34 +118,38 @@ ensure_homebrew() {
     ''|y|Y|yes|YES) ;;
     *) fail 'SSC needs Homebrew on a Mac. Run the SSC installer again when you are ready.' ;;
   esac
-  local installer shell_setup keepalive status=0
-  installer=$(curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    "$SSC_HOMEBREW_INSTALLER") || fail 'Could not download the Homebrew installer. Check your internet connection.'
+  # The package installs Homebrew for the account logged in at the Mac's screen.
+  [[ $(stat -f '%Su' /dev/console 2>/dev/null) == "$(id -un)" ]] ||
+    fail 'Run SSC from the account that is logged in at this Mac, not over SSH or as another user.'
+  local folder package log status=0
+  folder=$(mktemp -d)
+  package="$folder/Homebrew.pkg"
+  printf '\nDownloading Homebrew from github.com/Homebrew/brew...\n'
+  curl --fail --location --proto '=https' --proto-redir '=https' --progress-bar --output "$package" \
+    "$SSC_HOMEBREW_PKG" </dev/null ||
+    { rm -rf -- "$folder"; fail 'Could not download Homebrew. Check your internet connection and run SSC again.'; }
+  verify_homebrew_pkg "$package" ||
+    { rm -rf -- "$folder"; fail "The downloaded Homebrew package is not signed by Homebrew and notarized by Apple, so SSC did not install it."; }
+  printf 'The package is signed by Homebrew and notarized by Apple.\n'
   sudo -v -p 'Mac password for %u: ' ||
-    fail 'SSC needs an administrator account to install Homebrew. Sign in as an administrator, or ask one to install Homebrew from brew.sh, then run SSC again.'
-  # sudo remembers the password for 5 minutes, and downloading Apple's Command
-  # Line Tools can take longer. Renew the authorization while Homebrew installs.
-  # Detached from the terminal output, so nothing waits for it to end.
-  ( while kill -0 "$$" 2>/dev/null; do sudo -n -v || exit 0; sleep 50; done ) </dev/null >/dev/null 2>&1 &
-  keepalive=$!
-  ensure_command_line_tools
-  printf '\nStep 2 of 2: Homebrew. This takes a few minutes.\n'
-  # Homebrew ends with "Next steps" that add it to ~/.zprofile and PATH unless
-  # the shell already loads it. SSC does that (in a file ~/.zprofile loads), and
-  # an edited managed ~/.zprofile would stop updates. So tell the installer
-  # where that line will be: SHELL and ZDOTDIR are used only for this check.
-  # Warnings, errors and progress are unchanged.
-  shell_setup=$(mktemp -d)
-  printf '%s\n' "eval \"\$(${SSC_BREW} shellenv)\"" >"$shell_setup/.zprofile"
-  NONINTERACTIVE=1 SHELL=/bin/zsh ZDOTDIR=$shell_setup PATH="${SSC_BREW%/brew}:$PATH" \
-    /bin/bash -c "$installer" <&3 || status=$?
-  # Waiting keeps bash from reporting the stopped job ("Terminated: 15").
-  { kill "$keepalive" && wait "$keepalive"; } 2>/dev/null || true
+    { rm -rf -- "$folder"; fail 'SSC needs an administrator account to install Homebrew. Sign in as an administrator, or ask one to install Homebrew from brew.sh, then run SSC again.'; }
+  sudo -n installer -pkg "$package" -target / </dev/null || status=$?
   sudo -k  # Forget the authorization now that Homebrew is installed.
-  rm -rf -- "$shell_setup"
+  rm -rf -- "$folder"
   (( status == 0 )) ||
     fail 'Homebrew could not be installed. Read the messages above, fix the problem and run the SSC installer again.'
   [[ -x $SSC_BREW ]] || fail "Homebrew finished, but ${SSC_BREW%/bin/brew} is missing. SSC needs the native Apple silicon Homebrew."
+  # The package has no update history yet. The first brew update sets it up
+  # (and installs Homebrew's own Git); do it now, quietly, so a later update
+  # does not surprise anyone with messages about it.
+  log=$(mktemp)
+  "$SSC_BREW" update --quiet </dev/null >"$log" 2>&1 &
+  if progress 'Setting up Homebrew updates' $!; then
+    rm -f -- "$log"
+  else
+    printf 'Homebrew works. Setting up its updates did not finish; the next brew update tries again.\n'
+    printf 'Details: %s\n' "$log"
+  fi
   printf '\nHomebrew is installed. SSC adds it to your shell, so there is nothing else to set up.\n\n'
 }
 
@@ -437,8 +395,8 @@ main() {
     if [[ $system == Darwin ]]; then options+=(--macos-terminal); fi
   fi
 
-  # Homebrew comes first on macOS: it installs the Command Line Tools that
-  # the system Python needs, and it can install a native Python.
+  # Homebrew comes first on macOS: without Apple's Command Line Tools the
+  # system Python is only an install dialog, and Homebrew provides a native one.
   if [[ $system == Darwin && $action != restore ]]; then ensure_homebrew; fi
   ensure_python
 
