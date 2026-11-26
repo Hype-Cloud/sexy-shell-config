@@ -97,6 +97,11 @@ class TerminalSetupTests(unittest.TestCase):
                 if state["default"] is not None:
                     preferences["Default Bookmark Guid"] = state["default"]
                 return subprocess.CompletedProcess(command, 0, plistlib.dumps(preferences), b"")
+            if command[:2] == ["/usr/bin/plutil", "-extract"]:
+                exported = plistlib.loads(kwargs["input"])
+                if command[2] not in exported:
+                    return subprocess.CompletedProcess(command, 1, b"", b"No value at that key path")
+                return subprocess.CompletedProcess(command, 0, json.dumps(exported[command[2]]).encode(), b"")
             if command[:2] == ["/usr/bin/defaults", "write"]:
                 state["default"] = command[-1]
                 state["writes"].append(command[-1])

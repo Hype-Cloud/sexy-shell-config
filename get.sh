@@ -169,7 +169,7 @@ find_python() {
   fi
   for candidate in "${candidates[@]}"; do
     if [[ -n $candidate && -x $candidate ]] &&
-        "$candidate" -c 'import sys, plistlib; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+        "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
       printf '%s\n' "$candidate"
       return 0
     fi

@@ -34,10 +34,11 @@
   `/usr/bin/git` stub, which only opens Apple's install dialog, is no longer
   taken for a working Git. The earlier approach is kept on the
   `variant/clt-bootstrap` branch.
-- Homebrew supports the latest update of each macOS version. When its Python
-  does not run on an older update (on macOS 26.1 its XML module needs a newer
-  system library), SSC says to install the macOS updates instead of showing a
-  Python error. The Python check now also loads `plistlib`, which SSC uses.
+- Homebrew supports the latest update of each macOS version. On macOS 26.1,
+  its Python could not load its XML module, which a newer system library
+  provides, and SSC stopped while reading iTerm2's settings. SSC now reads them
+  with macOS's `plutil` and no longer needs that module. If Homebrew's Python
+  does not run at all, SSC says to install the macOS updates.
 - Homebrew no longer stops to ask "Do you want to proceed with the
   installation?" before installing SSC's tools and their dependencies. Its new
   default ask mode is turned off for SSC's own installs (`HOMEBREW_NO_ASK`);

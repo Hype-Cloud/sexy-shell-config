@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import plistlib
 import subprocess
 import time
 
@@ -94,14 +93,24 @@ def iterm2_profile_path(home):
 
 
 def iterm2_preferences():
+    """The two iTerm2 settings SSC needs, read with macOS's plutil.
+
+    Not with plistlib: on an older macOS update, Homebrew's Python cannot load
+    its XML parser (seen on macOS 26.1), and SSC must still work there.
+    """
     result = subprocess.run(["/usr/bin/defaults", "export", ITERM2_DOMAIN, "-"], capture_output=True)
     if result.returncode:
         return {}
-    try:
-        preferences = plistlib.loads(result.stdout)
-    except (plistlib.InvalidFileException, ValueError):
-        return {}
-    return preferences if isinstance(preferences, dict) else {}
+    preferences = {}
+    for key in ("Default Bookmark Guid", "New Bookmarks"):
+        value = subprocess.run(["/usr/bin/plutil", "-extract", key, "json", "-o", "-", "-"],
+                               input=result.stdout, capture_output=True)
+        if value.returncode == 0:
+            try:
+                preferences[key] = json.loads(value.stdout)
+            except ValueError:
+                pass
+    return preferences
 
 
 def iterm2_running():
