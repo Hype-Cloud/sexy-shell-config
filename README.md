@@ -288,7 +288,10 @@ To be transparent about the scope:
   a time zone and once with one already chosen, which the installation kept.
   This is a Linux test, not a WSL test.
 - The automated tests cover the APT installation path on Ubuntu and Debian.
-- WSL: an earlier release was tested by hand on Ubuntu under WSL2.
+- WSL: v1.0.0 was tested by hand on Ubuntu 26.04.1 under WSL2, over SSH:
+  installation, the new shell, `tips`, `aliases` and `ssc-restore`. Opening
+  files and websites in Windows (`o`, `browse`) and the font setup in Windows
+  Terminal were not part of this test.
 
 If something does not work on your computer, please
 [open an issue](https://github.com/Hype-Cloud/sexy-shell-config/issues).
