@@ -8,9 +8,11 @@ import json
 import os
 from pathlib import Path
 import pty
+import select
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,10 +31,14 @@ class ShellTests(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.log = self.root / "calls"
+        # Isolated from the host: no Homebrew of its own (on a test Mac,
+        # ~/.ssc-brew.zsh would load /opt/homebrew and its plugins), and only the
+        # system's programs besides the fakes.
         self.env = {key: value for key, value in os.environ.items()
-                    if key not in ("ZDOTDIR", "WSL_DISTRO_NAME", "COLUMNS", "NO_COLOR")}
+                    if key not in ("ZDOTDIR", "WSL_DISTRO_NAME", "COLUMNS", "NO_COLOR")
+                    and not key.startswith("HOMEBREW_")}
         self.env.update(HOME=str(self.home), XDG_DATA_HOME=str(self.home / "data"), TERM="dumb",
-                        PATH=f"{self.bin}:{os.environ['PATH']}")
+                        PATH=f"{self.bin}:/usr/bin:/bin", HOMEBREW_PREFIX=str(self.root / "no-homebrew"))
 
     def tool(self, name, body='printf "%s %s\\n" "$0" "$*" >> "$SSC_TEST_LOG"'):
         path = self.bin / name
@@ -45,10 +51,46 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result
 
+    # The host's /etc/zshrc (on macOS it runs locale and more) is not SSC's to test.
+    ZSH = ["zsh", "--no-globalrcs"]
+
     def zsh(self, script, env=None):
-        result = subprocess.run(["zsh", "-ic", script], env=dict(self.env, SSC_TEST_LOG=str(self.log), **(env or {})),
+        result = subprocess.run([*self.ZSH, "-ic", script], env=dict(self.env, SSC_TEST_LOG=str(self.log), **(env or {})),
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         return result
+
+    def on_terminal(self, args, env):
+        """Run with a pseudo-terminal as stdout and stderr and return what it printed.
+        The terminal is read while the command runs: output larger than its
+        buffer (small on macOS) would otherwise block the command forever."""
+        master, slave = pty.openpty()
+        output = bytearray()
+        try:
+            process = subprocess.Popen(args, stdout=slave, stderr=slave, stdin=subprocess.DEVNULL, env=env)
+            os.close(slave)
+            slave = None
+            deadline = time.monotonic() + 60
+            while True:
+                if time.monotonic() > deadline:
+                    process.kill()
+                    process.wait()
+                    self.fail(f"{args} did not finish:\n{output.decode(errors='replace')}")
+                if select.select([master], [], [], 0.2)[0]:
+                    try:
+                        chunk = os.read(master, 65536)
+                    except OSError:  # Linux: every writer has closed the terminal.
+                        break
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                elif process.poll() is not None:
+                    break
+            process.wait()
+        finally:
+            if slave is not None:
+                os.close(slave)
+            os.close(master)
+        return bytes(output)
 
     def calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
@@ -249,7 +291,10 @@ class ShellTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("eza"), "eza is required")
     def test_ls_falls_back_to_ls_for_options_eza_does_not_know(self):
+        # The real eza, wherever the host has it (Homebrew on a Mac): PATH is isolated.
+        (self.bin / "eza").symlink_to(shutil.which("eza"))
         self.install()
+        self.assertEqual(self.zsh("alias ls").stdout.strip(), "ls=_ssc_ls")  # The test really runs eza.
         (self.root / "folder").mkdir()
         (self.root / "folder/file.txt").write_text("x")
         for options in ("-la", "-ltr", "-lrt", "-1"):
@@ -306,22 +351,7 @@ class ShellTests(unittest.TestCase):
         fastfetch = self.bin / "fastfetch"
         fastfetch.write_text("#!/bin/sh\necho GREETING\n")
         fastfetch.chmod(0o755)
-        master, slave = pty.openpty()
-        try:
-            subprocess.run(["zsh", "-c", "source ~/.zshrc"], stdout=slave, stderr=slave,
-                           stdin=subprocess.DEVNULL, env=self.env, timeout=60)
-            os.close(slave)
-            output = b""
-            while True:
-                try:
-                    chunk = os.read(master, 65536)
-                except OSError:
-                    break
-                if not chunk:
-                    break
-                output += chunk
-        finally:
-            os.close(master)
+        output = self.on_terminal([*self.ZSH, "-c", "source ~/.zshrc"], self.env)
         self.assertNotIn(b"GREETING", output)
         self.assertNotIn(b"SSC Tip", output)
 
@@ -386,22 +416,8 @@ class ShellTests(unittest.TestCase):
 
     def test_startup_tip_uses_the_semantic_colors_only_on_a_terminal(self):
         self.install()
-        master, slave = pty.openpty()
-        try:
-            subprocess.run(["zsh", "-ic", "COLUMNS=100 _ssc_startup_tip"], stdout=slave, stderr=slave,
-                           stdin=subprocess.DEVNULL, env=dict(self.env, TERM="xterm-256color"), timeout=60)
-            os.close(slave)
-            output = b""
-            while True:
-                try:
-                    chunk = os.read(master, 65536)
-                except OSError:
-                    break
-                if not chunk:
-                    break
-                output += chunk
-        finally:
-            os.close(master)
+        output = self.on_terminal([*self.ZSH, "-ic", "COLUMNS=100 _ssc_startup_tip"],
+                                  dict(self.env, TERM="xterm-256color"))
         text = output.decode()
         self.assertIn("\033[38;5;30mtips\033[0m", text)     # A command: the alias color.
         self.assertIn("\033[1;38;5;30mCtrl+L\033[0m", text)  # A key: the shortcut color.

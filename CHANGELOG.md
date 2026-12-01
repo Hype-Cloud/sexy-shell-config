@@ -49,6 +49,10 @@ v0.1.15 work.
   Homebrew Python that cannot load its XML module (seen on macOS 26.1).
 - Apple Terminal fonts: SSC waits up to 10 seconds for macOS to register the
   just-installed MesloLGS NF instead of rolling the installation back.
+- `curl … | bash` no longer crashes macOS's bash 3.2 (segmentation fault
+  right at the start): `get.sh` no longer duplicates its own script input as
+  the answer input when bash reads the script from stdin. The documented
+  `bash -c "$(curl …)"` was not affected.
 
 ### Installer look and wording
 

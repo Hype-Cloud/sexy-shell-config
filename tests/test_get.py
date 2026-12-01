@@ -9,6 +9,7 @@ import signal
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
 
@@ -25,6 +26,8 @@ def render(template, version, checksum, brew=None):
         script = script.replace("SSC_CLT_REQUEST=/tmp/", f"SSC_CLT_REQUEST={root}/")
         script = script.replace("SSC_CLT_SEARCH_LIMIT=120", "SSC_CLT_SEARCH_LIMIT=2")
         script = script.replace("SSC_CLT_STALL_LIMIT=300", "SSC_CLT_STALL_LIMIT=2")
+        # The host's own apps (a real iTerm2 on a test Mac) must not decide the flow.
+        script = script.replace("SSC_APPLICATIONS=/Applications", f"SSC_APPLICATIONS={root}/Applications")
     return script
 
 
@@ -86,6 +89,8 @@ class GetScriptBase(unittest.TestCase):
               *) exit 1 ;;
             esac
         ''')
+        # Spotlight on a test Mac would find the host's iTerm2.
+        self.tool("mdfind", "exit 0\n")
         self.brew.parent.mkdir(parents=True, exist_ok=True)
         self.brew.write_text(f'#!/bin/sh\necho "brew $*" >> "{self.root}/brew-calls"\n')
         self.brew.chmod(0o755)
@@ -143,9 +148,12 @@ class GetScriptTests(GetScriptBase):
             os.execve("/bin/bash", ["bash", "-c", f"cat '{script}' | bash -s -- --skip-deps"], self.env)
         output = bytearray()
 
-        def pump(seconds):
-            end = time.time() + seconds
-            while time.time() < end:
+        def pump(seconds, until=None):
+            """Read until `until` appears, the terminal closes (False) or time runs out."""
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                if until is not None and until in output:
+                    return True
                 if select.select([fd], [], [], 0.1)[0]:
                     try:
                         chunk = os.read(fd, 65536)
@@ -154,12 +162,17 @@ class GetScriptTests(GetScriptBase):
                     if not chunk:
                         return False
                     output.extend(chunk)
-            return True
+            return until is None
 
-        pump(2)
-        os.write(fd, b"1\r")
-        pump(2)
-        os.write(fd, b"\r")
+        def answer(question, text):
+            # Answer only once the question is on screen; if get.sh ended
+            # instead, say so with its output rather than an EIO from the write.
+            self.assertTrue(pump(30, question), f"get.sh did not ask {question!r}:\n"
+                                                + output.decode(errors="replace"))
+            os.write(fd, text)
+
+        answer(b"Your choice [1/2/X]", b"1\r")
+        answer(b"Use Nano as your default terminal editor?", b"\r")
         still_running = pump(30)
         if still_running:
             os.kill(pid, signal.SIGKILL)
@@ -435,6 +448,50 @@ class BootstrapTests(GetScriptBase):
         return subprocess.run(["/bin/bash", "-c", f'source "{script}"; {body}'], input=answers, text=True,
                               capture_output=True, env=environment, start_new_session=True, timeout=60)
 
+    def converse(self, body, steps=()):
+        """Like source, but write each answer only once its question is shown.
+
+        progress reads S from the same input as the questions, so an answer
+        written in advance can be taken by a progress bar that happens to run
+        a moment longer on a slower computer."""
+        script = self.root / "functions.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum, self.brew))
+        process = subprocess.Popen(["/bin/bash", "-c", f'source "{script}"; {body}'], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env,
+                                   start_new_session=True)
+        output, errors = bytearray(), bytearray()
+
+        def drain(stream, buffer):
+            while True:
+                chunk = os.read(stream.fileno(), 65536)
+                if not chunk:
+                    return
+                buffer.extend(chunk)
+
+        readers = [threading.Thread(target=drain, args=(process.stdout, output), daemon=True),
+                   threading.Thread(target=drain, args=(process.stderr, errors), daemon=True)]
+        for reader in readers:
+            reader.start()
+        try:
+            for question, text in steps:
+                deadline = time.monotonic() + 30
+                while question.encode() not in output:
+                    if process.poll() is not None or time.monotonic() > deadline:
+                        self.fail(f"get.sh did not ask {question!r}:\n{output.decode(errors='replace')}")
+                    time.sleep(0.05)
+                process.stdin.write(text.encode())
+                process.stdin.flush()
+            process.stdin.close()
+            process.wait(timeout=60)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        for reader in readers:
+            reader.join()
+        return subprocess.CompletedProcess(process.args, process.returncode,
+                                           output.decode(errors="replace"), errors.decode(errors="replace"))
+
     def log_tool(self, name, extra=""):
         self.tool(name, f'echo "{name} $*" >> "{self.root}/log"\n{extra}')
 
@@ -632,10 +689,13 @@ class BootstrapTests(GetScriptBase):
         (self.root / "data").mkdir(exist_ok=True)
         return clt, request
 
-    def offer(self, answers):
-        """The optional step after a yes, with Homebrew already installed, at a terminal."""
-        return self.source(f'interactive() {{ return 0; }}; data="{self.root}/data"; '
-                           'install_command_line_tools; echo "rc=$?"', answers)
+    WINDOW = "Open Apple's installation window instead?"
+
+    def offer(self, *steps):
+        """The optional step after a yes, with Homebrew already installed, at a terminal.
+        Each step is (question, answer); an answer is written only once its question shows."""
+        return self.converse(f'interactive() {{ return 0; }}; data="{self.root}/data"; '
+                             'install_command_line_tools; echo "rc=$?"', steps)
 
     def ask_clt(self, answers, interactive=True):
         override = "interactive() { return 0; }; " if interactive else ""
@@ -660,7 +720,7 @@ class BootstrapTests(GetScriptBase):
 
     def test_with_homebrew_installed_the_password_is_asked_only_for_a_package(self):
         clt, request = self.fake_clt()
-        result = self.offer("")
+        result = self.offer()
         self.assertIn("rc=0", result.stdout)
         self.assertIn("Apple Command Line Tools are installed.", result.stdout)
         log = self.log()
@@ -698,13 +758,13 @@ class BootstrapTests(GetScriptBase):
 
     def test_nothing_offered_needs_no_password(self):
         self.fake_clt(offered=False)
-        result = self.offer("n\n")
+        result = self.offer((self.WINDOW, "n\n"))
         self.assertIn("does not offer the Command Line Tools", result.stdout)
         self.assertFalse(any(line.startswith("sudo -v") for line in self.log()))
 
     def test_failed_update_offers_apples_window_without_waiting_for_it(self):
         _, request = self.fake_clt(install="fails")
-        result = self.offer("\n")
+        result = self.offer((self.WINDOW, "\n"))
         self.assertIn("rc=0", result.stdout)
         self.assertIn("The automatic installation did not finish.", result.stdout)
         self.assertIn("It may appear behind your terminal.", result.stdout)
@@ -725,7 +785,7 @@ class BootstrapTests(GetScriptBase):
             with self.subTest(options=options):
                 self.fake_clt(**options)
                 started = time.monotonic()
-                result = self.offer("n\n")  # No to Apple's window.
+                result = self.offer((self.WINDOW, "n\n"))  # No to Apple's window.
                 self.assertLess(time.monotonic() - started, 15)
                 self.assertIn("rc=0", result.stdout)
                 self.assertIn(message, result.stdout)
@@ -735,14 +795,14 @@ class BootstrapTests(GetScriptBase):
 
     def test_s_skips_without_further_offers_and_leaves_an_installation_alone(self):
         self.fake_clt(search="hangs")
-        result = self.offer("s")
+        result = self.offer(("continues either way.", "s"))  # While searching.
         self.assertIn("Skipped the Command Line Tools.", result.stdout)
         self.assertNotIn("installation window", result.stdout)
         self.assertIn("rc=0", result.stdout)
         # During the installation, S only ends SSC's waiting.
         (self.root / "log").unlink()
         self.fake_clt(install="slow")
-        result = self.offer("s")
+        result = self.offer(("This usually takes", "s"))  # Once Apple's installation runs.
         self.assertIn("rc=0", result.stdout)
         self.assertIn("The installation can continue in the background", result.stdout)
         installer = f"{self.bin}/softwareupdate -i"
@@ -752,7 +812,7 @@ class BootstrapTests(GetScriptBase):
 
     def test_an_installation_without_progress_stops_the_waiting_only(self):
         self.fake_clt(install="stalls")
-        result = self.offer("")
+        result = self.offer()
         self.assertIn("rc=0", result.stdout)
         self.assertIn("SSC stopped waiting. The installation can continue in the background", result.stdout)
         self.assertNotIn("Open Apple's installation window", result.stdout)

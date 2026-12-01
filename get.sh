@@ -15,10 +15,15 @@ SSC_REPOSITORY='Hype-Cloud/sexy-shell-config'
 ssc_temp=''
 # Answers come from file descriptor 3: stdin, or the terminal (see main). Opened
 # once, because reopening /dev/stdin would read a redirected file from the start.
-exec 3<&0
+# Not when bash reads this script itself from stdin (curl URL | bash): stdin is
+# then the script, not answers, and bash 3.2, the macOS default, crashes on a
+# later redirection once its own script input has been duplicated.
+[[ -z ${BASH_EXECUTION_STRING:-} && -z ${BASH_SOURCE[0]:-} ]] || exec 3<&0
 # SSC uses only the native Apple silicon Homebrew. An Intel Homebrew in
 # /usr/local is left alone and never used.
 SSC_BREW=/opt/homebrew/bin/brew
+# Where macOS keeps apps for all users (iTerm2 is looked for there).
+SSC_APPLICATIONS=/Applications
 # Homebrew's official settings for a quieter install: no extra question (SSC
 # has asked), no hints about its environment variables, no notes about
 # /usr/bin tools that SSC's PATH puts after Homebrew's, and no list of new
@@ -456,8 +461,8 @@ iterm2_state() {
     echo running; return
   fi
   local app
-  for app in /Applications/iTerm.app "$HOME/Applications/iTerm.app" \
-      /Applications/iTerm2.app "$HOME/Applications/iTerm2.app"; do
+  for app in "$SSC_APPLICATIONS/iTerm.app" "$HOME/Applications/iTerm.app" \
+      "$SSC_APPLICATIONS/iTerm2.app" "$HOME/Applications/iTerm2.app"; do
     if [[ -d $app ]]; then echo installed; return; fi
   done
   if command -v mdfind >/dev/null &&
