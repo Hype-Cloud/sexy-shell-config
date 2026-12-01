@@ -18,7 +18,7 @@ bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/l
 
 Choose **1) Install or update**, answer the setup questions, then run `exec zsh -l` when prompted. No need to install Homebrew or the shell tools yourself. The bootstrap needs Bash, curl, internet access and administrator permissions when required.
 
-You can choose Nano as your default terminal editor (so simple even your grandma can quit it). iTerm2 and Apple's Command Line Tools are optional; SSC works without them.
+You can choose Nano as your default terminal editor. iTerm2 and Apple's Command Line Tools are optional; SSC works without them.
 
 [Review the installer first](docs/INSTALLATION.md#review-the-installer-before-running-it) · [Installation and recovery details](docs/INSTALLATION.md)
 
@@ -50,14 +50,14 @@ The installer handles Homebrew or APT, missing Python and shell dependencies. On
 
 ### Aliases and built-in help
 
-Type `aliases` to see the shortcuts and what they do. Type `tips` for the full list of available commands, keyboard shortcuts and settings. There is no separate manual to memorize before getting started.
+Type `tips` for the available commands, keyboard shortcuts and settings, or `aliases` for just the shortcut table.
 
-![The SSC aliases command, showing shortcuts and their expansions](assets/screenshots/aliases.png)
+![SSC tips: aliases, keyboard shortcuts, navigation, configuration and recovery commands](assets/screenshots/tips.png)
 
 <details>
-<summary>See the full tips screen</summary>
+<summary>Show just the aliases</summary>
 
-<img src="assets/screenshots/tips.png" alt="SSC tips: aliases, keyboard shortcuts, navigation, configuration and recovery commands">
+![The SSC aliases command, showing shortcuts and their expansions](assets/screenshots/aliases.png)
 
 </details>
 

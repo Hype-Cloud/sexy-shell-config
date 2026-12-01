@@ -65,8 +65,7 @@ choice. Aliases for optional tools appear only when the tool is installed.
 ## Editor
 
 The installer asks **Use Nano as your default terminal editor?** (default:
-Yes). Nano is a terminal text editor so simple even your grandma can quit it.
-With Yes, Nano is used in interactive Zsh, for Git commits and rebases, for
+Yes). With Yes, Nano is used in interactive Zsh, for Git commits and rebases, for
 `sudoedit` and in SSC's editor shortcuts. With No, your current editor
 preferences stay. The setting is called *Force Nano*; change it later with
 `ssc-update --no-force-nano` (and back with `ssc-update --force-nano`), then
