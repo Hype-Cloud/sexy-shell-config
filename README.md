@@ -1,7 +1,5 @@
 # Sexy Shell Config
 
-[![CI](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/ci.yml?query=branch%3Amain)
-
 **Lower the learning curve, not the capabilities.**
 
 SSC sets up Zsh, the prompt, fonts and a collection of command-line tools in one go. Use the terminal without having to configure it first.
@@ -117,6 +115,8 @@ If Zsh no longer starts, you can restore offline from another shell:
 [All settings and commands](docs/USAGE.md) · [Backups, rollback and restore](docs/INSTALLATION.md#backups)
 
 ## Safety and testing
+
+[![CI](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/ci.yml?query=branch%3Amain)
 
 No SSC telemetry. Homebrew's signature and notarization are checked, and the SSC archive is verified before execution. See [installation and privacy details](docs/INSTALLATION.md) and [privacy notes](docs/USAGE.md#privacy).
 
