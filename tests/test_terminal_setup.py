@@ -40,7 +40,14 @@ class TerminalSetupTests(unittest.TestCase):
                 exported = plistlib.loads(kwargs["input"])
                 if command[2] not in exported:
                     return subprocess.CompletedProcess(command, 1, b"", b"No value at that key path")
+                if command[3] == "json" and not isinstance(exported[command[2]], (dict, list)):
+                    # Like the real plutil: JSON output only for a dictionary or an array.
+                    return subprocess.CompletedProcess(command, 1, b"", b"invalid object in plist for JSON format")
                 return subprocess.CompletedProcess(command, 0, json.dumps(exported[command[2]]).encode(), b"")
+            if command[:2] == ["/usr/bin/defaults", "read"]:
+                if state["default"] is None:
+                    return subprocess.CompletedProcess(command, 1, "", "does not exist")
+                return subprocess.CompletedProcess(command, 0, state["default"] + "\n", "")
             if command[:2] == ["/usr/bin/defaults", "write"]:
                 state["default"] = command[-1]
                 state["writes"].append(command[-1])

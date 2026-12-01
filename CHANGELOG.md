@@ -45,8 +45,11 @@ v0.1.15 work.
   installer has already asked, and no hints about steps SSC has done.
   Download progress, package names, warnings and errors stay visible. SSC says
   that Homebrew's notes about adding plugin lines to `~/.zshrc` need no action.
-- iTerm2's settings are read with macOS's `plutil`, so SSC also works with a
-  Homebrew Python that cannot load its XML module (seen on macOS 26.1).
+- iTerm2's settings are read with macOS's `defaults` and `plutil`, so SSC also
+  works with a Homebrew Python that cannot load its XML module (seen on macOS
+  26.1). The default profile is read with `defaults`: `plutil` cannot print a
+  single string as JSON, so SSC did not see it, the new profile did not
+  inherit its colors, and a restore left the removed SSC profile as default.
 - Apple Terminal fonts: SSC waits up to 10 seconds for macOS to register the
   just-installed MesloLGS NF instead of rolling the installation back.
 - `curl … | bash` no longer crashes macOS's bash 3.2 (segmentation fault

@@ -100,16 +100,19 @@ def iterm2_preferences():
     Not with plistlib: on an older macOS update, Homebrew's Python cannot load
     its XML parser (seen on macOS 26.1), and SSC must still work there.
     """
-    result = subprocess.run(["/usr/bin/defaults", "export", ITERM2_DOMAIN, "-"], capture_output=True)
-    if result.returncode:
-        return {}
     preferences = {}
-    for key in ("Default Bookmark Guid", "New Bookmarks"):
-        value = subprocess.run(["/usr/bin/plutil", "-extract", key, "json", "-o", "-", "-"],
+    # A string: plutil's JSON output takes only a dictionary or an array.
+    guid = subprocess.run(["/usr/bin/defaults", "read", ITERM2_DOMAIN, "Default Bookmark Guid"],
+                          capture_output=True, text=True)
+    if guid.returncode == 0 and guid.stdout.strip():
+        preferences["Default Bookmark Guid"] = guid.stdout.strip()
+    result = subprocess.run(["/usr/bin/defaults", "export", ITERM2_DOMAIN, "-"], capture_output=True)
+    if result.returncode == 0:
+        value = subprocess.run(["/usr/bin/plutil", "-extract", "New Bookmarks", "json", "-o", "-", "-"],
                                input=result.stdout, capture_output=True)
         if value.returncode == 0:
             try:
-                preferences[key] = json.loads(value.stdout)
+                preferences["New Bookmarks"] = json.loads(value.stdout)
             except ValueError:
                 pass
     return preferences
