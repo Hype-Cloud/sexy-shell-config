@@ -1,149 +1,135 @@
-# Sexy Shell Config (SSC)
+# Sexy Shell Config
 
 **Lower the learning curve, not the capabilities.**
 
-A beautiful, powerful terminal — without the setup headache.
+SSC sets up Zsh, the prompt, fonts and a collection of command-line tools in one go. Use the terminal without having to configure it first.
 
-Made for beginners, students, vibe coders and anyone who wants a better
-terminal out of the box.
+**macOS (Apple Silicon)** · **Ubuntu / Debian** · **WSL2**
 
-Apple Silicon · Ubuntu/Debian x86-64 · WSL2 x86-64 · MIT
-
-<!-- Real SSC hero screenshot goes here once supplied and reviewed. -->
+![SSC on macOS: Fastfetch, a startup tip and the Powerlevel10k prompt](assets/screenshots/macos-dark.png)
 
 ## Zero prerequisites. One command.
 
-On macOS, open Terminal or iTerm2. On Linux or WSL, open your Linux terminal.
-Then paste:
+Open Terminal or iTerm2 on macOS, or your Linux terminal (inside WSL if you're on Windows):
 
 ```sh
 bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh)"
 ```
 
-No tools to install manually. SSC takes care of the dependencies.
-Administrator permission may be required.
+Choose **1) Install or update**, answer the setup questions, then run `exec zsh -l` when prompted. No need to install Homebrew or the shell tools yourself. The bootstrap needs Bash, curl, internet access and administrator permissions when required.
 
-Choose **1) Install or update**, answer a few questions (Enter picks the
-recommended answer), then run `exec zsh -l` as the installer shows you.
+You can choose Nano as your default terminal editor (so simple even your grandma can quit it). iTerm2 and Apple's Command Line Tools are optional; SSC works without them.
 
-**[Review the installer](docs/INSTALLATION.md#review-the-installer-before-running-it)** ·
-**[How installation and backups work](docs/INSTALLATION.md)**
+[Review the installer first](docs/INSTALLATION.md#review-the-installer-before-running-it) · [Installation and recovery details](docs/INSTALLATION.md)
 
-## Why SSC
+## What's included
 
-**Beautiful by default. Simple by design.**
-A modern Zsh prompt, icons and a system overview, ready the moment the
-installer finishes.
+- **Powerlevel10k + Oh My Zsh** — a configured Zsh environment with a prompt that shows your location and Git status. MesloLGS NF fonts included.
+- **Fastfetch** — a system overview that adapts to the width of your terminal.
+- **zoxide** — `cd my-app` takes you back to a directory you've visited, without typing its full path.
+- **fzf** — `Ctrl+R` searches your command history; `Ctrl+T` finds files and inserts their paths.
+- **eza** — `ls` with file and folder icons.
+- **Autosuggestions, syntax highlighting and tab completion** — see suggestions from your history, spot unknown commands and complete paths as you type.
+- **SSC's own help and shortcuts** — type `tips` or `aliases` instead of memorizing everything. A short tip appears each time you open Zsh.
 
-**Learn as you go.**
-A short tip in every new terminal, `tips` for everything at a glance, smarter
-navigation and shortcuts you can pick up one at a time.
+The installer handles Homebrew or APT, missing Python and shell dependencies. On a Mac it can set up Apple Terminal's font, an iTerm2 profile and Apple's optional Command Line Tools. Your existing shell configuration is backed up before it is replaced.
 
-**Safe to try.**
-SSC backs up your existing shell configuration before replacing it and rolls
-back shell configuration changes if you cancel. Already installed packages and
-fonts may remain. `ssc-restore` brings your original shell configuration back.
+## Try it out
 
-**Apple Silicon native. No Rosetta required.**
-Uses native Apple Silicon builds of its shell tools on supported Macs.
-
-## What you get
-
-- **Know where you are and see your Git status at a glance.** Powered by
-  Powerlevel10k, with icons from the bundled MesloLGS NF font.
-- **A system overview** (Fastfetch) and **one short startup tip** when a
-  terminal opens.
-- **Smarter commands:** `ls` with icons (eza), a `cd` that remembers folders
-  (zoxide), and fuzzy search of your command history (fzf).
-- **Suggestions as you type** from your command history, and **syntax
-  highlighting** that helps you spot unknown commands and mistakes before
-  running them.
-- **Reminders** when you type a full command that has a shorter alias.
-- **Terminal setup on a Mac:** the font in Apple Terminal, and a Sexy Shell
-  Config profile in iTerm2.
-
-## Try this first
-
-| Try | What happens |
+| Try | What it does |
 | --- | --- |
-| **Ctrl+R** | Search your command history. Type a few letters, press Enter. |
-| `cd my-app` | Jump to a folder you visited before, from anywhere. Visit it once first, for example `cd ~/Projects/my-app`. |
-| **→** | Accept the faded suggestion from your history. |
-| `tips` | See every alias, keyboard shortcut and setting that works on your computer. |
-| `ec` | Edit your personal shell settings. SSC updates never overwrite them. |
-| `ssc-restore` | Restore your original shell configuration. |
+| `Ctrl+R` | Find a command you ran earlier. |
+| `Ctrl+T` | Find a file and insert its path. |
+| `cd my-app` | Jump to a folder you've visited before. |
+| `zi` | Pick a remembered folder from a list. |
+| `→` | Accept the faded suggestion from your history. |
+| `ls` | List files and directories with icons. |
+| `o .` | Open the current folder in your file manager. |
+| `browse example.com` | Open a website in your browser. |
+| `Ctrl+L` | Clear the screen. |
 
-More in [Using SSC](docs/USAGE.md): all commands, extras, the editor choice,
-fonts for other terminals and privacy.
+### Aliases and built-in help
+
+Type `aliases` to see the shortcuts and what they do. Type `tips` for the full list of available commands, keyboard shortcuts and settings. There is no separate manual to memorize before getting started.
+
+![The SSC aliases command, showing shortcuts and their expansions](assets/screenshots/aliases.png)
+
+<details>
+<summary>See the full tips screen</summary>
+
+<img src="assets/screenshots/tips.png" alt="SSC tips: aliases, keyboard shortcuts, navigation, configuration and recovery commands">
+
+</details>
+
+### A terminal that fits your window
+
+**Beautiful by default. Simple by design.** Fastfetch switches between compact and detailed views as the terminal width changes. SSC also works with light terminal themes.
+
+<details>
+<summary>Compact view, detailed Fastfetch and light theme</summary>
+
+<p><b>Narrow window</b></p>
+<img src="assets/screenshots/macos-compact.png" alt="Compact Fastfetch in a narrow terminal window">
+
+<p><b>Wide window (excerpt)</b></p>
+<img src="assets/screenshots/macos-full.png" alt="Detailed Fastfetch system overview, cropped to omit the local IP address">
+
+<p><b>Light theme</b></p>
+<img src="assets/screenshots/macos-light.png" alt="SSC running in the built-in macOS Terminal with a light background">
+
+</details>
+
+*Screenshots show SSC on macOS Golden Gate 27.2.1, with identifying text anonymized.*
 
 ## Compatibility
 
-| System | Status |
+**Apple Silicon native. No Rosetta required.**
+
+| Platform | Support / testing |
 | --- | --- |
-| **macOS on Apple Silicon** (M1 or later) | Primary platform. Tested by hand on real Macs. |
-| **Ubuntu** (x86-64) | Supported. Full installation tested in clean Ubuntu 24.04 containers. |
-| **Ubuntu under WSL2** (x86-64) | Supported. Tested by hand on Ubuntu 26.04.1. For icons, [set the font in Windows Terminal](docs/USAGE.md#fonts-and-terminals). |
-| **Debian** (x86-64) | Supported, covered by automated tests. |
-| Intel Macs, ARM64 Linux, other distributions | Not supported. |
+| macOS, M1 or newer | Primary platform; tested on real Macs running macOS 26.1 and 27. |
+| Ubuntu x86-64 | Full installation tested on clean Ubuntu 24.04 containers. |
+| Ubuntu under WSL2 x86-64 | Tested on Ubuntu 26.04.1 over SSH. |
+| Debian x86-64 (including WSL2) | Supported APT path; automated coverage, not practically tested for v1.0.0. |
 
-## Update and restore
+Intel Macs, ARM64 Linux and other Linux distributions are not supported. For WSL or other terminal apps, [set the MesloLGS NF font](docs/USAGE.md#fonts-and-terminals) to display icons correctly.
 
-- **Update:** `ssc-update` updates SSC to the latest release and keeps your
-  choices and personal settings. It never runs in the background.
-- **Cancel:** Ctrl+C, or X at a question, rolls back that attempt's shell
-  configuration changes.
-- **Restore:** `ssc-restore` returns to your original shell configuration. If
-  the shell no longer starts, run
-  `~/.local/share/ssc/installer/install.sh restore` from any terminal.
+## Make it yours
 
-Every change is backed up in `~/SSC Backups`. Details:
-[Installation, backups and recovery](docs/INSTALLATION.md).
+| Command | Purpose |
+| --- | --- |
+| `ec` | Edit `~/.zshrc.local`. Your settings take precedence and survive updates. |
+| `status off` / `status on` | Hide or show the startup system overview. |
+| `tips off` / `tips on` | Hide or show startup tips independently. |
+| `ssc-update --extras` | Enable optional shortcuts for Docker, LazyGit and other tools. |
+| `reload` | Restart Zsh after changing settings. |
+| `ssc-update` | Update SSC when you choose to. |
+| `ssc-restore` | Restore your original shell configuration. |
 
-## Safety and privacy
+**Changed your mind?** Backups are stored locally in `~/SSC Backups`. Cancellation rolls back shell configuration changes; `ssc-restore` restores the configuration from before your first SSC installation. Installed packages and fonts may remain.
 
-- Homebrew is installed only after macOS confirms Apple's notarization and
-  Homebrew's signature. The SSC archive is checked against its SHA-256 before
-  anything from it runs. [What these checks mean](docs/INSTALLATION.md#review-the-installer-before-running-it).
-- SSC does not require changes to macOS security settings and does not store
-  your password.
-- SSC collects no telemetry of its own. Installation downloads software from
-  third-party services. The optional `myip` command contacts api.ipify.org
-  when you run it.
+If Zsh no longer starts, you can restore offline from another shell:
 
-## How it was tested
+```sh
+~/.local/share/ssc/installer/install.sh restore
+```
 
-SSC includes automated regression tests and has also been tested on real Macs,
-Ubuntu containers and WSL2. Some paths, such as the final one-password order
-on a clean Mac and the Command Line Tools error paths, are covered by automated
-tests only. Debian has automated coverage but no practical test for v1.0.0.
-See the full [testing scope](docs/TESTING.md).
+[All settings and commands](docs/USAGE.md) · [Backups, rollback and restore](docs/INSTALLATION.md#backups)
 
-If something does not work on your computer, please
-[open an issue](https://github.com/Hype-Cloud/sexy-shell-config/issues).
+## Safety and testing
+
+No SSC telemetry. Homebrew's signature and notarization are checked, and the SSC archive is verified before execution. See [installation and privacy details](docs/INSTALLATION.md) and [privacy notes](docs/USAGE.md#privacy).
+
+Tested on real Apple Silicon Macs, Ubuntu containers and WSL2. Some paths have automated coverage only; see the [full testing record and limitations](docs/TESTING.md).
+
+[Report an issue](https://github.com/Hype-Cloud/sexy-shell-config/issues)
 
 ## Documentation
 
-- [Using SSC](docs/USAGE.md): commands, personal settings, extras, editor,
-  fonts, privacy
-- [Installation, backups and recovery](docs/INSTALLATION.md): what the
-  installer does, reviewing it, manual installation, update, restore
-- [How v1.0.0 was tested](docs/TESTING.md)
-- [Development and releases](docs/DEVELOPMENT.md)
-- [Changelog](CHANGELOG.md)
+[Usage](docs/USAGE.md) · [Installation](docs/INSTALLATION.md) · [Testing](docs/TESTING.md) · [Development](docs/DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
 ## License and credits
 
-Project code is MIT licensed. The Powerlevel10k configuration derives from its
-MIT-licensed template; see `LICENSE-powerlevel10k`. Oh My Zsh is MIT licensed.
-Dependencies are installed independently from upstream, including the
-GPL-3.0-only zsh-you-should-use plugin; see the upstream projects for their
-licenses.
+SSC is [MIT licensed](LICENSE). Its Powerlevel10k configuration derives from the MIT-licensed template ([license](LICENSE-powerlevel10k)). Oh My Zsh is MIT licensed. Dependencies are installed independently from upstream, including the GPL-3.0-only zsh-you-should-use plugin; see each upstream project's license.
 
-[MesloLGS NF](https://github.com/romkatv/powerlevel10k/blob/master/font.md) is
-based on Jim Lyles's Bitstream typeface and his adaptation for Apple, with
-further work by André Berg. Roman Perepelitsa patched the font for
-Powerlevel10k using tools originally developed by Ryan L McIntyre and the
-Nerd Fonts contributors. The four unmodified font files come from
-[Powerlevel10k Media](https://github.com/romkatv/powerlevel10k-media/tree/145eb9fbc2f42ee408dacd9b22d8e6e0e553f83d)
-and are distributed under [Apache 2.0](fonts/meslo/LICENSE). See the
-[upstream copyright notice](fonts/meslo/UPSTREAM-NOTICE.txt).
+[MesloLGS NF](https://github.com/romkatv/powerlevel10k/blob/master/font.md) is based on Jim Lyles's Bitstream typeface and his adaptation for Apple, with further work by André Berg. Roman Perepelitsa patched the font for Powerlevel10k using tools originally developed by Ryan L McIntyre and the Nerd Fonts contributors. The four unmodified font files come from [Powerlevel10k Media](https://github.com/romkatv/powerlevel10k-media/tree/145eb9fbc2f42ee408dacd9b22d8e6e0e553f83d) and are distributed under [Apache 2.0](fonts/meslo/LICENSE). See the [upstream copyright notice](fonts/meslo/UPSTREAM-NOTICE.txt).
