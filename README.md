@@ -79,8 +79,6 @@ Type `aliases` to see the shortcuts and what they do. Type `tips` for the full l
 
 </details>
 
-*Screenshots show SSC on macOS Golden Gate 27.2.1, with identifying text anonymized.*
-
 ## Compatibility
 
 **Apple Silicon native. No Rosetta required.**
