@@ -1,5 +1,7 @@
 # Sexy Shell Config
 
+[![CI](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/ci.yml?query=branch%3Amain)
+
 **Lower the learning curve, not the capabilities.**
 
 SSC sets up Zsh, the prompt, fonts and a collection of command-line tools in one go. Use the terminal without having to configure it first.
