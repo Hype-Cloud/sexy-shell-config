@@ -520,6 +520,77 @@ class ShellTests(unittest.TestCase):
         (self.home / ".zshrc.local").write_text("unalias() { echo my unalias }\n")
         self.assertEqual(self.zsh("unalias gp").stdout.strip(), "my unalias")
 
+    def fake_plugin(self, text):
+        """A stand-in for Oh My Zsh: it loads before ~/.zshrc.local and SSC's shortcuts."""
+        omz = self.home / "data/ssc/oh-my-zsh"
+        omz.mkdir(parents=True, exist_ok=True)
+        (omz / "oh-my-zsh.sh").write_text(text)
+
+    def test_startup_tip_skips_names_that_zshrc_local_or_its_plugins_take(self):
+        # The tip comes before plugins and ~/.zshrc.local load (for the instant prompt).
+        (self.home / "plugin.zsh").write_text("alias myip='echo plugin myip'\n")
+        (self.home / ".zshrc.local").write_text(
+            "alias reload='echo mine'\nbrowse() { echo mine }\nunalias docs\nalias e=ec\n"
+            f"source {self.home / 'plugin.zsh'}\n")
+        self.install()
+        # As it is when the tip is chosen: none of the later definitions exist yet.
+        early = ("_ssc_release; unalias reload myip e; unfunction browse; _ssc_registered=0; "
+                 "unset _ssc_local_lines _ssc_last_taken; ")
+        check = 'for n in reload browse docs ec myip o; do _ssc_tip_available cmd:$n && print -r -- $n; done'
+        # The first shell already reads ~/.zshrc.local without running it; only names a plugin
+        # loaded from there takes are known from the shell before (here, the install's).
+        self.assertEqual(self.zsh(early + check).stdout.split(), ["o"])
+        self.assertIn("myip", (self.home / "data/ssc/shortcuts-taken").read_text().split())
+        # Without those lines, the names are SSC's again, and the tip may suggest them.
+        (self.home / ".zshrc.local").write_text("")
+        self.zsh("true")  # A shell that saves the names taken now.
+        self.assertEqual(self.zsh(early.replace(" myip e;", ";").replace("unalias reload", "true")
+                                  .replace("unfunction browse", "true") + check).stdout.split(),
+                         ["reload", "browse", "docs", "ec", "myip", "o"])
+
+    def test_extras_suffix_aliases_keep_existing_ones(self):
+        self.fake_plugin("alias -s md=glow\n")
+        self.install("--extras")
+        self.assertEqual(self.zsh("print -r -- $saliases[md] $saliases[json]").stdout.split(),
+                         ["glow", "_ssc_edit"])
+        # unalias -s in ~/.zshrc.local, from earlier versions, turns one off without an error.
+        (self.home / ".zshrc.local").write_text("unalias -s json\n")
+        result = self.zsh("print -r -- ${saliases[json]-none} $saliases[html]")
+        self.assertEqual((result.stdout.split(), result.stderr), (["none", "_ssc_edit"], ""))
+
+    def test_unalias_shim_leaves_an_existing_unalias_function_alone(self):
+        self.fake_plugin("unalias() { print -r -- \"plugin unalias $*\" }\n")
+        self.install()
+        (self.home / ".zshrc.local").write_text("unalias gp\n")
+        result = self.zsh("whence -w unalias; unalias x")
+        self.assertEqual(result.stdout.split("\n")[:3], ["plugin unalias gp", "unalias: function",
+                                                         "plugin unalias x"])
+
+    def test_sourcing_zshrc_again_starts_from_a_clean_registry(self):
+        self.install()
+        local = self.home / ".zshrc.local"
+        local.write_text("ssc_skip_shortcuts+=(gp)\nunalias docs\n")
+        script = ('print -r -- "1 $(whence -w gp docs)"; '
+                  f"print -r -- 'o() {{ echo my o }}' >| {local}; source ~/.zshrc; "
+                  'print -r -- "2 $(whence -w gp docs o)"; print -r -- "skip $ssc_skip_shortcuts"; eval o')  # eval: parsed after the source
+        result = self.zsh(script)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout.splitlines(),
+                         ["1 gp: none", "docs: none", "2 gp: alias", "docs: alias", "o: function",
+                          "skip ", "my o"])
+
+    def test_names_defined_between_plugins_and_zshrc_local_win_over_shortcuts(self):
+        # Issue #10 will source imported aliases at this point: after plugins, before
+        # ~/.zshrc.local. A plugin file stands in for it here.
+        self.fake_plugin("alias tips='echo imported tips'\nalias gp='echo imported gp'\n")
+        self.install()
+        (self.home / ".zshrc.local").write_text("alias gp='echo local gp'\n")
+        for script in ("", "source ~/.zshrc; "):
+            with self.subTest(script=script):
+                self.assertEqual(self.zsh(script + "tips; gp; ssc tips off").stdout.splitlines(),
+                                 ["imported tips", "local gp",
+                                  "Startup tips are off. Turn them back on with: ssc tips on"])
+
     def test_occupied_ssc_and_long_form_names(self):
         self.program("ssc", "stata-ssc")
         self.install()

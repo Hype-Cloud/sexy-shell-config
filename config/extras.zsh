@@ -20,4 +20,4 @@ if [[ $_ssc_platform == Darwin ]]; then
 else
   _ssc_alias ipconfig='ip address' # Linux: Show local network interfaces
 fi
-alias -s {md,json,cs,ts,html}=_ssc_edit # Open the file in your editor
+_ssc_alias -s {md,json,cs,ts,html}=_ssc_edit # Open the file in your editor

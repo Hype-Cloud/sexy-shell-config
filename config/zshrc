@@ -20,9 +20,16 @@ _ssc_data="${XDG_DATA_HOME:-$HOME/.local/share}/ssc"  # Oh My Zsh, the installer
 typeset -gA _ssc_wanted _ssc_owned  # name -> kind:value wanted / defined by SSC
 typeset -ga _ssc_order ssc_skip_shortcuts
 _ssc_wanted=() _ssc_order=()
-typeset -gi _ssc_registered
+typeset -gi _ssc_registered=0
+# Sourcing ~/.zshrc again starts from the opt-outs set before the first time
+# (none, unless set in ~/.zshenv), so ~/.zshrc.local's current ones apply.
+(( ${+_ssc_skip_before} )) || typeset -ga _ssc_skip_before=("${ssc_skip_shortcuts[@]}")
+ssc_skip_shortcuts=("${_ssc_skip_before[@]}")
+unset _ssc_local_lines _ssc_last_taken
+_ssc_taken_file="$_ssc_data/shortcuts-taken"
 
-# _ssc_want alias|function NAME VALUE: record a shortcut. The first record wins,
+# _ssc_want alias|function|suffix NAME VALUE: record a shortcut (a suffix alias
+# as .EXTENSION). The first record wins,
 # so the main configuration wins over extras, which are read later.
 _ssc_want() {
   (( ! ${+_ssc_wanted[$2]} )) || return 0
@@ -30,17 +37,27 @@ _ssc_want() {
   _ssc_order+=("$2")
 }
 
-# _ssc_alias NAME=VALUE  # Description: like alias, for SSC's own shortcuts. The
-# comment is the description that tips, aliases and the installer show.
+# _ssc_alias [-s] NAME=VALUE...  # Description: like alias, for SSC's own
+# shortcuts. The comment is the description that tips, aliases and the
+# installer show.
 _ssc_alias() {
-  _ssc_want alias "${1%%=*}" "${1#*=}"
+  local kind=alias prefix='' definition
+  [[ $1 != -s ]] || { kind=suffix prefix=.; shift; }
+  for definition; do
+    _ssc_want $kind "$prefix${definition%%=*}" "${definition#*=}"
+  done
 }
 
 # Whether NAME is free for an SSC shortcut. Only looks the name up; nothing runs.
 _ssc_free() {
+  (( ! ${ssc_skip_shortcuts[(Ie)$1]} )) || return
+  if [[ $1 == .* ]]; then
+    (( ! ${+saliases[${1#.}]} ))
+    return
+  fi
   # reswords is a plain array (searched by value); the others are keyed by name.
   (( ! ${+aliases[$1]} && ! ${+galiases[$1]} && ! ${+functions[$1]} && ! ${+builtins[$1]} &&
-     ! ${reswords[(Ie)$1]} && ! ${+commands[$1]} && ! ${ssc_skip_shortcuts[(Ie)$1]} ))
+     ! ${reswords[(Ie)$1]} && ! ${+commands[$1]} ))
 }
 
 # Whether NAME is SSC's own, unchanged definition.
@@ -48,42 +65,96 @@ _ssc_unchanged() {
   case ${_ssc_owned[$1]-} in
     alias:*) [[ ${aliases[$1]-} == "${_ssc_owned[$1]#alias:}" ]] ;;
     function:*) [[ ${functions[$1]-} == "${_ssc_owned[$1]#function:}" ]] ;;
+    suffix:*) [[ ${saliases[${1#.}]-} == "${_ssc_owned[$1]#suffix:}" ]] ;;
     *) return 1 ;;
   esac
 }
 
-# Define the recorded shortcuts whose names are free. Runs after ~/.zshrc.local.
-# Sourcing ~/.zshrc again first takes back SSC's own unchanged definitions, so a
-# program installed since then gets its name back; anything else is left alone.
-_ssc_register() {
-  local name kind
+# Sourcing ~/.zshrc again: take back SSC's own shortcuts that are still
+# unchanged before anything else loads. Plugins, ~/.zshrc.local (for example
+# its gp() { ... }, which an alias gp would break) and programs installed since
+# then see their names free, as in a new shell. Anything else is left alone.
+_ssc_release() {
+  local name
   for name in ${(k)_ssc_owned}; do
     _ssc_unchanged "$name" || continue
-    if [[ ${_ssc_owned[$name]} == alias:* ]]; then builtin unalias -- "$name"; else builtin unfunction -- "$name"; fi
+    case ${_ssc_owned[$name]} in
+      alias:*) builtin unalias -- "$name" ;;
+      suffix:*) builtin unalias -s -- "${name#.}" ;;
+      *) builtin unfunction -- "$name" ;;
+    esac
   done
   _ssc_owned=()
+}
+
+# Define the recorded shortcuts whose names are free. Runs after ~/.zshrc.local.
+_ssc_register() {
+  local name value
   for name in $_ssc_order; do
     _ssc_free "$name" || continue
-    kind=${_ssc_wanted[$name]%%:*}
-    if [[ $kind == alias ]]; then
-      aliases[$name]=${_ssc_wanted[$name]#alias:}
-      _ssc_owned[$name]="alias:$aliases[$name]"
-    else
-      functions[$name]=${_ssc_wanted[$name]#function:}
-      _ssc_owned[$name]="function:$functions[$name]"
-    fi
+    value=${_ssc_wanted[$name]#*:}
+    case ${_ssc_wanted[$name]} in
+      alias:*) aliases[$name]=$value; _ssc_owned[$name]="alias:$aliases[$name]" ;;
+      suffix:*) saliases[${name#.}]=$value; _ssc_owned[$name]="suffix:$saliases[${name#.}]" ;;
+      *) functions[$name]=$value; _ssc_owned[$name]="function:$functions[$name]" ;;
+    esac
   done
   _ssc_registered=1
+  [[ -o interactive && -d $_ssc_data ]] || return 0
+  # For the next startup tip: the names that were taken, saved when they change.
+  local -a owned taken
+  owned=(${(k)_ssc_owned})
+  taken=(${_ssc_order:|owned})
+  taken=(${taken:#.*})
+  _ssc_taken_before ''
+  [[ "${taken[*]}" != "${_ssc_last_taken[*]}" ]] || return 0
+  { print -r -- "${taken[*]}" >| "$_ssc_taken_file"; } 2>/dev/null
+  _ssc_last_taken=("${taken[@]}")
+  return 0
+}
+
+# Whether NAME was taken when the last shell started (see _ssc_register).
+_ssc_taken_before() {
+  if (( ! ${+_ssc_last_taken} )); then
+    typeset -ga _ssc_last_taken=()
+    local text
+    [[ ! -r $_ssc_taken_file ]] || { IFS= read -r text <"$_ssc_taken_file"; _ssc_last_taken=(${=text}); }
+  fi
+  (( ${_ssc_last_taken[(Ie)$1]} ))
+}
+
+# Whether ~/.zshrc.local, which loads after the startup tip, may use NAME: on
+# an alias, unalias, function or ssc_skip_shortcuts line, or as NAME(). The
+# file is only read, never run; a false match only hides a tip.
+_ssc_local_uses() {
+  setopt localoptions extendedglob
+  if (( ! ${+_ssc_local_lines} )); then
+    typeset -ga _ssc_local_lines=()
+    local text
+    if [[ -r $HOME/.zshrc.local ]]; then
+      IFS= read -rd '' text <"$HOME/.zshrc.local"
+      _ssc_local_lines=("${(@f)text}")
+    fi
+  fi
+  local line definition="[[:space:]]#${(b)1}[[:space:]]#\\(*"
+  local word="(|*[^[:alnum:]_.-])${(b)1}(|[^[:alnum:]_.-]*)"
+  for line in $_ssc_local_lines; do
+    [[ $line == $~definition ]] && return 0
+    [[ $line == *(alias|function|ssc_skip_shortcuts)* && $line == $~word ]] && return 0
+  done
+  return 1
 }
 
 # Whether the shortcut NAME runs SSC in this shell. Before the shortcuts are
-# defined (the startup tip, which comes early, before most shortcuts are even
-# recorded), whether its name is free so far.
+# defined (the startup tip comes before plugins and ~/.zshrc.local load, for
+# the Powerlevel10k instant prompt), whether its name is free so far, is not
+# used in ~/.zshrc.local, and was not taken when the last shell started (a
+# plugin loaded from ~/.zshrc.local, for example).
 _ssc_available() {
   if (( _ssc_registered )); then
     (( ${+_ssc_owned[$1]} )) && _ssc_unchanged "$1"
   else
-    _ssc_free "$1"
+    _ssc_free "$1" && ! _ssc_local_uses "$1" && ! _ssc_taken_before "$1"
   fi
 }
 
@@ -148,6 +219,7 @@ _ssc_want function tips '_ssc_command tips "$@"'
 _ssc_want function aliases '_ssc_command aliases "$@"'
 _ssc_want function ssc-update '_ssc_command update "$@"'
 _ssc_want function ssc-restore '_ssc_command restore "$@"'
+(( ! ${#_ssc_owned} )) || _ssc_release
 
 [[ ! -r ${ZDOTDIR:-$HOME}/.ssc-tips.zsh ]] || source "${ZDOTDIR:-$HOME}/.ssc-tips.zsh"
 # Fastfetch with SSC's layout: compact on Linux, Fastfetch's own on macOS.
@@ -431,21 +503,29 @@ fi
 # Your own settings for this computer. They override everything above.
 # SSC's shortcuts are not defined yet, so an `unalias NAME` there, which
 # removed one in earlier versions, turns that shortcut off instead of failing.
-unalias() {
-  local name
-  [[ $1 != -- ]] || shift
-  if [[ $1 != -* ]]; then
+# Only while that file loads, and not where an unalias function exists already.
+unset _ssc_unalias
+if (( ! $+functions[unalias] )); then
+  unalias() {
+    local -a suffix
+    local name key
+    [[ $1 != -s ]] || { suffix=(-s); shift; }
+    [[ $1 != -- ]] || shift
+    [[ $1 != -* ]] || { builtin unalias $suffix "$@"; return; }
     for name; do
-      (( ! ${+_ssc_wanted[$name]} )) || ssc_skip_shortcuts+=("$name")
-      (( ${+_ssc_wanted[$name]} && ! ${+aliases[$name]} )) || builtin unalias -- "$name" || return
+      key=${suffix:+.}$name
+      if (( ${+_ssc_wanted[$key]} )); then
+        ssc_skip_shortcuts+=("$key")
+        if (( $#suffix )); then (( ${+saliases[$name]} )) || continue
+        else (( ${+aliases[$name]} )) || continue; fi
+      fi
+      builtin unalias $suffix -- "$name" || return
     done
-    return 0
-  fi
-  builtin unalias "$@"
-}
-_ssc_unalias=$functions[unalias]
+  }
+  _ssc_unalias=$functions[unalias]
+fi
 [[ ! -r $HOME/.zshrc.local ]] || source "$HOME/.zshrc.local"
-[[ $functions[unalias] != "$_ssc_unalias" ]] || unfunction unalias
+[[ -z ${_ssc_unalias-} || $functions[unalias] != "$_ssc_unalias" ]] || unfunction unalias
 unset _ssc_unalias
 # SSC's shortcuts now, where their names are still free (see the top of this file).
 _ssc_register
