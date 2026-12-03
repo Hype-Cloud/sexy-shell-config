@@ -42,8 +42,10 @@ for your administrator password.
 4. **Python:** if no Python 3.9+ works, SSC installs it with Homebrew on macOS
    or offers to install it with APT on Ubuntu and Debian.
 5. **SSC itself:** downloads the release archive the installer was built for,
-   checks its SHA-256, backs up your existing shell configuration, installs
-   the shell tools, and writes the configuration.
+   checks its SHA-256, asks whether to keep your aliases (only if your
+   `~/.zshrc` has some, see [Your aliases from before SSC](USAGE.md#your-aliases-from-before-ssc)),
+   backs up your existing shell configuration, installs the shell tools, and
+   writes the configuration.
 
 SSC uses only the native Homebrew in `/opt/homebrew` and native Apple Silicon
 builds of its shell tools. If your terminal runs under Rosetta, the installer
@@ -120,6 +122,11 @@ Options:
   reused.
 - `--extras` / `--no-extras` and `--force-nano` / `--no-force-nano`: see
   [Using SSC](USAGE.md).
+- `--import-aliases` / `--no-import-aliases`: import the aliases of your
+  configuration from before SSC, or not, without asking. Without either, a
+  first installation in a terminal asks if there are any; without a terminal,
+  nothing is imported. See
+  [Your aliases from before SSC](USAGE.md#your-aliases-from-before-ssc).
 - `--skip-deps`: provide the dependencies yourself. The shell skips missing
   optional integrations.
 
@@ -149,7 +156,8 @@ to change in `~/SSC Backups`, in a new folder named after the time and the
 reason, for example `2026-11-25_14-30-00_pre-update`. The first installation's
 backup ends in `_pre-install`. Nothing is overwritten.
 
-Each folder holds the managed files (`home/`), the SSC settings that belong to
+Each folder holds the managed files (`home/`, with
+`.ssc-imported-aliases.zsh` if you imported aliases), the SSC settings that belong to
 them (`ssc-data/`), `backup.json` with the original permissions, and a
 `README.txt` that explains how to go back to that configuration by hand.
 Backups stay on your computer, are private to your user and never include your
@@ -170,7 +178,8 @@ terminal, offline:
 A backup folder holds the configuration from just before one change;
 `ssc-restore` returns to the configuration from before the first SSC
 installation. Homebrew, packages, fonts, apps and the Oh My Zsh checkout that
-SSC installed stay installed. Your `~/.zshrc.local` stays in place. If you
+SSC installed stay installed. Your `~/.zshrc.local` stays in place.
+`~/.ssc-imported-aliases.zsh` is removed only if you did not change it. If you
 edited a managed file and still want to restore, run
 `./install.sh restore --yes` from the installer copy to save those edits first.
 

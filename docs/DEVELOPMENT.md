@@ -8,7 +8,8 @@
   questions, installs Homebrew and Python where needed, downloads and verifies
   the release archive, and runs `install.py`.
 - `install.py`, `install.sh`, `terminal_setup.py`: the installer itself, with
-  backups, rollback, recovery and restore.
+  backups, rollback, recovery and restore. `alias_import.py` reads the aliases
+  of the configuration before SSC as text, never running it (issue #10).
 - `config/`: the managed shell configuration (`zshrc`, `zprofile`, `tips.zsh`,
   `extras.zsh`, `p10k.zsh`, Fastfetch layouts).
 - `fonts/meslo/`: the MesloLGS NF fonts. `macos/`: the Apple Terminal font
@@ -50,11 +51,13 @@ exit codes pass through unchanged.
   `ssc_skip_shortcuts` line of `~/.zshrc.local` or as `NAME()` there (read,
   never run), or was taken when the last interactive shell started
   (`~/.local/share/ssc/shortcuts-taken`, written only when it changes).
-- Importing a user's existing aliases (issue #10) can reuse this: source the
-  imported file before `_ssc_register`, and its names win over SSC's
-  shortcuts, while `~/.zshrc.local`, sourced after it, still wins over both.
-  `install.py`'s `shortcut_rows` already reads SSC's names statically, for
-  reporting conflicts without running any configuration.
+- Imported aliases (issue #10) use this: `~/.ssc-imported-aliases.zsh` is
+  sourced after plugins and before `~/.zshrc.local` and `_ssc_register`, so its
+  names win over SSC's shortcuts, and `~/.zshrc.local` wins over both. The
+  installer finds conflicts statically: `shortcut_rows`, the `_ssc_want
+  function` lines and the Oh My Zsh files, read with the same parser
+  (`ssc_names`). `alias_import.parse` must stay conservative: anything it
+  cannot read with certainty is skipped with a reason, never guessed.
 - A future PowerShell port can keep the same model: one `ssc` function with
   subcommands, and shortcuts defined only where `Get-Command NAME` finds
   nothing.

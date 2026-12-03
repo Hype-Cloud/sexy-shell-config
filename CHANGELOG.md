@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Keep your aliases (#10)
+
+- If the `~/.zshrc` that SSC replaces has aliases, the first installation asks
+  whether to keep them, and only then. They go into
+  `~/.ssc-imported-aliases.zsh`, which loads after SSC's shortcuts and plugins
+  and before `~/.zshrc.local`: yours win over SSC's, and `~/.zshrc.local` still
+  wins over both. The question names conflicts with SSC and its plugins; a
+  second question can keep SSC's versions, leaving yours in the file, turned
+  off.
+- Only plain, fixed `alias NAME=VALUE` lines are imported, with exactly their
+  meaning. Conditional, computed, multi-line, global and suffix aliases are
+  skipped and listed by line. The old configuration is read as text and never
+  run.
+- Without a terminal nothing is imported; the installer shows how to do it
+  later with `ssc update --import-aliases`. `--no-import-aliases` declines.
+  Existing installations get that hint once at their next update.
+- The file is written with the installer's backup and rollback, never
+  overwritten, and removed by `ssc-restore` only while unchanged.
+
 ### One `ssc` command, and shortcuts that never take your names (#11)
 
 - Every SSC command now also works as `ssc COMMAND`: `ssc tips`, `ssc status`,
