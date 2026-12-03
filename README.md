@@ -16,23 +16,30 @@ Open Terminal or iTerm2 on macOS, or your Linux terminal (inside WSL if you're o
 bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh)"
 ```
 
-Choose **1) Install or update**, answer the setup questions, then run `exec zsh -l` when prompted. No need to install Homebrew or the shell tools yourself. The bootstrap needs Bash, curl, internet access and administrator permissions when required.
+Choose **1) Install or update**, answer the setup questions, then run `exec zsh -l` when prompted. SSC handles Homebrew or APT, missing Python and shell dependencies. The bootstrap needs Bash, curl, internet access and administrator permissions when required.
 
-You can choose Nano as your default terminal editor. iTerm2 and Apple's Command Line Tools are optional; SSC works without them.
+You can choose Nano as your default terminal editor. On macOS, SSC can configure Apple Terminal's font and optionally set up iTerm2 and Apple's Command Line Tools. Your existing shell configuration is backed up before it is replaced.
 
 [Review the installer first](docs/INSTALLATION.md#review-the-installer-before-running-it) · [Installation and recovery details](docs/INSTALLATION.md)
+
+<details>
+<summary>Watch the installation</summary>
+
+https://github.com/user-attachments/assets/c6b0b711-81d7-4d02-a18b-e1de15058f0e
+
+*Recorded on a machine with SSC already installed. First-time installs may include more prompts and dependency downloads.*
+
+</details>
 
 ## What's included
 
 - **Powerlevel10k + Oh My Zsh** — a configured Zsh environment with a prompt that shows your location and Git status. MesloLGS NF fonts included.
 - **Fastfetch** — a system overview that adapts to the width of your terminal.
-- **zoxide** — `cd my-app` takes you back to a directory you've visited, without typing its full path.
-- **fzf** — `Ctrl+R` searches your command history; `Ctrl+T` finds files and inserts their paths.
-- **eza** — `ls` with file and folder icons.
+- **zoxide** — smarter directory navigation based on the folders you visit.
+- **fzf** — interactive fuzzy search for your command history and files.
+- **eza** — modern file listings with file and folder icons.
 - **Autosuggestions, syntax highlighting and tab completion** — see suggestions from your history, spot unknown commands and complete paths as you type.
 - **SSC's own help and shortcuts** — type `tips` or `aliases` instead of memorizing everything. A short tip appears each time you open Zsh.
-
-The installer handles Homebrew or APT, missing Python and shell dependencies. On a Mac it can set up Apple Terminal's font, an iTerm2 profile and Apple's optional Command Line Tools. Your existing shell configuration is backed up before it is replaced.
 
 ## Try it out
 
@@ -53,13 +60,6 @@ The installer handles Homebrew or APT, missing Python and shell dependencies. On
 Type `tips` for the available commands, keyboard shortcuts and settings, or `aliases` for just the shortcut table.
 
 ![SSC tips: aliases, keyboard shortcuts, navigation, configuration and recovery commands](assets/screenshots/tips.png)
-
-<details>
-<summary>Show just the aliases</summary>
-
-![The SSC aliases command, showing shortcuts and their expansions](assets/screenshots/aliases.png)
-
-</details>
 
 ### A terminal that fits your window
 
@@ -83,6 +83,8 @@ Type `tips` for the available commands, keyboard shortcuts and settings, or `ali
 
 **Apple Silicon native. No Rosetta required.**
 
+SSC sets up native Homebrew (`/opt/homebrew`) and configures Zsh to prefer it for future `brew install` commands, leaving any existing Intel Homebrew (`/usr/local`) untouched.
+
 | Platform | Support / testing |
 | --- | --- |
 | macOS, M1 or newer | Primary platform; tested on real Macs running macOS 26.1 and 27. |
@@ -92,10 +94,11 @@ Type `tips` for the available commands, keyboard shortcuts and settings, or `ali
 
 Intel Macs, ARM64 Linux and other Linux distributions are not supported. For WSL or other terminal apps, [set the MesloLGS NF font](docs/USAGE.md#fonts-and-terminals) to display icons correctly.
 
-## Make it yours
+## Commands, settings and recovery
 
 | Command | Purpose |
 | --- | --- |
+| `myip` | Show your local and public IP addresses (public IP via api.ipify.org). |
 | `ec` | Edit `~/.zshrc.local`. Your settings take precedence and survive updates. |
 | `status off` / `status on` | Hide or show the startup system overview. |
 | `tips off` / `tips on` | Hide or show startup tips independently. |
@@ -106,7 +109,7 @@ Intel Macs, ARM64 Linux and other Linux distributions are not supported. For WSL
 
 Already have aliases in your `~/.zshrc`? The first installation offers to keep them ([details](docs/USAGE.md#your-aliases-from-before-ssc)).
 
-Every command also works as `ssc COMMAND` (`ssc tips`, `ssc edit`, `ssc update`, …); `ssc help` lists them. SSC never takes a name that your aliases, functions, plugins or installed programs already use: the `ssc` form keeps working instead ([details](docs/USAGE.md#ssc-commands)).
+SSC's configuration and maintenance commands also work as `ssc COMMAND` (`ssc tips`, `ssc edit`, `ssc update`, …); `ssc help` lists them. SSC never takes a name that your aliases, functions, plugins or installed programs already use: the `ssc` form keeps working instead ([details](docs/USAGE.md#ssc-commands)).
 
 **Changed your mind?** Backups are stored locally in `~/SSC Backups`. Cancellation rolls back shell configuration changes; `ssc-restore` restores the configuration from before your first SSC installation. Installed packages and fonts may remain.
 
@@ -121,6 +124,10 @@ If Zsh no longer starts, you can restore offline from another shell:
 ## Safety and testing
 
 [![CI](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/ci.yml?query=branch%3Amain)
+[![Release](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/release.yml/badge.svg)](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/release.yml)
+[![Telemetry: none](https://img.shields.io/badge/telemetry-none-brightgreen)](docs/USAGE.md#privacy)
+[![Checksums: SHA-256](https://img.shields.io/badge/checksums-SHA--256-blue)](docs/INSTALLATION.md#review-the-installer-before-running-it)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 No SSC telemetry. Homebrew's signature and notarization are checked, and the SSC archive is verified before execution. See [installation and privacy details](docs/INSTALLATION.md) and [privacy notes](docs/USAGE.md#privacy).
 
