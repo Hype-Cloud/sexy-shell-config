@@ -16,23 +16,28 @@ Open Terminal or iTerm2 on macOS, or your Linux terminal (inside WSL if you're o
 bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh)"
 ```
 
-Choose **1) Install or update**, answer the setup questions, then run `exec zsh -l` when prompted. No need to install Homebrew or the shell tools yourself. The bootstrap needs Bash, curl, internet access and administrator permissions when required.
+Choose **1) Install or update**, answer the setup questions, then run `exec zsh -l` when prompted. SSC handles Homebrew or APT, missing Python and shell dependencies. The bootstrap needs Bash, curl, internet access and administrator permissions when required.
 
-You can choose Nano as your default terminal editor. iTerm2 and Apple's Command Line Tools are optional; SSC works without them.
+You can choose Nano as your default terminal editor. On macOS, SSC can configure Apple Terminal's font and optionally set up iTerm2 and Apple's Command Line Tools. Your existing shell configuration is backed up before it is replaced.
 
 [Review the installer first](docs/INSTALLATION.md#review-the-installer-before-running-it) · [Installation and recovery details](docs/INSTALLATION.md)
+
+<details>
+<summary>Watch the installation</summary>
+
+Installation video coming soon.
+
+</details>
 
 ## What's included
 
 - **Powerlevel10k + Oh My Zsh** — a configured Zsh environment with a prompt that shows your location and Git status. MesloLGS NF fonts included.
 - **Fastfetch** — a system overview that adapts to the width of your terminal.
-- **zoxide** — `cd my-app` takes you back to a directory you've visited, without typing its full path.
-- **fzf** — `Ctrl+R` searches your command history; `Ctrl+T` finds files and inserts their paths.
-- **eza** — `ls` with file and folder icons.
+- **zoxide** — smarter directory navigation based on the folders you visit.
+- **fzf** — interactive fuzzy search for your command history and files.
+- **eza** — modern file listings with file and folder icons.
 - **Autosuggestions, syntax highlighting and tab completion** — see suggestions from your history, spot unknown commands and complete paths as you type.
 - **SSC's own help and shortcuts** — type `tips` or `aliases` instead of memorizing everything. A short tip appears each time you open Zsh.
-
-The installer handles Homebrew or APT, missing Python and shell dependencies. On a Mac it can set up Apple Terminal's font, an iTerm2 profile and Apple's optional Command Line Tools. Your existing shell configuration is backed up before it is replaced.
 
 ## Try it out
 
@@ -76,7 +81,7 @@ Type `tips` for the available commands, keyboard shortcuts and settings, or `ali
 
 **Apple Silicon native. No Rosetta required.**
 
-SSC sets up native Homebrew (`/opt/homebrew`) and configures Zsh to prefer it for future `brew install` commands. Your existing Intel Homebrew (`/usr/local`), if present, is left untouched. This keeps Homebrew installations in your SSC shell on the native Apple Silicon path rather than relying on Rosetta.
+SSC sets up native Homebrew (`/opt/homebrew`) and configures Zsh to prefer it for future `brew install` commands, leaving any existing Intel Homebrew (`/usr/local`) untouched.
 
 | Platform | Support / testing |
 | --- | --- |
