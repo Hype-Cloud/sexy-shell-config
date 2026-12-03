@@ -25,7 +25,7 @@ You can choose Nano as your default terminal editor. On macOS, SSC can configure
 <details>
 <summary>Watch the installation</summary>
 
-https://github.com/user-attachments/assets/3397b617-844c-451f-8c63-3da14ea1420a
+https://github.com/user-attachments/assets/c6b0b711-81d7-4d02-a18b-e1de15058f0e
 
 *Recorded on a machine with SSC already installed. First-time installs may include more prompts and dependency downloads.*
 
