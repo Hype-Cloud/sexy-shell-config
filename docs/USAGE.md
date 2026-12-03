@@ -90,10 +90,53 @@ last and never changes it, so your aliases and settings survive every update.
 The first time, `ec` creates it so that only you can read it. Keep passwords
 and API keys in your keychain or password manager, not in shell files.
 
-When the same name exists in several places, `~/.zshrc.local` wins over your
-plugins, which win over SSC's shortcuts; SSC's main shortcuts win over extras
-(see [Your names first](#your-names-first)). Aliases may use each other across
+When the same name exists in several places, `~/.zshrc.local` wins over
+[your imported aliases](#your-aliases-from-before-ssc), which win over plugins
+and SSC's shortcuts; SSC's main shortcuts win over extras (see
+[Your names first](#your-names-first)). Aliases may use each other across
 these files, for example `alias e=ec` in `~/.zshrc.local`.
+
+## Your aliases from before SSC
+
+If the `~/.zshrc` that SSC replaces has aliases, the first installation asks
+whether to keep them, in one question. Yes (the default) copies them into
+`~/.ssc-imported-aliases.zsh`, which SSC loads after its shortcuts and plugins
+and before `~/.zshrc.local`. The question names, without their values, the
+aliases whose name SSC or its plugins also use; yours win, unless you answer
+`s`, which keeps SSC's and leaves yours in the file, turned off. On a first
+installation, Oh My Zsh is downloaded after the question, so it names only
+conflicts with SSC's own shortcuts; your aliases win over plugin aliases
+either way. There is no question when there is nothing to import.
+
+- **What is imported:** plain `alias NAME=VALUE` lines, each on its own line
+  outside any condition or function, with a fixed value. The value means
+  exactly what it meant before; SSC writes it in single quotes.
+- **What is skipped:** aliases inside `if`, functions or other blocks, on a
+  line with other commands, over several lines, with a computed value (`$`,
+  backticks, `*`, `~`, and `^`, `#` or `''` that Zsh options can change),
+  global and suffix aliases, and aliases that the file changes or removes
+  later, including with `unalias -a`, `unalias -m PATTERN`, `unhash -a`,
+  `disable -a`, `eval` or a computed name. The file lists them by line number, without their
+  values. SSC never imports functions, variables, `PATH`, plugins or other
+  settings, and does not follow files that your `.zshrc` loads.
+- **Nothing runs:** SSC reads the old configuration as text. It never sources
+  or runs it.
+- The file is yours: SSC never changes it again. Edit it, or delete it to
+  stop using these aliases. Aliases that are also in `~/.zshrc.local` are in
+  it, turned off, since `~/.zshrc.local` wins. A function defined as `NAME()`
+  in `~/.zshrc.local` wins over an alias of that name, too.
+- SSC loads the file only while it is a plain file (not a link) that belongs
+  to you and that nobody else can change. If a file of that name already
+  exists, the installer leaves it as it is and says whether it is loaded.
+- Without a terminal (for example in a script), nothing is imported; the
+  installer says how many aliases it found and how to import them. Later, or
+  after answering No: `ssc update --import-aliases` (or `ssc-update
+  --import-aliases`, or `sexy-shell-config update --import-aliases`; the hint
+  names one that is SSC's on this computer, else the installer's full path). It reads your configuration from before SSC, which SSC
+  keeps in `~/.local/share/ssc/original/zshrc`. `--no-import-aliases` answers
+  No without asking. Neither the question nor the hint comes again.
+- Restore removes the file only if it is exactly as SSC wrote it; your edits
+  stay. Your original `~/.zshrc`, which comes back, has your aliases anyway.
 
 ## Extras
 

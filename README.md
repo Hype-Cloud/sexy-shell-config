@@ -107,6 +107,8 @@ Intel Macs, ARM64 Linux and other Linux distributions are not supported. For WSL
 | `ssc-update` | Update SSC when you choose to. |
 | `ssc-restore` | Restore your original shell configuration. |
 
+Already have aliases in your `~/.zshrc`? The first installation offers to keep them ([details](docs/USAGE.md#your-aliases-from-before-ssc)).
+
 SSC's configuration and maintenance commands also work as `ssc COMMAND` (`ssc tips`, `ssc edit`, `ssc update`, …); `ssc help` lists them. SSC never takes a name that your aliases, functions, plugins or installed programs already use: the `ssc` form keeps working instead ([details](docs/USAGE.md#ssc-commands)).
 
 **Changed your mind?** Backups are stored locally in `~/SSC Backups`. Cancellation rolls back shell configuration changes; `ssc-restore` restores the configuration from before your first SSC installation. Installed packages and fonts may remain.
@@ -139,6 +141,6 @@ Tested on real Apple Silicon Macs, Ubuntu containers and WSL2. Some paths have a
 
 ## License and credits
 
-SSC is [MIT licensed](LICENSE). Its Powerlevel10k configuration derives from the MIT-licensed template ([license](LICENSE-powerlevel10k)). Oh My Zsh is MIT licensed. Dependencies are installed independently from upstream, including the GPL-3.0-only zsh-you-should-use plugin; see each upstream project's license.
+SSC is [MIT licensed](LICENSE). Its Powerlevel10k configuration derives from the MIT-licensed template ([license](LICENSE-powerlevel10k)). Oh My Zsh is MIT licensed. Dependencies are installed independently from upstream, including the GPL-3.0-only zsh-you-should-use plugin; see each upstream project's license. Test inputs adapted from other projects are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 [MesloLGS NF](https://github.com/romkatv/powerlevel10k/blob/master/font.md) is based on Jim Lyles's Bitstream typeface and his adaptation for Apple, with further work by André Berg. Roman Perepelitsa patched the font for Powerlevel10k using tools originally developed by Ryan L McIntyre and the Nerd Fonts contributors. The four unmodified font files come from [Powerlevel10k Media](https://github.com/romkatv/powerlevel10k-media/tree/145eb9fbc2f42ee408dacd9b22d8e6e0e553f83d) and are distributed under [Apache 2.0](fonts/meslo/LICENSE). See the [upstream copyright notice](fonts/meslo/UPSTREAM-NOTICE.txt).
