@@ -27,6 +27,8 @@ You can choose Nano as your default terminal editor. On macOS, SSC can configure
 
 Installation video coming soon.
 
+*Recorded on a machine with SSC already installed. First-time installs may include more prompts and dependency downloads.*
+
 </details>
 
 ## What's included
