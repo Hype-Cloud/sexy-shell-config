@@ -104,6 +104,8 @@ Intel Macs, ARM64 Linux and other Linux distributions are not supported. For WSL
 | `ssc-update` | Update SSC when you choose to. |
 | `ssc-restore` | Restore your original shell configuration. |
 
+Every command also works as `ssc COMMAND` (`ssc tips`, `ssc edit`, `ssc update`, …); `ssc help` lists them. SSC never takes a name that your aliases, functions, plugins or installed programs already use: the `ssc` form keeps working instead ([details](docs/USAGE.md#ssc-commands)).
+
 **Changed your mind?** Backups are stored locally in `~/SSC Backups`. Cancellation rolls back shell configuration changes; `ssc-restore` restores the configuration from before your first SSC installation. Installed packages and fonts may remain.
 
 If Zsh no longer starts, you can restore offline from another shell:

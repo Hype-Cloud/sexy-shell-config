@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### One `ssc` command, and shortcuts that never take your names (#11)
+
+- Every SSC command now also works as `ssc COMMAND`: `ssc tips`, `ssc status`,
+  `ssc aliases`, `ssc edit`, `ssc reload`, `ssc update`, `ssc restore` and the
+  new `ssc help`, which lists them with the shortcut that works in this shell.
+  `sexy-shell-config` is the same command for when `ssc` belongs to something
+  else, such as Stata's `ssc`. There is no `ssc install`: it is rejected with a
+  pointer to `ssc update`, and nothing runs.
+- The familiar shortcuts stay: `tips`, `status`, `aliases`, `ec`, `zshconfig`,
+  `reload`, `ssc-update`, `ssc-restore` and the rest, with the same arguments
+  and exit codes.
+- SSC no longer replaces a name that is already used. Its shortcuts are set up
+  after your plugins and `~/.zshrc.local`, and only where no alias, function,
+  Zsh builtin or keyword, or program in `PATH` has the name. Nothing is run to
+  check. `tips`, the startup tip, `ssc help` and the installer then name the
+  form that works, so their instructions stay usable. After installing a
+  program with such a name, `reload` gives it its name.
+  - With extras on and Oh My Zsh's own `d` function, `d` now stays Oh My Zsh's
+    (directory list) instead of running Docker.
+- `ssc_skip_shortcuts=(gp docs)` in `~/.zshrc.local` turns shortcuts off. An
+  `unalias` there from earlier versions keeps working without errors.
+- `ls` and `cd` remain SSC's on purpose (eza and zoxide).
+- No measurable startup cost: on Ubuntu 24.04, the median interactive startup
+  was 89.7 ms (before: 91.4 ms), and 82.5 ms with the overview and tip off
+  (before: 83.0 ms).
+
 ## v1.0.0
 
 The first stable release. It brings together the unreleased v0.1.13 to
