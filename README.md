@@ -122,6 +122,10 @@ If Zsh no longer starts, you can restore offline from another shell:
 ## Safety and testing
 
 [![CI](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/ci.yml?query=branch%3Amain)
+[![Release](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/release.yml/badge.svg)](https://github.com/Hype-Cloud/sexy-shell-config/actions/workflows/release.yml)
+[![Telemetry: none](https://img.shields.io/badge/telemetry-none-brightgreen)](docs/USAGE.md#privacy)
+[![Checksums: SHA-256](https://img.shields.io/badge/checksums-SHA--256-blue)](docs/INSTALLATION.md#review-the-installer-before-running-it)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 No SSC telemetry. Homebrew's signature and notarization are checked, and the SSC archive is verified before execution. See [installation and privacy details](docs/INSTALLATION.md) and [privacy notes](docs/USAGE.md#privacy).
 
