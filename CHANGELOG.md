@@ -22,11 +22,20 @@
   - With extras on and Oh My Zsh's own `d` function, `d` now stays Oh My Zsh's
     (directory list) instead of running Docker.
 - `ssc_skip_shortcuts=(gp docs)` in `~/.zshrc.local` turns shortcuts off. An
-  `unalias` there from earlier versions keeps working without errors.
+  `unalias` (or `unalias -s`) there from earlier versions keeps working without
+  errors; an `unalias` function of your own is left alone.
+- The extras' suffix aliases (`.md`, `.json` and others open in your editor)
+  follow the same rule: an existing suffix alias for that extension is kept.
+- The startup tip, shown before plugins and `~/.zshrc.local` load, no longer
+  suggests a shortcut whose name `~/.zshrc.local` uses, or that was taken when
+  the last shell started.
+- `source ~/.zshrc` starts from a clean state: SSC's own shortcuts are taken
+  back first, so `~/.zshrc.local` can define a function with a shortcut's name,
+  and removed opt-outs no longer linger.
 - `ls` and `cd` remain SSC's on purpose (eza and zoxide).
-- No measurable startup cost: on Ubuntu 24.04, the median interactive startup
-  was 89.7 ms (before: 91.4 ms), and 82.5 ms with the overview and tip off
-  (before: 83.0 ms).
+- Setting up the shortcuts takes under 1 ms. On Ubuntu 24.04, the median
+  interactive startup was 84.2 ms (before: 83.6 ms) in the same conditions,
+  within the variation between runs.
 
 ## v1.0.0
 
