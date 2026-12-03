@@ -506,13 +506,13 @@ class ShellTests(unittest.TestCase):
         (omz / "oh-my-zsh.sh").write_text("alias gp='git push'\nalias gst='git status'\n")
         self.install()
         (self.home / ".zshrc.local").write_text(
-            "unalias gp docs\nunalias -- o\nunalias gst\nunalias ls\nssc_skip_shortcuts+=(myip)\n"
+            "unalias gp docs\nunalias -- o\nunalias gst\nalias ll2=x\nunalias ll2\nssc_skip_shortcuts+=(myip)\n"
             "alias mine=yes\n")
         result = self.zsh("whence -w unalias")
         self.assertEqual((result.stdout.strip(), result.stderr), ("unalias: builtin", ""))
-        self.assertEqual(self.kinds(["gp", "docs", "o", "gst", "ls", "myip", "browse", "mine"]),
+        self.assertEqual(self.kinds(["gp", "docs", "o", "gst", "ll2", "myip", "browse", "mine"]),
                          {"gp": "gp: none", "docs": "docs: none", "o": "o: none", "gst": "gst: none",
-                          "ls": "ls: command", "myip": "myip: none", "browse": "browse: alias",
+                          "ll2": "ll2: none", "myip": "myip: none", "browse": "browse: alias",
                           "mine": "mine: alias"})
         # Only for the time ~/.zshrc.local loads: a stale unalias elsewhere fails as usual.
         self.assertIn("no such hash table element: nothing", self.zsh("unalias nothing").stderr)
@@ -573,7 +573,8 @@ class ShellTests(unittest.TestCase):
         for command in ("ssc restore", "ssc-restore"):
             with self.subTest(command=command):
                 result = self.zsh_with_input(f"{command} 'a b' --x", "y\n")
-                self.assertIn("install.sh [restore] [--yes] [a b] [--x]", result.stdout)
+                # macOS adds --macos-terminal after --yes.
+                self.assertRegex(result.stdout, r"install\.sh \[restore\] \[--yes\] (\[--macos-terminal\] )?\[a b\] \[--x\]\n")
                 declined = self.zsh_with_input(command, "\n")
                 self.assertEqual(declined.returncode, 1)
                 self.assertIn("Canceled.", declined.stdout)
@@ -610,6 +611,7 @@ class ShellTests(unittest.TestCase):
     def test_installer_and_backups_name_commands_that_work(self):
         self.program("ssc-restore")
         self.program("status")
+        self.program("fastfetch")  # The overview rows need it.
         self.install()
         welcome = self.zsh("COLUMNS=100 _ssc_tips_welcome ssc-restore").stdout
         self.assertIn("ssc restore", welcome)
