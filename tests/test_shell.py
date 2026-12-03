@@ -821,6 +821,256 @@ class ShellTests(unittest.TestCase):
         result = self.install("update", success=False)
         self.assertIn("Move your changes to ~/.zshrc.local", result.stderr)
 
+    # Update notices (#12): GitHub is a fake curl that logs its arguments.
+
+    RELEASES = "https://github.com/Hype-Cloud/sexy-shell-config/releases"
+
+    def fake_github(self, answer=None, exit=0, delay=0):
+        """curl answers with HTTP code and redirect, like GitHub's latest-release address."""
+        answer = answer if answer is not None else f"302 {self.RELEASES}/tag/v1.1.0"
+        (self.root / "github-answer").write_text(answer)
+        self.tool("curl", f'printf "%s\\n" "curl $*" >> "$SSC_TEST_LOG"\nsleep {delay}\n'
+                          f'cat "{self.root / "github-answer"}"\nexit {exit}')
+
+    def released(self, version="v1.0.0"):
+        """An installation from a release: get.sh records its version."""
+        self.install()
+        (self.home / "data/ssc/version").write_text(version + "\n")
+
+    @property
+    def updates(self):
+        return self.home / "data/ssc/updates"
+
+    def curl_calls(self):
+        return [call for call in self.calls() if call.startswith("curl ")]
+
+    def start_terminal(self, env=None):
+        """An interactive shell on a terminal, as when a terminal window opens.
+        Waits for its background check to finish."""
+        output = self.on_terminal([*self.ZSH, "-i", "-c", "exit"],
+                                  dict(self.env, SSC_TEST_LOG=str(self.log), COLUMNS="100", **(env or {})))
+        deadline = time.monotonic() + 15
+        while (self.updates / "lock").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.1)
+        return output.decode(errors="replace")
+
+    def age(self, path, hours):
+        moment = time.time() - hours * 3600
+        os.utime(path, (moment, moment))
+
+    def test_versions_are_validated_and_compared_by_number(self):
+        self.install()
+        newer = [("v1.10.0", "v1.9.0"), ("v2.0.0", "v1.99.99"), ("v1.0.1", "v1.0.0"), ("v10.0.0", "v9.0.0")]
+        not_newer = [("v1.0.0", "v1.0.0"), ("v1.9.0", "v1.10.0"), ("v0.9.9", "v1.0.0")]
+        script = "; ".join(f"_ssc_newer {a} {b} && print yes || print no" for a, b in newer + not_newer)
+        self.assertEqual(self.zsh(script).stdout.split(), ["yes"] * len(newer) + ["no"] * len(not_newer))
+        valid = ["v0.0.0", "v1.2.3", "v123456789.0.1"]
+        invalid = ["v1.0", "1.0.0", "v1.0.0-rc.1", "v01.0.0", "v1.0.0 ", "v1.0.0\033[31m", "v1.0.0;id",
+                   "v1234567890.0.0", "V1.0.0", "", "v1.0.0\nv2.0.0"]
+        for text in valid + invalid:
+            with self.subTest(text=text):
+                result = self.zsh('_ssc_version "$V" && print valid', env={"V": text})
+                self.assertEqual(result.stdout.strip() == "valid", text in valid)
+
+    def test_the_notice_shows_only_a_newer_release_until_dismissed(self):
+        self.released("v1.0.0")
+        self.updates.mkdir()
+        latest = self.updates / "latest"
+        notice = lambda: self.zsh("COLUMNS=100 _ssc_update_notice").stdout
+        self.assertEqual(notice(), "")  # Nothing checked yet.
+        for version, shown in (("v1.1.0", True), ("v1.0.0", False), ("v0.9.0", False),
+                               ("v1.1.0-rc.1", False), ("v9.9.9\033]0;x\a", False)):
+            with self.subTest(version=version):
+                latest.write_text(version + "\n")
+                self.assertEqual("SSC v1.1.0 is available" in notice(), shown)
+        latest.write_text("v1.1.0\n")
+        self.assertEqual(notice().splitlines(), [
+            "↑ SSC v1.1.0 is available",
+            "   Update: ssc update · Skip this version: ssc update dismiss · Turn off: ssc update notify off"])
+        result = self.zsh("ssc update dismiss")
+        self.assertIn("SSC v1.1.0 is no longer shown", result.stdout)
+        self.assertEqual(notice(), "")
+        # A later release is shown again.
+        latest.write_text("v1.2.0\n")
+        self.assertIn("SSC v1.2.0 is available", notice())
+        # Nothing to dismiss once this installation is the latest.
+        (self.home / "data/ssc/version").write_text("v1.2.0\n")
+        self.assertEqual(notice(), "")
+        self.assertIn("no SSC update to dismiss", self.zsh("ssc update dismiss").stdout)
+        # An installation from a folder has no version: no notice.
+        (self.home / "data/ssc/version").unlink()
+        self.assertEqual(notice(), "")
+
+    def test_the_notice_fits_narrow_terminals_and_respects_no_color(self):
+        self.released("v1.0.0")
+        self.fake_github()  # The terminals below check in the background.
+        self.updates.mkdir()
+        (self.updates / "latest").write_text("v1.1.0\n")
+        for columns in (30, 40, 60, 80, 120):
+            with self.subTest(columns=columns):
+                lines = self.zsh(f"COLUMNS={columns} _ssc_update_notice").stdout.splitlines()
+                self.assertTrue(lines[0].endswith("SSC v1.1.0 is available"), lines)
+                self.assertTrue(all(len(line) <= columns for line in lines), lines)
+                self.assertIn("ssc update notify off", "\n".join(lines))
+        terminal = dict(self.env, TERM="xterm-256color")
+        colored = self.on_terminal([*self.ZSH, "-ic", "COLUMNS=100 _ssc_update_notice"], terminal).decode()
+        self.assertIn("\033[38;5;30mssc update\033[0m", colored)
+        plain = self.on_terminal([*self.ZSH, "-ic", "COLUMNS=100 _ssc_update_notice"],
+                                 dict(terminal, NO_COLOR="1")).decode()
+        self.assertIn("SSC v1.1.0 is available", plain)
+        self.assertNotIn("\033[", plain)
+        # Where ssc belongs to another program, the notice names the long form.
+        self.program("ssc")
+        result = self.zsh("COLUMNS=100 _ssc_update_notice")
+        self.assertIn("sexy-shell-config update dismiss", result.stdout, result.stderr)
+
+    def test_a_terminal_checks_at_most_once_a_day_in_the_background(self):
+        self.released("v1.0.0")
+        self.fake_github()
+        self.start_terminal()
+        calls = self.curl_calls()
+        self.assertEqual(len(calls), 1, calls)
+        # Only GitHub's latest-release address, without the user's curl settings
+        # and without anything about this computer.
+        self.assertEqual(calls[0].split()[-1], f"{self.RELEASES}/latest")
+        self.assertTrue(calls[0].startswith("curl -q "), calls[0])
+        self.assertNotRegex(calls[0], r"-H|--header|-A |--user-agent|-d |--data|v1\.0\.0|Linux|Darwin")
+        self.assertEqual((self.updates / "latest").read_text(), "v1.1.0\n")
+        self.assertEqual((self.updates / "checked").read_text(), "0\n")
+        self.assertEqual(self.updates.stat().st_mode & 0o777, 0o700)
+        for name in ("latest", "checked"):
+            self.assertEqual((self.updates / name).stat().st_mode & 0o777, 0o600)
+        self.assertEqual(sorted(p.name for p in self.updates.iterdir()), ["checked", "latest"])
+        # The next terminal shows the notice from the saved answer and asks nothing.
+        output = self.start_terminal()
+        self.assertIn("SSC v1.1.0 is available", output)
+        self.assertEqual(len(self.curl_calls()), 1)
+        # A day later, it asks again.
+        self.age(self.updates / "checked", 25)
+        self.start_terminal()
+        self.assertEqual(len(self.curl_calls()), 2)
+
+    def test_turning_notices_off_stops_the_requests_across_updates(self):
+        self.released("v1.0.0")
+        self.fake_github()
+        self.assertIn("SSC no longer asks GitHub", self.zsh("ssc update notify off").stdout)
+        self.assertEqual((self.updates / "notify-off").stat().st_mode & 0o777, 0o600)
+        self.install("update")
+        (self.updates / "latest").write_text("v1.1.0\n")
+        output = self.start_terminal()
+        self.assertEqual(self.curl_calls(), [])
+        self.assertNotIn("is available", output)
+        self.assertIn("Update notices are off", self.zsh("ssc update notify").stdout)
+        self.assertIn("ssc update notify on", self.zsh("COLUMNS=100 tips").stdout)
+        # A check by hand still works.
+        self.assertIn("SSC v1.1.0 is available; you have v1.0.0", self.zsh("ssc update check").stdout)
+        self.assertEqual(len(self.curl_calls()), 1)
+        # Tips and the overview are separate settings.
+        self.assertFalse((self.home / "data/ssc/tips-off").exists())
+        self.zsh("ssc update notify on")
+        self.assertFalse((self.updates / "notify-off").exists())
+        self.assertIn("ssc update notify off", self.zsh("COLUMNS=100 tips").stdout)
+        self.assertEqual(self.zsh("ssc update notify sometimes").returncode, 2)
+
+    def test_no_requests_or_notices_without_an_interactive_terminal(self):
+        self.released("v1.0.0")
+        self.fake_github()
+        self.updates.mkdir()
+        (self.updates / "latest").write_text("v1.1.0\n")
+        script = self.root / "script.zsh"
+        script.write_text("print done\n")
+        for args in ([*self.ZSH, "-c", "source ~/.zshrc; print done"],
+                     [*self.ZSH, str(script)]):
+            with self.subTest(args=args):
+                output = self.on_terminal(args, dict(self.env, SSC_TEST_LOG=str(self.log))).decode()
+                self.assertNotIn("is available", output)
+                result = subprocess.run(args, env=dict(self.env, SSC_TEST_LOG=str(self.log)),
+                                        capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                self.assertEqual(result.stdout.strip(), "done")
+        time.sleep(0.3)
+        self.assertEqual(self.curl_calls(), [])
+        # An installation from a folder has no version to compare: no requests either.
+        (self.home / "data/ssc/version").unlink()
+        self.start_terminal()
+        self.assertEqual(self.curl_calls(), [])
+
+    def test_failed_or_odd_answers_are_quiet_and_back_off(self):
+        self.released("v1.0.0")
+        cases = [("", 6), ("429 ", 0), ("200 ", 0), ("302 https://example.com/tag/v9.9.9", 0),
+                 (f"302 {self.RELEASES}/tag/v9.9.9-rc.1", 0), (f"302 {self.RELEASES}/tag/v9.9.9%1b[2J", 0),
+                 (f"302 {self.RELEASES}/tag/$(touch pwned)", 0)]
+        for answer, exit_code in cases:
+            with self.subTest(answer=answer):
+                shutil.rmtree(self.updates, ignore_errors=True)
+                self.fake_github(answer, exit_code)
+                before = len(self.curl_calls())
+                output = self.start_terminal()
+                self.assertEqual(len(self.curl_calls()), before + 1)
+                self.assertNotIn("is available", output)
+                self.assertNotRegex(output, r"(?i)github|curl|error|could not")
+                self.assertFalse((self.updates / "latest").exists())
+                self.assertEqual((self.updates / "checked").read_text(), "1\n")
+        self.assertEqual(list(self.home.glob("pwned*")) + list(self.root.glob("pwned*")), [])
+        # After a failure: the next check waits 48 hours, then 96, and at most a week.
+        self.fake_github("", 6)
+        checked = self.updates / "checked"
+        for failures, wait in ((1, 48), (2, 96), (3, 168), (7, 168)):
+            with self.subTest(failures=failures):
+                checked.write_text(f"{failures}\n")
+                self.age(checked, wait - 1)
+                before = len(self.curl_calls())
+                self.start_terminal()
+                self.assertEqual(len(self.curl_calls()), before)
+                self.age(checked, wait + 1)
+                self.start_terminal()
+                self.assertEqual(len(self.curl_calls()), before + 1)
+        # A success resets the count, and the saved release stays until then.
+        self.fake_github()
+        self.age(checked, 200)
+        self.start_terminal()
+        self.assertEqual(checked.read_text(), "0\n")
+
+    def test_concurrent_terminals_make_one_request(self):
+        self.released("v1.0.0")
+        self.fake_github(delay=1)
+        env = dict(self.env, SSC_TEST_LOG=str(self.log))
+        processes = [subprocess.Popen([*self.ZSH, "-ic", "_ssc_update_check_auto"], env=env,
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL) for _ in range(6)]
+        for process in processes:
+            process.wait(timeout=30)
+        self.assertEqual(len(self.curl_calls()), 1)
+        self.assertFalse((self.updates / "lock").exists())
+        self.assertEqual((self.updates / "latest").read_text(), "v1.1.0\n")
+        # A lock left by a check that ended early does not block checks for long.
+        (self.updates / "lock").mkdir()
+        self.age(self.updates / "checked", 25)
+        self.zsh("_ssc_update_check_auto")
+        self.assertEqual(len(self.curl_calls()), 1)
+        self.age(self.updates / "lock", 1)
+        self.zsh("_ssc_update_check_auto")
+        self.assertEqual(len(self.curl_calls()), 2)
+
+    def test_checking_by_hand_reports_what_it_found(self):
+        self.released("v1.1.0")
+        self.fake_github()
+        result = self.zsh("ssc update check")
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "SSC v1.1.0 is up to date."))
+        (self.home / "data/ssc/version").write_text("v1.0.0\n")
+        result = self.zsh("ssc update check")
+        self.assertEqual(result.stdout.strip(), "SSC v1.1.0 is available; you have v1.0.0. To update, run: ssc update")
+        for answer, exit_code, message in (("", 6, "Could not reach GitHub"), ("429 ", 0, "limiting requests"),
+                                           ("404 ", 0, "no SSC release"), ("200 ", 0, "did not name a valid")):
+            with self.subTest(message=message):
+                self.fake_github(answer, exit_code)
+                result = self.zsh("ssc update check")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+        # Extra words are rejected.
+        self.assertEqual(self.zsh("ssc update check now").returncode, 2)
+        self.assertEqual(self.zsh("ssc update dismiss now").returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -104,7 +104,7 @@ Intel Macs, ARM64 Linux and other Linux distributions are not supported. For WSL
 | `tips off` / `tips on` | Hide or show startup tips independently. |
 | `ssc-update --extras` | Enable optional shortcuts for Docker, LazyGit and other tools. |
 | `reload` | Restart Zsh after changing settings. |
-| `ssc-update` | Update SSC when you choose to. |
+| `ssc-update` | Update SSC when you choose to. A short startup notice says when a new release is out; `ssc update notify off` turns it off. |
 | `ssc-restore` | Restore your original shell configuration. |
 
 Already have aliases in your `~/.zshrc`? The first installation offers to keep them ([details](docs/USAGE.md#your-aliases-from-before-ssc)).
@@ -129,7 +129,7 @@ If Zsh no longer starts, you can restore offline from another shell:
 [![Checksums: SHA-256](https://img.shields.io/badge/checksums-SHA--256-blue)](docs/INSTALLATION.md#review-the-installer-before-running-it)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-No SSC telemetry. Homebrew's signature and notarization are checked, and the SSC archive is verified before execution. See [installation and privacy details](docs/INSTALLATION.md) and [privacy notes](docs/USAGE.md#privacy).
+No SSC telemetry; the daily update check asks GitHub only for the latest release's version and can be turned off. Homebrew's signature and notarization are checked, and the SSC archive is verified before execution. See [installation and privacy details](docs/INSTALLATION.md) and [privacy notes](docs/USAGE.md#privacy).
 
 Tested on real Apple Silicon Macs, Ubuntu containers and WSL2. Some paths have automated coverage only; see the [full testing record and limitations](docs/TESTING.md).
 
