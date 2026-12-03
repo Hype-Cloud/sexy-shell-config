@@ -54,13 +54,6 @@ Type `tips` for the available commands, keyboard shortcuts and settings, or `ali
 
 ![SSC tips: aliases, keyboard shortcuts, navigation, configuration and recovery commands](assets/screenshots/tips.png)
 
-<details>
-<summary>Show just the aliases</summary>
-
-![The SSC aliases command, showing shortcuts and their expansions](assets/screenshots/aliases.png)
-
-</details>
-
 ### A terminal that fits your window
 
 **Beautiful by default. Simple by design.** Fastfetch switches between compact and detailed views as the terminal width changes. SSC also works with light terminal themes.
@@ -92,10 +85,11 @@ Type `tips` for the available commands, keyboard shortcuts and settings, or `ali
 
 Intel Macs, ARM64 Linux and other Linux distributions are not supported. For WSL or other terminal apps, [set the MesloLGS NF font](docs/USAGE.md#fonts-and-terminals) to display icons correctly.
 
-## Make it yours
+## Commands, settings and recovery
 
 | Command | Purpose |
 | --- | --- |
+| `myip` | Show your local and public IP addresses (public IP via api.ipify.org). |
 | `ec` | Edit `~/.zshrc.local`. Your settings take precedence and survive updates. |
 | `status off` / `status on` | Hide or show the startup system overview. |
 | `tips off` / `tips on` | Hide or show startup tips independently. |
@@ -104,7 +98,7 @@ Intel Macs, ARM64 Linux and other Linux distributions are not supported. For WSL
 | `ssc-update` | Update SSC when you choose to. |
 | `ssc-restore` | Restore your original shell configuration. |
 
-Every command also works as `ssc COMMAND` (`ssc tips`, `ssc edit`, `ssc update`, …); `ssc help` lists them. SSC never takes a name that your aliases, functions, plugins or installed programs already use: the `ssc` form keeps working instead ([details](docs/USAGE.md#ssc-commands)).
+SSC's configuration and maintenance commands also work as `ssc COMMAND` (`ssc tips`, `ssc edit`, `ssc update`, …); `ssc help` lists them. SSC never takes a name that your aliases, functions, plugins or installed programs already use: the `ssc` form keeps working instead ([details](docs/USAGE.md#ssc-commands)).
 
 **Changed your mind?** Backups are stored locally in `~/SSC Backups`. Cancellation rolls back shell configuration changes; `ssc-restore` restores the configuration from before your first SSC installation. Installed packages and fonts may remain.
 
