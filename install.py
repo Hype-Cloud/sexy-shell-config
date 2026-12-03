@@ -338,7 +338,8 @@ def kept_installer(data):
 def restore_instructions(data):
     script = shlex.quote(str(ROOT / "install.sh"))
     if kept_installer(data):
-        return f"type ssc-restore in a terminal. If the shell does not start, run:\n  {script} restore"
+        return (f"type ssc-restore (or ssc restore) in a terminal. If the shell does not start, run:\n"
+                f"  {script} restore")
     return f"run:\n  {script} restore"
 
 
@@ -487,12 +488,13 @@ def choose_nano():
 
 
 def shortcut_rows(mac, source="zshrc"):
-    """Aliases with their descriptions, read from the inline comments of a config file."""
+    """SSC's aliases with their descriptions, read from the inline comments of a config
+    file: `_ssc_alias NAME=VALUE  # Description` (or a plain alias, as for ls and cd)."""
     rows = []
     platform_tag = "macOS" if mac else "Linux"
     config = ROOT / "config" / source
     for line in config.read_text(encoding="utf-8").splitlines():
-        match = re.match(r"^\s*(?:.*?\|\|\s*)?alias\s+(.+)$", line)
+        match = re.match(r"^\s*(?:.*?\|\|\s*)?(?:_ssc_)?alias\s+(.+)$", line)
         if not match:
             continue
         definition, _, description = match[1].rpartition(" # ")

@@ -1,12 +1,13 @@
-# Sexy Shell Config: the `tips` command and the short tip shown when a new
-# terminal opens. Sourced by ~/.zshrc. Commands: tips, tips on, tips off.
+# Sexy Shell Config: ssc tips (the tips shortcut), ssc aliases, ssc help and the
+# short tip shown when a new terminal opens. Sourced by ~/.zshrc.
 
 : ${_ssc_data:=${XDG_DATA_HOME:-$HOME/.local/share}/ssc}  # Set by ~/.zshrc; also when loaded alone.
 _ssc_tips_off="$_ssc_data/tips-off"
 _ssc_status_off="$_ssc_data/status-off"  # status off / status on, in ~/.zshrc.
 
-# Startup tips as "requirement|text". The requirement is checked with
-# _ssc_tip_available, so a tip only mentions what this computer really has.
+# Startup tips as "requirements|text". The requirements, joined with +, are
+# checked with _ssc_tip_available, so a tip only mentions what this computer
+# really has; cmd:NAME needs that SSC shortcut to be SSC's here.
 _ssc_tip_list=(
   "fzf|Press Ctrl+R to search your command history. Type a few letters, then press Enter."
   "fzf|Press Ctrl+T to search for a file and insert its path into your command."
@@ -23,20 +24,21 @@ _ssc_tip_list=(
   "|Need another command first? Press Ctrl+Q, run it, and the one you were typing comes back."
   "|Press Ctrl+L to clear the screen."
   "|Press Ctrl+D on an empty line to exit the shell. Press Ctrl+C to stop a running command."
-  "|Type status off to skip the system overview when a terminal opens. status on brings it back."
-  "|Type reload to restart the shell after you change your settings."
-  "|Type ec to add your own aliases in ~/.zshrc.local. SSC updates never change that file."
-  "update|Type ssc-update to update Sexy Shell Config."
+  "cmd:status|Type status off to skip the system overview when a terminal opens. status on brings it back."
+  "cmd:reload|Type reload to restart the shell after you change your settings."
+  "cmd:ec|Type ec to add your own aliases in ~/.zshrc.local. SSC updates never change that file."
+  "update+cmd:ssc-update|Type ssc-update to update Sexy Shell Config."
   "eza|Type ls -la to also see hidden files, with sizes and dates."
-  "fastfetch|Type status to show the system overview again."
-  "|Type docs to jump to your Documents folder."
-  "|Type o . to open the current folder in your file manager."
-  "|Type browse example.com to open a website in your default browser."
-  "|Type myip to see your local and public IP address. It uses api.ipify.org to look up your public IP."
-  "|Type gp to push your commits to your Git remote. It is short for git push."
+  "fastfetch+cmd:status|Type status to show the system overview again."
+  "cmd:docs|Type docs to jump to your Documents folder."
+  "cmd:o|Type o . to open the current folder in your file manager."
+  "cmd:browse|Type browse example.com to open a website in your default browser."
+  "cmd:myip|Type myip to see your local and public IP address. It uses api.ipify.org to look up your public IP."
+  "cmd:gp|Type gp to push your commits to your Git remote. It is short for git push."
   "no-clt|Apple's Command Line Tools add compilers, make and Git for development. Install them with: xcode-select --install"
-  "|Type tips to see every SSC alias and keyboard shortcut."
-  "|Type aliases to see just the table of SSC aliases."
+  "cmd:tips|Type tips to see every SSC alias and keyboard shortcut."
+  "cmd:aliases|Type aliases to see just the table of SSC aliases."
+  "cmd:ssc|Every SSC command also works as ssc COMMAND. Type ssc help to see them all."
 )
 
 # Apple's Command Line Tools or Xcode, with a real Git (not the dialog stub).
@@ -46,9 +48,17 @@ _ssc_developer_tools() {
 }
 
 _ssc_tip_available() {
+  local data=$_ssc_data need
+  for need in ${(s:+:)1}; do
+    _ssc_tip_requirement "$need" || return
+  done
+}
+
+_ssc_tip_requirement() {
   local data=$_ssc_data
   case $1 in
     '') return 0 ;;
+    cmd:*) _ssc_available "${1#cmd:}" ;;
     linux) [[ $_ssc_platform == Linux ]] ;;
     zoxide|eza|fastfetch) (( $+commands[$1] )) ;;
     fzf) _ssc_fzf_keys ;;
@@ -132,15 +142,18 @@ _ssc_startup_tip() {
   (( ! ${_ssc_greeted:-0} )) || print -r -- ""  # One empty line below the greeting.
   print -rl -- $lines
   # Commands in the alias color, keys in the shortcut color, the rest dimmed.
-  local d=$_ssc_c[dim] c=$_ssc_c[name] k=$_ssc_c[key] r=$_ssc_c[reset]
-  local more="${d}More:$r ${c}tips$r $d· Disable:$r ${c}tips off$r"
+  local d=$_ssc_c[dim] c=$_ssc_c[name] k=$_ssc_c[key] r=$_ssc_c[reset] tips
+  _ssc_name tips tips
+  tips=$REPLY
+  local more="${d}More:$r ${c}$tips$r $d· Disable:$r ${c}$tips off$r"
   local clean="${d}Clear screen:$r ${k}Ctrl+L$r"
-  if (( width >= 60 )); then
+  # The same breakpoints as with plain tips (60 and 36 columns), wider for a longer name.
+  if (( width >= ${#tips} * 2 + 52 )); then
     print -r -- "   $more $d·$r $clean"
-  elif (( width >= 36 )); then
+  elif (( width >= ${#tips} * 2 + 28 )); then
     print -rl -- "   $more" "   $clean"
   else
-    print -r -- "   ${c}tips$r $d·$r ${c}tips off$r $d·$r ${k}Ctrl+L$r"
+    print -r -- "   ${c}$tips$r $d·$r ${c}$tips off$r $d·$r ${k}Ctrl+L$r"
   fi
 }
 
@@ -157,8 +170,8 @@ _ssc_tips_aliases() {
   for file in $files; do
     [[ -r $file ]] || continue
     for line in "${(@f)$(<$file)}"; do
-      [[ $line =~ '^[[:space:]]*(.*\|\|[[:space:]]*)?alias[[:space:]]+(.+)$' ]] || continue
-      def=$match[2]
+      [[ $line =~ '^[[:space:]]*(.*\|\|[[:space:]]*)?(_ssc_)?alias[[:space:]]+(.+)$' ]] || continue
+      def=$match[3]
       [[ $def == *' # '* ]] || continue
       desc=${def##* [#] }
       def=${def% [#] *}
@@ -235,15 +248,18 @@ _ssc_bound() {
 _ssc_tips_controls() {
   _ssc_tips_colors
   local -a rows
+  local overview tips
+  _ssc_name status status; overview=$REPLY
+  _ssc_name tips tips; tips=$REPLY
   if [[ -e $_ssc_status_off ]]; then
-    rows+=("status on" "Show the system overview again when a terminal opens")
+    rows+=("$overview on" "Show the system overview again when a terminal opens")
   else
-    rows+=("status off" "Skip the system overview when a terminal opens (status still shows it)")
+    rows+=("$overview off" "Skip the system overview when a terminal opens ($overview still shows it)")
   fi
   if [[ -e $_ssc_tips_off ]]; then
-    rows+=("tips on" "Show a short tip again when a terminal opens")
+    rows+=("$tips on" "Show a short tip again when a terminal opens")
   else
-    rows+=("tips off" "Skip the short tip when a terminal opens")
+    rows+=("$tips off" "Skip the short tip when a terminal opens")
   fi
   print -r -- "$_ssc_c[head]Startup screen$_ssc_c[reset]"
   _ssc_tips_rows "${rows[@]}"
@@ -253,21 +269,28 @@ _ssc_tips_controls() {
 # Only commands this computer has; the full tables stay in tips and aliases.
 _ssc_tips_welcome() {
   _ssc_tips_colors
-  local -a rows=("tips" "Explore your new terminal" "reload" "Restart Zsh")
+  local tips overview reload
+  _ssc_name tips tips; tips=$REPLY
+  _ssc_name status status; overview=$REPLY
+  _ssc_name reload reload; reload=$REPLY
+  local -a rows=("$tips" "Explore your new terminal" "$reload" "Restart Zsh")
   if (( $+commands[fastfetch] )); then
     if [[ -e $_ssc_status_off ]]; then
-      rows+=("status on" "Show the system overview at startup again")
+      rows+=("$overview on" "Show the system overview at startup again")
     else
-      rows+=("status off" "Hide the system overview at startup")
+      rows+=("$overview off" "Hide the system overview at startup")
     fi
   fi
   if [[ -e $_ssc_tips_off ]]; then
-    rows+=("tips on" "Show startup tips again")
+    rows+=("$tips on" "Show startup tips again")
   else
-    rows+=("tips off" "Hide startup tips")
+    rows+=("$tips off" "Hide startup tips")
   fi
   local restore=${1:-ssc-restore}
-  [[ $restore != ssc-restore ]] || rows+=("ssc-restore" "Restore your original shell configuration")
+  if [[ $restore == ssc-restore ]]; then
+    _ssc_name restore ssc-restore
+    rows+=("$REPLY" "Restore your original shell configuration")
+  fi
   print -r -- "$_ssc_c[head]Make yourself at home$_ssc_c[reset]"
   _ssc_tips_rows "${rows[@]}"
   # A checkout's long restore command gets its own line instead of widening the table.
@@ -323,10 +346,15 @@ _ssc_tips_show() {
     print -r -- ""
   fi
 
+  local edit update restore help
+  _ssc_name edit ec zshconfig; edit=$REPLY
+  _ssc_name update ssc-update; update=$REPLY
+  _ssc_name restore ssc-restore; restore=$REPLY
+  _ssc_name help; help=$REPLY
   print -r -- "$_ssc_c[head]Your configuration$_ssc_c[reset]"
   _ssc_tips_rows \
-    "~/.zshrc.local" "Your own aliases and settings, for example: alias gs='git status'. It wins over SSC and updates never change it. Open it with: ec" \
-    "Extras" "$( [[ ${_ssc_extras:-no} == yes ]] && print 'On. Turn them off with: ssc-update --no-extras' || print 'Off. More aliases for Docker, LazyGit and more: ssc-update --extras' )" \
+    "~/.zshrc.local" "Your own aliases and settings, for example: alias gs='git status'. It wins over SSC and updates never change it. Open it with: $edit" \
+    "Extras" "$( [[ ${_ssc_extras:-no} == yes ]] && print -r -- "On. Turn them off with: $update --no-extras" || print -r -- "Off. More aliases for Docker, LazyGit and more: $update --extras" )" \
     ${${(M)_ssc_platform:#Darwin}:+"Developer tools"} \
     ${${(M)_ssc_platform:#Darwin}:+"$( _ssc_developer_tools && print "Apple's Command Line Tools are installed." || print "Not installed. Compilers, make and Apple's Git for development: xcode-select --install" )"}
   print -r -- ""
@@ -334,25 +362,26 @@ _ssc_tips_show() {
   _ssc_tips_controls
   print -r -- ""
 
-  print -r -- "$_ssc_c[head]Update and restore$_ssc_c[reset]"
-  local -a update
+  print -r -- "$_ssc_c[head]SSC commands$_ssc_c[reset]"
+  local -a commands=("$help" "Every SSC command, with its shortcut where this shell has one")
   if [[ -r $data/installer/install.py ]]; then
-    update+=("ssc-update" "Update SSC to the latest release, after a backup in ~/SSC Backups"
-             "ssc-restore" "Remove SSC and bring back your shell from before SSC. If the shell does not start, run: ${data/#$HOME/~}/installer/install.sh restore")
+    commands+=("$update" "Update SSC to the latest release, after a backup in ~/SSC Backups"
+               "$restore" "Remove SSC and bring back your shell from before SSC. If the shell does not start, run: ${data/#$HOME/~}/installer/install.sh restore")
   else
-    update+=("Restore" "Remove SSC and bring back your shell from before SSC: run ./install.sh restore in your SSC folder")
+    commands+=("Restore" "Remove SSC and bring back your shell from before SSC: run ./install.sh restore in your SSC folder")
   fi
-  _ssc_tips_rows "${update[@]}"
+  _ssc_tips_rows "${commands[@]}"
   print -r -- ""
 }
 
-# The alias table on its own, as the installer shows it.
-aliases() {
+# ssc aliases: the alias table on its own, as the installer shows it.
+_ssc_aliases() {
   _ssc_tips_colors
   _ssc_tips_aliases
 }
 
-tips() {
+# ssc tips [on|off]
+_ssc_tips() {
   case ${1:-} in
     '')
       # Taller than the window: show it from the top in less, which says how
@@ -387,12 +416,59 @@ tips() {
       print -r -- 'Startup tips are on. A new terminal window shows one tip.'
       ;;
     off)
+      _ssc_name tips tips
       command mkdir -p -- "${_ssc_tips_off:h}" && : >| "$_ssc_tips_off" &&
-        print -r -- 'Startup tips are off. Turn them back on with: tips on'
+        print -r -- "Startup tips are off. Turn them back on with: $REPLY on"
       ;;
     *)
-      print -u2 'Usage: tips, tips on, or tips off'
+      _ssc_name tips tips
+      print -u2 -- "Usage: $REPLY, $REPLY on, or $REPLY off"
       return 2
       ;;
   esac
+}
+
+# ssc help: every SSC command with its shortcut, or why this shell has none.
+_ssc_help() {
+  _ssc_tips_colors
+  local ns entry command args text shortcut name note
+  local -a rows here taken
+  _ssc_name; ns=$REPLY
+  print -r -- ""
+  print -r -- "  $_ssc_c[title]Sexy Shell Config$_ssc_c[reset]  $_ssc_c[dim]help$_ssc_c[reset]"
+  print -r -- ""
+  print -r -- "Usage: $ns COMMAND"
+  print -r -- ""
+  # command;arguments;shortcuts;description
+  for entry in \
+      "tips;[on|off];tips;Show all tips, or turn the startup tip on or off" \
+      "status;[on|off];status;Show the system overview, or turn it on or off at startup" \
+      "aliases;;aliases;Show the table of SSC aliases" \
+      "edit;;ec zshconfig;Edit your personal shell settings (~/.zshrc.local)" \
+      "reload;;reload;Restart Zsh to use changed settings" \
+      "update;[--extras|--no-extras];ssc-update;Update SSC, or turn the extra aliases on or off" \
+      "restore;;ssc-restore;Restore your original shell configuration" \
+      "help;;;Show this list"; do
+    command=${entry%%;*}; entry=${entry#*;}
+    args=${entry%%;*}; entry=${entry#*;}
+    shortcut=${entry%%;*}; text=${entry#*;}
+    here=() taken=()
+    for name in ${=shortcut}; do
+      if _ssc_available $name; then here+=($name); else taken+=($name); fi
+    done
+    note=''
+    (( ! $#here )) || note=" Shortcut: ${(j:, :)here}."
+    (( ! $#taken )) || note+=" ${(j:, :)taken}: the name belongs to something else here."
+    rows+=("$ns $command${args:+ $args}" "$text.$note")
+  done
+  print -r -- "$_ssc_c[head]Commands$_ssc_c[reset]"
+  _ssc_tips_rows "${rows[@]}"
+  print -r -- ""
+  print -r -- "$_ssc_c[head]Shortcuts$_ssc_c[reset]"
+  _ssc_tips_rows \
+    "Your names first" "A shortcut is set up only where its name is free: your aliases and functions, plugins and installed programs keep theirs. Programs installed later get their name back the next time Zsh starts." \
+    "Turn one off" "Add it to ssc_skip_shortcuts in ~/.zshrc.local, for example: ssc_skip_shortcuts=(gp docs)"
+  [[ $ns != _ssc_command ]] ||
+    print -r -- "Both ssc and sexy-shell-config belong to other commands here, so use _ssc_command."
+  print -r -- ""
 }
