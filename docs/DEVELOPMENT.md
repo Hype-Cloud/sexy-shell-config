@@ -15,6 +15,50 @@
   script.
 - `tests/`: the regression tests.
 
+## Commands and shortcuts
+
+SSC's commands live under one dispatcher, `_ssc_command` in `config/zshrc`,
+reachable as `ssc` and `sexy-shell-config`. Shortcuts such as `tips` or
+`ssc-update` are thin entries that forward to it with `"$@"`, so arguments and
+exit codes pass through unchanged.
+
+- Add a shortcut with `_ssc_alias NAME='VALUE' # Description` (an alias; the
+  comment feeds `tips` and `aliases`; `_ssc_alias -s EXT=...` for a suffix
+  alias) or `_ssc_want function NAME 'BODY'`.
+  Never with a plain `alias` or function definition: `_ssc_register` defines
+  them after plugins and `~/.zshrc.local`, only where the name is free (no
+  alias, function, builtin, keyword or `PATH` command, and not in
+  `ssc_skip_shortcuts`). The first entry for a name wins, so the main
+  configuration's entries come before `extras.zsh`.
+- `ls` and `cd` are the only names SSC replaces on purpose. Keep that list
+  short; a new unqualified name needs a reason, and a new command belongs
+  under `ssc` first.
+- **Never add `ssc install`.** `ssc install` is Stata's package command, and
+  people paste it from Stata guides. SSC rejects it with a pointer to
+  `ssc update`; keep it that way.
+- Messages that name a command use `_ssc_name COMMAND SHORTCUT...`, which sets
+  `REPLY` to the first form that works in this shell: a shortcut, `ssc
+  COMMAND`, `sexy-shell-config COMMAND`, or `_ssc_command COMMAND`. A tip that
+  depends on a shortcut uses the `cmd:NAME` requirement.
+- The lookup is pure: `_ssc_free` reads Zsh's tables (`aliases`, `functions`,
+  `builtins`, `reswords`, `commands`) and runs nothing. Sourcing `~/.zshrc`
+  again first removes SSC's own definitions that are still unchanged
+  (`_ssc_release`), before plugins and `~/.zshrc.local` load, as in a new shell.
+- The startup tip is chosen before plugins and `~/.zshrc.local` load, for the
+  Powerlevel10k instant prompt. A `cmd:NAME` tip is skipped when the name is
+  taken so far, appears on an alias, function, `unalias` or
+  `ssc_skip_shortcuts` line of `~/.zshrc.local` or as `NAME()` there (read,
+  never run), or was taken when the last interactive shell started
+  (`~/.local/share/ssc/shortcuts-taken`, written only when it changes).
+- Importing a user's existing aliases (issue #10) can reuse this: source the
+  imported file before `_ssc_register`, and its names win over SSC's
+  shortcuts, while `~/.zshrc.local`, sourced after it, still wins over both.
+  `install.py`'s `shortcut_rows` already reads SSC's names statically, for
+  reporting conflicts without running any configuration.
+- A future PowerShell port can keep the same model: one `ssc` function with
+  subcommands, and shortcuts defined only where `Get-Command NAME` finds
+  nothing.
+
 ## Tests
 
 ```sh

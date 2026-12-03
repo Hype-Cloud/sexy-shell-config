@@ -23,6 +23,46 @@ Ctrl+X or q closes it. `aliases` shows just the alias table.
 | `upgrade` | Update and clean up Homebrew packages (macOS) |
 | `ssc-update` | Update SSC to the latest release |
 | `ssc-restore` | Restore your original shell configuration |
+| `ssc help` | Every SSC command, with the shortcut that works in this shell |
+
+### SSC commands
+
+Every SSC command also has a long form under one name, `ssc`, which keeps
+working when a shortcut's name is taken:
+
+| Command | Shortcut |
+| --- | --- |
+| `ssc tips` / `ssc tips on` / `ssc tips off` | `tips` |
+| `ssc status` / `ssc status on` / `ssc status off` | `status` |
+| `ssc aliases` | `aliases` |
+| `ssc edit` | `ec`, `zshconfig` |
+| `ssc reload` | `reload` |
+| `ssc update` (with `--extras`, `--no-extras` and the other options) | `ssc-update` |
+| `ssc restore` | `ssc-restore` |
+| `ssc help` | |
+
+`sexy-shell-config` is the same command under its full name, for when `ssc`
+belongs to something else (for example Stata's `ssc`). SSC has no
+`ssc install` command and never will; for SSC itself, use `ssc update`.
+
+### Your names first
+
+SSC never takes a name that is already used. When it starts, after your
+plugins and `~/.zshrc.local`, it defines each shortcut only where nothing else
+has the name: no alias, function, Zsh builtin or keyword, and no program in
+your `PATH`. It only looks the names up; nothing is run. Where a name is
+taken, the other command keeps it and the `ssc` form still works. `ssc help`,
+`tips` and the startup tip name what works in your shell.
+
+- `ls` and `cd` are the two exceptions: SSC replaces them on purpose, with
+  eza and zoxide.
+- To turn a shortcut off, list it in `~/.zshrc.local`:
+  `ssc_skip_shortcuts=(gp docs)`. An `unalias gp` there, from earlier
+  versions, still works the same way.
+- Names are checked when the shell starts. After installing a program whose
+  name an SSC shortcut uses, type `reload` (or `ssc reload`) to let the
+  program have it. If `ssc` and `sexy-shell-config` are both taken, the
+  commands still work as `_ssc_command`, for example `_ssc_command restore`.
 
 ### Startup screen
 
@@ -50,8 +90,9 @@ last and never changes it, so your aliases and settings survive every update.
 The first time, `ec` creates it so that only you can read it. Keep passwords
 and API keys in your keychain or password manager, not in shell files.
 
-When the same alias exists in several places, `~/.zshrc.local` wins over the
-main configuration, which wins over extras. Aliases may use each other across
+When the same name exists in several places, `~/.zshrc.local` wins over your
+plugins, which win over SSC's shortcuts; SSC's main shortcuts win over extras
+(see [Your names first](#your-names-first)). Aliases may use each other across
 these files, for example `alias e=ec` in `~/.zshrc.local`.
 
 ## Extras

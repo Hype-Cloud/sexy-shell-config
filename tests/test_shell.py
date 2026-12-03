@@ -123,10 +123,10 @@ class ShellTests(unittest.TestCase):
     def test_aliases_follow_local_then_main_then_extras(self):
         extras = self.repo / "config/extras.zsh"
         extras.write_text(extras.read_text() +
-                          "alias reload='echo from extras' # Conflicting reload\n"
-                          "alias docs='cd ~/Documents' # Same as the main docs\n"
-                          "alias e=ec # Chain to a main alias\n"
-                          "alias xs='echo extras only' # Only in extras\n")
+                          "_ssc_alias reload='echo from extras' # Conflicting reload\n"
+                          "_ssc_alias docs='cd ~/Documents' # Same as the main docs\n"
+                          "_ssc_alias e=ec # Chain to a main alias\n"
+                          "_ssc_alias xs='echo extras only' # Only in extras\n")
         result = self.install("--extras")
         self.assertIn("extras alias 'reload' differs from the main configuration and is skipped", result.stdout)
         self.assertNotIn("'docs'", result.stdout)  # Identical definitions are no conflict.
@@ -313,7 +313,7 @@ class ShellTests(unittest.TestCase):
         self.install()
         tips = self.zsh("COLUMNS=100 tips").stdout
         for text in ("Sexy Shell Config", "Aliases", "Keyboard shortcuts", "Your configuration",
-                     "Update and restore", "~/.zshrc.local", "Startup screen", "Restart Zsh",
+                     "SSC commands", "ssc help", "~/.zshrc.local", "Startup screen", "Restart Zsh",
                      "status off", "tips off", "Ctrl+L", "Ctrl+W", "Ctrl+U"):
             self.assertIn(text, tips)
         self.assertIn("Extras", tips)
@@ -384,9 +384,314 @@ class ShellTests(unittest.TestCase):
 
     def test_ssc_restore_explains_a_missing_installer_copy(self):
         self.install()  # From a checkout: there is no installer copy to run.
-        result = self.zsh("ssc-restore")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("Run ./install.sh restore in your SSC folder", result.stderr)
+        for command in ("ssc-restore", "ssc restore"):
+            result = self.zsh(command)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Run ./install.sh restore in your SSC folder", result.stderr)
+
+    # The ssc namespace and conflict-safe shortcuts (#11)
+
+    SHORTCUTS = {"sexy-shell-config": "function", "ssc": "function", "tips": "function", "aliases": "function",
+                 "ssc-update": "function", "ssc-restore": "function", "status": "alias", "ec": "alias",
+                 "zshconfig": "alias", "reload": "alias", "gp": "alias", "docs": "alias", "o": "alias",
+                 "browse": "alias", "myip": "alias", "ecx": "alias"}
+
+    def kinds(self, names):
+        script = "for n in " + " ".join(names) + '; do print -r -- "$n $(whence -w $n)"; done'
+        return dict(line.split(" ", 1) for line in self.zsh(script).stdout.splitlines())
+
+    def kind(self, name):
+        return self.kinds([name])[name].split(": ", 1)[1]
+
+    def program(self, name, output=None):
+        """A program in PATH that only says it ran."""
+        self.tool(name, f'echo "program {output or name} $*"')
+
+    def installer_copy(self):
+        """A stand-in for the installer copy get.sh keeps: it prints its arguments one per line."""
+        installer = self.home / "data/ssc/installer"
+        installer.mkdir(parents=True)
+        (installer / "install.py").write_text(
+            "import sys\nprint('install.py', *(repr(a) for a in sys.argv[1:]))\n"
+            "sys.exit(int(__import__('os').environ.get('SSC_TEST_EXIT', '0')))\n")
+        (installer / "install.sh").write_text('printf "install.sh"; printf " [%s]" "$@"; echo\n')
+
+    def zsh_with_input(self, script, text):
+        return subprocess.run([*self.ZSH, "-ic", script], env=dict(self.env, SSC_TEST_LOG=str(self.log)),
+                              input=text, capture_output=True, text=True, timeout=60)
+
+    def test_clean_install_defines_the_namespace_and_every_shortcut_quietly(self):
+        self.install()
+        kinds = self.kinds(self.SHORTCUTS)
+        for name, kind in self.SHORTCUTS.items():
+            self.assertEqual(kinds[name], f"{name}: {kind}", name)
+        # No question, warning or extra output when a shell starts.
+        started = self.zsh("true")
+        self.assertEqual((started.stdout, started.stderr), ("", ""))
+        for entry in ("ssc", "sexy-shell-config"):
+            result = self.zsh(f"COLUMNS=200 {entry} help")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Usage: ssc COMMAND", result.stdout)  # The short form is the one to use.
+            for command in ("ssc tips [on|off]", "ssc status [on|off]", "ssc aliases", "ssc edit", "ssc reload",
+                            "ssc update [--extras|--no-extras]", "ssc restore", "ssc help"):
+                self.assertIn(command, result.stdout)
+            self.assertIn("Shortcut: ec, zshconfig.", result.stdout)
+            self.assertNotIn("belongs to something else", result.stdout)
+        # Without a command, ssc shows the same help.
+        self.assertEqual(self.zsh("COLUMNS=200 ssc").stdout, self.zsh("COLUMNS=200 ssc help").stdout)
+        # An update keeps every shortcut.
+        self.install("update")
+        self.assertEqual(self.kinds(self.SHORTCUTS), kinds)
+
+    def test_taken_names_keep_their_owner_and_the_namespace_still_works(self):
+        self.program("ec")            # A program in PATH.
+        self.program("gp")
+        (self.home / ".zshrc.local").write_text(
+            "alias tips='echo my tips'\n"                 # A user alias.
+            "reload() { echo my reload }\n"               # A user function.
+            "ssc_skip_shortcuts=(docs)\n")                # A shortcut turned off.
+        self.install("--no-force-nano")  # So that ssc edit uses VISUAL below.
+        self.assertEqual(self.zsh("tips").stdout.strip(), "my tips")
+        self.assertEqual(self.zsh("reload").stdout.strip(), "my reload")
+        self.assertEqual(self.zsh("ec").stdout.strip(), "program ec")
+        self.assertEqual(self.zsh("gp").stdout.strip(), "program gp")
+        self.assertEqual(self.kind("docs"), "none")
+        # The namespace runs SSC's commands all the same.
+        self.assertIn("Sexy Shell Config", self.zsh("COLUMNS=100 ssc tips").stdout)
+        result = self.zsh("ssc edit", env={"VISUAL": "printf %s", "EDITOR": "printf %s"})
+        self.assertTrue(result.stdout.startswith(str(self.home / ".zshrc.local")), result.stdout)
+        # Messages name what works here: reload is taken, so ssc reload.
+        self.assertIn("Type ssc reload to use your changes.", result.stdout)
+        help_text = self.zsh("COLUMNS=200 ssc help").stdout
+        self.assertIn("Shortcut: zshconfig. ec: the name belongs to something else here.", help_text)
+        self.assertIn("tips: the name belongs to something else here.", help_text)
+        tips = self.zsh("COLUMNS=200 ssc tips").stdout
+        self.assertIn("Open it with: zshconfig", tips)
+        self.assertIn("ssc tips off", tips)
+        self.assertNotIn(" ec ", tips)  # Not in the alias table: ec runs the program.
+        footer = self.zsh("COLUMNS=100 _ssc_startup_tip").stdout
+        self.assertIn("More: ssc tips · Disable: ssc tips off", footer)
+        # The startup tip never suggests a name that is taken here.
+        self.assertEqual(self.zsh("_ssc_tip_available cmd:docs || echo no").stdout.strip(), "no")
+        self.assertEqual(self.zsh("_ssc_tip_available cmd:gp || echo no").stdout.strip(), "no")
+        self.assertEqual(self.zsh("_ssc_tip_available cmd:o && echo yes").stdout.strip(), "yes")
+        # The startup tip comes before the shortcuts are set up, even before most are
+        # recorded: then a name counts as SSC's while it is free so far.
+        early = 'unalias o; _ssc_owned=() _ssc_wanted=() _ssc_registered=0; '
+        self.assertEqual(self.zsh(early + "_ssc_tip_available cmd:o && echo yes").stdout.strip(), "yes")
+        self.assertEqual(self.zsh(early + "_ssc_tip_available cmd:gp || echo no").stdout.strip(), "no")
+        # Builtins and reserved words are never used for a shortcut, and no warning at startup.
+        self.assertEqual(self.zsh("for n in echo cd if time; do _ssc_free $n && print $n; done").stdout, "")
+        self.assertEqual(self.zsh("true").stderr, "")
+
+    def test_plugins_keep_their_aliases_and_functions(self):
+        # A stand-in for Oh My Zsh: it loads before SSC's shortcuts are set up.
+        omz = self.home / "data/ssc/oh-my-zsh"
+        omz.mkdir(parents=True)
+        (omz / "oh-my-zsh.sh").write_text("alias o='echo plugin o'\nd() { echo plugin d }\nalias gp='git push'\n")
+        self.program("docker")
+        self.install("--extras")
+        self.assertEqual(self.zsh("o").stdout.strip(), "plugin o")
+        self.assertEqual(self.zsh("d").stdout.strip(), "plugin d")  # Not the extras alias for docker.
+        self.assertEqual(self.zsh("dps").stdout.strip(), "program docker ps")
+        table = self.zsh("COLUMNS=120 aliases").stdout
+        self.assertNotIn("Open a file, folder or URL", table)  # o is the plugin's here.
+        self.assertNotIn("Run Docker", table)
+        self.assertIn("Push commits to your Git remote", table)  # The same gp as SSC's.
+
+    def test_unalias_in_zshrc_local_still_turns_shortcuts_off(self):
+        # Earlier versions defined the shortcuts before ~/.zshrc.local, where unalias removed them.
+        omz = self.home / "data/ssc/oh-my-zsh"
+        omz.mkdir(parents=True)
+        (omz / "oh-my-zsh.sh").write_text("alias gp='git push'\nalias gst='git status'\n")
+        self.install()
+        (self.home / ".zshrc.local").write_text(
+            "unalias gp docs\nunalias -- o\nunalias gst\nalias ll2=x\nunalias ll2\nssc_skip_shortcuts+=(myip)\n"
+            "alias mine=yes\n")
+        result = self.zsh("whence -w unalias")
+        self.assertEqual((result.stdout.strip(), result.stderr), ("unalias: builtin", ""))
+        self.assertEqual(self.kinds(["gp", "docs", "o", "gst", "ll2", "myip", "browse", "mine"]),
+                         {"gp": "gp: none", "docs": "docs: none", "o": "o: none", "gst": "gst: none",
+                          "ll2": "ll2: none", "myip": "myip: none", "browse": "browse: alias",
+                          "mine": "mine: alias"})
+        # Only for the time ~/.zshrc.local loads: a stale unalias elsewhere fails as usual.
+        self.assertIn("no such hash table element: nothing", self.zsh("unalias nothing").stderr)
+        # An unalias function of the user's own is kept.
+        (self.home / ".zshrc.local").write_text("unalias() { echo my unalias }\n")
+        self.assertEqual(self.zsh("unalias gp").stdout.strip(), "my unalias")
+
+    def fake_plugin(self, text):
+        """A stand-in for Oh My Zsh: it loads before ~/.zshrc.local and SSC's shortcuts."""
+        omz = self.home / "data/ssc/oh-my-zsh"
+        omz.mkdir(parents=True, exist_ok=True)
+        (omz / "oh-my-zsh.sh").write_text(text)
+
+    def test_startup_tip_skips_names_that_zshrc_local_or_its_plugins_take(self):
+        # The tip comes before plugins and ~/.zshrc.local load (for the instant prompt).
+        (self.home / "plugin.zsh").write_text("alias myip='echo plugin myip'\n")
+        (self.home / ".zshrc.local").write_text(
+            "alias reload='echo mine'\nbrowse() { echo mine }\nunalias docs\nalias e=ec\n"
+            f"source {self.home / 'plugin.zsh'}\n")
+        self.install()
+        # As it is when the tip is chosen: none of the later definitions exist yet.
+        early = ("_ssc_release; unalias reload myip e; unfunction browse; _ssc_registered=0; "
+                 "unset _ssc_local_lines _ssc_last_taken; ")
+        check = 'for n in reload browse docs ec myip o; do _ssc_tip_available cmd:$n && print -r -- $n; done'
+        # The first shell already reads ~/.zshrc.local without running it; only names a plugin
+        # loaded from there takes are known from the shell before (here, the install's).
+        self.assertEqual(self.zsh(early + check).stdout.split(), ["o"])
+        self.assertIn("myip", (self.home / "data/ssc/shortcuts-taken").read_text().split())
+        # Without those lines, the names are SSC's again, and the tip may suggest them.
+        (self.home / ".zshrc.local").write_text("")
+        self.zsh("true")  # A shell that saves the names taken now.
+        self.assertEqual(self.zsh(early.replace(" myip e;", ";").replace("unalias reload", "true")
+                                  .replace("unfunction browse", "true") + check).stdout.split(),
+                         ["reload", "browse", "docs", "ec", "myip", "o"])
+
+    def test_extras_suffix_aliases_keep_existing_ones(self):
+        self.fake_plugin("alias -s md=glow\n")
+        self.install("--extras")
+        self.assertEqual(self.zsh("print -r -- $saliases[md] $saliases[json]").stdout.split(),
+                         ["glow", "_ssc_edit"])
+        # unalias -s in ~/.zshrc.local, from earlier versions, turns one off without an error.
+        (self.home / ".zshrc.local").write_text("unalias -s json\n")
+        result = self.zsh("print -r -- ${saliases[json]-none} $saliases[html]")
+        self.assertEqual((result.stdout.split(), result.stderr), (["none", "_ssc_edit"], ""))
+
+    def test_unalias_shim_leaves_an_existing_unalias_function_alone(self):
+        self.fake_plugin("unalias() { print -r -- \"plugin unalias $*\" }\n")
+        self.install()
+        (self.home / ".zshrc.local").write_text("unalias gp\n")
+        result = self.zsh("whence -w unalias; unalias x")
+        self.assertEqual(result.stdout.split("\n")[:3], ["plugin unalias gp", "unalias: function",
+                                                         "plugin unalias x"])
+
+    def test_sourcing_zshrc_again_starts_from_a_clean_registry(self):
+        self.install()
+        local = self.home / ".zshrc.local"
+        local.write_text("ssc_skip_shortcuts+=(gp)\nunalias docs\n")
+        script = ('print -r -- "1 $(whence -w gp docs)"; '
+                  f"print -r -- 'o() {{ echo my o }}' >| {local}; source ~/.zshrc; "
+                  'print -r -- "2 $(whence -w gp docs o)"; print -r -- "skip $ssc_skip_shortcuts"; eval o')  # eval: parsed after the source
+        result = self.zsh(script)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout.splitlines(),
+                         ["1 gp: none", "docs: none", "2 gp: alias", "docs: alias", "o: function",
+                          "skip ", "my o"])
+
+    def test_names_defined_between_plugins_and_zshrc_local_win_over_shortcuts(self):
+        # Issue #10 will source imported aliases at this point: after plugins, before
+        # ~/.zshrc.local. A plugin file stands in for it here.
+        self.fake_plugin("alias tips='echo imported tips'\nalias gp='echo imported gp'\n")
+        self.install()
+        (self.home / ".zshrc.local").write_text("alias gp='echo local gp'\n")
+        for script in ("", "source ~/.zshrc; "):
+            with self.subTest(script=script):
+                self.assertEqual(self.zsh(script + "tips; gp; ssc tips off").stdout.splitlines(),
+                                 ["imported tips", "local gp",
+                                  "Startup tips are off. Turn them back on with: ssc tips on"])
+
+    def test_occupied_ssc_and_long_form_names(self):
+        self.program("ssc", "stata-ssc")
+        self.install()
+        self.assertEqual(self.zsh("ssc help").stdout.strip(), "program stata-ssc help")
+        result = self.zsh("COLUMNS=100 sexy-shell-config help")
+        self.assertIn("Usage: sexy-shell-config COMMAND", result.stdout)
+        self.assertIn("sexy-shell-config edit", result.stdout)
+        self.assertEqual(self.zsh("tips off").stdout.strip(),
+                         "Startup tips are off. Turn them back on with: tips on")
+        # Both names taken: _ssc_command, which SSC always defines, still works.
+        self.program("sexy-shell-config")
+        (self.home / ".zshrc.local").write_text("alias tips='echo my tips'\n")
+        result = self.zsh("COLUMNS=100 _ssc_command help")
+        self.assertIn("Usage: _ssc_command COMMAND", result.stdout)
+        self.assertIn("Both ssc and sexy-shell-config belong to other commands here, so use _ssc_command.",
+                      result.stdout)
+        self.assertIn("More: _ssc_command tips · Disable: _ssc_command tips off",
+                      self.zsh("_ssc_command tips on >/dev/null; COLUMNS=100 _ssc_startup_tip").stdout)
+        self.assertIn("Restore your original shell", self.zsh("_ssc_tips_welcome ssc-restore").stdout)
+        self.assertIn("ssc-restore", self.zsh("_ssc_tips_welcome ssc-restore").stdout)  # ssc-restore is free.
+
+    def test_a_program_installed_later_gets_its_name_back(self):
+        self.install()
+        script = ('print -r -- "before: $(whence -w tips)"; '
+                  f'print -rl -- \'#!/bin/sh\' \'echo program tips\' > {self.bin}/tips; chmod +x {self.bin}/tips; '
+                  'rehash; print -r -- "same shell: $(whence -w tips)"; '
+                  'alias gp="echo typed by hand"; '
+                  'source ~/.zshrc; print -r -- "after source: $(whence -w tips)"; tips; '
+                  'print -r -- "gp: $aliases[gp]"; ssc tips off')
+        lines = self.zsh(script).stdout.splitlines()
+        self.assertEqual(lines[0], "before: tips: function")
+        self.assertEqual(lines[1], "same shell: tips: function")  # Until Zsh loads its settings again.
+        self.assertEqual(lines[2], "after source: tips: command")
+        self.assertEqual(lines[3], "program tips")
+        self.assertEqual(lines[4], "gp: echo typed by hand")  # A definition SSC did not make stays.
+        self.assertIn("Turn them back on with: ssc tips on", lines[5])
+        self.assertEqual(self.kind("tips"), "command")  # And in every new shell.
+
+    def test_commands_forward_arguments_and_exit_codes_exactly(self):
+        self.installer_copy()
+        self.install()
+        for command in ("ssc update", "ssc-update", "sexy-shell-config update"):
+            with self.subTest(command=command):
+                result = self.zsh(f"{command} 'two words' '' --extras")
+                self.assertEqual(result.stdout.splitlines()[0],
+                                 "install.py 'update' '--yes' 'two words' '' '--extras'")
+                self.assertIn("Type reload to load the change.", result.stdout)
+                failed = self.zsh(f"{command} --extras", env={"SSC_TEST_EXIT": "3"})
+                self.assertEqual(failed.returncode, 3)
+                self.assertNotIn("Type reload", failed.stdout)
+        for command in ("ssc restore", "ssc-restore"):
+            with self.subTest(command=command):
+                result = self.zsh_with_input(f"{command} 'a b' --x", "y\n")
+                # macOS adds --macos-terminal after --yes.
+                self.assertRegex(result.stdout, r"install\.sh \[restore\] \[--yes\] (\[--macos-terminal\] )?\[a b\] \[--x\]\n")
+                declined = self.zsh_with_input(command, "\n")
+                self.assertEqual(declined.returncode, 1)
+                self.assertIn("Canceled.", declined.stdout)
+                self.assertNotIn("install.sh [", declined.stdout)
+        self.tool("fastfetch", 'printf "%s\\n" "fastfetch $*" >> "$SSC_TEST_LOG"')
+        for command in ("ssc status", "status"):
+            self.zsh(f"{command} --format 'json x'")
+            self.assertTrue(self.calls()[-1].endswith("--format json x"), self.calls())
+        for command in ("ssc reload", "reload"):
+            result = self.zsh(f"{command} -c 'print -r -- reloaded \"$1\"' arg0 'one two'")
+            self.assertEqual(result.stdout.strip(), "reloaded one two")
+        for command in ("ssc tips sometimes", "tips sometimes"):
+            result = self.zsh(command)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("Usage: tips, tips on, or tips off", result.stderr)
+
+    def test_unsupported_commands_are_rejected_and_run_nothing(self):
+        self.installer_copy()
+        self.install()
+        for command in ("ssc install", "ssc install oh-my-zsh", "sexy-shell-config install", "_ssc_command install"):
+            with self.subTest(command=command):
+                result = self.zsh(command)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("ssc install is not an SSC command", result.stderr)
+                self.assertIn("to update it, run: ssc-update", result.stderr)
+                self.assertNotIn("install.py", result.stdout)
+        for command in ("ssc frobnicate", "ssc Tips", "ssc --frobnicate", "ssc ''"):
+            with self.subTest(command=command):
+                result = self.zsh(command)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("Unknown SSC command", result.stderr)
+                self.assertIn("run: ssc help", result.stderr)
+
+    def test_installer_and_backups_name_commands_that_work(self):
+        self.program("ssc-restore")
+        self.program("status")
+        self.program("fastfetch")  # The overview rows need it.
+        self.install()
+        welcome = self.zsh("COLUMNS=100 _ssc_tips_welcome ssc-restore").stdout
+        self.assertIn("ssc restore", welcome)
+        self.assertIn("ssc status off", welcome)
+        self.assertIn("tips off", welcome)
+        # The installer from a checkout names its own install.sh, whatever the shortcuts.
+        self.assertIn("/install.sh restore", self.install().stdout)
+        readme = next((self.home / "SSC Backups").glob("*_pre-install")).joinpath("README.txt").read_text()
+        self.assertIn("install.sh restore", readme)
 
     # status on / status off
 

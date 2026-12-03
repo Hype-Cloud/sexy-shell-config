@@ -124,7 +124,7 @@ class GetScriptTests(GetScriptBase):
         self.assertIn("ssc-restore  Restore your original shell configuration", result.stdout)
         self.assertNotIn("\nAliases\n", result.stdout)  # The full table stays in tips and aliases.
         backup_readme = next((self.home / "SSC Backups").glob("*_pre-install")).joinpath("README.txt").read_text()
-        self.assertIn("type ssc-restore in a terminal", backup_readme)
+        self.assertIn("type ssc-restore (or ssc restore) in a terminal", backup_readme)
         self.assertIn(f"If the shell does not start, run:\n  {installer / 'install.sh'} restore", backup_readme)
         self.assertIn("Next step\nRun this command to start using SSC:\n  exec zsh -l\n", result.stdout)
         self.assertIn("reload       Restart Zsh", result.stdout)
