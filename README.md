@@ -76,6 +76,8 @@ Type `tips` for the available commands, keyboard shortcuts and settings, or `ali
 
 **Apple Silicon native. No Rosetta required.**
 
+SSC sets up native Homebrew (`/opt/homebrew`) and configures Zsh to prefer it for future `brew install` commands. Your existing Intel Homebrew (`/usr/local`), if present, is left untouched. This keeps Homebrew installations in your SSC shell on the native Apple Silicon path rather than relying on Rosetta.
+
 | Platform | Support / testing |
 | --- | --- |
 | macOS, M1 or newer | Primary platform; tested on real Macs running macOS 26.1 and 27. |
