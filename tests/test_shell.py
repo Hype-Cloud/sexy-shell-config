@@ -591,6 +591,21 @@ class ShellTests(unittest.TestCase):
                                  ["imported tips", "local gp",
                                   "Startup tips are off. Turn them back on with: ssc tips on"])
 
+    def test_imported_aliases_win_over_plugins_and_shortcuts_and_lose_to_zshrc_local(self):
+        self.fake_plugin("alias gst='git status'\nalias gd='git diff'\n")
+        (self.home / ".zshrc").write_text("alias gst='git status -sb'\nalias reload='echo mine'\n"
+                                          "alias gd='git diff --stat'\n")
+        (self.home / ".zshrc.local").write_text("alias gd='echo local'\n")
+        self.install("--import-aliases")
+        for script in ("", "source ~/.zshrc; "):
+            with self.subTest(script=script):
+                result = self.zsh(script + 'print -r -- "$aliases[gst]|$aliases[reload]|$aliases[gd]"')
+                self.assertEqual(result.stdout.strip(), "git status -sb|echo mine|echo local")
+        # The startup tip, which comes before the file loads, does not suggest reload.
+        early = "_ssc_release; unalias reload; _ssc_registered=0; unset _ssc_local_lines _ssc_last_taken; "
+        (self.home / "data/ssc/shortcuts-taken").unlink()
+        self.assertEqual(self.zsh(early + "_ssc_tip_available cmd:reload || echo no").stdout.strip(), "no")
+
     def test_occupied_ssc_and_long_form_names(self):
         self.program("ssc", "stata-ssc")
         self.install()

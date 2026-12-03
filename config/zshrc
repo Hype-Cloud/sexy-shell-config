@@ -130,11 +130,13 @@ _ssc_local_uses() {
   setopt localoptions extendedglob
   if (( ! ${+_ssc_local_lines} )); then
     typeset -ga _ssc_local_lines=()
-    local text
-    if [[ -r $HOME/.zshrc.local ]]; then
-      IFS= read -rd '' text <"$HOME/.zshrc.local"
-      _ssc_local_lines=("${(@f)text}")
-    fi
+    local text file
+    # The aliases imported from before SSC load just before it, with the same effect.
+    for file in "${ZDOTDIR:-$HOME}/.ssc-imported-aliases.zsh" "$HOME/.zshrc.local"; do
+      [[ -r $file ]] || continue
+      IFS= read -rd '' text <"$file"
+      _ssc_local_lines+=("${(@f)text}")
+    done
   fi
   local line definition="[[:space:]]#${(b)1}[[:space:]]#\\(*"
   local word="(|*[^[:alnum:]_.-])${(b)1}(|[^[:alnum:]_.-]*)"
@@ -499,6 +501,11 @@ if command -v fzf >/dev/null 2>&1; then
     done
   fi
 fi
+
+# Your aliases from before SSC, if you imported them during the installation.
+# They win over SSC's shortcuts (defined only where a name is free) and plugins;
+# ~/.zshrc.local, next, wins over them.
+[[ ! -r ${ZDOTDIR:-$HOME}/.ssc-imported-aliases.zsh ]] || source "${ZDOTDIR:-$HOME}/.ssc-imported-aliases.zsh"
 
 # Your own settings for this computer. They override everything above.
 # SSC's shortcuts are not defined yet, so an `unalias NAME` there, which

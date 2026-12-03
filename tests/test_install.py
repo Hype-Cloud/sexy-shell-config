@@ -470,5 +470,169 @@ class InstallerTests(unittest.TestCase):
                        env=self.env, check=True, capture_output=True)
 
 
+    # Importing the aliases from before SSC (issue #10)
+
+    def main_with(self, *args, answers=(), interactive=True):
+        output = io.StringIO()
+        output.isatty = lambda: interactive
+        with mock.patch.dict(os.environ, self.env), mock.patch("sys.argv", ["install.py", "--skip-deps", *args]), \
+                mock.patch("sys.stdin.isatty", return_value=interactive), \
+                mock.patch("builtins.input", side_effect=list(answers)) as prompt, \
+                mock.patch("sys.stdout", output):
+            installer.main()
+        return output.getvalue(), [call.args[0] for call in prompt.call_args_list]
+
+    def aliases_state(self):
+        return json.loads((self.home / "data/ssc/state.json").read_text())[".zshrc"].get("aliases")
+
+    def shell_aliases(self, names):
+        script = "for n in " + " ".join(names) + '; do print -r -- "$n=${aliases[$n]-none}"; done'
+        result = subprocess.run(["zsh", "--no-globalrcs", "-ic", script], env=self.env,
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        return dict(line.split("=", 1) for line in result.stdout.splitlines())
+
+    def test_a_clean_install_asks_nothing_about_aliases(self):
+        for zshrc in (None, "# nothing\nif x; then alias a=1; fi\n"):
+            with self.subTest(zshrc=zshrc):
+                shutil.rmtree(self.home)
+                self.home.mkdir()
+                if zshrc:
+                    (self.home / ".zshrc").write_text(zshrc)
+                output, prompts = self.main_with("install", "--yes", "--force-nano")
+                self.assertEqual(prompts, [])
+                self.assertFalse((self.home / installer.IMPORTED).exists())
+                self.assertEqual(self.aliases_state(), {"status": "none"})
+                self.assertEqual("could not be imported safely" in output, bool(zshrc))
+
+    def test_import_accepted_declined_and_canceled(self):
+        original = "alias ll='ls -la'\nalias gst='git status -sb'\nalias q='it'\\''s'\n"
+        (self.home / ".zshrc").write_text(original)
+        # X cancels before anything changes.
+        with self.assertRaises(KeyboardInterrupt):
+            self.main_with("install", "--yes", "--force-nano", answers=["x"])
+        self.assertEqual((self.home / ".zshrc").read_text(), original)
+        self.assertFalse((self.home / "SSC Backups").exists())
+        # No: nothing is imported, and nothing is asked again.
+        output, prompts = self.main_with("install", "--yes", "--force-nano", answers=["n"])
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("Import your aliases? [Y/n]", prompts[0])
+        self.assertIn("has 3 aliases that SSC can keep", output)
+        self.assertFalse((self.home / installer.IMPORTED).exists())
+        self.assertEqual(self.aliases_state(), {"status": "declined"})
+        output, prompts = self.main_with("update")
+        self.assertEqual(prompts, [])
+        self.assertNotIn("alias", output.lower().replace("aliases", ""))
+        # Yes, later, with the option: the aliases are used, exactly as written.
+        output, prompts = self.main_with("update", "--import-aliases")
+        self.assertEqual(prompts, [])
+        imported = self.home / installer.IMPORTED
+        self.assertIn(f"Imported 3 aliases into {imported}.", output)
+        self.assertEqual(oct(imported.stat().st_mode & 0o777), "0o600")
+        self.assertEqual(self.shell_aliases(["ll", "gst", "q"]),
+                         {"ll": "ls -la", "gst": "git status -sb", "q": "it's"})
+
+    def test_conflicts_are_named_and_yours_win_unless_you_say_no(self):
+        (self.home / ".zshrc").write_text("alias reload='echo mine'\nalias ls='ls -G'\nalias ll='ls -la'\n"
+                                          "alias gp='git push'\nalias o='echo local'\n")
+        (self.home / ".zshrc.local").write_text("alias o='echo local wins'\n")
+        mode = (self.home / ".zshrc.local").stat().st_mode
+        output, prompts = self.main_with("install", "--yes", "--force-nano", answers=["", "n"])
+        self.assertIn("2 names SSC or its plugins also use: ls, reload.", output)  # gp is the same as SSC's.
+        self.assertIn("Already in ~/.zshrc.local, which wins: o.", output)
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("Use your versions of ls, reload?", prompts[1])
+        text = (self.home / installer.IMPORTED).read_text()
+        self.assertIn("# SSC's version of these names is used. To use yours instead, remove the #:\n"
+                      "# alias -- reload='echo mine'\n# alias -- ls='ls -G'\n", text)
+        self.assertIn("# Also in ~/.zshrc.local, which wins over this file:\n# alias -- o='echo local'\n", text)
+        self.assertEqual((self.home / ".zshrc.local").read_text(), "alias o='echo local wins'\n")
+        self.assertEqual((self.home / ".zshrc.local").stat().st_mode, mode)
+        found = self.shell_aliases(["reload", "ll", "gp", "o"])
+        self.assertEqual(found, {"reload": "exec zsh -l", "ll": "ls -la", "gp": "git push", "o": "echo local wins"})
+
+    def test_yours_win_over_ssc_and_zshrc_local_wins_over_yours(self):
+        (self.home / ".zshrc").write_text("alias reload='echo mine'\nalias o='echo mine'\n")
+        (self.home / ".zshrc.local").write_text("alias o='echo local'\n")
+        self.main_with("install", "--yes", "--force-nano", answers=["", ""])
+        self.assertEqual(self.shell_aliases(["reload", "o"]), {"reload": "echo mine", "o": "echo local"})
+
+    def test_without_a_terminal_nothing_is_imported_and_the_way_is_shown_once(self):
+        (self.home / ".zshrc").write_text("alias ll='ls -la'\n")
+        result = self.execute("install", "--yes")
+        command = f"{self.repo / 'install.sh'} update --import-aliases"
+        self.assertIn(f"1 alias from your shell configuration before SSC is not in use. To import it, run: {command}",
+                      result.stdout)
+        self.assertFalse((self.home / installer.IMPORTED).exists())
+        self.assertNotIn("import", self.execute("update").stdout.lower())
+        self.assertNotIn("import", self.execute("install", "--yes").stdout.lower())
+        # The original stays the source, also after SSC replaced ~/.zshrc.
+        self.assertIn("Imported 1 alias", self.execute("update", "--import-aliases").stdout)
+        before = (self.home / installer.IMPORTED).read_bytes()
+        self.execute("update", "--import-aliases")
+        self.execute("update")
+        self.assertEqual((self.home / installer.IMPORTED).read_bytes(), before)  # Never twice.
+        # A v1.0.0 installation had no record: one hint at the next update, then quiet.
+        state = json.loads((self.home / "data/ssc/state.json").read_text())
+        del state[".zshrc"]["aliases"]
+        (self.home / installer.IMPORTED).unlink()
+        (self.home / "data/ssc/state.json").write_text(json.dumps(state))
+        self.assertIn("To import it, run:", self.execute("update").stdout)
+        self.assertNotIn("import", self.execute("update").stdout.lower())
+
+    def test_restore_removes_only_an_unchanged_import(self):
+        original = "alias ll='ls -la'\n"
+        for edited in (False, True):
+            with self.subTest(edited=edited):
+                shutil.rmtree(self.home)
+                self.home.mkdir()
+                (self.home / ".zshrc").write_text(original)
+                self.execute("install", "--yes", "--import-aliases")
+                imported = self.home / installer.IMPORTED
+                if edited:
+                    with imported.open("a") as file:
+                        file.write("alias mine=1\n")
+                result = self.execute("restore", "--yes")
+                self.assertEqual((self.home / ".zshrc").read_text(), original)
+                self.assertEqual(imported.exists(), edited)
+                self.assertEqual(f"Kept {imported}: you changed it." in result.stdout, edited)
+                backup = sorted((self.home / "SSC Backups").glob("*_pre-restore"))[-1]
+                self.assertTrue((backup / "home" / installer.IMPORTED).exists())
+
+    def test_an_interrupted_import_is_rolled_back(self):
+        (self.home / ".zshrc").write_text("alias ll='ls -la'\n")
+        real_write = installer.write
+
+        def failing_write(path, value):
+            if path.name == "state.json":
+                raise OSError("simulated failure")
+            real_write(path, value)
+
+        with mock.patch.object(installer, "write", side_effect=failing_write):
+            with self.assertRaisesRegex(OSError, "simulated failure"):
+                self.main_with("install", "--yes", "--force-nano", answers=[""])
+        self.assertEqual((self.home / ".zshrc").read_text(), "alias ll='ls -la'\n")
+        self.assertFalse((self.home / installer.IMPORTED).exists())
+
+    def test_symlinks_and_existing_files_are_never_written_through(self):
+        (self.home / ".zshrc").write_text("alias ll='ls -la'\n")
+        target = self.root / "elsewhere"
+        target.write_text("theirs\n")
+        (self.home / installer.IMPORTED).symlink_to(target)
+        result = self.execute("install", "--yes", "--import-aliases")
+        self.assertIn("already exists. SSC leaves it as it is", result.stdout)
+        self.assertEqual(target.read_text(), "theirs\n")
+        self.assertTrue((self.home / installer.IMPORTED).is_symlink())
+        self.execute("restore", "--yes")
+        self.assertTrue((self.home / installer.IMPORTED).is_symlink())
+
+    def test_unusual_home_paths(self):
+        self.home = self.root / "home with 'quote' and $dollar"
+        self.home.mkdir()
+        self.env.update(HOME=str(self.home), XDG_DATA_HOME=str(self.home / "data"))
+        (self.home / ".zshrc").write_text("alias ll='ls -la'\n")
+        self.execute("install", "--yes", "--import-aliases")
+        self.assertEqual(self.shell_aliases(["ll"]), {"ll": "ls -la"})
+
+
 if __name__ == "__main__":
     unittest.main()

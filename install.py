@@ -18,6 +18,9 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+import alias_import  # noqa: E402  (next to this file)
+
 FILES = {
     ".zshrc": "zshrc",
     ".zprofile": "zprofile",
@@ -537,6 +540,201 @@ def show_welcome(restore):
         print(f"To restore your original shell configuration, run: {restore}")
 
 
+# Aliases from the configuration before SSC (issue #10). The file is written
+# once, never changed by SSC again, and loaded after SSC's shortcuts and plugins
+# and before ~/.zshrc.local.
+IMPORTED = ".ssc-imported-aliases.zsh"
+ALIAS_STATES = ("imported", "declined", "none", "later", "existing")
+
+
+def ssc_names(mac, data):
+    """The names SSC's configuration and its Oh My Zsh plugins use, each with the
+    alias values it can have (None for a function). Read, never run."""
+    zshrc = (ROOT / "config" / "zshrc").read_text(encoding="utf-8")
+    names = {}
+    plugins = re.search(r"^plugins=\((.*)\)$", zshrc, re.M)[1].split() + (["macos"] if mac else [])
+    omz = data / "oh-my-zsh"
+    for file in sorted((omz / "lib").glob("*.zsh")) + [omz / "plugins" / name / f"{name}.plugin.zsh"
+                                                        for name in plugins]:
+        try:
+            text = file.read_bytes()
+        except OSError:
+            continue
+        for name, (value, _) in alias_import.parse(text)[0].items():
+            names.setdefault(name, set()).add(value)
+    for name, _, command in shortcut_rows(mac) + shortcut_rows(mac, "extras.zsh"):
+        if not name.startswith("."):
+            names.setdefault(name, set()).add(command)
+    for name in re.findall(r"^_ssc_want function (\S+) ", zshrc, re.M):
+        names.setdefault(name, set()).add(None)
+    return names
+
+
+def local_alias_names(home):
+    """Names ~/.zshrc.local defines or mentions as aliases. It wins anyway."""
+    local = home / ".zshrc.local"
+    if not local.is_file():
+        return set()
+    try:
+        found, skipped = alias_import.parse(local.read_bytes())
+    except OSError:
+        return set()
+    return set(found) | {name for _, name, _ in skipped if name}
+
+
+def listing(names, limit=8):
+    names = sorted(names)
+    return ", ".join(names[:limit]) + (f" and {len(names) - limit} more" if len(names) > limit else "")
+
+
+def plural(count, word, words=None):
+    return f"{count} {word if count == 1 else words or word + 's'}"
+
+
+def import_command(data):
+    if kept_installer(data):
+        return "ssc-update --import-aliases (or: ssc update --import-aliases)"
+    return shlex.join([str(ROOT / "install.sh"), "update", "--import-aliases"])
+
+
+def ask_yes_no(prompt):
+    while True:
+        try:
+            answer = input(prompt).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return None
+        if answer == "x":
+            return None
+        if answer in ("", "y", "yes", "n", "no"):
+            return answer in ("", "y", "yes")
+        print("Enter Y or N.")
+
+
+def import_file(label, found, skipped, off, local, data, home):
+    """The import file: the aliases, safely quoted, with what was left out."""
+    original = data / "original" / "zshrc"
+    shown = "~/" + str(original.relative_to(home)) if original.is_relative_to(home) else str(original)
+    lines = [
+        f"# Your aliases from before Sexy Shell Config, imported from {label} on {time.strftime('%Y-%m-%d')}.",
+        "# SSC loads this file after its own shortcuts and plugins, so these aliases win",
+        "# over them; ~/.zshrc.local loads after this file and wins over both.",
+        "# SSC never changes this file again: edit it, or delete it to stop using them.",
+        f"# Your original configuration: {shown} and the backups in ~/SSC Backups.",
+        "",
+    ]
+    active = [alias_import.definition(name, value) for name, (value, _) in found.items()
+              if name not in off and name not in local]
+    lines += active or ["# (none)"]
+    if any(name in local for name in found):
+        lines += ["", "# Also in ~/.zshrc.local, which wins over this file:"]
+        lines += ["# " + alias_import.definition(name, value) for name, (value, _) in found.items() if name in local]
+    if any(name in off and name not in local for name in found):
+        lines += ["", "# SSC's version of these names is used. To use yours instead, remove the #:"]
+        lines += ["# " + alias_import.definition(name, value) for name, (value, _) in found.items()
+                  if name in off and name not in local]
+    if skipped:
+        lines += ["", f"# Not imported from {label} (copy them into ~/.zshrc.local yourself if you need them):"]
+        lines += [f"#   line {line}: {name or 'an alias'} ({alias_import.REASONS[reason]})"
+                  for line, name, reason in skipped]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def plan_alias_import(home, data, previous, originals, choice, interactive, dry_run, mac):
+    """Decide on importing the aliases from the configuration before SSC.
+
+    Returns (change, state, note): the import file to write (or None), the
+    manifest entry and a line to show at the end. Asks only on a first
+    interactive installation that found aliases; otherwise the choice made
+    before, --import-aliases or --no-import-aliases decides, and a
+    noninteractive run imports nothing without that option.
+    """
+    state = previous.get(".zshrc", {}).get("aliases")
+    if choice is None and state is not None:
+        return None, state, None
+    path = home / IMPORTED
+    if path.exists() or path.is_symlink():
+        note = f"{path} already exists. SSC leaves it as it is and loads it." if choice or not previous else None
+        return None, state or {"status": "existing"}, note
+    if not previous:
+        before = originals.get(".zshrc")
+        label, source = "~/.zshrc", before[0] if before else None
+    else:
+        original = data / "original" / "zshrc"
+        before = snapshot(original) if previous.get(".zshrc", {}).get("original") else None
+        label, source = "your .zshrc from before SSC", before[0] if before else None
+    found, skipped = alias_import.parse(source) if source else ({}, [])
+    if not found:
+        note = None
+        if choice:
+            note = "Your configuration from before SSC has no aliases that SSC can import."
+        elif skipped and not previous:
+            note = (f"{plural(len(skipped), 'alias definition')} in {label} could not be imported safely "
+                    "(conditional, computed or unclear). Copy them into ~/.zshrc.local if you need them.")
+        return None, {"status": "none"}, note
+    if choice is False:
+        return None, {"status": "declined"}, None
+    names = ssc_names(mac, data)
+    conflicts = {name for name, (value, _) in found.items() if name in names and value not in names[name]}
+    local = local_alias_names(home) & set(found)
+    keep = True
+    if choice is None:
+        if previous or not interactive or dry_run:
+            if dry_run and not previous and interactive:
+                print(f"Would ask whether to import {plural(len(found), 'alias', 'aliases')} from {label}.")
+                return None, state, None
+            count = len(found)
+            note = (f"{plural(count, 'alias', 'aliases')} from your shell configuration before SSC "
+                    f"{'is' if count == 1 else 'are'} not in use. To import {'it' if count == 1 else 'them'}, "
+                    f"run: {import_command(data)}")
+            return None, {"status": "later"}, note
+        heading("Your aliases")
+        print(f"{label[0].upper()}{label[1:]} has {plural(len(found), 'alias', 'aliases')} that SSC can keep "
+              f"in ~/{IMPORTED}.")
+        if conflicts - local:
+            print(f"{plural(len(conflicts - local), 'name')} SSC or its plugins also use: "
+                  f"{listing(conflicts - local)}.")
+        if local:
+            print(f"Already in ~/.zshrc.local, which wins: {listing(local)}.")
+        if skipped:
+            print(f"{plural(len(skipped), 'other alias definition')} cannot be imported safely "
+                  "(conditional, computed or unclear); the file lists them by line.")
+        print("Your aliases load after SSC's shortcuts and plugins. Nothing from your old configuration runs.")
+        choice = ask_yes_no("Import your aliases? [Y/n] (X or Ctrl+C to cancel): ")
+        if choice is None:
+            raise KeyboardInterrupt
+        if not choice:
+            return None, {"status": "declined"}, None
+        if conflicts - local:
+            keep = ask_yes_no(f"Use your versions of {listing(conflicts - local)}? "
+                              "No keeps SSC's and leaves yours in the file, turned off. [Y/n] ")
+            if keep is None:
+                raise KeyboardInterrupt
+    if dry_run:
+        print(f"Would import {plural(len(found), 'alias', 'aliases')} from {label} into {path}.")
+        return None, state, None
+    content = import_file(label, found, skipped, set() if keep else conflicts, local, data, home)
+    used = len([name for name in found if name not in local and (keep or name not in conflicts)])
+    note = f"Imported {plural(used, 'alias', 'aliases')} into {path}."
+    if len(found) > used:
+        rest = len(found) - used
+        note += f" {plural(rest, 'other')} {'is' if rest == 1 else 'are'} in it, turned off, with the reason."
+    return (path, None, (content, 0o600)), {"status": "imported", "sha256": digest(content)}, note
+
+
+def plan_alias_removal(home, previous):
+    """On restore: remove the import file only when it is exactly as SSC wrote it."""
+    path = home / IMPORTED
+    if not (path.exists() or path.is_symlink()):
+        return None, None
+    state = previous.get(".zshrc", {}).get("aliases") or {}
+    if state.get("status") == "imported" and path.is_file() and not path.is_symlink():
+        current = snapshot(path)
+        if digest(current[0]) == state.get("sha256"):
+            return (path, current, None), None
+        return None, f"Kept {path}: you changed it. Your restored configuration does not load it."
+    return None, None
+
+
 def build_plan(home, previous, backups, command, allow_restore_edits=False, force_nano=True, extras=False):
     changes = []
     updated = {}
@@ -626,6 +824,9 @@ def main():
                         help="Force Nano in Zsh, Git, and sudoedit (default on for new installations).")
     parser.add_argument("--extras", action=argparse.BooleanOptionalAction,
                         help="Turn the optional extra aliases on or off (off for new installations, then remembered).")
+    parser.add_argument("--import-aliases", action=argparse.BooleanOptionalAction,
+                        help="Import the static aliases of your shell configuration from before SSC "
+                             "into ~/.ssc-imported-aliases.zsh (asked on a first interactive installation).")
     parser.add_argument("--macos-terminal", action="store_true", help="Manage Apple Terminal profile fonts.")
     parser.add_argument("--fonts", action="store_true",
                         help="Install the bundled MesloLGS NF fonts for your account (macOS).")
@@ -655,7 +856,7 @@ def main():
         iterm2_record = data / "iterm2-profile.json"
         allowed = {home / target for target in FILES}
         allowed.update(data / "original" / source for source in FILES.values())
-        allowed.update((state, font_record))
+        allowed.update((state, font_record, home / IMPORTED))
         interactive = sys.stdin.isatty() and sys.stdout.isatty()
         interrupted = snapshot(pending)
         if interrupted:
@@ -718,6 +919,18 @@ def main():
         changes, updated, originals = build_plan(
             home, previous, data / "original", args.command, restoring and args.yes, force_nano, bool(extras)
         )
+        imported = home / IMPORTED
+        if imported.is_file() and not imported.is_symlink():
+            originals[IMPORTED] = snapshot(imported)  # In the backup, too.
+        if args.command == "uninstall":
+            alias_change, alias_note = plan_alias_removal(home, previous)
+        else:
+            alias_change, alias_state, alias_note = plan_alias_import(
+                home, data, previous, originals, args.import_aliases, interactive, args.dry_run, mac)
+            if alias_state is not None:
+                updated[".zshrc"]["aliases"] = alias_state
+        if alias_change:
+            changes.append(alias_change)
         managed_paths = {home / target for target in FILES}
         managed_changes = [(path, before) for path, before, _ in changes if path in managed_paths]
         make_backup = bool(managed_changes) or (not manifest and args.command == "install")
@@ -831,6 +1044,8 @@ def main():
         print("Original shell configuration restored.")
     else:
         print("Done.")
+    if alias_note:
+        print(alias_note)
     if iterm2_status:
         show_iterm2_status(iterm2_status)
     if args.command == "install":
