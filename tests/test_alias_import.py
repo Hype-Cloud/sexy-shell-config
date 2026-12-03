@@ -161,5 +161,90 @@ alias gst='git status'
         self.assertEqual(self.parse(text)[0], {"gst": "git status"})
 
 
+    def test_removing_aliases_by_option_pattern_or_computed_name_is_respected(self):
+        cases = {
+            "unalias -a": "alias ll='ls -la'\nunalias -a\nalias kept=1\n",
+            "unalias -m": "alias gst='git status'\nalias ll=1\nunalias -m 'g*'\nalias kept=1\n",
+            "computed unalias": "alias ll=1\nn=ll\nunalias $n\nalias kept=1\n",
+            "unhash -a": "alias ll=1\nunhash -a ll\nalias kept=1\n",
+            "disable -a": "alias ll=1\ndisable -a ll\nalias kept=1\n",
+            "computed alias": "alias ll=1\nalias $n=other\nalias kept=1\n",
+            "eval": "alias ll=1\neval 'alias ll=2'\nalias kept=1\n",
+            "builtin unalias": "alias ll=1\nbuiltin unalias -a\nalias kept=1\n",
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                found, skipped = self.parse(text)
+                expected = {"kept": "1"} if label != "unalias -m" else {"ll": "1", "kept": "1"}
+                self.assertEqual(found, expected)
+                self.assertIn("later", {reason for _, name, reason in skipped if name in ("ll", "gst")}, skipped)
+
+    def test_zsh_options_that_change_quoting_or_globbing_make_a_value_unclear(self):
+        # With rc_quotes, '' inside single quotes is a quote; with extendedglob, ^ and # glob.
+        found, skipped = self.parse("alias q='it''s'\nalias x=a^b\nalias y=a#b\nalias z='a#b^c'\n")
+        self.assertEqual(found, {"z": "a#b^c"})
+        self.assertEqual({name for _, name, _ in skipped}, {"q", "x", "y"})
+
+
+    def test_braces_in_quotes_comments_expansions_and_escapes_do_not_end_a_function(self):
+        # Adapted from helpshell's parser tests (MIT, see THIRD_PARTY_NOTICES.md): each case
+        # once misplaced the end of a function in a brace-counting reader.
+        for text in (
+            "f() {\n    echo '}'\n}\nalias z=w\n",
+            'f() {\n    echo "}"\n}\nalias z=w\n',
+            'f() {\n    x=$(echo "{,a,b}")\n    echo $x\n}\nalias z=w\n',
+            "f() {\n    echo hi # closes } here\n    echo done\n}\nalias z=w\n",
+            "f() {\n    echo \\}\n    echo done\n}\nalias z=w\n",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.parse(text)[0], {"z": "w"})
+                # And the alias inside such a function stays conditional.
+                inner = text.replace("echo done", "alias inner=1").replace("    echo $x", "    alias inner=1")
+                self.assertNotIn("inner", self.parse(inner)[0])
+
+    def test_whatever_it_imports_zsh_defines_with_the_same_value(self):
+        # Every construct here is harmless to run: zsh itself is the reference.
+        text = r"""alias a1='one' a2="two words" a3=three\ four
+if false; then
+  alias a1=changed
+fi
+f() { alias a2=inside; }
+eval 'alias a3=evald'
+alias b1='x' b2=y b3=z
+unalias -m 'b[12]'
+alias c1=keep
+disable -a c1
+alias d1=1; alias d2=2
+setopt rc_quotes
+alias e1='it''s'
+unsetopt rc_quotes
+: <<'EOF'
+alias e2=in_heredoc
+EOF
+alias e3='after heredoc'
+alias g1="it's" g2='$HOME' g3='a\b' g4=\~
+alias h1='uses ; and | and &'
+case x in
+  x) alias h2=incase ;;
+esac
+alias h3=last
+"""
+        found, _ = self.parse(text)
+        with tempfile.NamedTemporaryFile("w", suffix=".zsh") as file:
+            file.write(text)
+            file.flush()
+            output = subprocess.run(["zsh", "-f", "-c", f"unalias -m '*'; source {file.name}; "
+                                     "for n v in ${(kv)aliases}; do print -rn -- $n$'\\0'$v$'\\0'; done"],
+                                    capture_output=True, text=True, check=True).stdout
+        fields = output.split("\0")[:-1]
+        actual = dict(zip(fields[::2], fields[1::2]))
+        for name, value in found.items():
+            self.assertEqual(actual.get(name), value, name)
+        # Removed, disabled or changed later: not imported.
+        for name in ("b1", "b2", "c1", "a1", "a2", "a3"):
+            self.assertNotIn(name, found)
+        self.assertGreaterEqual(set(found), {"b3", "e3", "g1", "g2", "g3", "h1", "h3"})
+
+
 if __name__ == "__main__":
     unittest.main()

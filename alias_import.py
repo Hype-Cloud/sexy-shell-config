@@ -10,6 +10,7 @@ commands, across several lines, with expansions ($, backticks, globs, ~), with
 options (global and suffix aliases) and names SSC reserves.
 """
 
+from fnmatch import fnmatchcase
 import re
 
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:@+!-]*\Z")
@@ -148,6 +149,8 @@ def _tokens(source):
             current = start()
             current.add(source[i:end + 1], text)
             current.quoted = True
+            if source[end + 1:end + 2] == "'":
+                current.dynamic = True  # 'a''b': with rc_quotes, a quote inside.
             if "\n" in text or end == len(source):
                 current.multiline = True
             line += text.count("\n")
@@ -239,7 +242,7 @@ def _tokens(source):
                 heredocs.append((delimiter, operator == "<<-"))
             continue
         current = start()
-        if char in "*?[]{}~" and not (char in "{}" and len(current.raw) == 0 and
+        if char in "*?[]{}~^#" and not (char in "{}" and len(current.raw) == 0 and
                                        (i + 1 >= len(source) or source[i + 1] in " \t\n;")):
             current.dynamic = True
         current.add(char)
@@ -301,7 +304,12 @@ def parse(source):
         command = words[position:]
         if command and isinstance(command[0], Word) and not command[0].quoted:
             name = "".join(command[0].text)
-            if name in ("alias", "unalias"):
+            if name in ("unalias", "unhash", "disable", "enable", "eval"):
+                _removal(name, command, mentions)
+            elif name == "alias":
+                if any(isinstance(w, Word) and w.dynamic and not NAME.match("".join(w.text).split("=", 1)[0])
+                       for w in command[1:]):
+                    _forget_all(mentions, command[0].line)  # A computed name: any alias.
                 _mention(name, command, before, after, position, stack, broken, mentions, skipped)
             elif any(isinstance(w, Word) and not w.quoted and "".join(w.text) == "{" for w in command[1:]):
                 broken = True  # A { that does not start a command: not followed.
@@ -320,6 +328,49 @@ def parse(source):
     return aliases, sorted(skipped, key=lambda item: (item[0], item[1] or ""))
 
 
+def _forget_all(mentions, line):
+    """A command that may change any alias: none defined before it is imported."""
+    for entries in mentions.values():
+        entries.append(("unalias", line, None))
+
+
+def _removal(kind, command, mentions):
+    """unalias, unhash -a, disable -a, enable -a and eval: the aliases they may
+    remove or change. When that cannot be known, it is every alias so far."""
+    line = command[0].line
+    words = command[1:]
+    if kind == "eval" or any(not isinstance(w, Word) or w.dynamic for w in words):
+        _forget_all(mentions, line)
+        return
+    texts = ["".join(w.text) for w in words]
+    options, names = set(), []
+    for index, text in enumerate(texts):
+        if text == "--":
+            names = texts[index + 1:]
+            break
+        if text.startswith(("-", "+")) and len(text) > 1:
+            options.update(text[1:])
+            continue
+        names = texts[index:]
+        break
+    if kind != "unalias":
+        if "a" not in options:
+            return  # Functions, commands or builtins, not aliases.
+        options.discard("a")
+    if options == {"s"}:
+        return  # Suffix aliases only, which are never imported.
+    if kind == "unalias" and "a" in options or options - {"m"}:
+        _forget_all(mentions, line)
+        return
+    if "m" in options:
+        if not all(re.fullmatch(r"[A-Za-z0-9_.:@+!*?\[\]-]*", name) for name in names):
+            _forget_all(mentions, line)  # A zsh pattern beyond *, ? and [...].
+            return
+        names = [known for known in mentions if any(fnmatchcase(known, name) for name in names)]
+    for name in names:
+        mentions.setdefault(name, []).append(("unalias", line, None))
+
+
 def _mention(kind, command, before, after, position, stack, broken, mentions, skipped):
     line = command[0].line
     arguments = command[1:]
@@ -330,10 +381,6 @@ def _mention(kind, command, before, after, position, stack, broken, mentions, sk
         name = "".join(argument.text).split("=", 1)[0]
         if NAME.match(name):
             names.append(name)
-    if kind == "unalias":
-        for name in names:
-            mentions.setdefault(name, []).append(("unalias", line, None))
-        return
     reason = None
     if broken:
         reason = "structure"

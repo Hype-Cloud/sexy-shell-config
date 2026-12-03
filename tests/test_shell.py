@@ -606,6 +606,31 @@ class ShellTests(unittest.TestCase):
         (self.home / "data/ssc/shortcuts-taken").unlink()
         self.assertEqual(self.zsh(early + "_ssc_tip_available cmd:reload || echo no").stdout.strip(), "no")
 
+    def test_a_function_in_zshrc_local_wins_over_an_alias_of_the_same_name(self):
+        # An alias defined before ~/.zshrc.local would turn its ll() { ... } into a parse error.
+        (self.home / ".zshrc").write_text("alias ll='ls -la'\n")
+        (self.home / ".zshrc.local").write_text("ll() { echo my ll }\nls () { echo my ls }\n")
+        self.program("eza")
+        self.install("--import-aliases")
+        for script in ("", "source ~/.zshrc; "):
+            with self.subTest(script=script):
+                result = self.zsh(script + "eval ll; eval ls")
+                self.assertEqual((result.stdout.split("\n")[:2], result.stderr), (["my ll", "my ls"], ""))
+
+    def test_an_import_file_that_is_a_link_or_writable_by_others_is_not_loaded(self):
+        self.install()
+        imported = self.home / ".ssc-imported-aliases.zsh"
+        elsewhere = self.home / "elsewhere.zsh"
+        elsewhere.write_text("alias linked=yes\n")
+        imported.symlink_to(elsewhere)
+        self.assertEqual(self.zsh("print -r -- ${aliases[linked]-none}").stdout.strip(), "none")
+        imported.unlink()
+        imported.write_text("alias shared=yes\n")
+        imported.chmod(0o666)
+        self.assertEqual(self.zsh("print -r -- ${aliases[shared]-none}").stdout.strip(), "none")
+        imported.chmod(0o600)
+        self.assertEqual(self.zsh("print -r -- ${aliases[shared]-none}").stdout.strip(), "yes")
+
     def test_occupied_ssc_and_long_form_names(self):
         self.program("ssc", "stata-ssc")
         self.install()

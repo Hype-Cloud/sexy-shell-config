@@ -58,6 +58,12 @@ exit codes pass through unchanged.
   function` lines and the Oh My Zsh files, read with the same parser
   (`ssc_names`). `alias_import.parse` must stay conservative: anything it
   cannot read with certainty is skipped with a reason, never guessed.
+  `config/zshrc` sources the file only through the glob qualifier
+  `(#qN.U^IW)` (plain file, owned by the user, not group- or world-writable),
+  and removes aliases whose name `~/.zshrc.local` defines as `NAME()` before
+  sourcing it (read with `$(<file)`, which does not fork), because Zsh would
+  expand the alias in the definition. Test inputs adapted from other projects
+  are listed in `THIRD_PARTY_NOTICES.md`, which ships in the release archive.
 - A future PowerShell port can keep the same model: one `ssc` function with
   subcommands, and shortcuts defined only where `Get-Command NAME` finds
   nothing.

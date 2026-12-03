@@ -504,8 +504,28 @@ fi
 
 # Your aliases from before SSC, if you imported them during the installation.
 # They win over SSC's shortcuts (defined only where a name is free) and plugins;
-# ~/.zshrc.local, next, wins over them.
-[[ ! -r ${ZDOTDIR:-$HOME}/.ssc-imported-aliases.zsh ]] || source "${ZDOTDIR:-$HOME}/.ssc-imported-aliases.zsh"
+# ~/.zshrc.local, next, wins over them. Loaded only as a plain file (not a
+# link) that is yours and that nobody else can change.
+() {
+  setopt localoptions extendedglob
+  typeset -ga _ssc_imported=( "${ZDOTDIR:-$HOME}/.ssc-imported-aliases.zsh"(#qN.U^IW) )
+}
+(( ! $#_ssc_imported )) || source "$_ssc_imported[1]"
+unset _ssc_imported
+
+# A function defined as NAME() in ~/.zshrc.local wins over an alias of that
+# name from above: zsh would expand the alias in the definition and stop with a
+# parse error. The file is only read here, never run.
+if [[ -r $HOME/.zshrc.local ]]; then
+  () {
+    setopt localoptions extendedglob
+    local line
+    for line in "${(@M)${(@f)$(<$HOME/.zshrc.local)}:#*\(\)*}"; do
+      [[ $line == [[:space:]]#(#b)([^[:space:]\(\)\;\&\|\<\>\$\`\"\'=]##)[[:space:]]#\(\)* ]] || continue
+      (( ! ${+aliases[$match[1]]} )) || builtin unalias -- "$match[1]"
+    done
+  }
+fi
 
 # Your own settings for this computer. They override everything above.
 # SSC's shortcuts are not defined yet, so an `unalias NAME` there, which

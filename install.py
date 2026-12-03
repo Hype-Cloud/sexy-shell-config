@@ -591,13 +591,36 @@ def plural(count, word, words=None):
     return f"{count} {word if count == 1 else words or word + 's'}"
 
 
-def import_command(data):
+def taken_by_you(name, home):
+    """Whether ~/.zshrc.local or the import file may define or turn off NAME
+    (as in the startup tip in config/zshrc): only read, never run."""
+    word = re.compile(r"(?:^|[^\w.-])" + re.escape(name) + r"(?:$|[^\w.-])")
+    definition = re.compile(r"\s*" + re.escape(name) + r"\s*\(")
+    for file in (home / ".zshrc.local", home / IMPORTED):
+        try:
+            text = file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if definition.match(line) or (re.search(r"alias|function|ssc_skip_shortcuts", line)
+                                           and word.search(line)):
+                return True
+    return False
+
+
+def import_command(data, home):
+    """The command that imports the aliases later. SSC's own commands only where
+    no other program and nothing in your configuration has their name (#11)."""
     if kept_installer(data):
-        return "ssc-update --import-aliases (or: ssc update --import-aliases)"
+        for name, command in (("ssc-update", "ssc-update"), ("ssc", "ssc update"),
+                              ("sexy-shell-config", "sexy-shell-config update")):
+            if not shutil.which(name) and not taken_by_you(name, home):
+                return f"{command} --import-aliases"
     return shlex.join([str(ROOT / "install.sh"), "update", "--import-aliases"])
 
 
-def ask_yes_no(prompt):
+def ask_choice(prompt, choices):
+    """One of CHOICES (the first is the default) for the answer, or None to cancel."""
     while True:
         try:
             answer = input(prompt).strip().lower()
@@ -605,15 +628,19 @@ def ask_yes_no(prompt):
             return None
         if answer == "x":
             return None
-        if answer in ("", "y", "yes", "n", "no"):
-            return answer in ("", "y", "yes")
-        print("Enter Y or N.")
+        if answer in ("", "yes") or answer in choices or answer == "no" and "n" in choices:
+            return choices[0] if answer in ("", "yes") else answer[0]
+        print(f"Enter {', '.join(c.upper() for c in choices[:-1])} or {choices[-1].upper()}.")
 
 
 def import_file(label, found, skipped, off, local, data, home):
     """The import file: the aliases, safely quoted, with what was left out."""
     original = data / "original" / "zshrc"
     shown = "~/" + str(original.relative_to(home)) if original.is_relative_to(home) else str(original)
+    # Paths and names go into comments: no line breaks or other control characters.
+    def printable(text):
+        return "".join(c if c.isprintable() else "?" for c in text)
+    shown = printable(shown)
     lines = [
         f"# Your aliases from before Sexy Shell Config, imported from {label} on {time.strftime('%Y-%m-%d')}.",
         "# SSC loads this file after its own shortcuts and plugins, so these aliases win",
@@ -634,9 +661,13 @@ def import_file(label, found, skipped, off, local, data, home):
                   if name in off and name not in local]
     if skipped:
         lines += ["", f"# Not imported from {label} (copy them into ~/.zshrc.local yourself if you need them):"]
-        lines += [f"#   line {line}: {name or 'an alias'} ({alias_import.REASONS[reason]})"
+        lines += [f"#   line {line}: {printable(name or 'an alias')} ({alias_import.REASONS[reason]})"
                   for line, name, reason in skipped]
-    return ("\n".join(lines) + "\n").encode()
+    text = "\n".join(lines) + "\n"
+    # Nothing but comments and alias definitions, whatever the paths and names.
+    if not all(not line or line.startswith(("#", "alias -- ")) for line in text.split("\n")):
+        raise ValueError("The import file would contain more than comments and aliases.")
+    return text.encode()
 
 
 def plan_alias_import(home, data, previous, originals, choice, interactive, dry_run, mac):
@@ -653,7 +684,12 @@ def plan_alias_import(home, data, previous, originals, choice, interactive, dry_
         return None, state, None
     path = home / IMPORTED
     if path.exists() or path.is_symlink():
-        note = f"{path} already exists. SSC leaves it as it is and loads it." if choice or not previous else None
+        info = path.lstat()
+        safe = stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022
+        note = (f"{path} already exists. SSC leaves it as it is and loads it." if safe else
+                f"{path} already exists. SSC leaves it as it is, but does not load it: only a plain file "
+                "that is yours and that nobody else can change is loaded.")
+        note = note if choice or not previous else None
         return None, state or {"status": "existing"}, note
     if not previous:
         before = originals.get(".zshrc")
@@ -685,7 +721,7 @@ def plan_alias_import(home, data, previous, originals, choice, interactive, dry_
             count = len(found)
             note = (f"{plural(count, 'alias', 'aliases')} from your shell configuration before SSC "
                     f"{'is' if count == 1 else 'are'} not in use. To import {'it' if count == 1 else 'them'}, "
-                    f"run: {import_command(data)}")
+                    f"run: {import_command(data, home)}")
             return None, {"status": "later"}, note
         heading("Your aliases")
         print(f"{label[0].upper()}{label[1:]} has {plural(len(found), 'alias', 'aliases')} that SSC can keep "
@@ -699,16 +735,17 @@ def plan_alias_import(home, data, previous, originals, choice, interactive, dry_
             print(f"{plural(len(skipped), 'other alias definition')} cannot be imported safely "
                   "(conditional, computed or unclear); the file lists them by line.")
         print("Your aliases load after SSC's shortcuts and plugins. Nothing from your old configuration runs.")
-        choice = ask_yes_no("Import your aliases? [Y/n] (X or Ctrl+C to cancel): ")
-        if choice is None:
-            raise KeyboardInterrupt
-        if not choice:
-            return None, {"status": "declined"}, None
         if conflicts - local:
-            keep = ask_yes_no(f"Use your versions of {listing(conflicts - local)}? "
-                              "No keeps SSC's and leaves yours in the file, turned off. [Y/n] ")
-            if keep is None:
-                raise KeyboardInterrupt
+            print("Y imports them and yours win; S imports them, but SSC's version of the names above wins "
+                  "(yours stay in the file, turned off); N imports nothing.")
+            answer = ask_choice("Import your aliases? [Y/s/n] (X or Ctrl+C to cancel): ", ("y", "s", "n"))
+        else:
+            answer = ask_choice("Import your aliases? [Y/n] (X or Ctrl+C to cancel): ", ("y", "n"))
+        if answer is None:
+            raise KeyboardInterrupt
+        if answer == "n":
+            return None, {"status": "declined"}, None
+        keep = answer == "y"
     if dry_run:
         print(f"Would import {plural(len(found), 'alias', 'aliases')} from {label} into {path}.")
         return None, state, None

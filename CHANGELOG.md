@@ -8,15 +8,20 @@
   whether to keep them, and only then. They go into
   `~/.ssc-imported-aliases.zsh`, which loads after SSC's shortcuts and plugins
   and before `~/.zshrc.local`: yours win over SSC's, and `~/.zshrc.local` still
-  wins over both. The question names conflicts with SSC and its plugins; a
-  second question can keep SSC's versions, leaving yours in the file, turned
-  off.
+  wins over both, also with a `NAME()` function. One question, Yes by
+  default, names conflicts with SSC and its plugins without showing values;
+  `s` keeps SSC's versions, leaving yours in the file, turned off.
 - Only plain, fixed `alias NAME=VALUE` lines are imported, with exactly their
   meaning. Conditional, computed, multi-line, global and suffix aliases are
-  skipped and listed by line. The old configuration is read as text and never
-  run.
+  skipped and listed by line, as are aliases removed later (`unalias -a`,
+  `unalias -m`, `unhash -a`, `disable -a`, `eval`, computed names) and values
+  that Zsh options could change. The old configuration is read as text and
+  never run.
+- The file is loaded only as a plain file, not a link, that is yours and that
+  nobody else can change. Its comments cannot carry code, whatever the paths.
 - Without a terminal nothing is imported; the installer shows how to do it
-  later with `ssc update --import-aliases`. `--no-import-aliases` declines.
+  later, with an SSC command that no other program or setting of yours has
+  taken (#11). `--no-import-aliases` declines.
   Existing installations get that hint once at their next update.
 - The file is written with the installer's backup and rollback, never
   overwritten, and removed by `ssc-restore` only while unchanged.

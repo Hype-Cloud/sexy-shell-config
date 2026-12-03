@@ -7,6 +7,7 @@ import platform
 from pathlib import Path
 import pty
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -536,11 +537,10 @@ class InstallerTests(unittest.TestCase):
                                           "alias gp='git push'\nalias o='echo local'\n")
         (self.home / ".zshrc.local").write_text("alias o='echo local wins'\n")
         mode = (self.home / ".zshrc.local").stat().st_mode
-        output, prompts = self.main_with("install", "--yes", "--force-nano", answers=["", "n"])
+        output, prompts = self.main_with("install", "--yes", "--force-nano", answers=["s"])
         self.assertIn("2 names SSC or its plugins also use: ls, reload.", output)  # gp is the same as SSC's.
         self.assertIn("Already in ~/.zshrc.local, which wins: o.", output)
-        self.assertEqual(len(prompts), 2)
-        self.assertIn("Use your versions of ls, reload?", prompts[1])
+        self.assertEqual(len(prompts), 1)
         text = (self.home / installer.IMPORTED).read_text()
         self.assertIn("# SSC's version of these names is used. To use yours instead, remove the #:\n"
                       "# alias -- reload='echo mine'\n# alias -- ls='ls -G'\n", text)
@@ -553,7 +553,7 @@ class InstallerTests(unittest.TestCase):
     def test_yours_win_over_ssc_and_zshrc_local_wins_over_yours(self):
         (self.home / ".zshrc").write_text("alias reload='echo mine'\nalias o='echo mine'\n")
         (self.home / ".zshrc.local").write_text("alias o='echo local'\n")
-        self.main_with("install", "--yes", "--force-nano", answers=["", ""])
+        self.main_with("install", "--yes", "--force-nano", answers=[""])
         self.assertEqual(self.shell_aliases(["reload", "o"]), {"reload": "echo mine", "o": "echo local"})
 
     def test_without_a_terminal_nothing_is_imported_and_the_way_is_shown_once(self):
@@ -619,11 +619,62 @@ class InstallerTests(unittest.TestCase):
         target.write_text("theirs\n")
         (self.home / installer.IMPORTED).symlink_to(target)
         result = self.execute("install", "--yes", "--import-aliases")
-        self.assertIn("already exists. SSC leaves it as it is", result.stdout)
+        self.assertIn("already exists. SSC leaves it as it is, but does not load it", result.stdout)
         self.assertEqual(target.read_text(), "theirs\n")
         self.assertTrue((self.home / installer.IMPORTED).is_symlink())
         self.execute("restore", "--yes")
         self.assertTrue((self.home / installer.IMPORTED).is_symlink())
+
+    def test_the_import_file_cannot_carry_code_through_paths_or_names(self):
+        self.env["XDG_DATA_HOME"] = str(self.home / "data\ntouch pwned-by-path\n#")
+        (self.home / ".zshrc").write_text("alias ll='ls -la'\nalias 'x;touch pwned-by-name'=1\n")
+        self.execute("install", "--yes", "--import-aliases")
+        text = (self.home / installer.IMPORTED).read_text()
+        self.assertTrue(all(line.startswith("#") or line.startswith("alias -- ") or not line
+                            for line in text.splitlines()), text)
+        subprocess.run(["zsh", "-f", "-c", f"source {shlex.quote(str(self.home / installer.IMPORTED))}"],
+                       cwd=self.home, check=True)
+        self.assertEqual(sorted(p.name for p in self.home.glob("pwned*")), [])
+
+    def test_the_later_import_command_names_a_command_that_is_ssc(self):
+        (self.home / ".zshrc").write_text("alias ll='ls -la'\n")
+        installer_copy = self.home / "data/ssc/installer"
+        programs = self.root / "bin"
+        programs.mkdir()
+        for name in ("ssc", "ssc-update"):
+            (programs / name).write_text("#!/bin/sh\n")
+            (programs / name).chmod(0o755)
+        self.env["PATH"] = f"{programs}:{self.env['PATH']}"
+        with mock.patch.object(installer, "kept_installer", return_value=True), \
+                mock.patch.object(installer, "ROOT", installer_copy):
+            with mock.patch.dict(os.environ, self.env):
+                command = installer.import_command(self.home / "data/ssc", self.home)
+        self.assertEqual(command, "sexy-shell-config update --import-aliases")
+        (programs / "sexy-shell-config").write_text("#!/bin/sh\n")
+        (programs / "sexy-shell-config").chmod(0o755)
+        with mock.patch.object(installer, "kept_installer", return_value=True), \
+                mock.patch.object(installer, "ROOT", installer_copy):
+            with mock.patch.dict(os.environ, self.env):
+                command = installer.import_command(self.home / "data/ssc", self.home)
+        self.assertEqual(command, f"{installer_copy / 'install.sh'} update --import-aliases")
+        # A function in ~/.zshrc.local takes the name, too.
+        (programs / "ssc-update").unlink()
+        (self.home / ".zshrc.local").write_text("ssc-update() { echo mine }\n")
+        with mock.patch.object(installer, "kept_installer", return_value=True), \
+                mock.patch.object(installer, "ROOT", installer_copy):
+            with mock.patch.dict(os.environ, self.env):
+                command = installer.import_command(self.home / "data/ssc", self.home)
+        self.assertEqual(command, f"{installer_copy / 'install.sh'} update --import-aliases")
+
+    def test_one_question_with_yours_as_the_default(self):
+        (self.home / ".zshrc").write_text("alias reload='echo mine'\nalias ll='ls -la'\n")
+        output, prompts = self.main_with("install", "--yes", "--force-nano", answers=["s"])
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("[Y/s/n]", prompts[0])
+        self.assertIn("1 name SSC or its plugins also use: reload.", output)
+        self.assertNotIn("echo mine", output)
+        self.assertIn("# alias -- reload='echo mine'", (self.home / installer.IMPORTED).read_text())
+        self.assertEqual(self.shell_aliases(["reload", "ll"]), {"reload": "exec zsh -l", "ll": "ls -la"})
 
     def test_unusual_home_paths(self):
         self.home = self.root / "home with 'quote' and $dollar"
