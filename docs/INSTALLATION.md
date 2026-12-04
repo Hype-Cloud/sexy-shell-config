@@ -98,7 +98,7 @@ Needs Bash and Python 3.9 or later. On a Mac, Homebrew must already be
 installed (`get.sh` installs it for you).
 
 ```sh
-version=v1.0.0
+version=v1.1.0
 curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/ssc-$version.tar.gz"
 curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/SHA256SUMS"
 grep "ssc-$version.tar.gz" SHA256SUMS | shasum -a 256 -c
