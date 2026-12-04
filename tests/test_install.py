@@ -215,6 +215,26 @@ class InstallerTests(unittest.TestCase):
                                          text=True).split()
         self.assertEqual(output, ["/opt/homebrew", "/opt/homebrew/bin"])
 
+    @unittest.skipUnless(Path("/opt/homebrew/bin/brew").exists() and platform.machine() == "arm64",
+                         "needs the native Homebrew on Apple silicon")
+    def test_the_native_homebrew_is_named_whether_or_not_shellenv_prints_anything(self):
+        # Newer Homebrew prints nothing from shellenv when its folders already lead
+        # PATH (a nested shell); older Homebrew, and newer with another PATH, print
+        # everything. Either way the shell must name the native Homebrew, once.
+        script = ('source "$1"; native=(${(M)fpath:#/opt/homebrew/share/zsh/site-functions}); '
+                  'print -r -- "$HOMEBREW_PREFIX $HOMEBREW_CELLAR $path[1] $#native"')
+        leading = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin"
+        for label, path, prefix in (("nested, unset", leading, None), ("nested, Intel", leading, "/usr/local"),
+                                    ("new shell, unset", "/usr/bin:/bin", None),
+                                    ("new shell, Intel", "/usr/local/bin:/usr/bin:/bin", "/usr/local")):
+            with self.subTest(label):
+                env = {"HOME": str(self.root), "PATH": path}
+                if prefix:
+                    env["HOMEBREW_PREFIX"] = prefix
+                output = subprocess.check_output(["/bin/zsh", "-fc", script, "zsh", ROOT / "config/ssc-brew.zsh"],
+                                                 text=True, env=env).split()
+                self.assertEqual(output, ["/opt/homebrew", "/opt/homebrew/Cellar", "/opt/homebrew/bin", "1"])
+
     def test_fastfetch_deb_is_installed_only_when_its_checksum_matches(self):
         def fake_run(content):
             def run(args, **kwargs):
@@ -294,6 +314,15 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(rc.read_text(), "# original\n")
         self.assertEqual(rc.stat().st_mode & 0o777, 0o640)
         self.assertFalse((self.home / ".zprofile").exists())
+
+    def test_backups_keep_the_startup_and_logo_settings(self):
+        data = self.home / "data/ssc"
+        data.mkdir(parents=True)
+        for name in ("tips-off", "status-off", "logo-color-off"):
+            (data / name).write_text("")
+        backup = installer.save_recovery_copy(self.home, {}, data, "pre-update")
+        self.assertEqual(sorted(p.name for p in (backup / "ssc-data").iterdir()),
+                         ["logo-color-off", "status-off", "tips-off"])
 
     def test_backup_exists_before_dependencies_run(self):
         rc = self.home / ".zshrc"
@@ -662,6 +691,13 @@ class InstallerTests(unittest.TestCase):
         subprocess.run(["zsh", "-f", "-c", f"source {shlex.quote(str(self.home / installer.IMPORTED))}"],
                        cwd=self.home, check=True)
         self.assertEqual(sorted(p.name for p in self.home.glob("pwned*")), [])
+
+    def test_the_import_file_names_the_line_that_may_change_any_alias(self):
+        (self.home / ".zshrc").write_text('alias gp="git push"\neval "$(zoxide init zsh)"\nalias cd=z\n')
+        self.execute("install", "--yes", "--import-aliases")
+        text = (self.home / installer.IMPORTED).read_text()
+        self.assertIn("#   line 1: gp (line 2 (eval) may change any alias, so SSC cannot check it)", text)
+        self.assertIn("\\builtin alias -- cd='z'", text)
 
     def test_the_later_import_command_names_a_command_that_is_ssc(self):
         (self.home / ".zshrc").write_text("alias ll='ls -la'\n")

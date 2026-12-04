@@ -183,6 +183,16 @@ real login shells through a pseudo-terminal and checks the startup overview
 with Powerlevel10k's instant prompt, `reload`, `status`, the compact layout and
 non-interactive shells. CI runs it on macOS and Linux.
 
+**A test `HOME` on a Mac isolates files, not settings.** macOS keeps app
+preferences per user account, not per `HOME`: `defaults` and AppleScript
+reach the real iTerm2 and Apple Terminal settings whatever `HOME` says.
+`--iterm2-profile`, which `get.sh` adds when iTerm2 is installed, and
+`restore` (and `uninstall`) read and may write iTerm2's default profile, and
+`--macos-terminal` changes Apple Terminal profiles. On your own Mac, test
+with `./install.sh` and without those options, or in a separate macOS user
+account or virtual machine. Fonts, the iTerm2 profile file and everything else
+go into the test `HOME`.
+
 ## Continuous integration and releases
 
 `.github/workflows/ci.yml` runs the tests on macOS and in Ubuntu and Debian

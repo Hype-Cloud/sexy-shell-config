@@ -35,6 +35,9 @@ REASONS = {
     "reserved": "a name SSC reserves",
     "control": "contains control characters",
     "later": "changed or removed later in the file",
+    # (key, line, command): an eval, unalias -a and the like, which may change
+    # any alias. It names that line, so the user sees why (#10).
+    "any": "line {line} ({command}) may change any alias, so SSC cannot check it",
     "structure": "after a part of the file SSC cannot read safely",
 }
 
@@ -253,6 +256,14 @@ def _tokens(source):
     return tokens
 
 
+def describe(reason):
+    """The text for a reason in parse()'s skipped list: a key, or (key, line, command)."""
+    if isinstance(reason, tuple):
+        key, line, command = reason
+        return REASONS[key].format(line=line, command=command)
+    return REASONS[reason]
+
+
 def _commands(tokens):
     """Group the tokens into simple commands: (words, operators before, operators after)."""
     commands, words, before = [], [], "\n"
@@ -274,7 +285,8 @@ def _commands(tokens):
 
 def parse(source):
     """Return (aliases, skipped): aliases as {name: (value, line)} in file order,
-    skipped as [(line, name or None, reason key)]."""
+    skipped as [(line, name or None, reason)], where reason is a key of REASONS
+    or, for "any", (key, line, command); describe() gives its text."""
     if isinstance(source, bytes):
         source = source.decode("utf-8", errors="surrogateescape")
     stack, broken = [], False
@@ -313,7 +325,7 @@ def parse(source):
             elif name == "alias":
                 if any(isinstance(w, Word) and w.dynamic and not NAME.match("".join(w.text).split("=", 1)[0])
                        for w in command[1:]):
-                    _forget_all(mentions, command[0].line)  # A computed name: any alias.
+                    _forget_all(mentions, command[0].line, "alias with a computed name")
                 _mention(name, command, before, after, position, stack, broken, mentions, skipped)
             elif any(isinstance(w, Word) and not w.quoted and "".join(w.text) == "{" for w in command[1:]):
                 broken = True  # A { that does not start a command: not followed.
@@ -327,15 +339,18 @@ def parse(source):
         elif kind == "skip" and len(entries) > 1 and entries[-2][0] == "import":
             skipped.append((entries[-2][1], name, "later"))
         elif kind == "unalias" and any(entry[0] == "import" for entry in entries):
-            skipped.append((max(entry[1] for entry in entries if entry[0] == "import"), name, "later"))
+            # value names the command when it may change any alias (_forget_all).
+            reason = ("any", line, value) if value else "later"
+            skipped.append((max(entry[1] for entry in entries if entry[0] == "import"), name, reason))
     aliases = dict(sorted(aliases.items(), key=lambda item: item[1][1]))
     return aliases, sorted(skipped, key=lambda item: (item[0], item[1] or ""))
 
 
-def _forget_all(mentions, line):
-    """A command that may change any alias: none defined before it is imported."""
+def _forget_all(mentions, line, command):
+    """A command that may change any alias: none defined before it is imported.
+    The entry keeps the command's name, so the reason can name it."""
     for entries in mentions.values():
-        entries.append(("unalias", line, None))
+        entries.append(("unalias", line, command))
 
 
 def _removal(kind, command, mentions):
@@ -344,7 +359,7 @@ def _removal(kind, command, mentions):
     line = command[0].line
     words = command[1:]
     if kind == "eval" or any(not isinstance(w, Word) or w.dynamic for w in words):
-        _forget_all(mentions, line)
+        _forget_all(mentions, line, kind)
         return
     texts = ["".join(w.text) for w in words]
     options, names = set(), []
@@ -364,11 +379,11 @@ def _removal(kind, command, mentions):
     if options == {"s"}:
         return  # Suffix aliases only, which are never imported.
     if kind == "unalias" and "a" in options or options - {"m"}:
-        _forget_all(mentions, line)
+        _forget_all(mentions, line, kind)
         return
     if "m" in options:
         if not all(re.fullmatch(r"[A-Za-z0-9_.:@+!*?\[\]-]*", name) for name in names):
-            _forget_all(mentions, line)  # A zsh pattern beyond *, ? and [...].
+            _forget_all(mentions, line, kind)  # A zsh pattern beyond *, ? and [...].
             return
         names = [known for known in mentions if any(fnmatchcase(known, name) for name in names)]
     for name in names:

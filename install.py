@@ -333,7 +333,7 @@ def lock(data, dry_run):
 
 
 BACKUPS = "SSC Backups"
-SETTINGS = ("state.json", "terminal-fonts.json", "iterm2-profile.json", "tips-off", "status-off")
+SETTINGS = ("state.json", "terminal-fonts.json", "iterm2-profile.json", "tips-off", "status-off", "logo-color-off")
 
 
 def save_recovery_copy(home, originals, data, reason):
@@ -714,7 +714,7 @@ def import_file(label, found, skipped, off, local, data, home):
                   if name in off and name not in local]
     if skipped:
         lines += ["", f"# Not imported from {label} (copy them into ~/.zshrc.local yourself if you need them):"]
-        lines += [f"#   line {line}: {printable(name or 'an alias')} ({alias_import.REASONS[reason]})"
+        lines += [f"#   line {line}: {printable(name or 'an alias')} ({alias_import.describe(reason)})"
                   for line, name, reason in skipped]
     text = "\n".join(lines) + "\n"
     # Nothing but comments and alias definitions, whatever the paths and names.

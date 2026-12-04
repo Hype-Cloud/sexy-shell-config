@@ -175,6 +175,10 @@ either way. There is no question when there is nothing to import.
   `disable -a`, `eval` or a computed name. The file lists them by line number, without their
   values. SSC never imports functions, variables, `PATH`, plugins or other
   settings, and does not follow files that your `.zshrc` loads.
+- **After an `eval`:** SSC cannot know what an `eval` line does without running
+  it, so no alias defined above it is imported, even a common one such as
+  `eval "$(zoxide init zsh)"`. The file names that line for each such alias;
+  copy the ones you want into `~/.zshrc.local`.
 - **Nothing runs:** SSC reads the old configuration as text. It never sources
   or runs it.
 - The file is yours: SSC never changes it again. Edit it, or delete it to
