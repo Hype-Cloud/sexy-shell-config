@@ -45,8 +45,9 @@ jobs:
           export HOME="$RUNNER_TEMP/home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin:/usr/sbin:/sbin"
           mkdir "$HOME"
           unset HOMEBREW_PREFIX HOMEBREW_CELLAR HOMEBREW_REPOSITORY TERM_PROGRAM
-          # Menu: 1 install, Enter for Force Nano, n for iTerm2.
-          printf '1\n\nn\n' | bash "$RUNNER_TEMP/get.sh"
+          # Menu: 1 install, Enter for Force Nano, n for iTerm2, y for Homebrew
+          # (the runner has Xcode, so there is no Command Line Tools question).
+          printf '1\n\nn\ny\n' | bash "$RUNNER_TEMP/get.sh"
       - name: Check the result
         shell: bash
         run: |
