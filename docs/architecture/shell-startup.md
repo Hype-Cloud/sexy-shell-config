@@ -9,7 +9,7 @@ flowchart TD
     Start["Load managed zshrc"] --> Init["Set up platform environment and release unchanged SSC shortcuts"]
     Init --> Greeting["On a terminal, show enabled overview, tip and update notice"]
     Greeting --> Instant["Load Powerlevel10k instant-prompt cache if present"]
-    Instant --> Integrations["Load available plugins, theme and tool integrations"]
+    Instant --> Integrations["Load available plugins, theme, prompt logo colors and tool integrations"]
     Integrations --> Import["Load eligible imported aliases"]
     Import --> Local["Source personal shell settings"]
     Local --> Register["Register SSC names that are still free"]
@@ -17,7 +17,7 @@ flowchart TD
 ```
 
 - **Startup output comes early.** Fastfetch, tips and the cached update notice run before the instant-prompt cache can redirect output. Tips that name shortcuts use an early availability estimate from current shell tables, local configuration text and saved collision names from the previous registration. Actual registration happens later. [Update notifications](update-notifications.md) describes the separate conditions for background checks.
-- **Integrations load where available.** Oh My Zsh loads from the SSC data directory and its self-update is disabled. Powerlevel10k comes from native Homebrew on macOS and the pinned checkout on Linux. SSC sources the user's `~/.zshrc.local` after integrations and imported aliases so their settings can take precedence. The explicit Nano setting and syntax highlighting are applied near the end.
+- **Integrations load where available.** Oh My Zsh loads from the SSC data directory and its self-update is disabled. Powerlevel10k comes from native Homebrew on macOS and the pinned checkout on Linux. Right after `~/.p10k.zsh`, `_ssc_logo_apply` colors the prompt's OS logo from the `_ssc_logo_pairs` table, keyed by the `ID` in `/etc/os-release` (read with Zsh builtins), unless `~/.p10k.zsh` chose its own colors. Systems without an entry, such as macOS, `NO_COLOR` and `logo color off` keep the monochrome entry ([Prompt logo](../USAGE.md#prompt-logo)). SSC sources the user's `~/.zshrc.local` after integrations and imported aliases so their settings can take precedence. The explicit Nano setting and syntax highlighting are applied near the end.
 - **Re-sourcing and restarting differ.** When the user sources `~/.zshrc` again, `_ssc_release` drops only unchanged SSC-owned shortcuts before names are reconsidered. A changed definition stays with the user. The `reload` command starts a new Zsh login shell with `exec zsh -l`.
 
 ## Command namespace

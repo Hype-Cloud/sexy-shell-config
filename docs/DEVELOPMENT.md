@@ -90,6 +90,20 @@ exit codes pass through unchanged.
   subcommands, and shortcuts defined only where `Get-Command NAME` finds
   nothing.
 
+## Prompt logo colors (issue #9)
+
+The prompt's OS icon (Powerlevel10k's `os_icon`) takes its colors from
+`_ssc_logo_pairs` in `config/zshrc`: one `'FOREGROUND BACKGROUND'` entry
+(256-color) per system, keyed by `ID` in `/etc/os-release` on Linux and by the
+lowercased platform elsewhere (`darwin`). `mono` is SSC's default pair, the
+one `config/p10k.zsh` sets; a system without an entry gets it. To color
+another distribution or platform, add one entry with at least 4.5:1 contrast
+between its two colors, and a test case in `tests/test_shell.py`; nothing else
+changes. SSC applies the colors after `~/.p10k.zsh` loads and only while that
+file still uses one of the pairs in the table, so colors a user chose stay.
+`logo color off` (`~/.local/share/ssc/logo-color-off`) and `NO_COLOR` select
+`mono`.
+
 ## What SSC installed, and removal commands (issue #16)
 
 - **Recording:** each installer step that installs something calls

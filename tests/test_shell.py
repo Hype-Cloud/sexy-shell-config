@@ -754,6 +754,67 @@ class ShellTests(unittest.TestCase):
         readme = next((self.home / "SSC Backups").glob("*_pre-install")).joinpath("README.txt").read_text()
         self.assertIn("install.sh restore", readme)
 
+    # logo color on / logo color off (#9)
+
+    def logo(self, script, os_release=None, platform="Linux", env=None):
+        """Run SCRIPT after pointing SSC at an os-release file with this content."""
+        path = self.root / "os-release"
+        path.unlink(missing_ok=True)
+        if os_release is not None:
+            path.write_text(os_release)
+        return self.zsh(f"_ssc_platform={platform} _ssc_os_release={path}; {script}", env)
+
+    def test_the_logo_color_comes_from_the_distribution_with_a_monochrome_fallback(self):
+        self.install()
+        colors = "_ssc_logo_colors; print -r -- $REPLY"
+        for content, expected in (
+                ('NAME="Ubuntu"\nID=ubuntu\nID_LIKE=debian\n', "232 166"),
+                ('PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nID="debian"\n', "231 161"),
+                ("ID=linuxmint\nID_LIKE=ubuntu\n", "232 7"),  # Its own icon: not Ubuntu's color.
+                ("ID=fedora\n", "232 7"), ("ID=mono\n", "232 7"), ("ID=\n", "232 7"),
+                ("NAME=nothing\n", "232 7"), (None, "232 7")):
+            with self.subTest(content=content):
+                self.assertEqual(self.logo(colors, content).stdout.strip(), expected)
+        # macOS keeps its look; NO_COLOR keeps the icon monochrome.
+        self.assertEqual(self.logo(colors, "ID=ubuntu\n", platform="Darwin").stdout.strip(), "232 7")
+        self.assertEqual(self.logo(colors, "ID=ubuntu\n", env={"NO_COLOR": "1"}).stdout.strip(), "232 7")
+        # The monochrome pair is the one ~/.p10k.zsh sets.
+        p10k = (self.home / ".p10k.zsh").read_text()
+        self.assertIn("POWERLEVEL9K_OS_ICON_FOREGROUND=232\n", p10k)
+        self.assertIn("POWERLEVEL9K_OS_ICON_BACKGROUND=7\n", p10k)
+
+    def test_a_new_system_needs_only_an_entry(self):
+        self.install()
+        script = "_ssc_logo_pairs[fedora]='231 25'; _ssc_logo_colors; print -r -- $REPLY"
+        self.assertEqual(self.logo(script, "ID=fedora\n").stdout.strip(), "231 25")
+        script = "_ssc_logo_pairs[darwin]='231 25'; _ssc_logo_colors; print -r -- $REPLY"
+        self.assertEqual(self.logo(script, platform="Darwin").stdout.strip(), "231 25")
+
+    def test_logo_color_off_and_on_are_remembered_and_leave_your_own_colors(self):
+        self.install()
+        show = "; _ssc_logo_apply; print -r -- $POWERLEVEL9K_OS_ICON_FOREGROUND $POWERLEVEL9K_OS_ICON_BACKGROUND"
+        mono = "POWERLEVEL9K_OS_ICON_FOREGROUND=232 POWERLEVEL9K_OS_ICON_BACKGROUND=7"
+        self.assertEqual(self.logo(mono + show, "ID=ubuntu\n").stdout.split(), ["232", "166"])
+        result = self.logo(mono + "; logo color off" + show, "ID=ubuntu\n")
+        self.assertIn("monochrome now", result.stdout)
+        self.assertEqual(result.stdout.split()[-2:], ["232", "7"])
+        self.assertTrue((self.home / "data/ssc/logo-color-off").is_file())
+        # Remembered by the next shells, and said by `logo color`.
+        self.assertEqual(self.logo(mono + show, "ID=ubuntu\n").stdout.split(), ["232", "7"])
+        self.assertIn("To color it, run: logo color on", self.zsh("logo color").stdout)
+        result = self.logo("POWERLEVEL9K_OS_ICON_FOREGROUND=232 POWERLEVEL9K_OS_ICON_BACKGROUND=166; "
+                           "ssc logo color on" + show, "ID=ubuntu\n")
+        self.assertIn("distribution's color", result.stdout)
+        self.assertEqual(result.stdout.split()[-2:], ["232", "166"])
+        self.assertFalse((self.home / "data/ssc/logo-color-off").exists())
+        # Colors of your own in ~/.p10k.zsh stay, whatever the setting.
+        result = self.logo("POWERLEVEL9K_OS_ICON_FOREGROUND=15 POWERLEVEL9K_OS_ICON_BACKGROUND=4; "
+                           "logo color off" + show, "ID=ubuntu\n")
+        self.assertIn("keeps them", result.stdout)
+        self.assertEqual(result.stdout.split()[-2:], ["15", "4"])
+        self.assertEqual(self.zsh("logo colour").returncode, 2)
+        self.assertEqual(self.zsh("logo").returncode, 2)
+
     # status on / status off
 
     def test_status_controls_the_startup_overview_and_still_works_by_hand(self):
