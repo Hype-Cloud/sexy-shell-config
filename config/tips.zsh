@@ -141,6 +141,7 @@ _ssc_startup_tip() {
   lines[1]=${lines[1]/SSC Tip:/$_ssc_c[tip]SSC Tip:$_ssc_c[reset]}
   (( ! ${_ssc_greeted:-0} )) || print -r -- ""  # One empty line below the greeting.
   print -rl -- $lines
+  _ssc_tip_shown=1
   # Commands in the alias color, keys in the shortcut color, the rest dimmed.
   local d=$_ssc_c[dim] c=$_ssc_c[name] k=$_ssc_c[key] r=$_ssc_c[reset] tips
   _ssc_name tips tips
@@ -260,6 +261,14 @@ _ssc_tips_controls() {
     rows+=("$tips on" "Show a short tip again when a terminal opens")
   else
     rows+=("$tips off" "Skip the short tip when a terminal opens")
+  fi
+  if [[ -r $_ssc_data/version ]]; then
+    _ssc_name update; local update=$REPLY
+    if [[ -e $_ssc_data/updates/notify-off ]]; then
+      rows+=("$update notify on" "Check GitHub for a new SSC release once a day and show a notice ($update check checks now)")
+    else
+      rows+=("$update notify off" "Stop the daily check for a new SSC release and its notice ($update check still works)")
+    fi
   fi
   print -r -- "$_ssc_c[head]Startup screen$_ssc_c[reset]"
   _ssc_tips_rows "${rows[@]}"
@@ -447,6 +456,9 @@ _ssc_help() {
       "edit;;ec zshconfig;Edit your personal shell settings (~/.zshrc.local)" \
       "reload;;reload;Restart Zsh to use changed settings" \
       "update;[--extras|--no-extras];ssc-update;Update SSC, or turn the extra aliases on or off" \
+      "update check;;;Ask GitHub now whether a newer SSC release exists" \
+      "update dismiss;;;Stop showing the notice for the release it names" \
+      "update notify;[on|off];;Turn the daily update check and its notice on or off" \
       "restore;;ssc-restore;Restore your original shell configuration" \
       "help;;;Show this list"; do
     command=${entry%%;*}; entry=${entry#*;}

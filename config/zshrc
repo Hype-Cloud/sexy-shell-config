@@ -259,8 +259,249 @@ _ssc_status() {
   _ssc_fastfetch "$@"
 }
 _ssc_alias status='_ssc_command status' # Show the system overview
+# Update notices (#12). At most once a day, an interactive shell asks GitHub in
+# the background which release is the latest, and later shells show a short
+# notice while it is newer than this installation. Nothing about this computer
+# is sent, nothing is downloaded or installed, and `ssc update notify off` stops
+# the requests themselves. Startup only reads small files here; it never waits
+# for the network and never prints from the background.
+_ssc_updates="$_ssc_data/updates"  # latest, checked, dismissed, notify-off
+_ssc_releases=https://github.com/Hype-Cloud/sexy-shell-config/releases
+
+# A file's first line in REPLY, without starting a process.
+_ssc_line() {
+  REPLY=''
+  [[ -f $1 && -r $1 ]] && IFS= read -r REPLY <"$1"
+  return 0
+}
+
+# Whether $1 is a stable release tag (vMAJOR.MINOR.PATCH, like the release workflow).
+_ssc_version() {
+  setopt localoptions extendedglob
+  [[ $1 == v(0|[1-9][0-9](#c0,8)).(0|[1-9][0-9](#c0,8)).(0|[1-9][0-9](#c0,8)) ]]
+}
+
+# Whether release $1 is newer than release $2 (both valid): number by number.
+_ssc_newer() {
+  local -a a=(${(s:.:)${1#v}}) b=(${(s:.:)${2#v}})
+  local i
+  for i in 1 2 3; do
+    (( a[i] == b[i] )) || return $(( a[i] < b[i] ))
+  done
+  return 1
+}
+
+# Whether the updates folder is safe to read and write: a real folder (not a
+# link) that is yours and that nobody else can change. With create, a missing
+# folder is made private first.
+_ssc_update_folder() {
+  setopt localoptions extendedglob
+  if [[ $1 == create && ! -e $_ssc_updates && ! -L $_ssc_updates ]]; then
+    ( umask 077; command mkdir -p -- "$_ssc_updates" ) 2>/dev/null
+  fi
+  local -a safe=( "$_ssc_updates"(#qN/U^IW) )
+  (( $#safe ))
+}
+
+# Failed checks in a row, in REPLY: 0 to 99, and 0 for anything unreadable.
+_ssc_update_failures() {
+  _ssc_line "$_ssc_updates/checked"
+  [[ $REPLY == [0-9](|[0-9]) ]] || REPLY=0
+}
+
+# The release to show a notice for, in REPLY; fails when there is none.
+_ssc_update_available() {
+  _ssc_update_folder || return 1
+  local installed
+  _ssc_line "$_ssc_data/version"; installed=$REPLY
+  _ssc_line "$_ssc_updates/latest"
+  _ssc_version "$installed" && _ssc_version "$REPLY" && _ssc_newer "$REPLY" "$installed"
+}
+
+# The startup notice, below the tip: one line, the commands on a second.
+_ssc_update_notice() {
+  [[ ! -e $_ssc_updates/notify-off && ! -L $_ssc_updates/notify-off ]] || return 0
+  _ssc_update_available || return 0
+  local latest=$REPLY
+  _ssc_line "$_ssc_updates/dismissed"
+  [[ $REPLY != "$latest" ]] || return 0
+  local d='' c='' t='' r='' width=80 update action
+  if (( $+functions[_ssc_tips_colors] )); then
+    _ssc_tips_colors
+    d=$_ssc_c[dim] c=$_ssc_c[name] t=$_ssc_c[tip] r=$_ssc_c[reset]
+  fi
+  (( ${COLUMNS:-0} <= 0 )) || width=$COLUMNS  # Set in every interactive shell; no subshell.
+  _ssc_name update; update=$REPLY
+  # Right below the tip; one empty line below the greeting when there is no tip.
+  (( ${_ssc_tip_shown:-0} || ! ${_ssc_greeted:-0} )) || print -r -- ""
+  print -r -- "$t↑ SSC $latest is available$r"
+  typeset -g _ssc_update_shown=$latest  # What ssc update dismiss dismisses in this shell.
+  local -a actions=("$update" "$update dismiss" "$update notify off")
+  local labeled="Update: ${actions[1]} · Skip this version: ${actions[2]} · Turn off: ${actions[3]}"
+  if (( width >= ${#labeled} + 3 )); then
+    print -r -- "   ${d}Update:$r $c${actions[1]}$r $d· Skip this version:$r $c${actions[2]}$r $d· Turn off:$r $c${actions[3]}$r"
+  elif (( width >= ${#${(j: · :)actions}} + 3 )); then
+    print -r -- "   $c${actions[1]}$r $d·$r $c${actions[2]}$r $d·$r $c${actions[3]}$r"
+  else
+    for action in $actions; do print -r -- "   $c$action$r"; done
+  fi
+}
+
+# Whether an automatic check is due: notices on, a release installation (an
+# installation from a checkout has no version to compare), and the last check
+# 24 hours ago, or longer after failures (48, 96, then 168 hours). Anything
+# in the way of the record (a folder or a link) stops automatic checks rather
+# than letting every shell check again.
+_ssc_update_due() {
+  setopt localoptions extendedglob
+  local stamp=$_ssc_updates/checked
+  [[ ! -e $_ssc_updates/notify-off && ! -L $_ssc_updates/notify-off && -r $_ssc_data/version ]] || return 1
+  [[ ! -L $stamp && ( -f $stamp || ! -e $stamp ) ]] || return 1
+  _ssc_update_failures
+  local hours=24
+  (( REPLY < 1 )) || hours=$(( REPLY >= 3 ? 168 : 24 << REPLY ))
+  local -a recent=( "$stamp"(#qN.mh-$hours) )
+  (( ! $#recent ))
+}
+
+# Write a small file of the updates folder in one step: a reader sees the old
+# or the new content. The text goes into a new private file with a unique name
+# (never through an existing file or link), which then replaces the old one;
+# a folder in the way is left alone.
+_ssc_update_write() {
+  local temp
+  [[ ! -d $1 ]] || return 1
+  temp=$(command mktemp "$_ssc_updates/.${1:t}.XXXXXX") || return 1
+  if print -r -- "$2" >| "$temp" && command mv -f -- "$temp" "$1"; then
+    return 0
+  fi
+  command rm -f -- "$temp"
+  return 1
+}
+
+# Ask GitHub for the latest stable release: REPLY is the tag, or why not.
+# GitHub's latest-release address leaves out drafts and pre-releases and
+# redirects to the release's tag; only that address is read, nothing else is
+# sent or downloaded, and the answer is only accepted as a valid version.
+_ssc_update_fetch() {
+  local out code url
+  if (( ! $+commands[curl] )); then
+    REPLY='curl is not installed.'
+    return 1
+  fi
+  out=$(command curl -q -sS --proto '=https' --connect-timeout 5 --max-time 10 \
+    -o /dev/null -w '%{http_code} %{redirect_url}' "$_ssc_releases/latest" 2>/dev/null) || {
+    REPLY='Could not reach GitHub. Check your internet connection and try again.'
+    return 1
+  }
+  code=${out%% *} url=${out#* }
+  if [[ $code == 3?? && $url == "$_ssc_releases/tag/"* ]] && _ssc_version "${url#$_ssc_releases/tag/}"; then
+    REPLY=${url#$_ssc_releases/tag/}
+    return 0
+  fi
+  case $code in
+    403|429) REPLY='GitHub is limiting requests from this network right now. Try again later.' ;;
+    404) REPLY='GitHub lists no SSC release.' ;;
+    *) REPLY="GitHub's answer did not name a valid SSC release (HTTP $code)." ;;
+  esac
+  return 1
+}
+
+# The automatic check, in a background process of its own: quiet, at most one
+# at a time (a lock left by a check that ended early expires after 10 minutes).
+_ssc_update_check_auto() {
+  setopt localoptions extendedglob
+  umask 077
+  local lock="$_ssc_updates/lock"
+  _ssc_update_folder create || return
+  if ! command mkdir -- "$lock" 2>/dev/null; then
+    local -a stale=( "$lock"(#qN/mm+10) )
+    (( $#stale )) && command rmdir -- "$lock" && command mkdir -- "$lock" || return
+  fi
+  {
+    # Checked by another shell, or notices turned off, in the meantime. A
+    # request that has already started still finishes and saves its answer.
+    _ssc_update_due || return
+    _ssc_update_failures
+    local failures=$REPLY
+    if _ssc_update_fetch; then
+      _ssc_update_write "$_ssc_updates/latest" "$REPLY" && _ssc_update_write "$_ssc_updates/checked" 0
+    else
+      _ssc_update_write "$_ssc_updates/checked" $(( failures + 1 ))
+    fi
+  } always {
+    command rmdir -- "$lock" 2>/dev/null
+  }
+}
+
+# ssc update check | dismiss | notify [on|off]
+_ssc_update_command() {
+  local update
+  _ssc_name update; update=$REPLY
+  case $1/$# in
+    check/1)
+      local installed
+      _ssc_line "$_ssc_data/version"; installed=$REPLY
+      if ! _ssc_update_fetch; then
+        print -u2 -r -- "SSC update check: $REPLY"
+        return 1
+      fi
+      local latest=$REPLY
+      # Saved for the notice like an automatic check; files are replaced whole,
+      # so this and a background check at the same time cannot mix them.
+      local saved=0
+      { _ssc_update_folder create && _ssc_update_write "$_ssc_updates/latest" "$latest" &&
+        _ssc_update_write "$_ssc_updates/checked" 0; } 2>/dev/null && saved=1
+      if ! _ssc_version "$installed"; then
+        print -r -- "The latest SSC release is $latest. This installation's version is unknown (installed from a folder, not a release)."
+      elif _ssc_newer "$latest" "$installed"; then
+        print -r -- "SSC $latest is available; you have $installed. To update, run: $update"
+      else
+        print -r -- "SSC $installed is up to date."
+      fi
+      (( saved )) || print -u2 -r -- "SSC could not save this in ${_ssc_updates/#$HOME/~}: it must be a folder of yours that nobody else can change." ;;
+    dismiss/1)
+      # The release this shell's notice showed, even if a check has saved a
+      # newer one since; otherwise the one a notice would show now.
+      local latest=${_ssc_update_shown-}
+      if [[ -z $latest ]]; then
+        if ! _ssc_update_available; then
+          print -r -- 'There is no SSC update to dismiss.'
+          return
+        fi
+        latest=$REPLY
+      fi
+      _ssc_update_folder create && _ssc_update_write "$_ssc_updates/dismissed" "$latest" || return
+      print -r -- "SSC $latest is no longer shown at startup. A newer release will be. To update anyway, run: $update" ;;
+    notify/1)
+      if [[ -e $_ssc_updates/notify-off || -L $_ssc_updates/notify-off ]]; then
+        print -r -- "Update notices are off. Turn them on with: $update notify on"
+      else
+        print -r -- "Update notices are on: SSC asks GitHub for the latest release at most once a day. Turn them off with: $update notify off"
+      fi ;;
+    notify/2)
+      case $2 in
+        off)
+          _ssc_update_folder create && _ssc_update_write "$_ssc_updates/notify-off" off || {
+            print -u2 -r -- "SSC could not save this in ${_ssc_updates/#$HOME/~}: it must be a folder of yours that nobody else can change."
+            return 1
+          }
+          print -r -- "Update notices are off, and SSC no longer asks GitHub for new releases by itself. Check by hand with: $update check" ;;
+        on)
+          command rm -f -- "$_ssc_updates/notify-off"
+          print -r -- 'Update notices are on. SSC asks GitHub for the latest release at most once a day.' ;;
+        *)
+          print -u2 -r -- "Usage: $update notify [on|off]"
+          return 2 ;;
+      esac ;;
+    *)
+      print -u2 -r -- "Usage: $update, $update check, $update dismiss, or $update notify [on|off]"
+      return 2 ;;
+  esac
+}
+
 if [[ -o interactive && -t 1 ]]; then
-  _ssc_greeted=0
+  _ssc_greeted=0 _ssc_tip_shown=0
   if [[ ! -e $_ssc_status_off ]] && (( $+commands[fastfetch] )); then
     if [[ $_ssc_platform == Linux ]]; then
       _ssc_fastfetch --pipe false
@@ -272,6 +513,10 @@ if [[ -o interactive && -t 1 ]]; then
     _ssc_greeted=1
   fi
   (( ! $+functions[_ssc_startup_tip] )) || _ssc_startup_tip
+  unset _ssc_update_shown
+  _ssc_update_notice
+  # The check for the next shells: detached, all output discarded, no waiting.
+  ! _ssc_update_due || _ssc_update_check_auto </dev/null >/dev/null 2>&1 &!
 fi
 # Show the greeting first. The instant prompt temporarily redirects stdout away
 # from the terminal, which would prevent the TTY check above from passing.
@@ -451,6 +696,10 @@ _ssc_myip() {
 # it only changes that setting using the installed version.
 _ssc_update() {
   local installer="$_ssc_data/installer" script
+  if [[ ${1-} == (check|dismiss|notify) ]]; then
+    _ssc_update_command "$@"
+    return
+  fi
   if (( $# )); then
     if [[ ! -r $installer/install.py ]]; then
       print -u2 'SSC update: The SSC installer copy is missing. Run the SSC installer again.'

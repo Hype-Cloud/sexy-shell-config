@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Update notices (#12)
+
+- When a newer stable release is out, the startup screen says so in one short
+  line below the tip, with the commands to update, to skip that release
+  (`ssc update dismiss`) and to turn notices off (`ssc update notify off`).
+  `ssc update check` checks by hand. Nothing is downloaded or installed
+  automatically; `ssc update` works as before.
+- At most once a day an interactive terminal asks GitHub in the background
+  which release is the latest. Nothing about you or your computer is sent,
+  startup never waits for it and nothing prints over the prompt. Failures
+  are quiet and back off; turning notices off stops the requests. Scripts,
+  non-interactive shells and installations from a folder never check.
+
 ### Keep your aliases (#10)
 
 - If the `~/.zshrc` that SSC replaces has aliases, the first installation asks

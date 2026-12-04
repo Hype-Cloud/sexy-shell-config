@@ -64,6 +64,22 @@ exit codes pass through unchanged.
   sourcing it (read with `$(<file)`, which does not fork), because Zsh would
   expand the alias in the definition. Test inputs adapted from other projects
   are listed in `THIRD_PARTY_NOTICES.md`, which ships in the release archive.
+- Update notices (issue #12) live in `config/zshrc`, before the startup
+  screen. Startup only reads `~/.local/share/ssc/version` (written by get.sh)
+  and the files in `~/.local/share/ssc/updates` (`latest`, `checked` with the
+  number of failures in a row, `dismissed`, `notify-off`) with `read` and a
+  glob qualifier for the age: no process starts unless a check is due. The
+  check runs as `_ssc_update_check_auto &!` with all output discarded, under a
+  `mkdir` lock that expires after 10 minutes and that it re-checks
+  `_ssc_update_due` under (so `notify off` stops a scheduled check), and asks only for the redirect
+  of `releases/latest` (`curl -q`, no body, 10-second limit). Every version
+  read from GitHub or from these files must match the release tag format
+  before it is compared (number by number) or printed. The folder must match
+  `(#qN/U^IW)`; files are written with `mktemp` in it and `mv` over the old
+  one (not `$$`, which background jobs and the shell share), never into a
+  folder; a `checked` that is not a plain file stops automatic checks. A
+  failure count outside 0–99 reads as 0, so no arithmetic warnings. Tests replace curl
+  with a fake that logs its arguments: no test may reach the network.
 - A future PowerShell port can keep the same model: one `ssc` function with
   subcommands, and shortcuts defined only where `Get-Command NAME` finds
   nothing.

@@ -71,6 +71,49 @@ short startup tip. `status off` / `status on` and `tips off` / `tips on` turn
 them off and on, independently. Your choice is kept across sessions and
 updates. `status` shows the overview at any time, and Ctrl+L clears the screen.
 
+### Update notices
+
+When a newer SSC release is out, the startup screen shows one more line below
+the tip, with the commands that act on it:
+
+```text
+↑ SSC v1.1.0 is available
+   Update: ssc update · Skip this version: ssc update dismiss · Turn off: ssc update notify off
+```
+
+| Command | What it does |
+| --- | --- |
+| `ssc update` | Update, as always: SSC never updates itself. |
+| `ssc update check` | Ask GitHub now and say whether a newer release exists. Works with notices off. |
+| `ssc update dismiss` | Stop showing the notice for this release. A newer release shows again. |
+| `ssc update notify off` / `on` | Stop or restart the daily check and its notice. Off stops the requests themselves, not just the notice. |
+
+- Notices are on by default and need no setup. The setting and a dismissed
+  release are kept across sessions, `reload` and updates, independently of
+  `tips` and `status`.
+- **How the check works:** at most once a day, an interactive shell on a
+  terminal opens GitHub's address for SSC's latest release in the background.
+  It sends nothing about you or this computer, waits for nothing at startup
+  and never prints over your prompt. The answer, a version number, is saved in
+  `~/.local/share/ssc/updates` (private to you); the next terminal shows the
+  notice from it. Drafts and pre-releases are never offered.
+- Failures stay quiet: offline, GitHub limiting requests or an unexpected
+  answer only delay the next check (48 hours, then 96, then a week until one
+  succeeds). `ssc update check` says what went wrong.
+- `ssc update notify off` takes effect at once: no check starts after it,
+  including one a terminal had just scheduled. A request already under way
+  (it takes at most 10 seconds) still finishes and saves its answer, which no
+  notice shows while notices are off.
+- `ssc update dismiss` skips the release that this terminal's notice showed,
+  even if a check has found a newer one since.
+- SSC reads and writes `~/.local/share/ssc/updates` only while it is a real
+  folder (not a link) of yours that nobody else can change, and never writes
+  through a link or into a folder inside it. A damaged file there is ignored
+  and replaced by the next check.
+- Scripts, non-interactive shells (including `ssh HOST COMMAND`) and
+  installations from a folder (with `./install.sh`, which have no release
+  version) never check and never show a notice.
+
 ### Everyday shortcuts
 
 - **Ctrl+R** searches your command history (fzf). Type a few letters, then
@@ -191,3 +234,10 @@ third-party services (GitHub, Homebrew, Apple and your Linux distribution's
 package servers). The optional `myip` command contacts api.ipify.org when you
 run it. Screenshots of the system overview can show your username and
 computer name.
+
+Update notices are the only requests SSC makes by itself: at most once a day,
+a request to github.com for the address of SSC's latest release
+([details](#update-notices)). It carries no SSC identifier, installed
+version, system or architecture information and no curl settings of yours;
+like any web request, it shows GitHub your IP address and that curl made it.
+`ssc update notify off` stops it.
