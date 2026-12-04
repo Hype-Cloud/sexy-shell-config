@@ -1,7 +1,8 @@
 # Research note: one install command for every shell (issue #7)
 
-Status: **research note, no proof of concept run yet.** Not part of v1.1.0.
-Written in December 2026. The current installation command stays unchanged.
+Status: **proof of concept run on Linux; Windows and macOS not verified yet.**
+Not part of v1.1.0. Written in December 2026. The current installation command
+stays unchanged.
 
 ## The real problem
 
@@ -20,55 +21,145 @@ with the same characters in:
 
 and on Windows 11 with no WSL, Git or Python.
 
-The obstacles below are hypotheses to test, not results:
+The obstacles:
 
 - **Downloading.**
   - In Windows PowerShell 5.1, `curl` is an alias of `Invoke-WebRequest`, so
     `curl -fsSL URL` fails to bind its parameters.
-  - PowerShell 7 has no `curl` alias and finds `curl.exe`, which Windows 10
-    1803+ ships.
-  - So the same word means two different programs on stock Windows.
-- **Executing.**
-  - Unix shells pipe into `sh` or `bash`. PowerShell needs `iex` or `&`, and
-    none of these exists in the other family.
-  - A shared subexpression such as `$(...)` parses in both, but its result is
-    run in different ways.
-- **Quoting.** Single and double quotes, `;`, `&&` (PowerShell 7 only) and
-  `|` behave differently, and Windows PowerShell 5.1 has no `&&`.
-- **Safety.**
-  - The issue rules out obfuscation and bypassing security policy, so tricks
-    such as `-ExecutionPolicy Bypass` or encoded commands are out.
-  - The command must stay short enough to read.
+  - PowerShell 7 has no `curl` alias and finds `curl.exe`.
+- **Executing.** Unix shells hand the script to `bash`. PowerShell needs `iex`.
+  Neither exists in the other family. On Windows, `bash` may even exist and
+  start WSL or Git Bash: the wrong installer must never run there.
+- **Quoting.** Quotes, `;`, `&&` (not in Windows PowerShell 5.1) and `|`
+  behave differently.
 
-## Proposed proof of concept, when a test environment exists
+Projects that support both, such as Deno, publish two commands side by side.
+No widely used single command was found.
 
-As the issue asks:
-- a standalone script that only **prints** the detected shell, OS, native
-  architecture and the installer URL it would use;
-- served from one URL;
-- tried with one literal command in every shell of the matrix:
-  - stock macOS Zsh and Bash 3.2;
-  - Ubuntu Bash and Zsh, also in WSL;
-  - Windows PowerShell 5.1 and PowerShell 7 on a Windows 11 without WSL.
+## The candidate
 
-Each candidate command is recorded with its exact output and exit code in
-each shell. A Ctrl+C test and a failed download test are part of it. Nothing
-is installed and nothing is changed on the host.
+```
+${1+'}; irm https://…/get.ps1 | iex #'}; bash -c "$(curl -fsSL https://…/get.sh)"
+```
 
-## Blocker in this session
+How each shell reads the same line:
 
-The PoC needs PowerShell to test the Windows side. PowerShell was not
-available here, and installing it into the test container was not permitted.
-A PoC tested only in Bash and Zsh would prove nothing about the hard part, so
-it is deferred instead of being written untested.
+- **Bash, Zsh, sh.**
+  - `${1+'…'}` expands to nothing: `$1`, the first argument, is not set in an
+    interactive shell, so the quoted text is never run.
+  - What remains is today's command, `bash -c "$(curl -fsSL …/get.sh)"`. It
+    keeps the terminal for the installer's questions and passes its exit
+    status on.
+- **PowerShell.**
+  - `${1+'}` is a variable with an unusual name, and it is empty.
+  - `irm … | iex` downloads and runs `get.ps1`.
+  - `#` starts a comment, so PowerShell never sees `bash -c …`. On Windows
+    with WSL or Git Bash, the Unix installer cannot start.
 
-## Recommendation until then
+Both halves are plain, familiar commands that can be read on their own. Only
+the `${1+'` … `#'}` frame needs a one-sentence explanation. Whether that
+counts as "readable and auditable" is a judgment call for the maintainer, not
+a technical result.
 
-- Keep two simple, auditable entry points:
+## Proof of concept
+
+The PoC is in [`poc/universal-command/`](../../poc/universal-command/):
+
+- `detect.sh` and `detect.ps1` only **print** the detected:
+  - shell;
+  - system (WSL included);
+  - native architecture (Rosetta and Windows emulation taken into account);
+  - installer URL they would use.
+
+  They stop with a clear error on unsupported systems. They install,
+  download and change nothing.
+- `ask.sh` and `ask.ps1` stand in for the installers in the dispatch test.
+  They ask one question; a "no" exits 3 in Bash and throws in PowerShell.
+- `run.py` types the exact line into real interactive shells through a
+  pseudo-terminal, served from `127.0.0.1`, and records each result. The
+  shells:
+  - Bash 5.2, Bash 3.2, Zsh 5.9, sh (dash);
+  - PowerShell 7.7 with PSReadLine.
+
+  [`results-linux.txt`](../../poc/universal-command/results-linux.txt) holds
+  the full transcript.
+
+PowerShell 7.7 was installed in a disposable Ubuntu 24.04 container from
+Microsoft's signed APT repository (key `BC52 8686 B50D 79E3 39D3 721C EB3E
+94AD BE12 29CF`).
+
+### Results on Linux (Ubuntu 24.04 container)
+
+In every case the user's shell stayed open (45 of 45 runs).
+
+| Shell | Detect | Answer yes | Answer no | Ctrl+C at the question | Download fails (404) |
+|---|---|---|---|---|---|
+| Bash 5.2 | ✅ get.sh | ✅ 0 | ✅ 3 | ✅ 130 | ⚠️ error shown, status 0 |
+| Bash 3.2 (also running the installer) | ✅ get.sh | ✅ 0 | ✅ 3 | ✅ 130 | ⚠️ as above |
+| Zsh 5.9 | ✅ get.sh | ✅ 0 | ✅ 3 | ✅ 130 | ⚠️ as above |
+| sh (dash) | ✅ get.sh | ✅ 0 | ✅ 3 | ✅ 130 | ⚠️ as above |
+| PowerShell 7.7 | ✅ get.ps1, refuses on Linux with a clear error | ✅ True | ✅ False | ✅ False | ✅ red error, False |
+| PowerShell 7.7, `curl` aliased as in 5.1 | ✅ unaffected | ✅ | ✅ | ✅ | ✅ |
+
+Edge cases:
+
+- **PowerShell with `Set-StrictMode -Version Latest` in the profile.** First
+  prints a red "variable `$1+'` has not been set" error, then runs normally.
+  The error is cosmetic, but a user may find it confusing.
+- **Bash after `set -- x` (`$1` set).** Prints the harmless error
+  `}; irm …: No such file or directory`, then runs the Bash half. The
+  PowerShell half never runs.
+- **fish and tcsh.** Stop with a parse error and run nothing, which is safe.
+  Neither is supported by SSC.
+- **Download errors in Bash, Zsh and sh** end with status 0, as with today's
+  README command. `curl` shows the error, and `bash -c ""` then succeeds.
+  - Appending `|| echo exit 1` inside the substitution made all four shells
+    exit 1, without changing a successful run.
+  - A cut-off download runs nothing, because `get.sh` calls `main` only on
+    its last line.
+
+### Requirements this puts on `get.ps1` (#6)
+
+- **Never call `exit`.** Under `irm | iex`, `exit` closes the user's window.
+  Fail with `throw` instead, as `detect.ps1` and `ask.ps1` do.
+- **Stop with a clear message in PowerShell on macOS or Linux.** That user
+  needs the same command in Bash or Zsh.
+- **Keep to Windows PowerShell 5.1 syntax.** No `&&`, `||`, `?:` or `??`.
+- **Integrity.** It is the same model as `get.sh`: the script comes over
+  HTTPS from the GitHub release and pins the SHA-256 of what it downloads
+  next.
+
+## Not verified yet
+
+These need real systems and cannot be emulated here:
+
+- Windows PowerShell 5.1 on stock Windows 11, without WSL, Git or Python;
+- PowerShell 7 on Windows, also with WSL and Git Bash installed;
+- Windows on ARM64;
+- macOS: Zsh, `/bin/bash` 3.2, Apple Silicon and Rosetta;
+- Bash and Zsh in WSL;
+- `cmd.exe`, where the line is expected to fail harmlessly.
+
+To test, paste this line, which runs only the printing scripts from this
+branch:
+
+```
+${1+'}; irm https://raw.githubusercontent.com/Hype-Cloud/sexy-shell-config/research/universal-command/poc/universal-command/detect.ps1 | iex #'}; bash -c "$(curl -fsSL https://raw.githubusercontent.com/Hype-Cloud/sexy-shell-config/research/universal-command/poc/universal-command/detect.sh)"
+```
+
+## Recommendation
+
+- **Technically, a single command looks feasible.** On Linux, the same line
+  dispatches correctly in every tested shell. Prompts, exit statuses and
+  Ctrl+C work, and the wrong installer cannot start.
+- **Do not replace the documented command yet.**
+  - It still has to pass the Windows and macOS rows above.
+  - `get.ps1` (#6) does not exist yet.
+  - The maintainer has to accept the `${1+'` … `#'}` frame as readable
+    enough.
+- **Until then, keep two simple entry points:**
   - today's `bash -c "$(curl -fsSL …/get.sh)"`;
-  - `irm …/get.ps1 | iex` from #6 once it exists.
-- Show them on OS tabs in the README, chosen by the reader.
-
-This matches the issue's fallback: reliability and security come before a
-single-command claim. Revisit when the PoC matrix above can be run on real
-macOS and Windows systems.
+  - `irm …/get.ps1 | iex` once #6 exists.
+- **Independently of #7**, the `|| echo exit 1` fix for download errors could
+  also apply to today's command. It is a separate decision and is not part of
+  v1.1.0.
