@@ -393,7 +393,11 @@ def render(inventory, data, home, available=None):
     for title in unchecked:
         lines += ["", f"{title}: SSC could not check which of the ones it installed are still there, "
                       "so it suggests no command for them."]
-    if lines:
-        lines += ["", f"SSC's own files stay in {shown(data)} and {shown(home / 'SSC Backups')}; "
-                      "delete them when you no longer need them."]
     return lines
+
+
+def own_files(data, home):
+    """The line every restore ends its summary with, whatever SSC installed (B4)."""
+    shown = lambda path: "~/" + str(path.relative_to(home)) if path.is_relative_to(home) else str(path)
+    return (f"SSC's own files stay in {shown(data)} and {shown(home / 'SSC Backups')}; "
+            "delete them when you no longer need them.")
