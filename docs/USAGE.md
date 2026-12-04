@@ -110,9 +110,10 @@ the tip, with the commands that act on it:
   folder (not a link) of yours that nobody else can change, and never writes
   through a link or into a folder inside it. A damaged file there is ignored
   and replaced by the next check.
-- Scripts, non-interactive shells (including `ssh HOST COMMAND`) and
-  installations from a folder (with `./install.sh`, which have no release
-  version) never check and never show a notice.
+- Scripts, non-interactive shells (including `ssh HOST COMMAND`), interactive
+  SSH sessions and installations from a folder (with `./install.sh`, which
+  have no release version) never check by themselves and never show a
+  notice. `ssc update check` works everywhere.
 
 ### Everyday shortcuts
 

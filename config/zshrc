@@ -108,8 +108,13 @@ _ssc_register() {
   taken=(${taken:#.*})
   _ssc_taken_before ''
   [[ "${taken[*]}" != "${_ssc_last_taken[*]}" ]] || return 0
-  { print -r -- "${taken[*]}" >| "$_ssc_taken_file"; } 2>/dev/null
   _ssc_last_taken=("${taken[@]}")
+  # Only a plain file is replaced, through a new file: never a link's target, never half-written.
+  [[ ! -e $_ssc_taken_file && ! -L $_ssc_taken_file || -f $_ssc_taken_file && ! -L $_ssc_taken_file ]] || return 0
+  local temp
+  temp=$(command mktemp "$_ssc_taken_file.XXXXXX" 2>/dev/null) || return 0
+  { print -r -- "${taken[*]}" >| "$temp" && command mv -f -- "$temp" "$_ssc_taken_file"; } 2>/dev/null ||
+    command rm -f -- "$temp"
   return 0
 }
 
@@ -118,7 +123,9 @@ _ssc_taken_before() {
   if (( ! ${+_ssc_last_taken} )); then
     typeset -ga _ssc_last_taken=()
     local text
-    [[ ! -r $_ssc_taken_file ]] || { IFS= read -r text <"$_ssc_taken_file"; _ssc_last_taken=(${=text}); }
+    # A plain file only: a FIFO or a device must not hold up the startup.
+    [[ ! -f $_ssc_taken_file || -L $_ssc_taken_file || ! -r $_ssc_taken_file ]] ||
+      { IFS= read -r text <"$_ssc_taken_file"; _ssc_last_taken=(${=text}); }
   fi
   (( ${_ssc_last_taken[(Ie)$1]} ))
 }
@@ -488,7 +495,11 @@ _ssc_update_command() {
           }
           print -r -- "Update notices are off, and SSC no longer asks GitHub for new releases by itself. Check by hand with: $update check" ;;
         on)
-          command rm -f -- "$_ssc_updates/notify-off"
+          command rm -f -- "$_ssc_updates/notify-off" 2>/dev/null
+          if [[ -e $_ssc_updates/notify-off || -L $_ssc_updates/notify-off ]]; then
+            print -u2 -r -- "SSC could not turn update notices on: remove ${_ssc_updates/#$HOME/~}/notify-off yourself."
+            return 1
+          fi
           print -r -- 'Update notices are on. SSC asks GitHub for the latest release at most once a day.' ;;
         *)
           print -u2 -r -- "Usage: $update notify [on|off]"
@@ -514,9 +525,12 @@ if [[ -o interactive && -t 1 ]]; then
   fi
   (( ! $+functions[_ssc_startup_tip] )) || _ssc_startup_tip
   unset _ssc_update_shown
-  _ssc_update_notice
-  # The check for the next shells: detached, all output discarded, no waiting.
-  ! _ssc_update_due || _ssc_update_check_auto </dev/null >/dev/null 2>&1 &!
+  # Not in SSH sessions (#12): no notice and no check of its own; `ssc update check` still works.
+  if [[ -z $SSH_CONNECTION$SSH_CLIENT$SSH_TTY ]]; then
+    _ssc_update_notice
+    # The check for the next shells: detached, all output discarded, no waiting.
+    ! _ssc_update_due || _ssc_update_check_auto </dev/null >/dev/null 2>&1 &!
+  fi
 fi
 # Show the greeting first. The instant prompt temporarily redirects stdout away
 # from the terminal, which would prevent the TTY check above from passing.
