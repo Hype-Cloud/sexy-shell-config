@@ -13,7 +13,8 @@
   which release is the latest. Nothing about you or your computer is sent,
   startup never waits for it and nothing prints over the prompt. Failures
   are quiet and back off; turning notices off stops the requests. Scripts,
-  non-interactive shells and installations from a folder never check.
+  non-interactive shells, SSH sessions and installations from a folder never
+  check by themselves.
 
 ### Keep your aliases (#10)
 

@@ -36,7 +36,7 @@ class ShellTests(unittest.TestCase):
         # system's programs besides the fakes.
         self.env = {key: value for key, value in os.environ.items()
                     if key not in ("ZDOTDIR", "WSL_DISTRO_NAME", "COLUMNS", "NO_COLOR")
-                    and not key.startswith("HOMEBREW_")}
+                    and not key.startswith(("HOMEBREW_", "SSH_"))}
         self.env.update(HOME=str(self.home), XDG_DATA_HOME=str(self.home / "data"), TERM="dumb",
                         PATH=f"{self.bin}:/usr/bin:/bin", HOMEBREW_PREFIX=str(self.root / "no-homebrew"))
 
@@ -547,6 +547,27 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(self.zsh(early.replace(" myip e;", ";").replace("unalias reload", "true")
                                   .replace("unfunction browse", "true") + check).stdout.split(),
                          ["reload", "browse", "docs", "ec", "myip", "o"])
+
+    def test_the_taken_names_file_is_never_written_through_a_link_or_read_from_a_fifo(self):
+        self.install()
+        (self.home / ".zshrc.local").write_text("alias reload='echo mine'\n")
+        taken = self.home / "data/ssc/shortcuts-taken"
+        taken.unlink(missing_ok=True)
+        victim = self.root / "victim"
+        victim.write_text("keep\n")
+        taken.symlink_to(victim)
+        self.assertEqual(self.zsh("true").returncode, 0)
+        self.assertEqual(victim.read_text(), "keep\n")
+        taken.unlink()
+        os.mkfifo(taken)  # Reading it would wait for a writer forever.
+        result = self.zsh("_ssc_taken_before reload; print done")
+        self.assertEqual(result.stdout.split()[-1:], ["done"])
+        taken.unlink()
+        # A plain file is replaced as a whole, with the names taken now.
+        self.zsh("true")
+        self.assertTrue(taken.is_file() and not taken.is_symlink())
+        self.assertIn("reload", taken.read_text().split())
+        self.assertEqual([p.name for p in taken.parent.glob("shortcuts-taken.*")], [])
 
     def test_extras_suffix_aliases_keep_existing_ones(self):
         self.fake_plugin("alias -s md=glow\n")
@@ -1070,6 +1091,30 @@ class ShellTests(unittest.TestCase):
         # Extra words are rejected.
         self.assertEqual(self.zsh("ssc update check now").returncode, 2)
         self.assertEqual(self.zsh("ssc update dismiss now").returncode, 2)
+
+    def test_ssh_sessions_get_no_notice_and_no_check_of_their_own(self):
+        self.released("v1.0.0")
+        self.fake_github()
+        self.updates.mkdir(mode=0o700)
+        (self.updates / "latest").write_text("v1.1.0\n")  # Known already; a check is due too.
+        for variable in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"):
+            with self.subTest(variable=variable):
+                output = self.start_terminal({variable: "192.0.2.1 50000 192.0.2.2 22"})
+                self.assertNotIn("is available", output)
+                self.assertEqual(self.curl_calls(), [])
+        # By hand it still works, and a local terminal shows the notice.
+        self.assertIn("SSC v1.1.0 is available", self.zsh("ssc update check", {"SSH_TTY": "/dev/pts/0"}).stdout)
+        self.assertIn("SSC v1.1.0 is available", self.start_terminal())
+
+    def test_turning_notices_on_says_when_it_did_not_work(self):
+        self.released("v1.0.0")
+        self.updates.mkdir(mode=0o700, exist_ok=True)
+        (self.updates / "notify-off").mkdir()  # Something rm -f cannot remove.
+        (self.updates / "notify-off" / "x").write_text("")
+        result = self.zsh("ssc update notify on")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not turn update notices on", result.stderr)
+        self.assertNotIn("Update notices are on", result.stdout)
 
     def test_update_files_are_never_written_through_links_or_into_folders(self):
         self.released("v1.0.0")
