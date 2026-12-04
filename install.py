@@ -1177,4 +1177,9 @@ if __name__ == "__main__":
         print("Canceled. Installed or updated packages may remain.", file=sys.stderr)
         sys.exit(130)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        # Ctrl+C during a step run with sudo reaches only that command (sudo
+        # gives it a terminal of its own), so the step ends with SIGINT.
+        if isinstance(error, subprocess.CalledProcessError) and error.returncode in (-signal.SIGINT, 130):
+            print("Canceled. Installed or updated packages may remain.", file=sys.stderr)
+            sys.exit(130)
         sys.exit(str(error))
