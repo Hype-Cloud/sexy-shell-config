@@ -95,17 +95,21 @@ exit codes pass through unchanged.
   runs as `--installed-by-get=homebrew|command-line-tools|python-apt|python-brew`.
   The inventory is `complete` only when it starts with the first
   installation; records of a component that is gone when SSC next installs
-  are dropped.
+  are dropped. What `get.sh` installed is not recorded if the run stops
+  before `install.py` starts; such components are then treated as
+  pre-existing (never offered), on purpose, rather than adding a second
+  record in `get.sh`.
 - **Shared logic** (`cleanup.summary` and `cleanup.render`): groups the
   records by channel, asks the channel's adapter what is still installed, keeps
-  the login shell's package and each adapter's `protected` names out, asks the
+  the adapter's `shell_package` (always) and `protected` names out, asks the
   adapter which others must stay (`kept`), and renders its command with
   `shlex.join`. iTerm2 is always a separate command. Nothing is ever executed
   except the adapters' read-only queries (`dpkg-query`, `apt-get -s`,
   `brew info --json=v2 --installed`, `brew list --cask`).
 - **An adapter** is a class with `title`, optional `note`, `protected`
   (`{name: reason}`), `shell_package`, and four methods: `supported()`,
-  `present(names)`, `kept(names)` (`{name: reason}`) and `command(names)`
+  `present(names)` (`None` when the query fails: restore then says it could
+  not check), `kept(names)` (`{name: reason}`) and `command(names)`
   (an argv, or `None` when no safe command exists, in which case the items
   are listed with that reason). A channel without an adapter, or whose
   adapter is not supported on this computer, is never offered.

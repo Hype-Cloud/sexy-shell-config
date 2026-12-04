@@ -1146,7 +1146,11 @@ def main():
         show_iterm2_status(iterm2_status)
     if args.command == "uninstall" and manifest:
         # Only text to copy: nothing is removed, and nothing is asked.
-        lines = cleanup.render(cleanup.load(data), data, home)
+        try:
+            lines = cleanup.render(cleanup.load(data), data, home)
+        except Exception as error:  # The restore itself succeeded: say why, and carry on.
+            lines = [f"SSC could not check what it installed ({type(error).__name__}: {error}),",
+                     "so it suggests no commands to remove anything."]
         if lines:
             heading("Installed by SSC")
             print("\n".join(lines))

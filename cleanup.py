@@ -23,7 +23,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import pwd
 import re
 import shlex
 import subprocess
@@ -33,6 +32,7 @@ import time
 INVENTORY = "inventory.json"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 +._@-]{0,99}\Z")  # Spaces: font file names.
 HOMEBREW = "/opt/homebrew/bin/brew"  # Only the native Apple silicon Homebrew.
+PYTHON = re.compile(r"python@3\.\d+\Z")  # Homebrew's Python formulae.
 FONT = re.compile(r"MesloLGS NF (Regular|Bold|Italic|Bold Italic)\.ttf\Z")  # The fonts SSC installs.
 
 
@@ -45,13 +45,6 @@ def run(args):
         return None
 
 
-def login_shell():
-    try:
-        return os.path.basename(pwd.getpwuid(os.getuid()).pw_shell)
-    except KeyError:
-        return ""
-
-
 # Records
 
 
@@ -61,7 +54,8 @@ def load(data):
         inventory = json.loads((data / INVENTORY).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(inventory, dict) or not isinstance(inventory.get("components"), list):
+    if not isinstance(inventory, dict) or inventory.get("version") != 1 \
+            or not isinstance(inventory.get("components"), list):
         return None
     components = [c for c in inventory["components"] if isinstance(c, dict)
                   and isinstance(c.get("channel"), str) and isinstance(c.get("name"), str)
@@ -124,22 +118,24 @@ class Apt:
     title = "APT packages"
     note = "APT keeps their configuration files and the packages they pulled in."
     protected = {"python3": "SSC's installer needs it to run again"}
-    shell_package = "zsh"
+    shell_package = "zsh"  # Always kept: the restored configuration and the next step use it.
 
     def supported(self):
         return platform.system() == "Linux" and os.access("/usr/bin/apt-get", os.X_OK)
 
     def present(self, names):
+        """The names still installed, or None when that cannot be checked."""
         result = run(["dpkg-query", "-W", "-f=${Package} ${Status}\n", *names])
         if result is None:
-            return set()
+            return None
         return {line.split()[0] for line in result.stdout.splitlines()
                 if line.endswith(" install ok installed")}
 
     def removes(self, names):
-        """What APT would remove with NAMES, from a simulation that changes nothing."""
+        """What APT would remove with NAMES, from a simulation that changes nothing;
+        None when it cannot tell, or when APT would install something in their place."""
         result = run(["apt-get", "-s", "remove", *names])
-        if result is None or result.returncode:
+        if result is None or result.returncode or any(line.startswith("Inst ") for line in result.stdout.splitlines()):
             return None
         return {line.split()[1] for line in result.stdout.splitlines() if line.startswith("Remv ")}
 
@@ -148,7 +144,7 @@ class Apt:
         for name in sorted(names):
             removed = self.removes([name])
             if removed is None:
-                kept[name] = "APT could not check what removing it would remove"
+                kept[name] = "APT could not confirm that removing it removes nothing else"
             elif removed - set(names):
                 kept[name] = "other installed packages depend on it"
         return kept
@@ -170,6 +166,7 @@ class BrewFormulae:
 
     def __init__(self):
         self._installed = None
+        self.failed = False
 
     def supported(self):
         return platform.system() == "Darwin" and os.access(HOMEBREW, os.X_OK)
@@ -180,9 +177,11 @@ class BrewFormulae:
             result = run([HOMEBREW, "info", "--json=v2", "--installed"])
             self._installed = {}
             try:
-                formulae = json.loads(result.stdout)["formulae"] if result and not result.returncode else []
-            except (ValueError, KeyError, TypeError):
+                formulae = json.loads(result.stdout)["formulae"]
+            except (AttributeError, ValueError, KeyError, TypeError):
                 formulae = []
+            if result is None or result.returncode or not isinstance(formulae, list):
+                self.failed, formulae = True, []
             for formula in formulae:
                 try:
                     names = {formula["name"], formula["full_name"], *formula.get("aliases", []),
@@ -199,13 +198,18 @@ class BrewFormulae:
         return next((full for full, (names, _) in self.installed().items() if name in names), None)
 
     def present(self, names):
-        return {name for name in names if self.resolve(name)}
+        present = {name for name in names if self.resolve(name)}
+        return None if self.failed else present
 
     def kept(self, names):
         removing = {self.resolve(name) for name in names}
         kept = {}
         for name in names:
             full = self.resolve(name)
+            if PYTHON.match(full or ""):  # As with APT's python3.
+                kept[name] = "SSC's installer needs it to run again"
+                removing.discard(full)
+                continue
             users = [other for other, (_, dependencies) in self.installed().items()
                      if full in dependencies and other not in removing]
             if users:
@@ -220,7 +224,7 @@ class BrewFormulae:
 class BrewCasks:
     """Apps SSC installed as Homebrew casks (Docker Desktop with the tools, iTerm2)."""
     title = "Homebrew casks"
-    note = "The apps' settings and data stay."
+    note = "Homebrew removes the apps but leaves their settings in place."
     protected = {}
     shell_package = None
 
@@ -229,13 +233,13 @@ class BrewCasks:
 
     def present(self, names):
         result = run([HOMEBREW, "list", "--cask"])
-        return set(result.stdout.split()) & set(names) if result and not result.returncode else set()
+        return set(result.stdout.split()) & set(names) if result and not result.returncode else None
 
     def kept(self, names):
         return {}
 
     def command(self, names):
-        # No --zap: the apps' settings and data stay.
+        # No --zap: the apps' settings stay.
         return [HOMEBREW, "uninstall", "--cask", *sorted(names)]
 
 
@@ -246,18 +250,18 @@ class Files:
     protected = {}
     shell_package = None
 
-    def __init__(self, records):
+    def __init__(self, records, home):
         self.records = {c["name"]: c for c in records if c["channel"] == "file"}
+        self.fonts = Path(home) / "Library/Fonts"
 
     def supported(self):
-        return True
+        return platform.system() == "Darwin"
 
     def path(self, name):
-        """Only the font files SSC installs, by absolute path."""
-        entry = self.records.get(name, {})
-        path = Path(entry.get("path", ""))
-        if path.is_absolute() and path.name == name and FONT.match(name):
-            return path
+        """Only where SSC puts them: one of its MesloLGS NF files in ~/Library/Fonts."""
+        path = self.records.get(name, {}).get("path")
+        if isinstance(path, str) and FONT.match(name) and Path(path) == self.fonts / name:
+            return self.fonts / name
         return None
 
     def present(self, names):
@@ -279,9 +283,9 @@ class Files:
         return ["rm", "--", *(str(self.path(name)) for name in sorted(names))]
 
 
-def adapters(records):
+def adapters(records, home):
     """The adapters of the channels SSC installs through, by channel name."""
-    return {"apt": Apt(), "brew-formula": BrewFormulae(), "brew-cask": BrewCasks(), "file": Files(records)}
+    return {"apt": Apt(), "brew-formula": BrewFormulae(), "brew-cask": BrewCasks(), "file": Files(records, home)}
 
 
 # Components that SSC installed but suggests no command for, with guidance.
@@ -299,12 +303,10 @@ GUIDANCE = {
 # The summary
 
 
-def summary(records, available=None, shell=None):
-    """Groups of (title, names, kept {name: reason}, command or None, separate) and
-    guidance lines, for the components still installed."""
-    available = adapters(records) if available is None else available
-    shell = login_shell() if shell is None else shell
-    groups, guidance = [], []
+def summary(records, available):
+    """Groups of (title, names, kept {name: reason}, command or None, separate),
+    guidance lines, and the titles of channels that could not be checked."""
+    groups, guidance, unchecked = [], [], []
     by_channel = {}
     for component in records:
         by_channel.setdefault(component["channel"], []).append(component)
@@ -319,6 +321,9 @@ def summary(records, available=None, shell=None):
             continue  # Unknown or another platform's channel: never offered.
         names = sorted({c["name"] for c in components})
         present = adapter.present(names)
+        if present is None:
+            unchecked.append(adapter.title)
+            continue
         if not present:
             continue
         # iTerm2 always on its own, so it can stay.
@@ -329,8 +334,8 @@ def summary(records, available=None, shell=None):
             if not part:
                 continue
             kept = {name: adapter.protected[name] for name in part if name in adapter.protected}
-            if adapter.shell_package in part and shell == "zsh":
-                kept[adapter.shell_package] = "your login shell is Zsh"
+            if adapter.shell_package in part:
+                kept[adapter.shell_package] = "your restored shell configuration runs in it"
             removable = [name for name in part if name not in kept]
             kept.update(adapter.kept(removable))
             removable = [name for name in removable if name not in kept]
@@ -339,18 +344,21 @@ def summary(records, available=None, shell=None):
                 kept.update(dict.fromkeys(removable, "SSC could not establish a safe command"))
             title = "iTerm2 (Homebrew cask)" if separate else adapter.title
             groups.append((title, part, kept, command, separate))
-    return groups, guidance
+    return groups, guidance, unchecked
 
 
-def render(inventory, data, home, available=None, shell=None):
+def render(inventory, data, home, available=None):
     """The lines to print after a restore, or [] when there is nothing to say."""
     lines = []
     if inventory is None:
+        if (data / INVENTORY).exists() or (data / INVENTORY).is_symlink():
+            return [f"SSC could not read its record of what it installed ({data / INVENTORY}),",
+                    "so it suggests no commands to remove anything."]
         return ["SSC does not know which packages this installation added: it was installed",
                 "before SSC kept a record of them, so it suggests no commands to remove them."]
-    available = adapters(inventory["components"]) if available is None else available
+    available = adapters(inventory["components"], home) if available is None else available
     available_adapters = {adapter.title: adapter for adapter in available.values()}
-    groups, guidance = summary(inventory["components"], available, shell)
+    groups, guidance, unchecked = summary(inventory["components"], available)
     shown = lambda path: "~/" + str(path.relative_to(home)) if path.is_relative_to(home) else str(path)
     if groups or guidance:
         lines.append("Still on this computer:")
@@ -369,8 +377,8 @@ def render(inventory, data, home, available=None, shell=None):
         notes = {getattr(available_adapters[title], "note", "") for title, command, _, separate in commands
                  if command and not separate and title in available_adapters}
         lines += sorted(note for note in notes if note)
-        lines.append("These remove only the listed items and keep your settings and data. Other programs may have "
-                     "started using them since SSC installed them.")
+        lines.append("These remove only the listed items, not your own files. SSC recorded them when it installed "
+                     "them: leave out any that you have since reinstalled yourself or that other programs now use.")
     for title, command, _, separate in commands:
         if command and separate:
             lines += ["", f"To remove iTerm2 too (its settings stay): {shlex.join(command)}"]
@@ -380,6 +388,9 @@ def render(inventory, data, home, available=None, shell=None):
                   "; ".join(f"{name} ({reason})" for name, reason in sorted(kept)) + "."]
     for title, note in guidance:
         lines += ["", f"{title}: {note}"]
+    for title in unchecked:
+        lines += ["", f"{title}: SSC could not check which of the ones it installed are still there, "
+                      "so it suggests no command for them."]
     if lines:
         lines += ["", f"SSC's own files stay in {shown(data)} and {shown(home / 'SSC Backups')}; "
                       "delete them when you no longer need them."]

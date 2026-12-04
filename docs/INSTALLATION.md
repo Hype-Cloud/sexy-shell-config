@@ -193,22 +193,32 @@ Still on this computer:
 Your restored shell does not need these removed. To remove them anyway, run what you want of:
   sudo apt-get remove eza fastfetch fzf zoxide zsh-autosuggestions zsh-syntax-highlighting
 APT keeps their configuration files and the packages they pulled in.
-These remove only the listed items and keep your settings and data. Other programs may have started using them since SSC installed them.
+These remove only the listed items, not your own files. SSC recorded them when it installed them: leave out any that you have since reinstalled yourself or that other programs now use.
 
-Left out of these commands: git (other installed packages depend on it); zsh (your login shell is Zsh).
+Left out of these commands: git (other installed packages depend on it); zsh (your restored shell configuration runs in it).
 ```
 
 - **Only what SSC installed:** SSC records a package, app or font when it
   installs it and it was not there before (`~/.local/share/ssc/inventory.json`).
   What you had before, what a package pulled in as a dependency, and anything
   SSC cannot trace is never offered. Installations from before SSC 1.1 have
-  no record: restore says so and suggests nothing for them.
+  no record: restore says so and suggests nothing for them. The record shows
+  what SSC installed, not who owns a package today: if you removed something
+  and reinstalled it yourself between two SSC runs, leave it out. If the
+  installation stops before the installer starts (for example, the download
+  fails after Homebrew or Python was installed), those are not recorded and
+  are never offered.
 - **Checked when restore runs:** only items still installed are listed. APT
   simulates each removal (`apt-get -s`, which changes nothing) and Homebrew's
-  dependency list is read: an item that something else needs, your login
-  shell (Zsh) and Python, which SSC's installer needs, stay out of the
-  commands with the reason. Fonts are offered only while they are exactly the
-  files SSC copied.
+  dependency list is read: an item that something else needs, Zsh (your
+  restored configuration and the next step use it) and Python (SSC's
+  installer needs it) stay out of the commands with the reason. APT items are
+  offered only when the simulation removes exactly them and installs
+  nothing. Fonts are offered only on a Mac, in `~/Library/Fonts`, while they
+  are exactly the files SSC copied.
+- **When a check fails:** if a package manager query fails or SSC cannot
+  read its record, restore says so and suggests no command for what it could
+  not check. The restore itself still succeeds.
 - **Per channel:** APT on Ubuntu and Debian (also in WSL: only the Linux
   packages, never Windows), the native Homebrew (`/opt/homebrew/bin/brew`) for
   formulae and casks on a Mac, `rm --` for the font files. iTerm2 gets its own

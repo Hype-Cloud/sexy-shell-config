@@ -90,9 +90,9 @@ class CleanupTests(unittest.TestCase):
             apt if path == "/usr/bin/apt-get" else brew if path == BREW else real_access(path, mode))))
         return stack
 
-    def render(self, components, complete=True, shell="bash"):
+    def render(self, components, complete=True, home=None):
         return "\n".join(cleanup.render({"complete": complete, "components": components},
-                                        self.data, self.home, shell=shell))
+                                        self.data, home or self.home))
 
     def command_lines(self, text):
         return [shlex.split(line) for line in text.splitlines()
@@ -118,7 +118,8 @@ class CleanupTests(unittest.TestCase):
                     (self.data / "inventory.json").write_text(content)
                 self.assertIsNone(cleanup.load(self.data))
                 text = "\n".join(cleanup.render(None, self.data, self.home))
-                self.assertIn("SSC does not know which packages", text)
+                self.assertIn("SSC does not know which packages" if content is None
+                              else "SSC could not read its record of what it installed", text)
                 self.assertNotIn("apt-get", text)
         # A record of a channel without an adapter, or of another platform, is not offered.
         with self.on("Linux", FakeApt({"eza"})):
@@ -136,11 +137,11 @@ class CleanupTests(unittest.TestCase):
         components = records("apt", "eza", "fzf", "zsh", "git", "python3", "removed-since") + \
             records("apt", "fastfetch", source="official .deb")
         with self.on("Linux", apt):
-            text = self.render(components, shell="zsh")
+            text = self.render(components)
         self.assertIn("APT packages: eza, fastfetch, fzf, git, python3, zsh", text)
         self.assertEqual(self.command_lines(text), [["sudo", "apt-get", "remove", "eza", "fastfetch", "fzf"]])
         self.assertIn("git (other installed packages depend on it)", text)
-        self.assertIn("zsh (your login shell is Zsh)", text)
+        self.assertIn("zsh (your restored shell configuration runs in it)", text)
         self.assertIn("python3 (SSC's installer needs it to run again)", text)
         self.assertNotIn("removed-since", text)
         # Only reading and simulating: never a real removal, purge or autoremove.
@@ -149,10 +150,12 @@ class CleanupTests(unittest.TestCase):
         for word in ("purge", "autoremove -y", "--force", "-y", "brew", "/opt/homebrew", "Library/Fonts",
                      "winget", "powershell", ".exe", "cmd"):
             self.assertNotIn(word, "\n".join(" ".join(c) for c in self.command_lines(text)))
-        # With a Bash login shell, Zsh can go too; as root, no sudo.
-        with self.on("Linux", FakeApt({"zsh"})), mock.patch.object(cleanup.os, "geteuid", return_value=0):
-            self.assertEqual(self.command_lines(self.render(records("apt", "zsh"), shell="bash")),
-                             [["apt-get", "remove", "zsh"]])
+        # Zsh stays whatever the login shell: the restore's next step starts it. As root, no sudo.
+        with self.on("Linux", FakeApt({"zsh", "eza"})), mock.patch.object(cleanup.os, "geteuid", return_value=0), \
+                mock.patch.dict(os.environ, SHELL="/bin/bash"):
+            text = self.render(records("apt", "zsh", "eza"))
+        self.assertEqual(self.command_lines(text), [["apt-get", "remove", "eza"]])
+        self.assertIn("zsh (your restored shell configuration runs in it)", text)
 
     def test_apt_without_a_safe_command_lists_and_explains(self):
         class Refusing(FakeApt):
@@ -166,7 +169,44 @@ class CleanupTests(unittest.TestCase):
             text = self.render(records("apt", "eza"))
         self.assertIn("APT packages: eza", text)
         self.assertEqual(self.command_lines(text), [])
-        self.assertIn("eza (APT could not check what removing it would remove)", text)
+        self.assertIn("eza (APT could not confirm that removing it removes nothing else)", text)
+
+    def test_apt_is_not_offered_when_removing_would_install_a_replacement(self):
+        class Replacing(FakeApt):
+            def __call__(self, args):
+                result = super().__call__(args)
+                if args[:2] == ["apt-get", "-s"]:
+                    return done(args, result.stdout + "Inst nano-tiny (8.4-1 Debian:13/stable [amd64])\n")
+                return result
+
+        with self.on("Linux", Replacing({"eza"})):
+            text = self.render(records("apt", "eza"))
+        self.assertEqual(self.command_lines(text), [])
+        self.assertIn("eza (APT could not confirm that removing it removes nothing else)", text)
+
+    def test_a_failed_query_is_said_not_hidden(self):
+        with self.on("Linux", lambda args: None):  # dpkg-query cannot run, or timed out.
+            text = self.render(records("apt", "eza"))
+        self.assertEqual(self.command_lines(text), [])
+        self.assertIn("APT packages: SSC could not check which of the ones it installed are still there, "
+                      "so it suggests no command for them.", text)
+        with self.on("Darwin", lambda args: done(args, "", 1)):
+            text = self.render(records("brew-formula", "eza") + records("brew-cask", "docker-desktop"))
+        self.assertEqual(self.command_lines(text), [])
+        self.assertIn("Homebrew formulae: SSC could not check", text)
+        self.assertIn("Homebrew casks: SSC could not check", text)
+
+    def test_an_unreadable_or_unknown_record_is_said_and_offers_nothing(self):
+        inventory = self.data / "inventory.json"
+        for content in ("{not json", json.dumps({"version": 2, "complete": True, "components": []}),
+                        json.dumps({"complete": True, "components": []})):
+            with self.subTest(content=content):
+                inventory.write_text(content)
+                self.assertIsNone(cleanup.load(self.data))
+                text = "\n".join(cleanup.render(cleanup.load(self.data), self.data, self.home))
+                self.assertIn("SSC could not read its record of what it installed", text)
+        inventory.unlink()
+        self.assertIn("before SSC kept a record", "\n".join(cleanup.render(None, self.data, self.home)))
 
     def test_wsl_gets_the_linux_guest_commands_only(self):
         with self.on("Linux", FakeApt({"eza"})), \
@@ -184,12 +224,13 @@ class CleanupTests(unittest.TestCase):
         components = (records("brew-formula", "eza", "fzf", "libgit2", "python@3.13", "zsh", "gone")
                       + records("brew-cask", "iterm2", "docker-desktop"))
         with self.on("Darwin", brew), mock.patch.object(cleanup.os, "access", side_effect=lambda p, m: p == BREW):
-            text = self.render(components, shell="zsh")
+            text = self.render(components)
         commands = self.command_lines(text)
-        self.assertIn([BREW, "uninstall", "eza", "fzf", "python@3.13"], commands)
+        self.assertIn([BREW, "uninstall", "eza", "fzf"], commands)
+        self.assertIn("python@3.13 (SSC's installer needs it to run again)", text)
         self.assertIn([BREW, "uninstall", "--cask", "docker-desktop"], commands)
         self.assertIn("libgit2 (other installed formulae depend on it)", text)
-        self.assertIn("zsh (your login shell is Zsh)", text)
+        self.assertIn("zsh (your restored shell configuration runs in it)", text)
         # iTerm2: never in the routine commands, on its own line, without --zap.
         self.assertIn(f"To remove iTerm2 too (its settings stay): {BREW} uninstall --cask iterm2", text)
         self.assertNotIn(["iterm2"], [c[-1:] for c in commands if "docker-desktop" in c])
@@ -230,7 +271,8 @@ class CleanupTests(unittest.TestCase):
     # Fonts
 
     def test_fonts_are_offered_only_while_they_are_the_files_ssc_installed(self):
-        fonts = self.home / "Library/Fonts with 'quote'"
+        home = self.root / "home with 'quote'"  # Copyable even so.
+        fonts = home / "Library/Fonts"
         fonts.mkdir(parents=True)
         components = []
         for name in ("MesloLGS NF Regular.ttf", "MesloLGS NF Bold.ttf", "MesloLGS NF Italic.ttf"):
@@ -240,18 +282,24 @@ class CleanupTests(unittest.TestCase):
         (fonts / "MesloLGS NF Bold.ttf").write_bytes(b"replaced by the user")
         (fonts / "MesloLGS NF Italic.ttf").unlink()
         (fonts / "MesloLGS NF Italic.ttf").symlink_to(fonts / "MesloLGS NF Regular.ttf")
-        # A record naming any other file is never offered, even when its checksum matches.
-        (self.home / "notes.txt").write_bytes(b"mine")
-        components += records("file", "notes.txt", path=str(self.home / "notes.txt"),
-                              sha256=hashlib.sha256(b"mine").hexdigest())
+        # A record naming any other file or place is never offered, even when its checksum matches.
+        elsewhere = home / "Documents"
+        elsewhere.mkdir()
+        for name in ("notes.txt", "MesloLGS NF Bold Italic.ttf"):
+            (elsewhere / name).write_bytes(b"mine")
+            components += records("file", name, path=str(elsewhere / name), sha256=hashlib.sha256(b"mine").hexdigest())
+        components += records("file", "MesloLGS NF Bold.ttf", path=None, sha256=None)  # Malformed: ignored.
         with self.on("Darwin", FakeBrew({})):
-            text = self.render(components)
+            text = self.render(components, home=home)
         self.assertEqual(self.command_lines(text), [["rm", "--", str(fonts / "MesloLGS NF Regular.ttf")]])
         # Copyable as it is: the shell reads back exactly that path.
         line = next(line for line in text.splitlines() if line.startswith("  rm --"))
         output = subprocess.run(["sh", "-c", line.strip().replace("rm --", "printf '%s\\n'", 1)],
                                 capture_output=True, text=True).stdout
         self.assertEqual(output, f"{fonts / 'MesloLGS NF Regular.ttf'}\n")
+        # Fonts are SSC's on macOS only.
+        with self.on("Linux", FakeApt(set())):
+            self.assertEqual(self.render(components, home=home), "")
 
     # Shared logic
 
@@ -275,15 +323,16 @@ class CleanupTests(unittest.TestCase):
 
         components = records("pacman", "eza", "glibc", "base", "gone", "zsh")
         lines = cleanup.render({"complete": True, "components": components}, self.data, self.home,
-                               available={"pacman": Pacman()}, shell="zsh")
+                               available={"pacman": Pacman()})
         text = "\n".join(lines)
         self.assertIn("pacman packages: base, eza, glibc, zsh", text)
         self.assertIn("  sudo pacman -R eza", text)
-        self.assertIn("base (the system needs it); glibc (everything needs it); zsh (your login shell is Zsh)", text)
+        self.assertIn("base (the system needs it); glibc (everything needs it); "
+                      "zsh (your restored shell configuration runs in it)", text)
         # An adapter that is not supported here offers nothing.
         Pacman.supported = lambda self: False
         self.assertEqual(cleanup.render({"complete": True, "components": components}, self.data, self.home,
-                                        available={"pacman": Pacman()}, shell="zsh"), [])
+                                        available={"pacman": Pacman()}), [])
 
     def test_an_incomplete_record_says_what_it_cannot_know(self):
         with self.on("Linux", FakeApt({"eza"})):
@@ -436,6 +485,18 @@ class RestoreOutputTests(unittest.TestCase):
         # Restore kept the record (for a later installation) and its own exit code.
         self.assertEqual(sorted(c["name"] for c in cleanup.load(home / "data/ssc")["components"]),
                          ["eza", "fzf", "git", "nano"])
+        # A failing cleanup check does not fail the restore, and is said.
+        with (repo / "cleanup.py").open("a") as source:
+            source.write("\n\ndef render(*args):\n    raise RuntimeError('query broke')\n")
+        install = subprocess.run([repo / "install.sh", "--skip-deps", "install", "--yes"], env=env,
+                                 capture_output=True, text=True)
+        self.assertEqual(install.returncode, 0, install.stderr)
+        result = subprocess.run([repo / "install.sh", "restore", "--yes"], env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Original shell configuration restored.", result.stdout)
+        self.assertIn("SSC could not check what it installed (RuntimeError: query broke),", result.stdout)
+        self.assertIn("so it suggests no commands to remove anything.", result.stdout)
+        self.assertIn("exec zsh -l", result.stdout)
 
 
 if __name__ == "__main__":
