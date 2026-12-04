@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## v1.1.0
+
+SSC now has one `ssc` command, keeps your aliases from before it, says when a
+new release is out, and lists what it installed after a restore. Nothing is
+downloaded, installed or removed without being asked, and nothing about you or
+your computer is sent.
 
 ### What SSC installed, after a restore (#16)
 
@@ -89,6 +94,13 @@
 - Setting up the shortcuts takes under 1 ms. On Ubuntu 24.04, the median
   interactive startup was 84.2 ms (before: 83.6 ms) in the same conditions,
   within the variation between runs.
+
+### Releases
+
+- A draft release can be created by hand from an existing tag
+  (`workflow_dispatch` with the tag), for a tag whose commit message
+  contains `[skip ci]` and therefore started no workflow. It runs the same
+  checks and never publishes the release.
 
 ## v1.0.0
 

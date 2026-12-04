@@ -148,6 +148,16 @@ reproducible from the tag. The workflow also scans the archive for secrets and
 checks it for private data before rendering `get.sh` with the archive's
 SHA-256.
 
+A tag on a commit whose message contains `[skip ci]` starts no workflow. For
+such a tag, run the release workflow by hand (`workflow_dispatch`) with the
+tag as input: it checks out exactly that tag, runs the same checks and creates
+the draft release. Without a tag it builds a `v0.0.0` test archive, kept as a
+workflow artifact. A draft is published only by hand.
+
+To release: update `CHANGELOG.md`, merge to `main` and wait for CI, tag that
+commit (`git tag -a vX.Y.Z -m "Sexy Shell Config vX.Y.Z"`), push the tag,
+check the draft release, its `SHA256SUMS` and `get.sh`, then publish it.
+
 ## Branches
 
 `variant/clt-bootstrap` keeps the earlier bootstrap that installed Apple's
