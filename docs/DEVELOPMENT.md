@@ -2,6 +2,10 @@
 
 [← Back to the README](../README.md)
 
+See [SSC architecture](ARCHITECTURE.md) for the component map and diagrams of
+installation, recovery, platform integration, cleanup, releases, update checks
+and shell configuration.
+
 ## Layout
 
 - `get.sh`: the one-line installer attached to each release. It asks the

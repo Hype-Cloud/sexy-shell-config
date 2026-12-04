@@ -1,0 +1,37 @@
+# Platform detection and dependencies
+
+[Architecture overview](../ARCHITECTURE.md)
+
+`get.sh` validates the OS and CPU before preparing a working Python 3.9+. On Linux, `install.py` makes the distribution decision by reading `ID` from `/etc/os-release`. It identifies WSL from the kernel release and uses the same Linux dependency path. A checkout starts at `install.sh`, which selects Python and delegates to the same installer. Both Bash entry points can relaunch under native ARM64 on an Apple Silicon Mac running under Rosetta.
+
+```mermaid
+flowchart TD
+    Start["Start release get.sh"] --> Host{"Supported OS and CPU?"}
+    Host -->|"Apple Silicon macOS"| Native["Use native ARM64 Bash"]
+    Host -->|"x86-64 Linux"| Linux["Reuse Python or offer APT installation"]
+    Host -->|"Other"| Stop["Stop with an error"]
+    Native --> Brew["Use native Homebrew or install its verified package"]
+    Brew --> Python["Find or install working Python"]
+    Python --> Archive["Download and verify the SSC archive"]
+    Linux --> Archive
+    Archive --> Detect{"install.py detect_platform"}
+    Local["Run local install.sh with Python"] --> Detect
+    Detect -->|"Unsupported OS, CPU or distribution"| Stop
+    Detect -->|"Restore, recover or skip-deps"| LocalOnly["Run the selected local operation"]
+    Detect -->|"macOS install or update"| MacDeps["Use native Homebrew formulae and pinned Oh My Zsh"]
+    Detect -->|"Ubuntu or Debian install or update"| AptDeps["Use APT, pinned checkouts and Fastfetch fallback"]
+    MacDeps --> Config["Apply the planned shell configuration"]
+    AptDeps --> Config
+```
+
+The dependency steps shown here run after installer planning and any required initial backup. Bootstrap dependencies precede archive verification. Download, trust-check or prerequisite failures stop the corresponding path before the next stage. See [Transactions and recovery](transactions-and-recovery.md) for what a failed run can leave behind.
+
+| Boundary | Implementation |
+| --- | --- |
+| Native macOS | The bootstrap uses `/opt/homebrew/bin/brew`. If it is missing, `ensure_homebrew` asks for consent and checks Apple notarization and Homebrew's Developer ID before invoking the privileged package installer. Optional Command Line Tools use Apple's update service or installer UI. Homebrew supplies Python if a suitable interpreter is unavailable. A local install expects Homebrew to be present when installing dependencies. |
+| Ubuntu, Debian and WSL | The bootstrap offers APT installation if Python is missing. `install_apt_dependencies` queries installed packages and uses APT for missing packages, including Zsh, with root or `sudo` as needed. Its package install uses a command-scoped noninteractive setting. |
+| Sources outside the package manager | Both platforms use a pinned Oh My Zsh checkout. Linux also uses pinned Powerlevel10k and, when needed, legacy fzf integration. `install_checkout` rejects an existing checkout at a different revision. Linux uses Fastfetch from APT when available, with a pinned official amd64 `.deb` and SHA-256 verification as the fallback when Fastfetch is missing and unavailable in APT. |
+
+The default path installs required tools. `--with-tools` expands the dependency set and allows selected upgrades on macOS. `--skip-deps` uses an environment provisioned separately. Restore and recovery skip shell dependency installation.
+
+See [get.sh](../../get.sh), [install.sh](../../install.sh), [install.py](../../install.py), [bootstrap tests](../../tests/test_get.py) and [installer tests](../../tests/test_install.py).
