@@ -926,8 +926,40 @@ class BootstrapTests(GetScriptBase):
         result = self.source("system=Darwin; ensure_python; echo \"python=$python\"", "", path=str(self.bin))
         self.assertEqual(result.returncode, 0, result.stderr)
         # Without Homebrew's own confirmation prompt.
-        self.assertEqual(self.log(), ["brew install python3 no_ask=1"])
+        # The first command only checks whether Python was there before (issue #16).
+        self.assertEqual(self.log(), ["brew list --formula python3 no_ask=1", "brew install python3 no_ask=1"])
         self.assertIn(f"python={self.brew.parent / 'python3'}", result.stdout)
+
+    def test_python_is_reported_as_installed_by_ssc_only_when_it_was_missing(self):
+        # For the list after a restore (issue #16): install.py gets --installed-by-get.
+        self.log_tool("sudo", 'exec "$@"\n')
+        self.log_tool("id", 'echo 1000\n')
+        state = self.root / "python-installed"
+        self.tool("dpkg-query", f'[ -e "{state}" ] && printf "install ok installed"; exit 0\n')
+        self.log_tool("apt-get", f'[ "$1" = install ] && : > "{state}" && printf "#!/bin/sh\\nexit 0\\n" > "{self.bin}/python3" '
+                                 f'&& /bin/chmod +x "{self.bin}/python3"; exit 0\n')
+        result = self.source("system=Linux; got_by_get=(); ensure_python; echo \"got=${got_by_get[@]+${got_by_get[*]}}\"", "y\n",
+                             path=str(self.bin))
+        self.assertIn("got=python-apt", result.stdout, result.stderr)
+        # Already installed (but not found as a working Python): not SSC's.
+        (self.bin / "python3").unlink()
+        result = self.source("system=Linux; got_by_get=(); ensure_python; echo \"got=${got_by_get[@]+${got_by_get[*]}}\"", "y\n",
+                             path=str(self.bin))
+        self.assertIn("got=\n", result.stdout + "\n")
+        # Homebrew's Python on a Mac, the same way.
+        self.tool("xcode-select", "exit 2\n")
+        self.brew.parent.mkdir(parents=True)
+        for listed, expected in ((1, "got=python-brew"), (0, "got=")):
+            with self.subTest(listed=listed):
+                (self.brew.parent / "python3").unlink(missing_ok=True)
+                (self.bin / "python3").unlink(missing_ok=True)
+                self.brew.write_text(f'#!/bin/sh\n[ "$1" = list ] && exit {listed}\n'
+                                     f'printf "#!/bin/sh\\nexit 0\\n" > "{self.brew.parent}/python3"\n'
+                                     f'/bin/chmod +x "{self.brew.parent}/python3"\n')
+                self.brew.chmod(0o755)
+                result = self.source("system=Darwin; got_by_get=(); ensure_python; echo \"got=${got_by_get[@]+${got_by_get[*]}}\"", "",
+                                     path=str(self.bin))
+                self.assertEqual(result.stdout.strip().splitlines()[-1], expected, result.stderr)
 
     def test_a_homebrew_python_that_does_not_run_on_this_macos_asks_for_the_update(self):
         self.tool("xcode-select", "exit 2\n")

@@ -226,6 +226,7 @@ ensure_homebrew() {
       fail 'Homebrew could not be installed. Read the messages above, fix the problem and run the SSC installer again.'
     fail "Homebrew finished, but ${SSC_BREW%/bin/brew} is missing. SSC needs the native Apple silicon Homebrew."
   fi
+  got_by_get+=(homebrew)  # For the list after a restore (issue #16).
   # The optional Command Line Tools use the same password. The authorization
   # is kept alive only for that step and forgotten right after it, before
   # Homebrew or any other code from the internet runs.
@@ -332,6 +333,7 @@ install_command_line_tools_steps() {
       # shellcheck disable=SC2024 # The log belongs to the user on purpose.
       ( trap '' INT; exec sudo -n softwareupdate -i "$label" ) >>"$log" 2>&1 &
       installing=$!
+      got_by_get+=(command-line-tools)
       set +m
       code=0
       progress 'Installing' "$installing" "$log" 0 leave "$SSC_CLT_STALL_LIMIT" || code=$?
@@ -385,6 +387,7 @@ install_command_line_tools_steps() {
     printf 'It may appear behind your terminal.\n'
     printf "If you don't see it, minimize this window or check your other windows.%s\n" "$S_RESET"
     if xcode-select --install >/dev/null 2>&1; then
+      got_by_get+=(command-line-tools)
       # Bring Apple's installer to the front once it has started; harmless if it has not.
       sleep 2
       open -b com.apple.dt.CommandLineTools.installondemand >/dev/null 2>&1 || true
@@ -425,6 +428,11 @@ as_root() {
 }
 
 # Sets $python, offering to install Python with Homebrew or APT if it is missing.
+# Whether dpkg lists PACKAGE as installed.
+dpkg_installed() {
+  [[ $(dpkg-query -W -f='${Status}' "$1" 2>/dev/null) == 'install ok installed' ]]
+}
+
 ensure_python() {
   python=$(find_python) && return 0
   if [[ $system == Darwin ]]; then
@@ -432,17 +440,23 @@ ensure_python() {
     # Homebrew needs no administrator permission for this, so just do it.
     section 'Python'
     explain 'Installing Python with Homebrew for the SSC installer.'
+    local had=''
+    "$SSC_BREW" list --formula python3 >/dev/null 2>&1 && had=yes
     "$SSC_BREW" install python3 <&3 || fail 'Homebrew could not install Python. Read the messages above and run the SSC installer again.'
+    [[ -n $had ]] || got_by_get+=(python-brew)
   else
     ask 'The installer needs Python 3.9 or later. Install it with APT now? It uses sudo. [Y/n] '
     case "$answer" in
       ''|y|Y|yes|YES)
+        local had=''
+        dpkg_installed python3 && had=yes
         # Noninteractive for this command only, so a package's setup question
         # (tzdata on a minimal system) takes its default instead of waiting.
         if ! as_root apt-get update <&3 ||
           ! as_root /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y python3 <&3; then
           fail 'APT could not install Python.'
-        fi ;;
+        fi
+        [[ -n $had ]] || ! dpkg_installed python3 || got_by_get+=(python-apt) ;;
       *) fail 'Python 3.9+ is required. Install it with: sudo apt install python3' ;;
     esac
   fi
@@ -573,6 +587,7 @@ main() {
   # terminal instead, without replacing the stdin bash reads the script from.
   if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then exec 3</dev/tty; fi
   local system data action options=() installed='' python='' clt_wanted='' clt_background=''
+  got_by_get=()  # What this run installed before the installer starts: homebrew, python-brew, ...
   system=$(uname -s)
   case "$system/$(uname -m)" in
     Darwin/*) ensure_native_mac "$@" ;;
@@ -689,6 +704,10 @@ main() {
 
   local status=0 started
   started=$(date +%Y-%m-%d_%H-%M-%S)
+  local got
+  if [[ $action != restore ]]; then
+    for got in ${got_by_get[@]+"${got_by_get[@]}"}; do options+=("--installed-by-get=$got"); done
+  fi
   "$python" -B -E -s "$data/installer/install.py" "${options[@]}" "$@" <&3 || status=$?
   if (( status != 0 )); then
     if [[ -e $data/installer.previous ]]; then
