@@ -157,6 +157,13 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(self.command_lines(text), [["apt-get", "remove", "eza"]])
         self.assertIn("zsh (your restored shell configuration runs in it)", text)
 
+    def test_ca_certificates_stay_although_nothing_depends_on_them(self):
+        # curl and Git only recommend it: APT would remove it alone (seen on a clean Ubuntu).
+        with self.on("Linux", FakeApt({"ca-certificates", "curl", "eza"})):
+            text = self.render(records("apt", "ca-certificates", "curl", "eza"))
+        self.assertEqual(self.command_lines(text), [["sudo", "apt-get", "remove", "curl", "eza"]])
+        self.assertIn("ca-certificates (secure connections of other programs rely on it)", text)
+
     def test_apt_without_a_safe_command_lists_and_explains(self):
         class Refusing(FakeApt):
             def __call__(self, args):
