@@ -124,6 +124,13 @@ without being asked, and nothing about you or your computer is sent.
   case, so `HOMEBREW_PREFIX` stayed empty (Powerlevel10k and the plugins did
   not load) or stayed `/usr/local`. SSC now sets the native Homebrew's
   variables and completion folder itself, with older and newer Homebrew.
+- `logo color` says that the logo is monochrome while `NO_COLOR` is set,
+  instead of calling it colored, and `logo color on` says it stays so.
+- A wrong option to `ssc update` shows the usage of `ssc update`, not the
+  installer's own list of options.
+- Restore always ends by saying that SSC's own folders (`~/.local/share/ssc`
+  and `~/SSC Backups`) stay, also when SSC installed nothing that is still
+  there.
 
 ### Releases
 

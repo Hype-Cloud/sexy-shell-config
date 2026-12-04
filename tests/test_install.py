@@ -81,6 +81,8 @@ class InstallerTests(unittest.TestCase):
         result = self.execute("restore")
         self.assertIn("Restoring your shell configuration", result.stdout)
         self.assertIn("Restore complete\nOriginal shell configuration restored.\n\n"
+                      "SSC's own files stay in ~/data/ssc and ~/SSC Backups; "
+                      "delete them when you no longer need them.\n\n"
                       "Next step\nRun this command to load it:\n  exec zsh -l\nOr open a new terminal window.\n",
                       result.stdout)
         self.assertNotIn("Make yourself at home", result.stdout)
@@ -314,6 +316,14 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(rc.read_text(), "# original\n")
         self.assertEqual(rc.stat().st_mode & 0o777, 0o640)
         self.assertFalse((self.home / ".zprofile").exists())
+
+    def test_restore_names_ssc_s_own_folders_even_when_it_installed_nothing(self):
+        (self.home / ".zshrc").write_text("# original\n")
+        self.execute("install", "--yes")
+        result = self.execute("restore", "--yes")
+        self.assertNotIn("Installed by SSC", result.stdout)
+        self.assertIn("SSC's own files stay in ", result.stdout)
+        self.assertIn(" and ~/SSC Backups; delete them when you no longer need them.", result.stdout)
 
     def test_backups_keep_the_startup_and_logo_settings(self):
         data = self.home / "data/ssc"
