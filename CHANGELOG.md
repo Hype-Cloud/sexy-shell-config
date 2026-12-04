@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Colored prompt logo (#9)
+
+- On Ubuntu and Debian (also in WSL and over SSH) the operating system logo
+  at the start of the prompt has its distribution's color: orange for Ubuntu,
+  red for Debian, readable on light and dark terminals. Other systems,
+  including macOS, keep the monochrome logo, as does `NO_COLOR`.
+- `logo color off` / `logo color on` (also `ssc logo color ...`) choose,
+  apply at once and are kept across sessions and updates. Colors set for the
+  logo in `~/.p10k.zsh` always win. Fastfetch, `status` and `tips` are
+  unchanged.
+- The colors are one table (`_ssc_logo_pairs`); another distribution needs
+  only an entry. Startup reads `/etc/os-release` with Zsh builtins only.
+
 ## v1.1.0
 
 SSC now has one `ssc` command, keeps your aliases from before it, says when a
