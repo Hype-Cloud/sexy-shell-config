@@ -178,10 +178,12 @@ param(
 
     # Inside the distribution: download the pinned get.sh, check its SHA-256,
     # run it from the file (so its questions read the terminal) and remove it.
-    # No double quotes (see Get-WslDetails); get.sh's exit code comes back.
+    # No quotes at all: Windows PowerShell 5.1 does not escape double quotes
+    # for native programs (see Get-WslDetails), and without single quotes the
+    # -DryRun line can be pasted as it is. get.sh's exit code comes back.
     $linux = "f=`$(mktemp) || exit 1; " +
         "curl -fsSL --proto =https --tlsv1.2 -o `$f $getUrl && " +
-        "echo $getSha256'  '`$f | sha256sum --check --quiet --strict && " +
+        "{ [ `$(sha256sum < `$f | cut -c1-64) = $getSha256 ] || { echo SSC: get.sh does not match its checksum, not run. >&2; false; }; } && " +
         "bash `$f; s=`$?; rm -f -- `$f; exit `$s"
 
     Say "SSC $version will be installed in $($chosen.Name) with the release's get.sh (SHA-256 $getSha256)."

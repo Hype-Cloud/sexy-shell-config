@@ -95,7 +95,11 @@ Findings so far:
 - `wsl.exe --list` prints UTF-16 unless `WSL_UTF8=1` (newer WSL); its header
   is localized, so rows are matched by shape.
 - Windows PowerShell 5.1 does not escape double quotes in arguments to native
-  programs: the command `get.ps1` hands to `wsl.exe` contains none.
+  programs: the command `get.ps1` hands to `wsl.exe` contains no quotes at
+  all, which also keeps the `-DryRun` line copy-pasteable (found in review
+  on Windows). Its checksum check was tested in Bash with a matching and a
+  wrong SHA-256: a mismatch stops before `get.sh` runs, and `get.sh`'s exit
+  code comes back.
 
 ### Test matrix
 
@@ -105,8 +109,8 @@ Findings so far:
 | macOS, Bash under Rosetta | ✅ native arm64 reported | | |
 | macOS, PowerShell 7 (CI) | ✅ | ✅ | ✅ stops: not Windows |
 | WSL2 Ubuntu, Bash / Zsh | pending | | |
-| Windows 11, PowerShell 5.1 | | pending | pending |
-| Windows 11, PowerShell 7 | | pending | pending |
+| Windows 11, PowerShell 5.1 | | pending (needs the user's go-ahead in the Windows session) | pending; static review passed |
+| Windows 11, PowerShell 7 | | not installed on the test PC | |
 | Windows 11 without WSL | | pending | pending |
 | Windows on ARM | | not available | |
 

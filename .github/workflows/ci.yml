@@ -32,6 +32,9 @@ jobs:
           pwsh -NoProfile -File research/one-command/detect.ps1
           # Outside Windows, an unrendered get.ps1 stops with a message and keeps the session.
           pwsh -NoProfile -Command '& ./get.ps1; if ($LASTEXITCODE -ne 1) { throw "expected 1" }; "session still open"'
+          # The same through Invoke-Expression, as irm | iex runs it (param block included).
+          pwsh -NoProfile -Command 'Get-Content -Raw ./get.ps1 | Invoke-Expression; if ($LASTEXITCODE -ne 1) { throw "expected 1" }; "session still open after iex"'
+          pwsh -NoProfile -Command 'Get-Content -Raw research/one-command/detect.ps1 | Invoke-Expression; if (Get-Variable repository -ErrorAction Ignore) { throw "variable left in the session" }'
       - run: osacompile -o "$RUNNER_TEMP/ssc-terminal-font.scpt" macos/terminal-font.applescript
       - run: |
           for file in config/zshrc config/zprofile config/*.zsh; do
