@@ -51,7 +51,8 @@ without being asked, and nothing about you or your computer is sent.
   skipped and listed by line, as are aliases removed later (`unalias -a`,
   `unalias -m`, `unhash -a`, `disable -a`, `eval`, computed names) and values
   that Zsh options could change. The old configuration is read as text and
-  never run.
+  never run. An alias above a line that may change any alias, such as
+  `eval "$(zoxide init zsh)"`, is listed with that line's number and command.
 - The file is loaded only as a plain file, not a link, that is yours and that
   nobody else can change. Its comments cannot carry code, whatever the paths.
 - Without a terminal nothing is imported; the installer shows how to do it
@@ -103,8 +104,8 @@ without being asked, and nothing about you or your computer is sent.
   red for Debian, readable on light and dark terminals. Other systems,
   including macOS, keep the monochrome logo, as does `NO_COLOR`.
 - `logo color off` / `logo color on` (also `ssc logo color ...`) choose,
-  apply at once and are kept across sessions and updates. Colors set for the
-  logo in `~/.p10k.zsh` always win. Fastfetch, `status` and `tips` are
+  apply at once and are kept across sessions and updates, and in SSC's
+  backups. Colors set for the logo in `~/.p10k.zsh` always win. Fastfetch, `status` and `tips` are
   unchanged.
 - The colors are one table (`_ssc_logo_pairs`); another distribution needs
   only an entry. Startup reads `/etc/os-release` with Zsh builtins only.
@@ -117,6 +118,12 @@ without being asked, and nothing about you or your computer is sent.
   APT a terminal of its own, so only APT received the Ctrl+C. Nothing else
   changes: the installer had already stopped before changing the shell
   configuration.
+- On a Mac, an interactive non-login shell whose `PATH` already starts with
+  the native Homebrew, but whose environment does not name it or names an
+  Intel Homebrew, uses the native Homebrew. Newer Homebrew versions print nothing from `brew shellenv` in that
+  case, so `HOMEBREW_PREFIX` stayed empty (Powerlevel10k and the plugins did
+  not load) or stayed `/usr/local`. SSC now sets the native Homebrew's
+  variables and completion folder itself, with older and newer Homebrew.
 
 ### Releases
 

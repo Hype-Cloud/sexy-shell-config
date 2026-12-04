@@ -210,12 +210,27 @@ alias gst='git status'
             "eval": "alias ll=1\neval 'alias ll=2'\nalias kept=1\n",
             "builtin unalias": "alias ll=1\nbuiltin unalias -a\nalias kept=1\n",
         }
+        # A command that may change any alias is named with its line; a removal of known names is "later".
+        wholesale = {"unalias -a": (2, "unalias"), "computed unalias": (3, "unalias"),
+                     "computed alias": (2, "alias with a computed name"), "eval": (2, "eval"),
+                     "builtin unalias": (2, "unalias")}
         for label, text in cases.items():
             with self.subTest(label):
                 found, skipped = self.parse(text)
                 expected = {"kept": "1"} if label != "unalias -m" else {"ll": "1", "kept": "1"}
                 self.assertEqual(found, expected)
-                self.assertIn("later", {reason for _, name, reason in skipped if name in ("ll", "gst")}, skipped)
+                reason = ("any", *wholesale[label]) if label in wholesale else "later"
+                self.assertIn(reason, {reason for _, name, reason in skipped if name in ("ll", "gst")}, skipped)
+
+    def test_the_reason_names_the_line_that_may_change_any_alias(self):
+        # A common zoxide setup: the aliases before it cannot be checked, and the
+        # reason says which line is in the way instead of only "changed later".
+        found, skipped = self.parse('alias gp="git push"\neval "$(zoxide init zsh)"\nalias cd="z"\n')
+        self.assertEqual(found, {"cd": "z"})
+        self.assertEqual(skipped, [(1, "gp", ("any", 2, "eval"))])
+        self.assertEqual(alias_import.describe(skipped[0][2]),
+                         "line 2 (eval) may change any alias, so SSC cannot check it")
+        self.assertEqual(alias_import.describe("later"), "changed or removed later in the file")
 
     def test_zsh_options_that_change_quoting_or_globbing_make_a_value_unclear(self):
         # With rc_quotes, '' inside single quotes is a quote; with extendedglob, ^ and # glob.
