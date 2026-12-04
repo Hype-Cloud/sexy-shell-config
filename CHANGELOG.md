@@ -31,8 +31,9 @@ your computer is sent.
   `rm` for the fonts. iTerm2 has a command of its own. Restore never runs them
   and asks nothing.
 - Only what SSC installed and that was not there before is listed, from a
-  record SSC now keeps; dependencies, Zsh, Python and anything another
-  installed program needs stay out of the commands, with the reason. When a
+  record SSC now keeps; dependencies, Zsh, Python, the CA certificates and
+  anything another installed program needs stay out of the commands, with the
+  reason. When a
   check fails, restore says so and still succeeds. Homebrew itself and Apple's Command Line Tools get guidance,
   not a command. Installations from before this version have no record and
   restore says so.

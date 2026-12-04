@@ -60,6 +60,32 @@ No further test on a clean Mac is planned for v1.0.0.
   checked with Debian 13's Fastfetch, because the Debian package archive was
   not reachable from the test environment.
 
+## Linux without Zsh (issue #17, after v1.0.0)
+
+Checked in December 2026 on the code after v1.0.0, in clean Docker containers
+(x86-64) that had neither Zsh nor, unless stated, Python:
+
+- **Ubuntu 24.04 and 26.04, a normal user with `sudo` and Bash as login
+  shell** (`./install.sh install --yes` from a checkout): APT installed Zsh
+  with the other packages, the installation succeeded and ended with
+  `exec zsh -l`, and the new Zsh loaded Powerlevel10k. The login shell stayed
+  `/bin/bash`: SSC never changes it. After `restore`, Zsh stayed installed and
+  was left out of the suggested removal commands.
+- **The published one-line installer** (`get.sh` of v1.0.0) on Ubuntu 24.04
+  with only `curl`: it installed Python with APT after asking, then Zsh and
+  the rest, and ended with `exec zsh -l`.
+- **Failures:** without `sudo` rights, and with no APT source that has Zsh,
+  the installation stopped with an error and exit status 1. It did not
+  report success, and `~/.zshrc` stayed as it was.
+- **Zsh already installed:** it was not installed again and not recorded as
+  installed by SSC.
+- The automated CI installs on clean `ubuntu:24.04`, `ubuntu:26.04` and
+  `debian:13` containers as root, starting from Bash without Zsh.
+
+Not checked here: Debian 13 by hand (its package archive was not reachable
+from the test environment), WSL2 on Windows, cancelling at the `sudo`
+password prompt, and APT failing halfway through on a real network.
+
 ## Not supported
 
 Intel Macs and ARM64 Linux. Other Linux distributions than Ubuntu and Debian

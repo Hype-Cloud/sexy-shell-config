@@ -11,7 +11,9 @@
 | **Windows with WSL2** (Ubuntu or Debian, x86-64) | As above, inside WSL. For icons, set the font in Windows Terminal ([how](USAGE.md#fonts-and-terminals)). |
 
 Intel Macs and ARM64 Linux are not supported. The one-line installer needs
-`bash` and `curl`, which these systems include.
+`bash` and `curl`. macOS includes `curl`; if Ubuntu or Debian (also in
+WSL) does not have it, install it first with `sudo apt-get install curl`. Zsh does not need to be installed: SSC
+installs it with APT and never changes your login shell.
 
 *Zero prerequisites* means there are no tools to install by hand first. It
 does not mean zero dependencies: SSC installs what it needs, and macOS may ask
@@ -211,8 +213,9 @@ Left out of these commands: git (other installed packages depend on it); zsh (yo
 - **Checked when restore runs:** only items still installed are listed. APT
   simulates each removal (`apt-get -s`, which changes nothing) and Homebrew's
   dependency list is read: an item that something else needs, Zsh (your
-  restored configuration and the next step use it) and Python (SSC's
-  installer needs it) stay out of the commands with the reason. APT items are
+  restored configuration and the next step use it), Python (SSC's
+  installer needs it) and the CA certificates (other programs' secure
+  connections rely on them) stay out of the commands with the reason. APT items are
   offered only when the simulation removes exactly them and installs
   nothing. Fonts are offered only on a Mac, in `~/Library/Fonts`, while they
   are exactly the files SSC copied.
