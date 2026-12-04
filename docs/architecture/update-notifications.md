@@ -28,8 +28,12 @@ sequenceDiagram
     else User runs ssc update check
         Z->>G: Request latest release redirect immediately
         G-->>Z: Release redirect or error
-        Z->>C: Cache successful response if possible
-        Note over Z: Report result or error to the user
+        alt Valid tag returned
+            Z->>C: Attempt to save the tag and reset the failure count
+            Note over Z: Report the available version or current status
+        else Request or validation fails
+            Note over Z: Report the error without changing the cache
+        end
     end
 ```
 

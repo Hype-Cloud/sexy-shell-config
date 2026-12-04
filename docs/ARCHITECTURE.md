@@ -10,13 +10,13 @@ Sexy Shell Config installs and maintains a Zsh configuration for Apple Silicon m
 
 ```mermaid
 flowchart TD
-    Release["GitHub release assets"] -->|"Rendered script and verified archive"| Bootstrap["Release bootstrap · get.sh"]
-    Bootstrap -->|"Selected options and installer payload"| Installer["Installer · install.py"]
+    Release["GitHub release assets"] -->|"Rendered script and matching archive"| Bootstrap["Release bootstrap · get.sh"]
+    Bootstrap -->|"Selected options and verified installer payload"| Installer["Installer · install.py"]
     Local["Local entry point · install.sh"] -->|"Checkout or retained installer"| Installer
     Bootstrap -->|"Native bootstrap tools"| Platform["Platform tools · Homebrew, APT, upstream Git"]
     Installer -->|"Shell dependencies"| Platform
     Installer -->|"Managed files from config/"| Shell["Zsh configuration"]
-    Installer -->|"Plan, journal and back up"| State["SSC state and configuration backups"]
+    Installer -->|"Manage manifest, journal and backups"| State["SSC state and configuration backups"]
     Bootstrap -->|"Retain installer and record release version"| State
     Installer -->|"macOS setup and restore"| Terminal["Terminal integration · terminal_setup.py"]
     Installer -->|"Install inventory and restore report"| Cleanup["Cleanup · cleanup.py"]

@@ -9,7 +9,9 @@ flowchart TD
     Branch["Branch push or pull request"] --> CI["Shared macOS and Linux CI"]
     CI --> Result["Report checks"]
     Release["Tag push or manual Release dispatch"] --> Verify["Run shared CI at the selected ref"]
-    Verify -->|"Pass"| Archive["Validate version and build git archive"]
+    Verify --> Checked{"Shared CI passed?"}
+    Checked -->|"No"| Stop["Stop before packaging"]
+    Checked -->|"Yes"| Archive["Validate version and build git archive"]
     Archive --> Scan["Scan extracted files and compare rebuilt bytes"]
     Scan --> Render["Inject version and archive SHA-256 into get.sh"]
     Render --> Sums["Generate and verify SHA256SUMS"]

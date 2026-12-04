@@ -29,9 +29,7 @@ flowchart TD
     Register --> Free{"Name available and no opt-out?"}
     Free -->|"Yes"| Define["Define and track SSC shortcut"]
     Free -->|"No"| Leave["Leave existing ownership or opt-out in effect"]
-    Define --> Resolve["_ssc_name selects an available command spelling"]
-    Leave --> Resolve
-    Resolve --> Dispatch["Namespace calls dispatch through _ssc_command"]
+    Define -.->|"When an SSC namespace function is invoked"| Dispatch["_ssc_command handles the requested subcommand"]
 ```
 
 `_ssc_command` is the dispatcher shared by the public `ssc` and `sexy-shell-config` functions. These names also go through registration. `_ssc_name` chooses an available suggested shortcut, then `ssc`, then `sexy-shell-config`, then the internal dispatcher. Convenience functions for SSC subcommands forward arguments and return status to the caller. Other shortcuts can invoke external tools directly.

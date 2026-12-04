@@ -2,7 +2,7 @@
 
 [Architecture overview](../ARCHITECTURE.md)
 
-The installer uses three kinds of recovery data. [`install.py`](../../install.py) maintains all three under the installer lock for the selected SSC data directory.
+The installer uses three kinds of recovery data. [`install.py`](../../install.py) maintains all three during write operations under the installer lock for the selected SSC data directory.
 
 | Data | Purpose |
 | --- | --- |
@@ -19,10 +19,14 @@ sequenceDiagram
     participant D as Dependencies
     participant H as Managed files and Terminal
     E->>I: Install, update or restore
-    I->>I: Lock, check for pending journal and build plan
+    I->>I: Acquire write lock and check for a pending journal
+    I->>I: Build plan for this write operation
     I->>I: Back up configuration when required
     opt Install or update with dependencies enabled
         I->>D: Prepare tools and optional iTerm2
+    end
+    opt Apple Terminal management requested
+        I->>H: Prepare font plan before journaled writes
     end
     opt Plan has configuration changes
         I->>I: Ensure backup exists and write journal
@@ -32,7 +36,12 @@ sequenceDiagram
         alt All planned writes succeed
             I->>I: Remove journal to commit
         else Write fails or cancellation is caught
-            I->>H: Roll back using the journal
+            break Abort this operation
+                opt Journal exists
+                    I->>H: Attempt rollback using the journal
+                end
+                I-->>E: Return failure or cancellation
+            end
         end
     end
     opt macOS with iTerm2 profile work
@@ -43,7 +52,33 @@ sequenceDiagram
 
 - `build_plan` stops on local edits to managed files. `restore --yes` can back up those edits and proceed with restoring originals. The plan rejects symlinked managed targets and their parent directories under the home directory. Normal file writes use a temporary file and atomic replacement for each target.
 - The journal covers the planned managed-file writes, including the manifest and original copies when affected, and optional Apple Terminal profile fonts. Packages, upstream checkouts, installed font files, the inventory and iTerm2 integration have their own lifecycles and can remain after a failed run. The installer skips the journal when there are no planned file or profile changes.
-- The release bootstrap swaps in a retained installer before invoking Python. On a returned failure it puts back the previous installer if one existed. It records the new release version after a successful install or update. That swap and version write belong to [`get.sh`](../../get.sh) outside the Python transaction.
+## Release bootstrap handoff
+
+The retained installer and release version belong to [`get.sh`](../../get.sh) outside the Python configuration transaction. The bootstrap stages a verified archive before touching the retained copy. The failure path below applies when the Python installer returns a nonzero status.
+
+```mermaid
+sequenceDiagram
+    participant B as get.sh
+    participant S as SSC data directory
+    participant I as install.py
+    B->>B: Download, verify and extract the archive
+    opt Retained installer exists
+        B->>S: Move it to installer.previous
+    end
+    B->>S: Move the extracted release into installer
+    B->>I: Run the retained installer
+    alt Installer succeeds
+        B->>S: Discard any previous installer copy
+        opt Install or update
+            B->>S: Write the release version
+        end
+    else Installer returns a failure
+        opt Previous installer copy exists
+            B->>S: Replace the staged installer with the previous copy
+        end
+        Note over B,S: Return the failure with no new release version recorded
+    end
+```
 
 ## Recovering an interrupted operation
 
@@ -51,18 +86,18 @@ sequenceDiagram
 flowchart TD
     Start["Installer starts or recover is requested"] --> Pending{"Pending journal?"}
     Pending -->|"No"| Normal["Continue normal operation or report no recovery needed"]
-    Pending -->|"Yes"| Consent{"Explicit recover or interactive consent?"}
+    Pending -->|"Yes"| Consent{"Explicit recover or consent from an interactive non-dry run?"}
     Consent -->|"No"| Block["Leave journal and stop this attempt"]
-    Consent -->|"Yes"| Check["Validate recorded paths and compare current, before and after values"]
+    Consent -->|"Yes"| Check["Validate recorded paths and compare file snapshots"]
     Check --> Dry{"Dry run?"}
-    Dry -->|"Yes"| Report["Report planned repairs and any file conflicts"]
-    Dry -->|"No"| Repair["Repair values still matching the interrupted write"]
+    Dry -->|"Yes"| Report["Report file repairs and conflicts and list profile checks"]
+    Dry -->|"No"| Repair["Repair matching files and then check and repair profile fonts"]
     Repair --> Conflict{"Conflicts or repair failure?"}
     Conflict -->|"Yes"| Review["Keep journal for recovery or manual review"]
     Conflict -->|"No"| Done["Clear journal and end recovery"]
 ```
 
-`recover_transaction` leaves values already at their before image alone. A value that matches neither image is left for manual review. Other matching changes can still be repaired. The journal's allowed paths constrain file recovery. On restart, a pending journal blocks a new write. After accepting the interactive recovery offer, rerun the installer to start a new operation.
+`recover_transaction` leaves values already at their before image alone. A value that matches neither image is left for manual review. Other matching changes can still be repaired. The journal's allowed paths constrain file recovery. A recovery dry run lists Apple Terminal profiles to check. It compares current font values only during a live recovery. On restart, a pending journal blocks a new write. After accepting the interactive recovery offer, rerun the installer to start a new operation.
 
 `restore` returns the recorded managed configuration to its pre-SSC state and can run from the retained installer offline. `recover` instead undoes the interrupted operation. The user's `~/.zshrc.local` stays in place. See [Terminal integration](terminal-integration.md) for profile recovery and [Cleanup](cleanup.md) for post-restore instructions.
 

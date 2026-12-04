@@ -10,21 +10,24 @@ flowchart TD
     Host -->|"Apple Silicon macOS"| Native["Use native ARM64 Bash"]
     Host -->|"x86-64 Linux"| Linux["Reuse Python or offer APT installation"]
     Host -->|"Other"| Stop["Stop with an error"]
-    Native --> Brew["Use native Homebrew or install its verified package"]
-    Brew --> Python["Find or install working Python"]
+    Native --> Restore{"Bootstrap restore selected?"}
+    Restore -->|"No"| Brew["Use native Homebrew or install its verified package"]
+    Restore -->|"Yes"| Python["Find or install working Python"]
+    Brew --> Python
     Python --> Archive["Download and verify the SSC archive"]
     Linux --> Archive
     Archive --> Detect{"install.py detect_platform"}
     Local["Run local install.sh with Python"] --> Detect
     Detect -->|"Unsupported OS, CPU or distribution"| Stop
-    Detect -->|"Restore, recover or skip-deps"| LocalOnly["Run the selected local operation"]
+    Detect -->|"Restore or recover"| LocalOnly["Run the selected local operation"]
+    Detect -->|"Install or update with skip-deps"| Config
     Detect -->|"macOS install or update"| MacDeps["Use native Homebrew formulae and pinned Oh My Zsh"]
     Detect -->|"Ubuntu or Debian install or update"| AptDeps["Use APT, pinned checkouts and Fastfetch fallback"]
     MacDeps --> Config["Apply the planned shell configuration"]
     AptDeps --> Config
 ```
 
-The dependency steps shown here run after installer planning and any required initial backup. Bootstrap dependencies precede archive verification. Download, trust-check or prerequisite failures stop the corresponding path before the next stage. See [Transactions and recovery](transactions-and-recovery.md) for what a failed run can leave behind.
+The diagram follows operations that reach the installer. Canceling the bootstrap or requesting an update to the already installed release can end the run before Python setup. The shell dependency steps shown here run after installer planning and any required initial backup. Bootstrap dependencies precede archive verification. Download, trust-check or prerequisite failures stop the corresponding path before the next stage. See [Transactions and recovery](transactions-and-recovery.md) for what a failed run can leave behind.
 
 | Boundary | Implementation |
 | --- | --- |
