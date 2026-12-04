@@ -11,7 +11,9 @@
 | **Windows with WSL2** (Ubuntu or Debian, x86-64) | As above, inside WSL. For icons, set the font in Windows Terminal ([how](USAGE.md#fonts-and-terminals)). |
 
 Intel Macs and ARM64 Linux are not supported. The one-line installer needs
-`bash` and `curl`, which these systems include.
+`bash` and `curl`. macOS includes `curl`; if Ubuntu or Debian (also in
+WSL) does not have it, install it first with `sudo apt-get install curl`. Zsh does not need to be installed: SSC
+installs it with APT and never changes your login shell.
 
 *Zero prerequisites* means there are no tools to install by hand first. It
 does not mean zero dependencies: SSC installs what it needs, and macOS may ask
