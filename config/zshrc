@@ -291,8 +291,27 @@ _ssc_newer() {
   return 1
 }
 
+# Whether the updates folder is safe to read and write: a real folder (not a
+# link) that is yours and that nobody else can change. With create, a missing
+# folder is made private first.
+_ssc_update_folder() {
+  setopt localoptions extendedglob
+  if [[ $1 == create && ! -e $_ssc_updates && ! -L $_ssc_updates ]]; then
+    ( umask 077; command mkdir -p -- "$_ssc_updates" ) 2>/dev/null
+  fi
+  local -a safe=( "$_ssc_updates"(#qN/U^IW) )
+  (( $#safe ))
+}
+
+# Failed checks in a row, in REPLY: 0 to 99, and 0 for anything unreadable.
+_ssc_update_failures() {
+  _ssc_line "$_ssc_updates/checked"
+  [[ $REPLY == [0-9](|[0-9]) ]] || REPLY=0
+}
+
 # The release to show a notice for, in REPLY; fails when there is none.
 _ssc_update_available() {
+  _ssc_update_folder || return 1
   local installed
   _ssc_line "$_ssc_data/version"; installed=$REPLY
   _ssc_line "$_ssc_updates/latest"
@@ -301,7 +320,7 @@ _ssc_update_available() {
 
 # The startup notice, below the tip: one line, the commands on a second.
 _ssc_update_notice() {
-  [[ ! -e $_ssc_updates/notify-off ]] || return 0
+  [[ ! -e $_ssc_updates/notify-off && ! -L $_ssc_updates/notify-off ]] || return 0
   _ssc_update_available || return 0
   local latest=$REPLY
   _ssc_line "$_ssc_updates/dismissed"
@@ -316,6 +335,7 @@ _ssc_update_notice() {
   # Right below the tip; one empty line below the greeting when there is no tip.
   (( ${_ssc_tip_shown:-0} || ! ${_ssc_greeted:-0} )) || print -r -- ""
   print -r -- "$t↑ SSC $latest is available$r"
+  typeset -g _ssc_update_shown=$latest  # What ssc update dismiss dismisses in this shell.
   local -a actions=("$update" "$update dismiss" "$update notify off")
   local labeled="Update: ${actions[1]} · Skip this version: ${actions[2]} · Turn off: ${actions[3]}"
   if (( width >= ${#labeled} + 3 )); then
@@ -329,20 +349,34 @@ _ssc_update_notice() {
 
 # Whether an automatic check is due: notices on, a release installation (an
 # installation from a checkout has no version to compare), and the last check
-# 24 hours ago, or longer after failures (48, 96, then 168 hours).
+# 24 hours ago, or longer after failures (48, 96, then 168 hours). Anything
+# in the way of the record (a folder or a link) stops automatic checks rather
+# than letting every shell check again.
 _ssc_update_due() {
   setopt localoptions extendedglob
-  [[ ! -e $_ssc_updates/notify-off && -r $_ssc_data/version ]] || return 1
-  _ssc_line "$_ssc_updates/checked"
-  local failures=${REPLY//[^0-9]/} hours=24
-  (( failures < 1 )) || hours=$(( failures >= 3 ? 168 : 24 << failures ))
-  local -a recent=( "$_ssc_updates/checked"(#qN.mh-$hours) )
+  local stamp=$_ssc_updates/checked
+  [[ ! -e $_ssc_updates/notify-off && ! -L $_ssc_updates/notify-off && -r $_ssc_data/version ]] || return 1
+  [[ ! -L $stamp && ( -f $stamp || ! -e $stamp ) ]] || return 1
+  _ssc_update_failures
+  local hours=24
+  (( REPLY < 1 )) || hours=$(( REPLY >= 3 ? 168 : 24 << REPLY ))
+  local -a recent=( "$stamp"(#qN.mh-$hours) )
   (( ! $#recent ))
 }
 
-# Write a small file in one step: a reader sees the old or the new content.
+# Write a small file of the updates folder in one step: a reader sees the old
+# or the new content. The text goes into a new private file with a unique name
+# (never through an existing file or link), which then replaces the old one;
+# a folder in the way is left alone.
 _ssc_update_write() {
-  print -r -- "$2" >| "$1.$$" && command mv -f -- "$1.$$" "$1"
+  local temp
+  [[ ! -d $1 ]] || return 1
+  temp=$(command mktemp "$_ssc_updates/.${1:t}.XXXXXX") || return 1
+  if print -r -- "$2" >| "$temp" && command mv -f -- "$temp" "$1"; then
+    return 0
+  fi
+  command rm -f -- "$temp"
+  return 1
 }
 
 # Ask GitHub for the latest stable release: REPLY is the tag, or why not.
@@ -379,19 +413,21 @@ _ssc_update_check_auto() {
   setopt localoptions extendedglob
   umask 077
   local lock="$_ssc_updates/lock"
-  command mkdir -p -- "$_ssc_updates" || return
+  _ssc_update_folder create || return
   if ! command mkdir -- "$lock" 2>/dev/null; then
     local -a stale=( "$lock"(#qN/mm+10) )
     (( $#stale )) && command rmdir -- "$lock" && command mkdir -- "$lock" || return
   fi
   {
-    _ssc_update_due || return  # Another shell checked in the meantime.
-    _ssc_line "$_ssc_updates/checked"
-    local failures=${REPLY//[^0-9]/}
+    # Checked by another shell, or notices turned off, in the meantime. A
+    # request that has already started still finishes and saves its answer.
+    _ssc_update_due || return
+    _ssc_update_failures
+    local failures=$REPLY
     if _ssc_update_fetch; then
       _ssc_update_write "$_ssc_updates/latest" "$REPLY" && _ssc_update_write "$_ssc_updates/checked" 0
     else
-      _ssc_update_write "$_ssc_updates/checked" $(( ${failures:-0} + 1 ))
+      _ssc_update_write "$_ssc_updates/checked" $(( failures + 1 ))
     fi
   } always {
     command rmdir -- "$lock" 2>/dev/null
@@ -411,25 +447,34 @@ _ssc_update_command() {
         return 1
       fi
       local latest=$REPLY
-      ( umask 077; command mkdir -p -- "$_ssc_updates" && _ssc_update_write "$_ssc_updates/latest" "$latest" &&
-        _ssc_update_write "$_ssc_updates/checked" 0 ) 2>/dev/null
+      # Saved for the notice like an automatic check; files are replaced whole,
+      # so this and a background check at the same time cannot mix them.
+      local saved=0
+      { _ssc_update_folder create && _ssc_update_write "$_ssc_updates/latest" "$latest" &&
+        _ssc_update_write "$_ssc_updates/checked" 0; } 2>/dev/null && saved=1
       if ! _ssc_version "$installed"; then
         print -r -- "The latest SSC release is $latest. This installation's version is unknown (installed from a folder, not a release)."
       elif _ssc_newer "$latest" "$installed"; then
         print -r -- "SSC $latest is available; you have $installed. To update, run: $update"
       else
         print -r -- "SSC $installed is up to date."
-      fi ;;
-    dismiss/1)
-      if ! _ssc_update_available; then
-        print -r -- 'There is no SSC update to dismiss.'
-        return
       fi
-      local latest=$REPLY
-      ( umask 077; command mkdir -p -- "$_ssc_updates" && _ssc_update_write "$_ssc_updates/dismissed" "$latest" ) || return
+      (( saved )) || print -u2 -r -- "SSC could not save this in ${_ssc_updates/#$HOME/~}: it must be a folder of yours that nobody else can change." ;;
+    dismiss/1)
+      # The release this shell's notice showed, even if a check has saved a
+      # newer one since; otherwise the one a notice would show now.
+      local latest=${_ssc_update_shown-}
+      if [[ -z $latest ]]; then
+        if ! _ssc_update_available; then
+          print -r -- 'There is no SSC update to dismiss.'
+          return
+        fi
+        latest=$REPLY
+      fi
+      _ssc_update_folder create && _ssc_update_write "$_ssc_updates/dismissed" "$latest" || return
       print -r -- "SSC $latest is no longer shown at startup. A newer release will be. To update anyway, run: $update" ;;
     notify/1)
-      if [[ -e $_ssc_updates/notify-off ]]; then
+      if [[ -e $_ssc_updates/notify-off || -L $_ssc_updates/notify-off ]]; then
         print -r -- "Update notices are off. Turn them on with: $update notify on"
       else
         print -r -- "Update notices are on: SSC asks GitHub for the latest release at most once a day. Turn them off with: $update notify off"
@@ -437,7 +482,10 @@ _ssc_update_command() {
     notify/2)
       case $2 in
         off)
-          ( umask 077; command mkdir -p -- "$_ssc_updates" && : >| "$_ssc_updates/notify-off" ) || return
+          _ssc_update_folder create && _ssc_update_write "$_ssc_updates/notify-off" off || {
+            print -u2 -r -- "SSC could not save this in ${_ssc_updates/#$HOME/~}: it must be a folder of yours that nobody else can change."
+            return 1
+          }
           print -r -- "Update notices are off, and SSC no longer asks GitHub for new releases by itself. Check by hand with: $update check" ;;
         on)
           command rm -f -- "$_ssc_updates/notify-off"
@@ -465,6 +513,7 @@ if [[ -o interactive && -t 1 ]]; then
     _ssc_greeted=1
   fi
   (( ! $+functions[_ssc_startup_tip] )) || _ssc_startup_tip
+  unset _ssc_update_shown
   _ssc_update_notice
   # The check for the next shells: detached, all output discarded, no waiting.
   ! _ssc_update_due || _ssc_update_check_auto </dev/null >/dev/null 2>&1 &!

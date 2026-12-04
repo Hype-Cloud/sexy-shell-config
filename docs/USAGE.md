@@ -100,6 +100,16 @@ the tip, with the commands that act on it:
 - Failures stay quiet: offline, GitHub limiting requests or an unexpected
   answer only delay the next check (48 hours, then 96, then a week until one
   succeeds). `ssc update check` says what went wrong.
+- `ssc update notify off` takes effect at once: no check starts after it,
+  including one a terminal had just scheduled. A request already under way
+  (it takes at most 10 seconds) still finishes and saves its answer, which no
+  notice shows while notices are off.
+- `ssc update dismiss` skips the release that this terminal's notice showed,
+  even if a check has found a newer one since.
+- SSC reads and writes `~/.local/share/ssc/updates` only while it is a real
+  folder (not a link) of yours that nobody else can change, and never writes
+  through a link or into a folder inside it. A damaged file there is ignored
+  and replaced by the next check.
 - Scripts, non-interactive shells (including `ssh HOST COMMAND`) and
   installations from a folder (with `./install.sh`, which have no release
   version) never check and never show a notice.

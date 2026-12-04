@@ -1071,6 +1071,125 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(self.zsh("ssc update check now").returncode, 2)
         self.assertEqual(self.zsh("ssc update dismiss now").returncode, 2)
 
+    def test_update_files_are_never_written_through_links_or_into_folders(self):
+        self.released("v1.0.0")
+        self.fake_github()
+        self.updates.mkdir(mode=0o700)
+        victim = self.root / "victim"
+        victim.write_text("keep\n")
+        # A link where notify-off goes: the link is replaced, its target kept.
+        (self.updates / "notify-off").symlink_to(victim)
+        self.zsh("ssc update notify off")
+        self.assertEqual(victim.read_text(), "keep\n")
+        self.assertTrue((self.updates / "notify-off").is_file() and not (self.updates / "notify-off").is_symlink())
+        self.zsh("ssc update notify on")
+        # A link at a temporary name the old code predicted ($$): never written through.
+        result = self.zsh(f'ln -s {victim} "$_ssc_updates/latest.$$"; ssc update check')
+        self.assertEqual(victim.read_text(), "keep\n", result.stderr)
+        self.assertEqual((self.updates / "latest").read_text(), "v1.1.0\n")
+        # A folder where the record of the last check goes: no check at every
+        # start, and nothing is put inside it.
+        (self.updates / "checked").unlink()
+        (self.updates / "checked").mkdir()
+        self.start_terminal()
+        self.start_terminal()
+        self.assertEqual(len(self.curl_calls()), 1)  # Only the check by hand above.
+        self.assertEqual(list((self.updates / "checked").iterdir()), [])
+        self.assertEqual([p.name for p in self.updates.iterdir() if p.name.startswith(".")], [])
+
+    def test_an_updates_folder_that_is_a_link_or_open_to_others_is_not_used(self):
+        self.released("v1.0.0")
+        self.fake_github()
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "latest").write_text("v9.9.9\n")
+        self.updates.symlink_to(elsewhere)
+        output = self.start_terminal()
+        self.assertNotIn("is available", output)
+        self.assertEqual(self.curl_calls(), [])
+        result = self.zsh("ssc update check")
+        self.assertIn("SSC v1.1.0 is available", result.stdout)
+        self.assertIn("could not save", result.stderr)
+        for command in ("ssc update notify off", "ssc update dismiss"):
+            self.zsh(command)
+        self.assertEqual(sorted(p.name for p in elsewhere.iterdir()), ["latest"])
+        self.assertEqual((elsewhere / "latest").read_text(), "v9.9.9\n")
+        self.updates.unlink()
+        self.updates.mkdir()
+        (self.updates / "latest").write_text("v1.1.0\n")
+        self.updates.chmod(0o777)
+        self.assertEqual(self.zsh("COLUMNS=100 _ssc_update_notice").stdout, "")
+        self.zsh("_ssc_update_check_auto")
+        self.assertEqual(len(self.curl_calls()), 1)  # Only the check by hand.
+        self.updates.chmod(0o700)
+        self.assertIn("is available", self.zsh("COLUMNS=100 _ssc_update_notice").stdout)
+
+    def test_dismiss_skips_the_release_the_notice_showed(self):
+        self.released("v1.0.0")
+        self.updates.mkdir(mode=0o700)
+        (self.updates / "latest").write_text("v1.1.0\n")
+        # The notice shows v1.1.0; a background check then saves v1.2.0.
+        result = self.zsh("_ssc_update_notice >/dev/null; print v1.2.0 > $_ssc_updates/latest; ssc update dismiss")
+        self.assertIn("SSC v1.1.0 is no longer shown", result.stdout)
+        self.assertEqual((self.updates / "dismissed").read_text(), "v1.1.0\n")
+        self.assertIn("SSC v1.2.0 is available", self.zsh("COLUMNS=100 _ssc_update_notice").stdout)
+
+    def test_a_check_by_hand_and_a_background_check_in_one_shell_do_not_collide(self):
+        self.released("v1.0.0")
+        self.fake_github()
+        self.updates.mkdir(mode=0o700)
+        (self.updates / "checked").write_text("0\n")
+        self.age(self.updates / "checked", 25)
+        # Background jobs of one shell share its $$.
+        result = self.zsh("repeat 8 { _ssc_update_check_auto &; ssc update check >/dev/null & }; wait")
+        self.assertEqual(result.stderr, "")
+        self.assertEqual((self.updates / "latest").read_text(), "v1.1.0\n")
+        self.assertEqual((self.updates / "checked").read_text(), "0\n")
+        self.assertEqual(sorted(p.name for p in self.updates.iterdir()), ["checked", "latest"])
+
+    def test_turning_notices_off_stops_checks_that_have_not_asked_yet(self):
+        self.released("v1.0.0")
+        self.fake_github(delay=2)
+        env = dict(self.env, SSC_TEST_LOG=str(self.log))
+        running = subprocess.Popen([*self.ZSH, "-ic", "_ssc_update_check_auto"], env=env,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 10
+        while not self.curl_calls() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.zsh("ssc update notify off")  # While a request is under way: it finishes.
+        running.wait(timeout=30)
+        self.assertEqual(len(self.curl_calls()), 1)
+        # A check started before the change (as a terminal opened) asks nothing.
+        self.age(self.updates / "checked", 25)
+        self.zsh("_ssc_update_check_auto")
+        self.start_terminal()
+        self.assertEqual(len(self.curl_calls()), 1)
+
+    def test_a_damaged_record_causes_no_warnings_or_repeated_requests(self):
+        self.released("v1.0.0")
+        self.fake_github()
+        self.updates.mkdir(mode=0o700)
+        checked = self.updates / "checked"
+        for content in (b"99999999999999999999999999\n", b"abc\n", b"-5\n", b"\x1b[2J\n", b"\xff\xfe\x00\n",
+                        b"", b"1e9\n", b"3 4\n", b"2" * 100000):
+            with self.subTest(content=content[:30]):
+                checked.write_bytes(content)
+                (self.updates / "latest").write_bytes(content)
+                (self.updates / "dismissed").write_bytes(content)
+                before = len(self.curl_calls())
+                for _ in range(2):
+                    output = self.start_terminal()
+                    self.assertNotRegex(output, r"(?i)truncated|error|bad math|is available|_ssc")
+                self.assertEqual(len(self.curl_calls()), before)  # Checked just now.
+                result = self.zsh("_ssc_update_due; _ssc_update_notice")
+                self.assertEqual((result.stdout, result.stderr), ("", ""))
+                # When due, one check repairs the record.
+                self.age(checked, 200)
+                self.start_terminal()
+                self.start_terminal()
+                self.assertEqual(len(self.curl_calls()), before + 1)
+                self.assertEqual(checked.read_text(), "0\n")
+
 
 if __name__ == "__main__":
     unittest.main()
