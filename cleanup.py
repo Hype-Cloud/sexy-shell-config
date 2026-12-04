@@ -117,7 +117,9 @@ class Apt:
     (including Fastfetch's official .deb, which dpkg manages the same way)."""
     title = "APT packages"
     note = "APT keeps their configuration files and the packages they pulled in."
-    protected = {"python3": "SSC's installer needs it to run again"}
+    protected = {"python3": "SSC's installer needs it to run again",
+                 # Often only recommended, so APT's simulation does not see who needs it.
+                 "ca-certificates": "secure connections of other programs rely on it"}
     shell_package = "zsh"  # Always kept: the restored configuration and the next step use it.
 
     def supported(self):

@@ -211,8 +211,9 @@ Left out of these commands: git (other installed packages depend on it); zsh (yo
 - **Checked when restore runs:** only items still installed are listed. APT
   simulates each removal (`apt-get -s`, which changes nothing) and Homebrew's
   dependency list is read: an item that something else needs, Zsh (your
-  restored configuration and the next step use it) and Python (SSC's
-  installer needs it) stay out of the commands with the reason. APT items are
+  restored configuration and the next step use it), Python (SSC's
+  installer needs it) and the CA certificates (other programs' secure
+  connections rely on them) stay out of the commands with the reason. APT items are
   offered only when the simulation removes exactly them and installs
   nothing. Fonts are offered only on a Mac, in `~/Library/Fonts`, while they
   are exactly the files SSC copied.
