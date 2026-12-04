@@ -127,6 +127,36 @@ exit codes pass through unchanged.
   needs no change). Review package names and commands like any privileged
   installer change.
 
+## Maintaining architecture diagrams
+
+The contributor changing a documented component checks the affected pages
+with the code review. Use GitHub's **Files changed** tab or
+`git diff --name-only origin/main...HEAD` to match changed paths against the
+[architecture index](ARCHITECTURE.md#detailed-architecture). For example, a
+change in `cleanup.py` prompts a look at the cleanup page. If the inventory
+flow and adapter contract still match, leave the diagrams alone.
+
+- **Meaning.** Trace the depicted behavior against the implementation and
+  relevant tests, including any changed failure or recovery paths. Update the
+  affected diagram in the same PR when the architecture changes. Add a new
+  platform or module to the existing index row if it fits there. Keep the
+  page's source links current when files move.
+- **Structure.** Open changed source and test links to check that the targets
+  still exist and are relevant. Links and the path map help locate the
+  implementation. A path match flags a review candidate and cannot tell
+  whether the diagram has drifted.
+- **Syntax and rendering.** Preview changed Mermaid blocks on GitHub and
+  check that branches, labels and arrows are readable. The preview checks how
+  the diagram renders. The existing CI and release checks cover code,
+  behavior, security and packaging. Diagram review is advisory and does not
+  add a CI or release gate.
+
+Prefer diagrams that explain stable responsibilities, handoffs or recovery
+decisions. Use the existing page and add a diagram only when it answers a
+question more clearly than the surrounding text or source. If a diagram
+takes more time to maintain than it saves in reading or review, simplify
+it, replace it with a short explanation, or remove it and clean up its links.
+
 ## Tests
 
 ```sh

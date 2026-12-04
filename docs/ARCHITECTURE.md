@@ -32,15 +32,20 @@ flowchart TD
 
 ## Detailed architecture
 
-| Area | Follow the implementation |
-| --- | --- |
-| [Platform detection and dependencies](architecture/platform-and-dependencies.md) | Architecture checks, native prerequisites and dependency sources |
-| [Transactions and recovery](architecture/transactions-and-recovery.md) | Backups, journal scope, rollback and offline restore |
-| [Terminal integration](architecture/terminal-integration.md) | Font files, Apple Terminal profiles and iTerm2 preferences |
-| [Cleanup](architecture/cleanup.md) | Install inventory, adapter contract and optional removal instructions |
-| [Release pipeline](architecture/release-pipeline.md) | CI, archive and checksum verification, draft and publication |
-| [Shell startup and command registration](architecture/shell-startup.md) | Loading order, command namespace and shortcut ownership |
-| [Alias import](architecture/alias-import.md) | Static parsing, conflict resolution and restore |
-| [Update notifications](architecture/update-notifications.md) | Startup cache, background checks, manual checks and preferences |
+Start with the rows whose source paths changed. Shared modules can affect
+several pages. Each page links to its implementation and relevant tests.
+See [Maintaining architecture diagrams](DEVELOPMENT.md#maintaining-architecture-diagrams)
+for the review steps.
+
+| Area | Behavior to review | Primary source paths |
+| --- | --- | --- |
+| [Platform detection and dependencies](architecture/platform-and-dependencies.md) | Architecture checks, native prerequisites and dependency sources | `get.sh`, `install.sh`, `install.py` |
+| [Transactions and recovery](architecture/transactions-and-recovery.md) | Backups, journal scope, rollback and offline restore | `get.sh`, `install.py`, `terminal_setup.py` |
+| [Terminal integration](architecture/terminal-integration.md) | Font files, Apple Terminal profiles and iTerm2 preferences | `get.sh`, `install.py`, `terminal_setup.py`, `macos/terminal-font.applescript` |
+| [Cleanup](architecture/cleanup.md) | Install inventory, adapter contract and optional removal instructions | `cleanup.py`, `get.sh`, `install.py`, `terminal_setup.py` |
+| [Release pipeline](architecture/release-pipeline.md) | CI, archive and checksum verification, draft and publication | `.github/workflows/`, `get.sh` |
+| [Shell startup and command registration](architecture/shell-startup.md) | Loading order, command namespace and shortcut ownership | `config/zprofile`, `config/zshrc`, `config/ssc-brew.zsh`, `config/extras.zsh`, `config/tips.zsh` |
+| [Alias import](architecture/alias-import.md) | Static parsing, conflict resolution and restore | `alias_import.py`, `install.py`, `config/zshrc` |
+| [Update notifications](architecture/update-notifications.md) | Startup cache, background checks, manual checks and preferences | `config/zshrc`, `get.sh`, `install.py` |
 
 For contributor conventions and release commands, see [Development and releases](DEVELOPMENT.md). For user-facing behavior and recovery commands, see [Installation, backups and recovery](INSTALLATION.md) and [Using SSC](USAGE.md).
