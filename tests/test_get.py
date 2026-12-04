@@ -938,12 +938,12 @@ class BootstrapTests(GetScriptBase):
         self.tool("dpkg-query", f'[ -e "{state}" ] && printf "install ok installed"; exit 0\n')
         self.log_tool("apt-get", f'[ "$1" = install ] && : > "{state}" && printf "#!/bin/sh\\nexit 0\\n" > "{self.bin}/python3" '
                                  f'&& /bin/chmod +x "{self.bin}/python3"; exit 0\n')
-        result = self.source("system=Linux; got_by_get=(); ensure_python; echo \"got=${got_by_get[*]}\"", "y\n",
+        result = self.source("system=Linux; got_by_get=(); ensure_python; echo \"got=${got_by_get[@]+${got_by_get[*]}}\"", "y\n",
                              path=str(self.bin))
         self.assertIn("got=python-apt", result.stdout, result.stderr)
         # Already installed (but not found as a working Python): not SSC's.
         (self.bin / "python3").unlink()
-        result = self.source("system=Linux; got_by_get=(); ensure_python; echo \"got=${got_by_get[*]}\"", "y\n",
+        result = self.source("system=Linux; got_by_get=(); ensure_python; echo \"got=${got_by_get[@]+${got_by_get[*]}}\"", "y\n",
                              path=str(self.bin))
         self.assertIn("got=\n", result.stdout + "\n")
         # Homebrew's Python on a Mac, the same way.
@@ -957,7 +957,7 @@ class BootstrapTests(GetScriptBase):
                                      f'printf "#!/bin/sh\\nexit 0\\n" > "{self.brew.parent}/python3"\n'
                                      f'/bin/chmod +x "{self.brew.parent}/python3"\n')
                 self.brew.chmod(0o755)
-                result = self.source("system=Darwin; got_by_get=(); ensure_python; echo \"got=${got_by_get[*]}\"", "",
+                result = self.source("system=Darwin; got_by_get=(); ensure_python; echo \"got=${got_by_get[@]+${got_by_get[*]}}\"", "",
                                      path=str(self.bin))
                 self.assertEqual(result.stdout.strip().splitlines()[-1], expected, result.stderr)
 
