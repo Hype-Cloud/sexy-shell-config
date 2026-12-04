@@ -179,6 +179,46 @@ A backup folder holds the configuration from just before one change;
 `ssc-restore` returns to the configuration from before the first SSC
 installation. Homebrew, packages, fonts, apps and the Oh My Zsh checkout that
 SSC installed stay installed. Your `~/.zshrc.local` stays in place.
+
+At the end, just above the command that reloads the shell, restore lists what
+SSC installed that is still there, with standard commands to remove it
+yourself if you want to. Restore never runs them and asks nothing; your
+restored shell does not need them. For example, on Ubuntu:
+
+```text
+Installed by SSC
+Still on this computer:
+  APT packages: eza, fastfetch, fzf, git, zoxide, zsh, zsh-autosuggestions, zsh-syntax-highlighting
+
+Your restored shell does not need these removed. To remove them anyway, run what you want of:
+  sudo apt-get remove eza fastfetch fzf zoxide zsh-autosuggestions zsh-syntax-highlighting
+APT keeps their configuration files and the packages they pulled in.
+These remove only the listed items and keep your settings and data. Other programs may have started using them since SSC installed them.
+
+Left out of these commands: git (other installed packages depend on it); zsh (your login shell is Zsh).
+```
+
+- **Only what SSC installed:** SSC records a package, app or font when it
+  installs it and it was not there before (`~/.local/share/ssc/inventory.json`).
+  What you had before, what a package pulled in as a dependency, and anything
+  SSC cannot trace is never offered. Installations from before SSC 1.1 have
+  no record: restore says so and suggests nothing for them.
+- **Checked when restore runs:** only items still installed are listed. APT
+  simulates each removal (`apt-get -s`, which changes nothing) and Homebrew's
+  dependency list is read: an item that something else needs, your login
+  shell (Zsh) and Python, which SSC's installer needs, stay out of the
+  commands with the reason. Fonts are offered only while they are exactly the
+  files SSC copied.
+- **Per channel:** APT on Ubuntu and Debian (also in WSL: only the Linux
+  packages, never Windows), the native Homebrew (`/opt/homebrew/bin/brew`) for
+  formulae and casks on a Mac, `rm --` for the font files. iTerm2 gets its own
+  command so you can keep it; it never removes iTerm2's settings (no `--zap`).
+  No command purges settings, forces, ignores dependencies or runs
+  `autoremove`.
+- **No command for Homebrew itself or Apple's Command Line Tools:** other
+  software uses them. Restore points to Homebrew's own uninstall instructions.
+- SSC's own folders (`~/.local/share/ssc` and `~/SSC Backups`) are yours to
+  delete when you no longer need them.
 `~/.ssc-imported-aliases.zsh` is removed only if you did not change it. If you
 edited a managed file and still want to restore, run
 `./install.sh restore --yes` from the installer copy to save those edits first.

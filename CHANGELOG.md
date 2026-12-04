@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### What SSC installed, after a restore (#16)
+
+- Restore now ends, just above the command that reloads the shell, with a
+  short list of what SSC installed that is still on the computer, and
+  standard commands to remove it yourself: `apt-get remove` on Ubuntu and
+  Debian (also in WSL), the native Homebrew's `brew uninstall` on a Mac, and
+  `rm` for the fonts. iTerm2 has a command of its own. Restore never runs them
+  and asks nothing.
+- Only what SSC installed and that was not there before is listed, from a
+  record SSC now keeps; dependencies, your login shell (Zsh), Python and
+  anything another installed program needs stay out of the commands, with
+  the reason. Homebrew itself and Apple's Command Line Tools get guidance,
+  not a command. Installations from before this version have no record and
+  restore says so.
+
 ### Update notices (#12)
 
 - When a newer stable release is out, the startup screen says so in one short

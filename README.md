@@ -111,7 +111,7 @@ Already have aliases in your `~/.zshrc`? The first installation offers to keep t
 
 SSC's configuration and maintenance commands also work as `ssc COMMAND` (`ssc tips`, `ssc edit`, `ssc update`, …); `ssc help` lists them. SSC never takes a name that your aliases, functions, plugins or installed programs already use: the `ssc` form keeps working instead ([details](docs/USAGE.md#ssc-commands)).
 
-**Changed your mind?** Backups are stored locally in `~/SSC Backups`. Cancellation rolls back shell configuration changes; `ssc-restore` restores the configuration from before your first SSC installation. Installed packages and fonts may remain.
+**Changed your mind?** Backups are stored locally in `~/SSC Backups`. Cancellation rolls back shell configuration changes; `ssc-restore` restores the configuration from before your first SSC installation. Installed packages and fonts stay; restore lists the ones SSC installed, with commands to remove them yourself.
 
 If Zsh no longer starts, you can restore offline from another shell:
 

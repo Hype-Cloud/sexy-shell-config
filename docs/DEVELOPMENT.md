@@ -10,6 +10,8 @@
 - `install.py`, `install.sh`, `terminal_setup.py`: the installer itself, with
   backups, rollback, recovery and restore. `alias_import.py` reads the aliases
   of the configuration before SSC as text, never running it (issue #10).
+  `cleanup.py` records what SSC installs and prints the removal commands after
+  a restore (issue #16).
 - `config/`: the managed shell configuration (`zshrc`, `zprofile`, `tips.zsh`,
   `extras.zsh`, `p10k.zsh`, Fastfetch layouts).
 - `fonts/meslo/`: the MesloLGS NF fonts. `macos/`: the Apple Terminal font
@@ -83,6 +85,39 @@ exit codes pass through unchanged.
 - A future PowerShell port can keep the same model: one `ssc` function with
   subcommands, and shortcuts defined only where `Get-Command NAME` finds
   nothing.
+
+## What SSC installed, and removal commands (issue #16)
+
+- **Recording:** each installer step that installs something calls
+  `cleanup.record(data, CHANNEL, names, **details)` with only the names that
+  were absent before and present afterwards, also when the step fails
+  partway (`finally`). `get.sh` passes what it installed before `install.py`
+  runs as `--installed-by-get=homebrew|command-line-tools|python-apt|python-brew`.
+  The inventory is `complete` only when it starts with the first
+  installation; records of a component that is gone when SSC next installs
+  are dropped.
+- **Shared logic** (`cleanup.summary` and `cleanup.render`): groups the
+  records by channel, asks the channel's adapter what is still installed, keeps
+  the login shell's package and each adapter's `protected` names out, asks the
+  adapter which others must stay (`kept`), and renders its command with
+  `shlex.join`. iTerm2 is always a separate command. Nothing is ever executed
+  except the adapters' read-only queries (`dpkg-query`, `apt-get -s`,
+  `brew info --json=v2 --installed`, `brew list --cask`).
+- **An adapter** is a class with `title`, optional `note`, `protected`
+  (`{name: reason}`), `shell_package`, and four methods: `supported()`,
+  `present(names)`, `kept(names)` (`{name: reason}`) and `command(names)`
+  (an argv, or `None` when no safe command exists, in which case the items
+  are listed with that reason). A channel without an adapter, or whose
+  adapter is not supported on this computer, is never offered.
+- **Adding a distribution** (for example Arch with pacman or Fedora with DNF,
+  in line with the community proposal in #8): write the adapter next to `Apt`
+  in `cleanup.py` (installed state from the package database, dependencies
+  from the package manager's own simulation), add it to `adapters()`, record
+  its installs in the installer step for that distribution, and add tests
+  with a fake package manager as in `tests/test_cleanup.py`
+  (`test_a_new_channel_needs_only_an_adapter` shows that the shared logic
+  needs no change). Review package names and commands like any privileged
+  installer change.
 
 ## Tests
 

@@ -20,6 +20,7 @@ import time
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import alias_import  # noqa: E402  (next to this file)
+import cleanup  # noqa: E402
 
 FILES = {
     ".zshrc": "zshrc",
@@ -95,7 +96,7 @@ HOMEBREW_MISSING = ("Homebrew is missing. The SSC installer (get.sh) installs it
                     "or install it from brew.sh and run this again.")
 
 
-def install_brew_dependencies(with_tools):
+def install_brew_dependencies(with_tools, data=None):
     brew = find_brew()
     if not brew:
         raise ValueError(HOMEBREW_MISSING)
@@ -119,8 +120,21 @@ def install_brew_dependencies(with_tools):
         if formula not in installed
         and not (formula in ("zsh", "git", "curl") and system_tool(formula))
     ]
+    if data:
+        # Records of formulae that are gone: if they come back, someone else installed them.
+        recorded = {c["name"] for c in (cleanup.load(data) or {}).get("components", ())
+                    if c["channel"] == "brew-formula"}
+        cleanup.forget(data, "brew-formula", recorded - installed)
     if missing:
-        run("install", *missing)
+        try:
+            run("install", *missing)
+        finally:
+            if data:
+                # Only formulae that were not installed before and are now (also after
+                # a failure), by the name SSC asked for: an alias (python) maps to
+                # another name and stays unrecorded.
+                cleanup.record(data, "brew-formula",
+                               sorted(set(missing) & (list_packages("list", "--formula") - installed)))
         if set(missing) & set(SHELL_PLUGINS):
             print("SSC already loads these in its shell configuration, so Homebrew's notes about "
                   "adding lines to ~/.zshrc need no action.")
@@ -135,7 +149,11 @@ def install_brew_dependencies(with_tools):
             if "docker-desktop" in list_packages("outdated", "--cask", "--greedy", "--quiet"):
                 run("upgrade", "--cask", "--greedy", "docker-desktop")
         elif not Path("/Applications/Docker.app").exists() and not (Path.home() / "Applications/Docker.app").exists():
-            run("install", "--cask", "docker-desktop")
+            try:
+                run("install", "--cask", "docker-desktop")
+            finally:
+                if data and "docker-desktop" in list_packages("list", "--cask"):
+                    cleanup.record(data, "brew-cask", ["docker-desktop"])
     git = system_tool("git")
     if not git:
         prefix = subprocess.check_output([brew, "--prefix", "git"], text=True, env=env).strip()
@@ -154,7 +172,7 @@ def system_tool(name):
     return path
 
 
-def install_apt_dependencies(with_tools):
+def install_apt_dependencies(with_tools, data=None):
     required = (*APT_PACKAGES, *APT_TOOLS) if with_tools else APT_PACKAGES
     if with_tools and not shutil.which("docker"):
         required = (*required, "docker.io")
@@ -166,6 +184,10 @@ def install_apt_dependencies(with_tools):
         return result.returncode == 0 and result.stdout == "install ok installed"
 
     missing = [package for package in required if not installed(package)]
+    if data:
+        # Records of packages that are gone: if they come back, someone else installed them.
+        recorded = {c["name"] for c in (cleanup.load(data) or {}).get("components", ()) if c["channel"] == "apt"}
+        cleanup.forget(data, "apt", {package for package in recorded if not installed(package)})
     if not missing and not with_tools and shutil.which("fastfetch"):
         return
     prefix = [] if os.geteuid() == 0 else ["sudo"]
@@ -183,9 +205,18 @@ def install_apt_dependencies(with_tools):
         if compose and not any(installed(package) for package in optional[1:]):
             missing.append(compose)
     if missing:
-        subprocess.run([*prefix, *APT_INSTALL, *missing], check=True)
+        try:
+            subprocess.run([*prefix, *APT_INSTALL, *missing], check=True)
+        finally:
+            if data:
+                cleanup.record(data, "apt", [package for package in missing if installed(package)])
     if "fastfetch" not in available and not shutil.which("fastfetch"):
-        install_fastfetch_deb(prefix)
+        before = bool(data) and installed("fastfetch")
+        try:
+            install_fastfetch_deb(prefix)
+        finally:
+            if data and not before and installed("fastfetch"):
+                cleanup.record(data, "apt", ["fastfetch"], source="official .deb")
 
 
 def install_fastfetch_deb(prefix):
@@ -210,9 +241,9 @@ def install_fastfetch_deb(prefix):
 
 def install_dependencies(data, with_tools):
     if platform.system() == "Darwin":
-        git = install_brew_dependencies(with_tools)
+        git = install_brew_dependencies(with_tools, data)
     else:
-        install_apt_dependencies(with_tools)
+        install_apt_dependencies(with_tools, data)
         git = "git"
         fzf = subprocess.run(["/usr/bin/fzf", "--zsh"], capture_output=True)
         if fzf.returncode or not fzf.stdout:
@@ -221,6 +252,25 @@ def install_dependencies(data, with_tools):
         install_checkout(data / "powerlevel10k", git,
                          "https://github.com/romkatv/powerlevel10k.git", P10K_VERSION)
     install_checkout(data / "oh-my-zsh", git, "https://github.com/ohmyzsh/ohmyzsh.git", OMZ_VERSION)
+
+
+def record_get_installs(data, installed, mac):
+    """Record what get.sh installed before this installer ran (it installs each
+    only when it was missing)."""
+    if "homebrew" in installed and mac:
+        cleanup.record(data, "homebrew", ["homebrew"])
+    if "command-line-tools" in installed and mac:
+        cleanup.record(data, "command-line-tools", ["command-line-tools"])
+    if "python-apt" in installed and not mac:
+        cleanup.record(data, "apt", ["python3"])
+    if "python-brew" in installed and mac:
+        # Homebrew's python3 is an alias of the current python@3.x formula.
+        result = cleanup.run([NATIVE_BREW, "info", "--json=v2", "python3"])
+        try:
+            name = json.loads(result.stdout)["formulae"][0]["full_name"]
+        except (AttributeError, ValueError, KeyError, IndexError, TypeError):
+            return
+        cleanup.record(data, "brew-formula", [name])
 
 
 def install_checkout(destination, git, upstream, revision):
@@ -870,6 +920,9 @@ def main():
     parser.add_argument("--iterm2-profile", action="store_true",
                         help="Add an iTerm2 profile with MesloLGS NF and make it the default (macOS).")
     parser.add_argument("--with-iterm2", action="store_true", help="Install or update stable iTerm2 first.")
+    # From get.sh: what it installed in this run before starting the installer.
+    parser.add_argument("--installed-by-get", action="append", default=[], help=argparse.SUPPRESS,
+                        choices=("homebrew", "command-line-tools", "python-apt", "python-brew"))
     args = parser.parse_args()
     if (args.skip_deps or args.command in ("uninstall", "restore", "recover")) and args.with_tools:
         parser.error("--with-tools requires dependency installation")
@@ -1006,13 +1059,16 @@ def main():
             shortcut_rows(mac, "extras.zsh")
         reason = "pre-restore" if args.command == "uninstall" else "pre-update" if manifest else "pre-install"
         backup = save_recovery_copy(home, originals, data, reason) if make_backup else None
+        if args.command != "uninstall":
+            cleanup.start(data, first_install=not manifest)
+            record_get_installs(data, args.installed_by_get, mac)
         if args.command != "uninstall" and not args.skip_deps:
             if args.with_iterm2:
                 from terminal_setup import install_iterm2
 
                 cancel_hint("Installing or updating iTerm2")
                 try:
-                    install_iterm2(home)
+                    install_iterm2(home, data)
                 except (OSError, ValueError, subprocess.CalledProcessError) as error:
                     if isinstance(error, subprocess.CalledProcessError) and error.returncode in (-signal.SIGINT, 130):
                         raise KeyboardInterrupt from error
@@ -1023,13 +1079,13 @@ def main():
         if (args.fonts or args.iterm2_profile) and not args.macos_terminal and args.command != "uninstall":
             from terminal_setup import install_fonts
 
-            install_fonts(home)
+            install_fonts(home, data)
         if args.macos_terminal:
             from terminal_setup import font_plan, install_fonts, set_profile_font, terminal_font
 
             cancel_hint("Preparing Apple Terminal profiles")
             if args.command != "uninstall":
-                install_fonts(home)
+                install_fonts(home, data)
             profiles, font_change = font_plan(font_record, args.command == "uninstall")
             if font_change[1] != font_change[2]:
                 changes.append(font_change)
@@ -1085,6 +1141,12 @@ def main():
         print(alias_note)
     if iterm2_status:
         show_iterm2_status(iterm2_status)
+    if args.command == "uninstall" and manifest:
+        # Only text to copy: nothing is removed, and nothing is asked.
+        lines = cleanup.render(cleanup.load(data), data, home)
+        if lines:
+            heading("Installed by SSC")
+            print("\n".join(lines))
     if args.command == "install":
         show_next_step()
         if kept_installer(data):

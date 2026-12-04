@@ -5,13 +5,14 @@ from pathlib import Path
 import subprocess
 import time
 
-from install import HOMEBREW_MISSING, ROOT, find_brew, snapshot, write
+import cleanup
+from install import HOMEBREW_MISSING, ROOT, digest, find_brew, snapshot, write
 
 FONT_NAME = "MesloLGS-NF-Regular"
 FONTS = tuple(f"MesloLGS NF {style}.ttf" for style in ("Regular", "Bold", "Italic", "Bold Italic"))
 
 
-def install_iterm2(home):
+def install_iterm2(home, data=None):
     brew = find_brew()
     if not brew:
         raise ValueError(HOMEBREW_MISSING)
@@ -25,7 +26,11 @@ def install_iterm2(home):
         return
     subprocess.run([brew, "update"], check=True)
     command = ["upgrade", "--cask", "--greedy", "iterm2"] if managed else ["install", "--cask", "iterm2"]
-    subprocess.run([brew, *command], check=True)
+    try:
+        subprocess.run([brew, *command], check=True)
+    finally:
+        if data and not managed and "iterm2" in subprocess.check_output([brew, "list", "--cask"], text=True).split():
+            cleanup.record(data, "brew-cask", ["iterm2"])
 
 
 def terminal_font(*args):
@@ -56,7 +61,7 @@ def font_plan(record, restore):
     return changes, (record, previous, after)
 
 
-def install_fonts(home):
+def install_fonts(home, data=None):
     fonts = home / "Library" / "Fonts"
     additions = []
     for filename in FONTS:
@@ -69,6 +74,9 @@ def install_fonts(home):
             raise ValueError(f"An existing font has the same filename: {path}")
     for path, content in additions:
         write(path, (content, 0o644))
+        if data:
+            # Each file only while it is still this file: see cleanup.Files.
+            cleanup.record(data, "file", [path.name], path=str(path), sha256=digest(content))
 
 
 def set_profile_font(profile, font, attempts=10, delay=1.0):
