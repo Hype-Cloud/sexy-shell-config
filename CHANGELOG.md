@@ -109,6 +109,15 @@ without being asked, and nothing about you or your computer is sent.
 - The colors are one table (`_ssc_logo_pairs`); another distribution needs
   only an entry. Startup reads `/etc/os-release` with Zsh builtins only.
 
+### Fixes
+
+- Ctrl+C while APT runs through `sudo` on Ubuntu or Debian (also in WSL) now
+  ends with "Canceled. Installed or updated packages may remain." and exit
+  status 130, as documented, instead of an error about `apt-get`. sudo gives
+  APT a terminal of its own, so only APT received the Ctrl+C. Nothing else
+  changes: the installer had already stopped before changing the shell
+  configuration.
+
 ### Releases
 
 - A draft release can be created by hand from an existing tag

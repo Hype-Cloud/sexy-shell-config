@@ -396,6 +396,33 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse((self.home / ".zshrc").exists())
         self.assertTrue(target.is_dir())
 
+    @unittest.skipUnless(platform.system() == "Linux", "the APT path")
+    def test_ctrl_c_in_a_sudo_step_cancels(self):
+        # sudo gives apt-get a terminal of its own, so Ctrl+C ends only apt-get,
+        # with SIGINT. The installer says it was canceled, as for its own Ctrl+C.
+        (self.home / ".zshrc").write_text("# original\n")
+        harness = (
+            "import runpy, shutil, signal, subprocess, sys\n"
+            "real_run, real_which = subprocess.run, shutil.which\n"
+            "def run(args, *rest, **options):\n"
+            "    if args[:1] == ['dpkg-query']:\n"
+            "        return subprocess.CompletedProcess(args, 1, '', '')\n"
+            "    if 'apt-get' in args:\n"
+            "        raise subprocess.CalledProcessError(-signal.SIGINT, args)\n"
+            "    return real_run(args, *rest, **options)\n"
+            "subprocess.run = run\n"
+            "shutil.which = lambda name, *rest, **options: (\n"
+            "    '/usr/bin/sudo' if name == 'sudo' else real_which(name, *rest, **options))\n"
+            "sys.argv = [sys.argv[1], 'install', '--yes']\n"
+            "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+        )
+        result = subprocess.run([sys.executable, "-c", harness, str(self.repo / "install.py")],
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 130, result.stdout + result.stderr)
+        self.assertIn("Canceled. Installed or updated packages may remain.", result.stderr)
+        self.assertNotIn("SIGINT", result.stderr)
+        self.assertEqual((self.home / ".zshrc").read_text(), "# original\n")
+
     def test_rollback_after_failure_during_write(self):
         rc = self.home / ".zshrc"
         rc.write_text("# original\n")
