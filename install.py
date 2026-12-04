@@ -205,11 +205,14 @@ def install_apt_dependencies(with_tools, data=None):
         if compose and not any(installed(package) for package in optional[1:]):
             missing.append(compose)
     if missing:
+        # Fastfetch joins the list by PATH, not by dpkg: never record what dpkg already had.
+        before = {package for package in missing if data and installed(package)}
         try:
             subprocess.run([*prefix, *APT_INSTALL, *missing], check=True)
         finally:
             if data:
-                cleanup.record(data, "apt", [package for package in missing if installed(package)])
+                cleanup.record(data, "apt", [package for package in missing
+                                             if package not in before and installed(package)])
     if "fastfetch" not in available and not shutil.which("fastfetch"):
         before = bool(data) and installed("fastfetch")
         try:

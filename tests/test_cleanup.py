@@ -204,6 +204,15 @@ class CleanupTests(unittest.TestCase):
                 mock.patch.object(cleanup.os, "access", side_effect=lambda p, m: p == "/usr/local/bin/brew"):
             self.assertEqual(self.render(records("brew-formula", "eza")), "")
 
+    def test_a_formula_kept_for_another_keeps_what_it_needs(self):
+        # gh (not SSC's) needs git and, through it, pcre2 (Homebrew lists runtime deps transitively).
+        brew = FakeBrew({"gh": ((), ("git", "pcre2")), "git": ((), ("pcre2",)), "pcre2": ((), ()), "eza": ((), ())})
+        with self.on("Darwin", brew):
+            text = self.render(records("brew-formula", "pcre2", "git", "eza"))
+        self.assertEqual(self.command_lines(text), [[BREW, "uninstall", "eza"]])
+        self.assertIn("git (other installed formulae depend on it)", text)
+        self.assertIn("pcre2 (other installed formulae depend on it)", text)
+
     def test_homebrew_itself_and_the_command_line_tools_get_guidance_only(self):
         def run(args):
             if args[0] == "/usr/bin/xcode-select":
@@ -231,6 +240,10 @@ class CleanupTests(unittest.TestCase):
         (fonts / "MesloLGS NF Bold.ttf").write_bytes(b"replaced by the user")
         (fonts / "MesloLGS NF Italic.ttf").unlink()
         (fonts / "MesloLGS NF Italic.ttf").symlink_to(fonts / "MesloLGS NF Regular.ttf")
+        # A record naming any other file is never offered, even when its checksum matches.
+        (self.home / "notes.txt").write_bytes(b"mine")
+        components += records("file", "notes.txt", path=str(self.home / "notes.txt"),
+                              sha256=hashlib.sha256(b"mine").hexdigest())
         with self.on("Darwin", FakeBrew({})):
             text = self.render(components)
         self.assertEqual(self.command_lines(text), [["rm", "--", str(fonts / "MesloLGS NF Regular.ttf")]])
@@ -291,7 +304,7 @@ class RecordingTests(unittest.TestCase):
         return sorted(c["name"] for c in (cleanup.load(self.data) or {"components": []})["components"]
                       if c["channel"] == channel)
 
-    def apt(self, before, fail=False, available=()):
+    def apt(self, before, fail=False, available=(), on_path="/usr/bin/fastfetch"):
         state = set(before)
 
         def command(args, **kwargs):
@@ -307,7 +320,7 @@ class RecordingTests(unittest.TestCase):
             return done(args)
 
         with mock.patch.object(installer.os, "geteuid", return_value=0), \
-                mock.patch.object(installer.shutil, "which", return_value="/usr/bin/fastfetch"), \
+                mock.patch.object(installer.shutil, "which", return_value=on_path), \
                 mock.patch.object(installer.subprocess, "run", side_effect=command):
             installer.install_apt_dependencies(False, self.data)
 
@@ -320,6 +333,11 @@ class RecordingTests(unittest.TestCase):
         self.apt(before=set(installer.APT_PACKAGES) - {"eza"}, fail=False)
         self.assertIn("eza", self.names("apt"))  # SSC installed it again.
         self.assertTrue(cleanup.load(self.data)["complete"])
+
+    def test_fastfetch_from_dpkg_but_not_on_path_is_not_recorded(self):
+        # Fastfetch joins the install list when it is not on PATH; dpkg may still have it.
+        self.apt(before=set(installer.APT_PACKAGES) | {"fastfetch"}, available=("fastfetch",), on_path=None)
+        self.assertEqual(self.names("apt"), [])
 
     def test_a_failed_apt_install_records_what_it_did_install(self):
         with self.assertRaises(subprocess.CalledProcessError):

@@ -33,6 +33,7 @@ import time
 INVENTORY = "inventory.json"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 +._@-]{0,99}\Z")  # Spaces: font file names.
 HOMEBREW = "/opt/homebrew/bin/brew"  # Only the native Apple silicon Homebrew.
+FONT = re.compile(r"MesloLGS NF (Regular|Bold|Italic|Bold Italic)\.ttf\Z")  # The fonts SSC installs.
 
 
 def run(args):
@@ -252,9 +253,12 @@ class Files:
         return True
 
     def path(self, name):
+        """Only the font files SSC installs, by absolute path."""
         entry = self.records.get(name, {})
         path = Path(entry.get("path", ""))
-        return path if path.is_absolute() and path.name == name else None
+        if path.is_absolute() and path.name == name and FONT.match(name):
+            return path
+        return None
 
     def present(self, names):
         present = set()
