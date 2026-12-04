@@ -543,8 +543,8 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(len(prompts), 1)
         text = (self.home / installer.IMPORTED).read_text()
         self.assertIn("# SSC's version of these names is used. To use yours instead, remove the #:\n"
-                      "# alias -- reload='echo mine'\n# alias -- ls='ls -G'\n", text)
-        self.assertIn("# Also in ~/.zshrc.local, which wins over this file:\n# alias -- o='echo local'\n", text)
+                      "# \\builtin alias -- reload='echo mine'\n# \\builtin alias -- ls='ls -G'\n", text)
+        self.assertIn("# Also in ~/.zshrc.local, which wins over this file:\n# \\builtin alias -- o='echo local'\n", text)
         self.assertEqual((self.home / ".zshrc.local").read_text(), "alias o='echo local wins'\n")
         self.assertEqual((self.home / ".zshrc.local").stat().st_mode, mode)
         found = self.shell_aliases(["reload", "ll", "gp", "o"])
@@ -630,7 +630,7 @@ class InstallerTests(unittest.TestCase):
         (self.home / ".zshrc").write_text("alias ll='ls -la'\nalias 'x;touch pwned-by-name'=1\n")
         self.execute("install", "--yes", "--import-aliases")
         text = (self.home / installer.IMPORTED).read_text()
-        self.assertTrue(all(line.startswith("#") or line.startswith("alias -- ") or not line
+        self.assertTrue(all(line.startswith("#") or line.startswith("\\builtin alias -- ") or not line
                             for line in text.splitlines()), text)
         subprocess.run(["zsh", "-f", "-c", f"source {shlex.quote(str(self.home / installer.IMPORTED))}"],
                        cwd=self.home, check=True)
@@ -673,7 +673,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("[Y/s/n]", prompts[0])
         self.assertIn("1 name SSC or its plugins also use: reload.", output)
         self.assertNotIn("echo mine", output)
-        self.assertIn("# alias -- reload='echo mine'", (self.home / installer.IMPORTED).read_text())
+        self.assertIn("# \\builtin alias -- reload='echo mine'", (self.home / installer.IMPORTED).read_text())
         self.assertEqual(self.shell_aliases(["reload", "ll"]), {"reload": "exec zsh -l", "ll": "ls -la"})
 
     def test_unusual_home_paths(self):
