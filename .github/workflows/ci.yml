@@ -22,7 +22,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: brew install shellcheck gitleaks
-      - run: shellcheck install.sh get.sh
+      - run: shellcheck install.sh get.sh research/one-command/detect.sh
+      - name: PowerShell installer draft and one-command research (issues #6 and #7)
+        shell: bash
+        run: |
+          pwsh -NoProfile -File tests/check_powershell.ps1 get.ps1 research/one-command/detect.ps1
+          # The detection proof of concept only prints, in every shell.
+          for shell in /bin/bash /bin/zsh /bin/sh; do "$shell" research/one-command/detect.sh; done
+          pwsh -NoProfile -File research/one-command/detect.ps1
+          # Outside Windows, an unrendered get.ps1 stops with a message and keeps the session.
+          pwsh -NoProfile -Command '& ./get.ps1; if ($LASTEXITCODE -ne 1) { throw "expected 1" }; "session still open"'
       - run: osacompile -o "$RUNNER_TEMP/ssc-terminal-font.scpt" macos/terminal-font.applescript
       - run: |
           for file in config/zshrc config/zprofile config/*.zsh; do
