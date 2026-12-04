@@ -34,6 +34,7 @@ working when a shortcut's name is taken:
 | --- | --- |
 | `ssc tips` / `ssc tips on` / `ssc tips off` | `tips` |
 | `ssc status` / `ssc status on` / `ssc status off` | `status` |
+| `ssc logo color` / `ssc logo color on` / `ssc logo color off` | `logo` |
 | `ssc aliases` | `aliases` |
 | `ssc edit` | `ec`, `zshconfig` |
 | `ssc reload` | `reload` |
@@ -70,6 +71,17 @@ When a terminal opens, SSC shows the system overview (Fastfetch) and one
 short startup tip. `status off` / `status on` and `tips off` / `tips on` turn
 them off and on, independently. Your choice is kept across sessions and
 updates. `status` shows the overview at any time, and Ctrl+L clears the screen.
+
+### Prompt logo
+
+On Ubuntu and Debian (also in WSL and over SSH) the operating system logo at
+the start of the prompt has its distribution's color: orange for Ubuntu, red
+for Debian, readable on light and dark terminals. Other systems, including
+macOS, keep the monochrome logo, as does `NO_COLOR`. `logo color off` keeps it
+monochrome everywhere and `logo color on` brings the color back; both apply
+at once and are kept across sessions and updates. Colors you set yourself for
+the logo in `~/.p10k.zsh` (`POWERLEVEL9K_OS_ICON_FOREGROUND` and
+`_BACKGROUND`) always win. The Fastfetch overview does not change.
 
 ### Update notices
 

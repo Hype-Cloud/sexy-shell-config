@@ -198,6 +198,7 @@ _ssc_command() {
       fi
       _ssc_$command "$@" ;;
     status) _ssc_status "$@" ;;
+    logo) _ssc_logo "$@" ;;
     edit) _ssc_edit_local "$@" ;;
     reload) exec zsh -l "$@" ;;
     update) _ssc_update "$@" ;;
@@ -266,6 +267,81 @@ _ssc_status() {
   _ssc_fastfetch "$@"
 }
 _ssc_alias status='_ssc_command status' # Show the system overview
+_ssc_alias logo='_ssc_command logo' # Turn the prompt's colored Linux logo on or off
+
+# The OS icon in the prompt in its distribution's color (#9). The colors are
+# configuration: one entry per system ('FOREGROUND BACKGROUND', 256-color, at
+# least 4.5:1 contrast, visible on light and dark terminals), keyed by the ID in
+# /etc/os-release on Linux and by the platform elsewhere (darwin). A system
+# without an entry (macOS too), NO_COLOR and `logo color off` use the monochrome pair.
+_ssc_logo_off="$_ssc_data/logo-color-off"  # logo color off / logo color on.
+_ssc_os_release=/etc/os-release
+typeset -gA _ssc_logo_pairs=(
+  mono   '232 7'    # SSC's default icon, as in ~/.p10k.zsh
+  ubuntu '232 166'  # Ubuntu orange
+  debian '231 161'  # Debian red
+)
+
+# The colors for this computer in REPLY ('FOREGROUND BACKGROUND').
+_ssc_logo_colors() {
+  REPLY=$_ssc_logo_pairs[mono]
+  [[ ! -e $_ssc_logo_off && -z ${NO_COLOR+x} ]] || return 0
+  # The system's key: the distribution's ID on Linux, the platform elsewhere (darwin).
+  local line id=${(L)_ssc_platform}
+  if [[ $_ssc_platform == Linux ]]; then
+    id=
+    if [[ -f $_ssc_os_release && -r $_ssc_os_release ]]; then
+      while IFS= read -r line; do
+        [[ $line == ID=* ]] || continue
+        id=${${line#ID=}//[\"\']/}
+        break
+      done <"$_ssc_os_release"
+    fi
+  fi
+  [[ -z $id || -z ${_ssc_logo_pairs[$id]-} || $id == mono ]] || REPLY=$_ssc_logo_pairs[$id]
+}
+
+# Set the icon's colors, unless ~/.p10k.zsh chose its own.
+_ssc_logo_apply() {
+  local current="${POWERLEVEL9K_OS_ICON_FOREGROUND-} ${POWERLEVEL9K_OS_ICON_BACKGROUND-}"
+  (( ${${(v)_ssc_logo_pairs}[(Ie)$current]} )) || return 1
+  _ssc_logo_colors
+  typeset -g POWERLEVEL9K_OS_ICON_FOREGROUND=${REPLY% *} POWERLEVEL9K_OS_ICON_BACKGROUND=${REPLY#* }
+}
+
+_ssc_logo() {
+  _ssc_name logo logo
+  local logo=$REPLY
+  case "${1-} ${2-}" in
+    "color off")
+      command mkdir -p -- "${_ssc_logo_off:h}" && : >| "$_ssc_logo_off" || return 1 ;;
+    "color on")
+      command rm -f -- "$_ssc_logo_off" 2>/dev/null
+      if [[ -e $_ssc_logo_off || -L $_ssc_logo_off ]]; then
+        print -u2 -r -- "SSC could not turn the colored logo on: remove ${_ssc_logo_off/#$HOME/~} yourself."
+        return 1
+      fi ;;
+    "color ")
+      if [[ -e $_ssc_logo_off ]]; then
+        print -r -- "The prompt's logo is monochrome. To color it, run: $logo color on"
+      else
+        print -r -- "The prompt's logo has its Linux distribution's color where SSC knows it. To turn that off, run: $logo color off"
+      fi
+      return 0 ;;
+    *)
+      print -u2 -r -- "Usage: $logo color [on|off]"
+      return 2 ;;
+  esac
+  if ! _ssc_logo_apply; then
+    print -r -- "Saved. Your ~/.p10k.zsh sets the logo's colors itself, so the prompt keeps them."
+  elif [[ $2 == off ]]; then
+    (( ! $+functions[p10k] )) || p10k reload
+    print -r -- "The prompt's logo is monochrome now."
+  else
+    (( ! $+functions[p10k] )) || p10k reload
+    print -r -- "The prompt's logo has its Linux distribution's color where SSC knows it."
+  fi
+}
 # Update notices (#12). At most once a day, an interactive shell asks GitHub in
 # the background which release is the latest, and later shells show a short
 # notice while it is newer than this installation. Nothing about this computer
@@ -687,6 +763,7 @@ fi
 if [[ -r $_ssc_theme ]]; then
   source "$_ssc_theme"
   [[ ! -r ${ZDOTDIR:-$HOME}/.p10k.zsh ]] || source "${ZDOTDIR:-$HOME}/.p10k.zsh"
+  _ssc_logo_apply
 fi
 
 # Contacts api.ipify.org only when you run myip.
