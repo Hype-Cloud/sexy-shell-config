@@ -227,7 +227,10 @@ For the icons, the terminal app needs the **MesloLGS NF** font.
 
 - **Apple Terminal:** SSC sets MesloLGS NF in Terminal's default and startup
   profiles. macOS asks once whether Terminal may control Terminal
-  (Automation). If you decline, only the font step is rolled back.
+  (Automation). If you decline, the installer stops before it changes your
+  shell configuration; the tools and fonts it already installed stay. Allow
+  Terminal under **System Settings → Privacy & Security → Automation**, or run
+  the installer from another terminal app such as iTerm2, and run it again.
 - **iTerm2:** SSC adds a **Sexy Shell Config** profile with MesloLGS NF that
   inherits everything else from your default profile. If iTerm2 is not running
   during the installation, it becomes the default profile; otherwise choose
