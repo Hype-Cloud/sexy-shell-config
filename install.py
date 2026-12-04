@@ -718,7 +718,7 @@ def import_file(label, found, skipped, off, local, data, home):
                   for line, name, reason in skipped]
     text = "\n".join(lines) + "\n"
     # Nothing but comments and alias definitions, whatever the paths and names.
-    if not all(not line or line.startswith(("#", "alias -- ")) for line in text.split("\n")):
+    if not all(not line or line.startswith(("#", "\\builtin alias -- ")) for line in text.split("\n")):
         raise ValueError("The import file would contain more than comments and aliases.")
     return text.encode()
 

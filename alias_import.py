@@ -20,6 +20,8 @@ CLOSERS = {"fi", "esac", "done", "}"}
 # Reserved words after which the next word is in command position again.
 PREFIXES = {"then", "do", "else", "elif", "!", "time", "noglob", "nocorrect", "builtin", "command",
             "exec", "-"}
+# Operators after which a command list continues on the next line.
+CONTINUED = {"&&", "||", "|", "|&"}
 SEPARATORS = {"\n", ";", ";;", ";&", ";|", "&", "&&", "|", "||", "|&", "&!", "&|"}
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -259,6 +261,8 @@ def _commands(tokens):
             words.append(token[1])
             continue
         operator = token[1]
+        if operator == "\n" and not words and before in CONTINUED:
+            continue  # The list goes on on the next line: keep the operator before it.
         if operator in SEPARATORS or operator in "()":
             commands.append([words, before, operator])
             words, before = [], operator
@@ -432,4 +436,6 @@ def quote(value):
 
 
 def definition(name, value):
-    return f"alias -- {name}={quote(value)}"
+    # \builtin: no alias named alias or builtin, and no function named alias, changes it.
+    # (A function named builtin would break zsh itself; that is not guarded against.)
+    return f"\\builtin alias -- {name}={quote(value)}"

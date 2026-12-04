@@ -104,6 +104,44 @@ alias kept=yes
         }
         self.assertEqual(reasons, expected)
 
+    def test_an_alias_continuing_a_list_from_the_line_before_stays_conditional(self):
+        text = """false &&
+    alias and1=one
+false ||
+  # a comment and an empty line in between
+
+  alias or1=two
+print -n |
+  alias pipe1=three
+print -n |&
+  alias pipe2=four
+true &&
+  print -n
+alias plain=five
+false;
+alias plain2=six
+"""
+        found, skipped = self.parse(text)
+        self.assertEqual(found, {"plain": "five", "plain2": "six"})
+        self.assertEqual({name: reason for _, name, reason in skipped},
+                         {"and1": "compound", "or1": "compound", "pipe1": "compound", "pipe2": "compound"})
+        # In zsh none of the four is defined by the lines alone, or their meaning depends on the line before.
+        self.assertNotIn("and1=one", " ".join(zsh_aliases(text)))
+
+    def test_the_import_file_defines_its_aliases_whatever_alias_or_builtin_mean_when_it_loads(self):
+        text = alias_import.definition("ll", "ls -la") + "\n"
+        with tempfile.NamedTemporaryFile("w", suffix=".zsh") as file:
+            file.write(text)
+            file.flush()
+            for setup in ("alias alias='print -r hijacked'", "alias() { print -r hijacked; }",
+                          "alias builtin='print -r hijacked'",
+                          "alias -g -- --='print -r hijacked'"):
+                with self.subTest(setup=setup):
+                    output = subprocess.run(["zsh", "-f", "-c", f"{setup}; source {file.name}; "
+                                             "print -r -- \"[${aliases[ll]-none}]\""],
+                                            capture_output=True, text=True, check=True).stdout
+                    self.assertEqual(output, "[ls -la]\n")
+
     def test_heredocs_strings_and_arrays_are_not_mistaken_for_commands(self):
         text = '''cat <<EOF
 alias in_heredoc=1
