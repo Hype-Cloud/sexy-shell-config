@@ -112,24 +112,51 @@ Findings so far:
 | Windows 11, PowerShell 5.1 | | pending (needs the user's go-ahead in the Windows session) | pending; static review passed |
 | Windows 11, PowerShell 7 | | not installed on the test PC | |
 | Windows 11 without WSL | | pending | pending |
+| Windows Server 2025 (CI), PowerShell 5.1 and 7 | | | CI job: dry run and `-Restore -DryRun` must change nothing |
 | Windows on ARM | | not available | |
 
 ## `get.ps1` (draft for issue #6)
 
-The first step of the Windows bootstrap, deliberately small: it reads
-Windows and changes nothing there.
+The Windows bootstrap. It prepares Windows and hands over to `get.sh`, which
+stays the only code that configures Zsh; see the flow in
+[Platform detection and dependencies](../../docs/architecture/platform-and-dependencies.md#windows-bootstrap-draft-issue-6).
 
 1. Stops with a clear message on ARM64 (follow-up in #6) and 32-bit Windows.
-2. Without WSL or without a distribution, explains `wsl --install` and stops.
-   Installing WSL, elevation and reboot recovery are the next steps of #6.
-3. Lists WSL distributions. WSL1, systems other than Ubuntu and Debian, a
-   root default user and a missing `curl` are each shown with what to do,
-   and never changed.
-4. Asks which ready WSL2 distribution to use (the WSL default first), or
-   takes `-Distribution NAME`.
-5. Inside it, downloads the pinned `get.sh`, checks its SHA-256 and runs it
-   as the distribution's default user. Its questions, Ctrl+C and exit code
-   must come through; the Windows rows of the test matrix check this.
+2. Without WSL: warns if hardware virtualization looks off, asks, runs
+   `wsl --install --no-distribution` (which asks for administrator rights
+   itself), offers one automatic continuation after the next sign-in and a
+   restart.
+3. Lists WSL2 Ubuntu and Debian distributions, including installed ones
+   never opened (detected from the registry without starting them), and
+   offers to install Ubuntu or Debian. WSL1 and other systems are shown and
+   left alone.
+4. A new or never-opened distribution is opened once so the user creates the
+   Linux user; a missing `curl` is installed with apt after a yes.
+5. Inside the distribution, downloads the pinned `get.sh`, checks its SHA-256
+   and runs it in the same console.
+6. After a successful install, asks about the MesloLGS NF fonts (from the
+   release archive, pinned by SHA-256) and a Windows Terminal profile
+   fragment. `-Restore` removes exactly those.
+
+### Adapted from Microsoft's WSL Comfort
+
+[microsoft/WindowsDeveloperConfig](https://github.com/microsoft/WindowsDeveloperConfig/tree/e4921dde0704380e8a61eef367cf0347b192bbdb/src/wsl-comfort),
+commit `e4921dde0704380e8a61eef367cf0347b192bbdb`, MIT. What SSC took and
+what it changed is listed in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md);
+the MIT notice is also at the end of `get.ps1`. Deliberately not taken:
+
+- `-ExecutionPolicy Bypass` in the RunOnce launcher and the encoded command:
+  SSC's resume command is plain text and runs the pinned `get.ps1` as a
+  script block, the same way `irm | iex` does.
+- `setup.ps1`'s child PowerShell with a process-scoped execution policy,
+  signature checks of a script bundle and its manifest: SSC is one file
+  plus the pinned `get.sh` and archive.
+- Non-interactive defaults: every change to Windows needs a yes.
+- Making the profile the Terminal default, its color scheme and its Zsh setup.
+
+Also named as references for this issue: rgryta/PowerShell-WSLTools,
+twpayne/chezmoi and llamasoft/polyshell (see the candidates above). No code
+is taken from them.
 
 The release workflow renders `get.ps1` only into the `v0.0.0` test build for
 now, so no release carries it until the Windows path is tested on real
