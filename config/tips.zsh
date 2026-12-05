@@ -461,6 +461,7 @@ _ssc_help() {
       "update dismiss;;;Stop showing the notice for the release it names" \
       "update notify;[on|off];;Turn the daily update check and its notice on or off" \
       "restore;;ssc-restore;Restore your original shell configuration" \
+      ${${(M)_ssc_platform:#Darwin}:+"touch-id;[on|off];;Use Touch ID for sudo, or stop using it"} \
       "help;;;Show this list"; do
     command=${entry%%;*}; entry=${entry#*;}
     args=${entry%%;*}; entry=${entry#*;}

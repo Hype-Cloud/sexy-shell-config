@@ -16,6 +16,9 @@ and shell configuration.
   of the configuration before SSC as text, never running it (issue #10).
   `cleanup.py` records what SSC installs and prints the removal commands after
   a restore (issue #16).
+  `touch_id.py` turns Touch ID for sudo on and off with one marked line in
+  `/etc/pam.d/sudo_local` (issue #34); tests use a fake `pam.d` folder and
+  never run sudo.
 - `config/`: the managed shell configuration (`zshrc`, `zprofile`, `tips.zsh`,
   `extras.zsh`, `p10k.zsh`, Fastfetch layouts).
 - `fonts/meslo/`: the MesloLGS NF fonts. `macos/`: the Apple Terminal font

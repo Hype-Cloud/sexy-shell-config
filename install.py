@@ -1165,6 +1165,11 @@ def main():
         if lines:
             heading("Installed by SSC")
             print("\n".join(lines))
+        # Touch ID for sudo is a system setting: restore names it and leaves it (issue #34).
+        if platform.system() == "Darwin":
+            import touch_id
+            if touch_id.state()[0] == "on-ssc":
+                print("\n" + touch_id.restore_note(data, home))
         # Also when SSC installed nothing that is still there: its own folders remain.
         print("\n" + cleanup.own_files(data, home))
     if args.command == "install":

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Touch ID for sudo (#34)
+
+- `ssc touch-id on` (macOS 14 and later) lets `sudo` accept Touch ID, with
+  Apple's own line in `/etc/pam.d/sudo_local`. Opt-in; the password keeps
+  working, and `ssc touch-id off` removes only SSC's line. Restore leaves it
+  on and shows how to turn it off.
+
 ## v1.1.0
 
 SSC now has one `ssc` command, keeps your aliases from before it, says when a
