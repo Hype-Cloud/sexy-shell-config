@@ -18,7 +18,7 @@ bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/l
 
 Choose **1) Install or update**, answer the setup questions, then run `exec zsh -l` when prompted. SSC handles Homebrew or APT, missing Python and shell dependencies. The bootstrap needs Bash, curl, internet access and administrator permissions when required.
 
-You can choose Nano as your default terminal editor. On macOS, SSC can configure Apple Terminal's font and optionally set up iTerm2 and Apple's Command Line Tools. Your existing shell configuration is backed up before it is replaced.
+You can choose Nano as your default terminal editor. On macOS, SSC can configure Apple Terminal's font and optionally set up iTerm2, Apple's Command Line Tools and [Touch ID for sudo](docs/USAGE.md#touch-id-for-sudo-macos). Your existing shell configuration is backed up before it is replaced.
 
 [Review the installer first](docs/INSTALLATION.md#review-the-installer-before-running-it) · [Installation and recovery details](docs/INSTALLATION.md)
 
@@ -106,6 +106,7 @@ Intel Macs, ARM64 Linux and other Linux distributions are not supported. For WSL
 | `reload` | Restart Zsh after changing settings. |
 | `ssc-update` | Update SSC when you choose to. A short startup notice says when a new release is out; `ssc update notify off` turns it off. |
 | `ssc-restore` | Restore your original shell configuration. |
+| `ssc touch-id on` / `off` | Use Touch ID for sudo on a Mac, or stop using it. Your password keeps working ([details](docs/USAGE.md#touch-id-for-sudo-macos)). |
 
 Already have aliases in your `~/.zshrc`? The first installation offers to keep them ([details](docs/USAGE.md#your-aliases-from-before-ssc)).
 

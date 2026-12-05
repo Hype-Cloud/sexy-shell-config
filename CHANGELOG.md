@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Touch ID for sudo (#34)
+
+- `ssc touch-id on` (macOS 14 and later) lets `sudo` accept Touch ID, with
+  Apple's own line in `/etc/pam.d/sudo_local`. Opt-in; the password keeps
+  working, and `ssc touch-id off` removes only SSC's line. Restore leaves it
+  on and shows how to turn it off.
+- The first installation asks "Enable Touch ID for sudo? [y/N]", only on a
+  Mac where Apple's LocalAuthentication says Touch ID can be used (also with a
+  Magic Keyboard) and it is not on yet. It uses the password Homebrew or the
+  Command Line Tools asked for; otherwise it asks once, at the end.
+  `--touch-id` and `--no-touch-id` decide without asking.
+- The installer downloads and verifies the release archive before installing
+  Homebrew, so that step can use the archive's `touch_id.sh`.
+
 ## v1.1.0
 
 SSC now has one `ssc` command, keeps your aliases from before it, says when a
@@ -124,6 +140,13 @@ without being asked, and nothing about you or your computer is sent.
   case, so `HOMEBREW_PREFIX` stayed empty (Powerlevel10k and the plugins did
   not load) or stayed `/usr/local`. SSC now sets the native Homebrew's
   variables and completion folder itself, with older and newer Homebrew.
+- `logo color` says that the logo is monochrome while `NO_COLOR` is set,
+  instead of calling it colored, and `logo color on` says it stays so.
+- A wrong option to `ssc update` shows the usage of `ssc update`, not the
+  installer's own list of options.
+- Restore always ends by saying that SSC's own folders (`~/.local/share/ssc`
+  and `~/SSC Backups`) stay, also when SSC installed nothing that is still
+  there.
 
 ### Releases
 

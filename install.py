@@ -898,10 +898,31 @@ def show_iterm2_status(status):
         print("This tab switched to the new profile.")
 
 
+class Parser(argparse.ArgumentParser):
+    """With SSC_USAGE (set by `ssc update`), a wrong option is explained with
+    that command's usage instead of the installer's own (B3)."""
+
+    def error(self, message):
+        usage = os.environ.get("SSC_USAGE")
+        if not usage:
+            super().error(message)
+        self.exit(2, f"SSC update: {message}\n{usage}\n")
+
+
+def touch_id(action):
+    """Runs touch_id.sh, SSC's only code that reads or changes PAM (issue #34).
+
+    state returns its one-word answer; on and off return whether they worked."""
+    script = [shutil.which("sh") or "/bin/sh", str(ROOT / "touch_id.sh"), action]
+    if action == "state":
+        return subprocess.run(script, capture_output=True, text=True, check=False).stdout.strip()
+    return subprocess.run(script, check=False).returncode == 0
+
+
 def main():
     for name in HOMEBREW_QUIET:
         os.environ.setdefault(name, "1")
-    parser = argparse.ArgumentParser()
+    parser = Parser()
     parser.add_argument("command", choices=("install", "update", "restore", "uninstall", "recover"), nargs="?")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-deps", action="store_true", help="Use existing dependencies.")
@@ -923,6 +944,9 @@ def main():
     parser.add_argument("--iterm2-profile", action="store_true",
                         help="Add an iTerm2 profile with MesloLGS NF and make it the default (macOS).")
     parser.add_argument("--with-iterm2", action="store_true", help="Install or update stable iTerm2 first.")
+    parser.add_argument("--touch-id", action=argparse.BooleanOptionalAction,
+                        help="Turn on Touch ID for sudo after installing (macOS 14 and later; asks for the "
+                             "password unless sudo is still authorized). Off unless given; never remembered.")
     # From get.sh: what it installed in this run before starting the installer.
     parser.add_argument("--installed-by-get", action="append", default=[], help=argparse.SUPPRESS,
                         choices=("homebrew", "command-line-tools", "python-apt", "python-brew"))
@@ -1154,6 +1178,27 @@ def main():
         if lines:
             heading("Installed by SSC")
             print("\n".join(lines))
+        # Touch ID for sudo is a system setting: restore names it and leaves it (issue #34).
+        if mac and touch_id("state") == "on-ssc":
+            script = data / "installer" / "touch_id.sh"
+            relative = str(script.relative_to(home)) if script.is_relative_to(home) else ""
+            shown = "~/" + relative if relative and shlex.quote(relative) == relative else shlex.quote(str(script))
+            print("\nTouch ID for sudo, which SSC turned on, stays on. To turn it off:\n"
+                  f"  sh {shown} off")
+        # Also when SSC installed nothing that is still there: its own folders remain.
+        print("\n" + cleanup.own_files(data, home))
+    if args.touch_id and args.command in ("install", "update") and not args.dry_run:
+        # Optional: whatever happens here, SSC stays installed. get.sh turns it
+        # on earlier when Homebrew or the Command Line Tools already asked for
+        # the password; then this finds it on and asks for nothing.
+        heading("Touch ID for sudo")
+        try:
+            ok = touch_id("on")
+        except KeyboardInterrupt:
+            print()
+            ok = False
+        if not ok:
+            print("SSC is installed; Touch ID for sudo is not on. To try again: ssc touch-id on")
     if args.command == "install":
         show_next_step()
         if kept_installer(data):

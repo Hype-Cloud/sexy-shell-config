@@ -16,6 +16,8 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+# Restore asks touch_id.sh about Touch ID for sudo: never the host's /etc/pam.d.
+os.environ["SSC_PAM_DIR"] = "/nonexistent/ssc-test-pam.d"
 
 
 @unittest.skipUnless(shutil.which("zsh"), "zsh is required")
@@ -690,6 +692,19 @@ class ShellTests(unittest.TestCase):
         self.assertIn("Turn them back on with: ssc tips on", lines[5])
         self.assertEqual(self.kind("tips"), "command")  # And in every new shell.
 
+    def test_a_wrong_update_option_shows_the_ssc_update_usage(self):
+        self.install()
+        installer = self.home / "data/ssc/installer"
+        installer.mkdir(parents=True)
+        for module in self.repo.glob("*.py"):
+            shutil.copy(module, installer / module.name)
+        result = self.zsh("ssc update --bogus")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("SSC update: unrecognized arguments: --bogus", result.stderr)
+        self.assertIn("Usage: ssc update [--extras|--no-extras]", result.stderr)
+        self.assertNotIn("install.py", result.stderr)
+        self.assertNotIn("Type reload", result.stdout)
+
     def test_commands_forward_arguments_and_exit_codes_exactly(self):
         self.installer_copy()
         self.install()
@@ -814,6 +829,18 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(result.stdout.split()[-2:], ["15", "4"])
         self.assertEqual(self.zsh("logo colour").returncode, 2)
         self.assertEqual(self.zsh("logo").returncode, 2)
+
+    def test_logo_color_says_monochrome_while_no_color_is_set(self):
+        self.install()
+        no_color = {"NO_COLOR": "1"}
+        result = self.logo("logo color", "ID=ubuntu\n", env=no_color)
+        self.assertIn("monochrome because NO_COLOR is set", result.stdout)
+        self.assertNotIn("logo has its Linux distribution's color where SSC knows it. To turn", result.stdout)
+        result = self.logo("logo color on", "ID=ubuntu\n", env=no_color)
+        self.assertIn("stays monochrome while NO_COLOR is set", result.stdout)
+        self.assertFalse((self.home / "data/ssc/logo-color-off").exists())
+        # Without NO_COLOR, as before.
+        self.assertIn("To turn that off, run: logo color off", self.logo("logo color", "ID=ubuntu\n").stdout)
 
     # status on / status off
 

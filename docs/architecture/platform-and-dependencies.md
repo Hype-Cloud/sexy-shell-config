@@ -8,15 +8,15 @@
 flowchart TD
     Start["Start release get.sh"] --> Host{"Supported OS and CPU?"}
     Host -->|"Apple Silicon macOS"| Native["Use native ARM64 Bash"]
-    Host -->|"x86-64 Linux"| Linux["Reuse Python or offer APT installation"]
+    Host -->|"x86-64 Linux"| Archive
     Host -->|"Other"| Stop["Stop with an error"]
-    Native --> Restore{"Bootstrap restore selected?"}
-    Restore -->|"No"| Brew["Use native Homebrew or install its verified package"]
-    Restore -->|"Yes"| Python["Find or install working Python"]
+    Native --> Archive["Download and verify the SSC archive"]
+    Archive --> Restore{"macOS install or update?"}
+    Restore -->|"Yes"| TouchID["Offer Touch ID for sudo (first install, optional)"]
+    TouchID --> Brew["Use native Homebrew or install its verified package"]
+    Restore -->|"No: restore or Linux"| Python["Find or install working Python (Linux: reuse or offer APT)"]
     Brew --> Python
-    Python --> Archive["Download and verify the SSC archive"]
-    Linux --> Archive
-    Archive --> Detect{"install.py detect_platform"}
+    Python --> Detect{"install.py detect_platform"}
     Local["Run local install.sh with Python"] --> Detect
     Detect -->|"Unsupported OS, CPU or distribution"| Stop
     Detect -->|"Restore or recover"| LocalOnly["Run the selected local operation"]
@@ -27,7 +27,7 @@ flowchart TD
     AptDeps --> Config
 ```
 
-The diagram follows operations that reach the installer. Canceling the bootstrap or requesting an update to the already installed release can end the run before Python setup. The shell dependency steps shown here run after installer planning and any required initial backup. Bootstrap dependencies precede archive verification. Download, trust-check or prerequisite failures stop the corresponding path before the next stage. See [Transactions and recovery](transactions-and-recovery.md) for what a failed run can leave behind.
+The diagram follows operations that reach the installer. Canceling the bootstrap or requesting an update to the already installed release can end the run before Python setup. The shell dependency steps shown here run after installer planning and any required initial backup. Archive verification precedes the bootstrap dependencies, and nothing from the archive runs before it. Touch ID for sudo runs the archive's `touch_id.sh` with the password the Homebrew or Command Line Tools step asked for, before anything else from the internet runs; without such a step, `install.py` asks for it at its end. Download, trust-check or prerequisite failures stop the corresponding path before the next stage. See [Transactions and recovery](transactions-and-recovery.md) for what a failed run can leave behind.
 
 | Boundary | Implementation |
 | --- | --- |

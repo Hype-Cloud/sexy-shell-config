@@ -203,6 +203,7 @@ _ssc_command() {
     reload) exec zsh -l "$@" ;;
     update) _ssc_update "$@" ;;
     restore) _ssc_restore "$@" ;;
+    touch-id) _ssc_touch_id "$@" ;;
     help|-h|--help)
       if (( $+functions[_ssc_help] )); then
         _ssc_help
@@ -324,6 +325,8 @@ _ssc_logo() {
     "color ")
       if [[ -e $_ssc_logo_off ]]; then
         print -r -- "The prompt's logo is monochrome. To color it, run: $logo color on"
+      elif [[ -n ${NO_COLOR+x} ]]; then
+        print -r -- "The prompt's logo is monochrome because NO_COLOR is set. Without it, the logo has its Linux distribution's color where SSC knows it."
       else
         print -r -- "The prompt's logo has its Linux distribution's color where SSC knows it. To turn that off, run: $logo color off"
       fi
@@ -339,7 +342,11 @@ _ssc_logo() {
     print -r -- "The prompt's logo is monochrome now."
   else
     (( ! $+functions[p10k] )) || p10k reload
-    print -r -- "The prompt's logo has its Linux distribution's color where SSC knows it."
+    if [[ -n ${NO_COLOR+x} ]]; then
+      print -r -- "Saved. The prompt's logo stays monochrome while NO_COLOR is set."
+    else
+      print -r -- "The prompt's logo has its Linux distribution's color where SSC knows it."
+    fi
   fi
 }
 # Update notices (#12). At most once a day, an interactive shell asks GitHub in
@@ -796,7 +803,10 @@ _ssc_update() {
       print -u2 'SSC update: The SSC installer copy is missing. Run the SSC installer again.'
       return 1
     fi
-    python3 -B -E -s "$installer/install.py" update --yes "$@" || return
+    local update
+    _ssc_name update; update=$REPLY
+    SSC_USAGE="Usage: $update [--extras|--no-extras] [--import-aliases|--no-import-aliases] [--force-nano|--no-force-nano], $update check, $update dismiss, or $update notify [on|off]" \
+      python3 -B -E -s "$installer/install.py" update --yes "$@" || return
     _ssc_name reload reload
     print -r -- "Type $REPLY to load the change."
     return
@@ -807,6 +817,25 @@ _ssc_update() {
     return 1
   }
   bash -c "$script" ssc-update --update
+}
+
+# ssc touch-id [status|on|off]: Touch ID for sudo on macOS, opt-in (issue #34).
+# The installer copy's touch_id.sh does the work; it changes only its own line
+# in /etc/pam.d/sudo_local, through sudo.
+_ssc_touch_id() {
+  local script=$_ssc_data/installer/touch_id.sh
+  if [[ ! -r $script ]]; then
+    print -u2 "SSC touch-id: The SSC installer copy is missing. Run SSC's update to repair it."
+    return 1
+  fi
+  if (( $# > 1 )); then
+    print -u2 'Usage: ssc touch-id [status|on|off]'
+    return 2
+  fi
+  case ${1-status} in
+    status|on|off) sh "$script" "${1-status}" ;;
+    *) print -u2 'Usage: ssc touch-id [status|on|off]'; return 2 ;;
+  esac
 }
 
 # ssc restore: brings back the shell from before SSC with the installer's own

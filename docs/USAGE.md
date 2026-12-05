@@ -40,6 +40,7 @@ working when a shortcut's name is taken:
 | `ssc reload` | `reload` |
 | `ssc update` (with `--extras`, `--no-extras` and the other options) | `ssc-update` |
 | `ssc restore` | `ssc-restore` |
+| `ssc touch-id` / `ssc touch-id on` / `ssc touch-id off` (macOS) | |
 | `ssc help` | |
 
 `sexy-shell-config` is the same command under its full name, for when `ssc`
@@ -126,6 +127,33 @@ the tip, with the commands that act on it:
   SSH sessions and installations from a folder (with `./install.sh`, which
   have no release version) never check by themselves and never show a
   notice. `ssc update check` works everywhere.
+
+### Touch ID for sudo (macOS)
+
+`ssc touch-id on` lets `sudo` accept your fingerprint instead of your
+password. It is off unless you turn it on (the installer offers it once, see
+[Installation](INSTALLATION.md#touch-id-for-sudo-mac)), and it changes a
+system setting for every account on the Mac, so `sudo` asks for your password
+once to make the change.
+
+- SSC adds Apple's own line (`auth sufficient pam_tid.so`, the one in
+  `/etc/pam.d/sudo_local.template`) to `/etc/pam.d/sudo_local`, which macOS 14
+  Sonoma and later keep across system updates. It never changes
+  `/etc/pam.d/sudo`, other PAM files or other lines, installs no other module
+  and does not change who may use `sudo` or for how long.
+- Your password keeps working. Where Touch ID cannot be used (over SSH, with
+  the lid closed, inside tmux or screen, or when no finger is enrolled), `sudo`
+  asks for the password as before. SSC does not promise Touch ID there.
+- An existing `sudo_local` keeps its lines, owner and permissions; SSC adds
+  its marked line at the end and saves the previous file in `~/SSC Backups`.
+  If Touch ID for sudo is already on (your own line), SSC leaves it alone. On
+  macOS 13 or when `sudo_local` is not a plain file, SSC changes nothing and
+  says why.
+- `ssc touch-id off` removes only SSC's line (and the file, if SSC created it
+  and nothing else is in it). `ssc touch-id` shows whether it is on.
+- `ssc restore` does not change it: it says that Touch ID for sudo stays on
+  and shows the command that turns it off,
+  `sh ~/.local/share/ssc/installer/touch_id.sh off`.
 
 ### Everyday shortcuts
 

@@ -23,8 +23,10 @@ for your administrator password.
 
 1. **Asks its questions first:** Nano as your default terminal editor, iTerm2
    (Mac, only if it is missing, default No), Apple's Command Line Tools (Mac,
-   first installation, only if they are missing) and Homebrew (Mac, only if it
-   is missing).
+   first installation, only if they are missing), Touch ID for sudo (see
+   below) and Homebrew (Mac, only if it is missing). Before the Touch ID
+   question SSC downloads the release archive and checks its SHA-256; nothing
+   from it runs before that check.
 2. **Homebrew (Mac):** downloads Homebrew's official package and installs it
    only after macOS accepts it as notarized and Homebrew's Developer ID
    (927JGANW46) signed it. macOS may ask for your administrator password;
@@ -41,6 +43,10 @@ for your administrator password.
    depends on them. Install them later with `xcode-select --install` or from
    [Apple Developer Downloads](https://developer.apple.com/download/all/).
    After this step SSC drops the administrator permission.
+   **Touch ID for sudo (optional, Mac)** is turned on with the password one of
+   these two steps asked for, before anything else from the internet runs, so
+   it needs no password of its own. When neither step runs, SSC asks for the
+   password once, at the end.
 4. **Python:** if no Python 3.9+ works, SSC installs it with Homebrew on macOS
    or offers to install it with APT on Ubuntu and Debian.
 5. **SSC itself:** downloads the release archive the installer was built for,
@@ -55,6 +61,22 @@ starts itself again natively. An Intel Homebrew in `/usr/local` is left alone
 and not used. iTerm2 ships one Universal app.
 
 SSC does not require changes to macOS security settings.
+
+### Touch ID for sudo (Mac)
+
+On a first installation at a terminal, SSC asks **Enable Touch ID for sudo?
+[y/N]**, but only when Apple's LocalAuthentication says this Mac can use
+Touch ID right now (built in or on a Magic Keyboard with Touch ID, with an
+enrolled finger) and Touch ID is not on for sudo yet. The check shows no
+dialog and needs no password. Linux, WSL, Macs without Touch ID, updates and
+installations without a terminal are never asked.
+
+- `--touch-id` turns it on without asking, `--no-touch-id` never asks. Without
+  a terminal, only `--touch-id` turns it on. The choice is not remembered:
+  updates do not ask again.
+- If turning it on fails, or you cancel the password, SSC is still installed
+  and says how to try again: `ssc touch-id on`.
+- What it changes, and how to undo it: [Touch ID for sudo](USAGE.md#touch-id-for-sudo-macos).
 
 ### How dependencies are installed
 
