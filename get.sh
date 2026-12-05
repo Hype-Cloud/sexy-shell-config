@@ -227,6 +227,7 @@ ensure_homebrew() {
     fail "Homebrew finished, but ${SSC_BREW%/bin/brew} is missing. SSC needs the native Apple silicon Homebrew."
   fi
   got_by_get+=(homebrew)  # For the list after a restore (issue #16).
+  touch_id_now  # With the same password, before anything from the internet runs.
   # The optional Command Line Tools use the same password. The authorization
   # is kept alive only for that step and forgotten right after it, before
   # Homebrew or any other code from the internet runs.
@@ -250,6 +251,36 @@ ensure_homebrew() {
   fi
   printf '%sHomebrew is installed.%s SSC adds it to your shell,\nso there is nothing else to set up.\n' \
     "$S_OK" "$S_RESET"
+}
+
+# Touch ID for sudo (issue #34). Offered once, on a first interactive
+# installation, only where Apple's LocalAuthentication says Touch ID can be
+# used now (also with a Magic Keyboard) and it is not on for sudo yet.
+# --touch-id and --no-touch-id decide without asking; nothing else turns it on.
+# touch_id.sh from the verified release does the work; get.sh reads no PAM file.
+decide_touch_id() {
+  local script="$ssc_temp/ssc-$SSC_VERSION/touch_id.sh"
+  case $1 in
+    no) return 0 ;;
+    yes) touch_id=yes; return 0 ;;
+  esac
+  [[ -z $installed ]] && interactive || return 0
+  [[ $(sh "$script" state 2>/dev/null) == off ]] && sh "$script" available || return 0
+  printf '\n'
+  explain 'Touch ID can approve sudo commands instead of your password.'
+  explain 'It is a setting for this Mac; your password keeps working.'
+  ask 'Enable Touch ID for sudo? [y/N] '
+  case "$answer" in y|Y|yes|YES) touch_id=yes ;; esac
+}
+
+# Turns on Touch ID for sudo while a step's sudo authorization is still valid,
+# so it needs no password of its own. Optional: a failure only says so.
+touch_id_now() {
+  [[ ${touch_id:-} == yes ]] && sudo -n -v 2>/dev/null || return 0
+  touch_id=tried
+  section 'Touch ID for sudo'
+  sh "$ssc_temp/ssc-$SSC_VERSION/touch_id.sh" on </dev/null ||
+    printf 'SSC continues without it. To try again later: ssc touch-id on\n'
 }
 
 # Working Command Line Tools or Xcode: xcode-select points at developer tools
@@ -324,6 +355,7 @@ install_command_line_tools_steps() {
     if { sudo -n -v 2>/dev/null ||
          { printf 'Installing %s needs your Mac password.\n' "$label"; sudo -v -p 'Mac password for %u: '; }; } &&
         [[ -z $ssc_interrupted ]]; then
+      touch_id_now
       printf 'Installing %s. This usually takes 5-15 minutes.\n' "$label"
       # Once it runs, the system installation is never stopped: S, Ctrl+C or
       # 5 minutes without progress only end SSC's waiting. Its own process
@@ -588,6 +620,19 @@ main() {
   if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then exec 3</dev/tty; fi
   local system data action options=() installed='' python='' clt_wanted='' clt_background=''
   got_by_get=()  # What this run installed before the installer starts: homebrew, python-brew, ...
+  # Touch ID for sudo (issue #34): --touch-id or --no-touch-id decide; get.sh
+  # passes the other arguments on to install.py.
+  local touch_id_choice='' argument
+  local -a passed=()
+  touch_id=''  # yes: wanted and not yet on; tried: turned on or tried in this run.
+  for argument in "$@"; do
+    case $argument in
+      --touch-id) touch_id_choice=yes ;;
+      --no-touch-id) touch_id_choice=no ;;
+      --update) [[ ${#passed[@]} -gt 0 ]] && passed+=("$argument") ;;  # get.sh's own first argument.
+      *) passed+=("$argument") ;;
+    esac
+  done
   system=$(uname -s)
   case "$system/$(uname -m)" in
     Darwin/*) ensure_native_mac "$@" ;;
@@ -673,14 +718,8 @@ main() {
     if [[ $system == Darwin ]]; then options+=(--macos-terminal); fi
   fi
 
-  # Homebrew comes first on macOS: without Apple's Command Line Tools the
-  # system Python is only an install dialog, and Homebrew provides a native one.
-  if [[ $system == Darwin && $action != restore ]]; then ensure_homebrew; fi
-  # Homebrew was already there: the optional step still comes before SSC, and
-  # asks for a password only if Apple offers a package.
-  if [[ $clt_wanted == yes ]]; then install_command_line_tools; fi
-  ensure_python
-
+  # The verified release comes first (curl, shasum and tar only; nothing from
+  # it runs yet), so its touch_id.sh can run in the sudo steps below.
   local archive
   mkdir -p "$data"
   chmod 700 "$data"
@@ -695,6 +734,16 @@ main() {
     fail 'Download verification failed (SHA-256 mismatch). SSC stopped before running anything from the downloaded archive.'
   tar -xzf "$archive" -C "$ssc_temp"
   [[ -f $ssc_temp/ssc-$SSC_VERSION/install.py ]] || fail 'The downloaded archive is incomplete.'
+  [[ $system != Darwin || $action == restore ]] || decide_touch_id "$touch_id_choice"
+
+  # Homebrew comes first on macOS: without Apple's Command Line Tools the
+  # system Python is only an install dialog, and Homebrew provides a native one.
+  if [[ $system == Darwin && $action != restore ]]; then ensure_homebrew; fi
+  # Homebrew was already there: the optional step still comes before SSC, and
+  # asks for a password only if Apple offers a package.
+  if [[ $clt_wanted == yes ]]; then install_command_line_tools; fi
+  ensure_python
+
 
   # Keep the installer next to its state so a later restore works offline.
   # The previous copy comes back if this run fails.
@@ -708,7 +757,9 @@ main() {
   if [[ $action != restore ]]; then
     for got in ${got_by_get[@]+"${got_by_get[@]}"}; do options+=("--installed-by-get=$got"); done
   fi
-  "$python" -B -E -s "$data/installer/install.py" "${options[@]}" "$@" <&3 || status=$?
+  # No sudo step ran in this run: install.py asks for the password once, at its end.
+  [[ $touch_id != yes ]] || options+=(--touch-id)
+  "$python" -B -E -s "$data/installer/install.py" "${options[@]}" ${passed[@]+"${passed[@]}"} <&3 || status=$?
   if (( status != 0 )); then
     if [[ -e $data/installer.previous ]]; then
       rm -rf -- "$data/installer"

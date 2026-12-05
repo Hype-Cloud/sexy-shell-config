@@ -131,9 +131,10 @@ the tip, with the commands that act on it:
 ### Touch ID for sudo (macOS)
 
 `ssc touch-id on` lets `sudo` accept your fingerprint instead of your
-password. It is off unless you turn it on, and it changes a system setting
-for every account on the Mac, so `sudo` asks for your password once to make
-the change.
+password. It is off unless you turn it on (the installer offers it once, see
+[Installation](INSTALLATION.md#touch-id-for-sudo-mac)), and it changes a
+system setting for every account on the Mac, so `sudo` asks for your password
+once to make the change.
 
 - SSC adds Apple's own line (`auth sufficient pam_tid.so`, the one in
   `/etc/pam.d/sudo_local.template`) to `/etc/pam.d/sudo_local`, which macOS 14
@@ -152,7 +153,7 @@ the change.
   and nothing else is in it). `ssc touch-id` shows whether it is on.
 - `ssc restore` does not change it: it says that Touch ID for sudo stays on
   and shows the command that turns it off,
-  `python3 ~/.local/share/ssc/installer/touch_id.py off`.
+  `sh ~/.local/share/ssc/installer/touch_id.sh off`.
 
 ### Everyday shortcuts
 

@@ -14,6 +14,8 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+# Restore asks touch_id.sh about Touch ID for sudo: never the host's /etc/pam.d.
+os.environ["SSC_PAM_DIR"] = "/nonexistent/ssc-test-pam.d"
 sys.path.insert(0, str(ROOT))
 import cleanup  # noqa: E402
 

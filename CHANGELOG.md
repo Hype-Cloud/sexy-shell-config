@@ -8,6 +8,13 @@
   Apple's own line in `/etc/pam.d/sudo_local`. Opt-in; the password keeps
   working, and `ssc touch-id off` removes only SSC's line. Restore leaves it
   on and shows how to turn it off.
+- The first installation asks "Enable Touch ID for sudo? [y/N]", only on a
+  Mac where Apple's LocalAuthentication says Touch ID can be used (also with a
+  Magic Keyboard) and it is not on yet. It uses the password Homebrew or the
+  Command Line Tools asked for; otherwise it asks once, at the end.
+  `--touch-id` and `--no-touch-id` decide without asking.
+- The installer downloads and verifies the release archive before installing
+  Homebrew, so that step can use the archive's `touch_id.sh`.
 
 ## v1.1.0
 

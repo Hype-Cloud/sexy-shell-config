@@ -56,8 +56,9 @@ class GetScriptBase(unittest.TestCase):
         # get.sh follows uname, so pin the flow these tests answer for. On a
         # macOS host, install.py itself still runs on macOS.
         self.tool("uname", 'case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) /usr/bin/uname "$@" ;; esac\n')
+        # touch_id.sh never reads the host's /etc/pam.d in these tests.
         self.env = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", "TERM": "dumb",
-                    "LANG": "C.UTF-8"}
+                    "LANG": "C.UTF-8", "SSC_PAM_DIR": str(self.root / "pam.d")}
 
     def build_release(self, version, change=None):
         """Build ssc-VERSION.tar.gz and get.sh for it, like the release workflow."""
@@ -888,6 +889,96 @@ class BootstrapTests(GetScriptBase):
         self.assertTrue(log[0].startswith("installer -pkg "), log)
         self.assertEqual(log[1], "python-check")
         self.assertTrue(log[-1].startswith("python-run "), log)
+
+    # Touch ID for sudo (issue #34)
+
+    def fake_touch_id(self, available=True, state=None):
+        """A fake pam.d for touch_id.sh, LocalAuthentication's answer, and an install that needs no root."""
+        pam = self.root / "pam.d"
+        pam.mkdir(exist_ok=True)
+        (pam / "sudo").write_text("auth       include        sudo_local\n")
+        if state == "on":
+            (pam / "sudo_local").write_text("auth       sufficient     pam_tid.so\n")
+        self.tool("osascript", f"echo {'yes' if available else 'no'}\n")
+        self.tool("install", f'''echo "install $*" >> "{self.root}/log"
+            while [ $# -gt 2 ]; do shift; done; cat "$1" > "$2"\n''')
+        self.tool("uname", 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) /usr/bin/uname "$@" ;; esac\n')
+        # The sudo of these tests runs -p commands only with a valid authorization.
+        ticket = self.root / "sudo-ticket"
+        if (self.bin / "sudo").exists():
+            body = (self.bin / "sudo").read_text().replace(
+                'case "$1" in', f'case "$1" in\n  -p) shift 2; [ -e "{ticket}" ] || exit 1; exec "$@" ;;', 1)
+            (self.bin / "sudo").write_text(body)
+        release = self.root / f"release-tree/ssc-{VERSION}"
+        release.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "touch_id.sh", release)
+        return {"SSC_PAM_DIR": str(pam)}, f'export SSC_PAM_DIR="{pam}"; ssc_temp="{release.parent}"; '
+
+    def decide(self, answers="", choice="", installed="", interactive=True, **fake):
+        env, setup = self.fake_touch_id(**fake)
+        override = "interactive() { return 0; }; " if interactive else "interactive() { return 1; }; "
+        return self.source(f'{override}{setup}installed="{installed}"; touch_id=; '
+                           f'decide_touch_id "{choice}"; echo "touch_id=$touch_id"', answers, env=env)
+
+    def test_touch_id_is_offered_only_on_a_first_interactive_install_where_it_can_be_used(self):
+        question = "Enable Touch ID for sudo? [y/N]"
+        result = self.decide("y\n")
+        self.assertIn(question, result.stdout)
+        self.assertIn("your password keeps working", result.stdout)
+        self.assertIn("touch_id=yes", result.stdout)
+        result = self.decide("\n")  # The default is no.
+        self.assertIn(question, result.stdout)
+        self.assertIn("touch_id=\n", result.stdout + "\n")
+        for name, options in (("an update", {"installed": "v1.1.0"}),
+                              ("no terminal", {"interactive": False}),
+                              ("no Touch ID here", {"available": False}),
+                              ("already on", {"state": "on"}),
+                              ("--no-touch-id", {"choice": "no"})):
+            with self.subTest(name):
+                result = self.decide("y\n", **options)
+                self.assertNotIn("Touch ID", result.stdout.replace("touch_id=", ""))
+                self.assertIn("touch_id=\n", result.stdout + "\n")
+        result = self.decide("", choice="yes", interactive=False)  # --touch-id: wanted, never asked.
+        self.assertNotIn(question, result.stdout)
+        self.assertIn("touch_id=yes", result.stdout)
+
+    def test_one_password_covers_homebrew_and_touch_id_before_anything_from_the_internet_runs(self):
+        self.fake_homebrew_package()
+        env, setup = self.fake_touch_id()
+        result = self.source(f'{setup}touch_id=yes; ensure_homebrew; echo "rc=$? touch_id=$touch_id"', "\n", env=env)
+        self.assertIn("rc=0 touch_id=tried", result.stdout)
+        self.assertIn("Touch ID for sudo is on.", result.stdout)
+        log = self.log()
+        self.assertEqual(sum(line.startswith("sudo -v") for line in log), 1, log)  # One password.
+        order = [next(i for i, line in enumerate(log) if line.startswith(prefix))
+                 for prefix in ("sudo -v", "installer -pkg", "install -S", "sudo -k", "brew update")]
+        self.assertEqual(order, sorted(order), log)
+        self.assertIn("auth       sufficient     pam_tid.so", (self.root / "pam.d/sudo_local").read_text())
+
+    def test_the_command_line_tools_password_also_covers_touch_id(self):
+        clt, _ = self.fake_clt()
+        env, setup = self.fake_touch_id()
+        result = self.converse(f'interactive() {{ return 0; }}; data="{self.root}/data"; {setup}touch_id=yes; '
+                               'install_command_line_tools; echo "touch_id=$touch_id"')
+        self.assertIn("touch_id=tried", result.stdout)
+        log = self.log()
+        self.assertEqual(sum(line.startswith("sudo -v") for line in log), 1, log)
+        self.assertLess(next(i for i, line in enumerate(log) if line.startswith("install -S")),
+                        log.index("sudo -k"))
+
+    def test_without_a_sudo_step_install_py_turns_it_on_and_otherwise_nothing_does(self):
+        self.fake_mac()
+        env, _ = self.fake_touch_id()
+        for args, expected in ((("--touch-id",), True), (("--no-touch-id",), False), ((), False)):
+            with self.subTest(args=args):
+                (self.root / "python-calls").unlink(missing_ok=True)
+                result = self.run_get("1\n\n\n", *args, env=env)  # Not a terminal: never asked.
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("Enable Touch ID", result.stdout)
+                call = self.calls()[0].split()
+                self.assertEqual("--touch-id" in call, expected, call)
+                self.assertNotIn("--no-touch-id", call)
+        self.assertFalse((self.root / "pam.d/sudo_local").exists())  # get.sh itself changed nothing.
 
     # Python
 
