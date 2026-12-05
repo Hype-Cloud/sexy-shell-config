@@ -203,6 +203,7 @@ _ssc_command() {
     reload) exec zsh -l "$@" ;;
     update) _ssc_update "$@" ;;
     restore) _ssc_restore "$@" ;;
+    touch-id) _ssc_touch_id "$@" ;;
     help|-h|--help)
       if (( $+functions[_ssc_help] )); then
         _ssc_help
@@ -816,6 +817,25 @@ _ssc_update() {
     return 1
   }
   bash -c "$script" ssc-update --update
+}
+
+# ssc touch-id [status|on|off]: Touch ID for sudo on macOS, opt-in (issue #34).
+# The installer copy's touch_id.sh does the work; it changes only its own line
+# in /etc/pam.d/sudo_local, through sudo.
+_ssc_touch_id() {
+  local script=$_ssc_data/installer/touch_id.sh
+  if [[ ! -r $script ]]; then
+    print -u2 "SSC touch-id: The SSC installer copy is missing. Run SSC's update to repair it."
+    return 1
+  fi
+  if (( $# > 1 )); then
+    print -u2 'Usage: ssc touch-id [status|on|off]'
+    return 2
+  fi
+  case ${1-status} in
+    status|on|off) sh "$script" "${1-status}" ;;
+    *) print -u2 'Usage: ssc touch-id [status|on|off]'; return 2 ;;
+  esac
 }
 
 # ssc restore: brings back the shell from before SSC with the installer's own

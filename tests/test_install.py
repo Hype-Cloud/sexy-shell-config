@@ -16,6 +16,8 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+# Restore asks touch_id.sh about Touch ID for sudo: never the host's /etc/pam.d.
+os.environ["SSC_PAM_DIR"] = "/nonexistent/ssc-test-pam.d"
 spec = importlib.util.spec_from_file_location("ssc_installer", ROOT / "install.py")
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)

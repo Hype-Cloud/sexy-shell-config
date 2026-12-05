@@ -16,6 +16,8 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+# Restore asks touch_id.sh about Touch ID for sudo: never the host's /etc/pam.d.
+os.environ["SSC_PAM_DIR"] = "/nonexistent/ssc-test-pam.d"
 
 
 @unittest.skipUnless(shutil.which("zsh"), "zsh is required")

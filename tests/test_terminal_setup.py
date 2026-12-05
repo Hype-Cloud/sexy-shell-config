@@ -9,6 +9,8 @@ from unittest.mock import call, patch
 
 import install
 import terminal_setup
+# Restore asks touch_id.sh about Touch ID for sudo: never the host's /etc/pam.d.
+os.environ["SSC_PAM_DIR"] = "/nonexistent/ssc-test-pam.d"
 
 
 class TerminalSetupTests(unittest.TestCase):
