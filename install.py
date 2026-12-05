@@ -898,10 +898,21 @@ def show_iterm2_status(status):
         print("This tab switched to the new profile.")
 
 
+class Parser(argparse.ArgumentParser):
+    """With SSC_USAGE (set by `ssc update`), a wrong option is explained with
+    that command's usage instead of the installer's own (B3)."""
+
+    def error(self, message):
+        usage = os.environ.get("SSC_USAGE")
+        if not usage:
+            super().error(message)
+        self.exit(2, f"SSC update: {message}\n{usage}\n")
+
+
 def main():
     for name in HOMEBREW_QUIET:
         os.environ.setdefault(name, "1")
-    parser = argparse.ArgumentParser()
+    parser = Parser()
     parser.add_argument("command", choices=("install", "update", "restore", "uninstall", "recover"), nargs="?")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-deps", action="store_true", help="Use existing dependencies.")
@@ -1154,6 +1165,8 @@ def main():
         if lines:
             heading("Installed by SSC")
             print("\n".join(lines))
+        # Also when SSC installed nothing that is still there: its own folders remain.
+        print("\n" + cleanup.own_files(data, home))
     if args.command == "install":
         show_next_step()
         if kept_installer(data):
