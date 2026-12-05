@@ -53,8 +53,6 @@ param(
     # Distributions SSC can install, as named by wsl --list --online.
     $newDistributions = @('Ubuntu', 'Debian')
     $fonts = @('MesloLGS NF Regular', 'MesloLGS NF Bold', 'MesloLGS NF Italic', 'MesloLGS NF Bold Italic')
-    $stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
-    $recordPath = Join-Path $stateFolder 'windows.json'
     $resumeName = 'SexyShellConfigResume'
     $runOnce = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
 
@@ -432,6 +430,8 @@ param(
     if ($Distribution -and $Distribution -notmatch '^[A-Za-z0-9._-]+$') {
         return Stop-Ssc "$Distribution is not a WSL distribution name."
     }
+    $stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+    $recordPath = Join-Path $stateFolder 'windows.json'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     if ($Restore) { return Restore-WindowsSetup }
     # A continuation after the restart, or one left from before: never twice.
@@ -488,7 +488,9 @@ param(
         return Stop-Ssc 'No WSL2 distribution is ready for SSC (see above). Nothing was changed.'
     }
     # Set-up distributions first (the WSL default before others), then the rest.
-    $choices = @($choices | Sort-Object @{ Expression = { $_.Action -eq 'install' } }, @{ Expression = { -not $_.Default } })
+    # Windows PowerShell 5.1 does not keep the order of equal items, so the list position is the last key.
+    for ($i = 0; $i -lt $choices.Count; $i++) { $choices[$i] | Add-Member -NotePropertyName Order -NotePropertyValue $i }
+    $choices = @($choices | Sort-Object @{ Expression = { $_.Action -eq 'install' } }, @{ Expression = { -not $_.Default } }, Order)
     $chosen = $choices[0]
     if ($choices.Count -gt 1) {
         Say 'Install SSC into which WSL distribution?'
