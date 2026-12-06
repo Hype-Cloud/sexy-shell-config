@@ -382,9 +382,9 @@ class CapabilityTests(unittest.TestCase):
         path.write_text(f"#!/bin/sh\n{script}\n")
         path.chmod(0o755)
 
-    def check(self, mac=False, timeout=5):
+    def check(self, mac=False, timeout=5, powershell=False):
         results = dependencies.check(mac, self.data, path=str(self.bin) + os.pathsep + "/bin" + os.pathsep + "/usr/bin",
-                                     timeout=timeout, distribution=self.distribution)
+                                     timeout=timeout, distribution=self.distribution, powershell=powershell)
         self.assertNotIn(str(self.root), json.dumps(results))  # No local path.
         return results
 
@@ -415,6 +415,24 @@ class CapabilityTests(unittest.TestCase):
         self.assertEqual(problem, "Zsh does not start (exit code 1: zsh: cannot load <path>)")
         self.tool("zsh", "echo")  # Exit code 0, but no version: not a working Zsh.
         self.assertTrue(dependencies.zsh_problem(self.check()).startswith("Zsh does not start"))
+
+    def test_powershell_7_and_its_prompt_are_checked_only_with_the_powershell_target(self):
+        self.assertNotIn("pwsh", self.check())
+        self.tool("pwsh", 'case $1 in --version) echo "PowerShell 7.5.2";; *) echo "7.5.2";; esac')
+        self.tool("oh-my-posh", 'case $1 in --version) echo "19.8.0";; '
+                                'init) echo "unknown flag: --print" >&2; exit 1;; esac')
+        results = self.check(powershell=True)
+        self.assertEqual((results["pwsh"]["status"], results["pwsh"]["version"]), ("ok", "7.5.2"))
+        self.assertEqual(results["oh-my-posh"]["status"], "failed")
+        self.assertIn("Not working in PowerShell 7: SSC's prompt; PowerShell keeps its own. oh-my-posh 19.8.0: it does "
+                      "not set up SSC's prompt (oh-my-posh init pwsh) (exit code 1: unknown flag: --print).",
+                      dependencies.notes(results, mac=False))
+        self.tool("oh-my-posh", 'case $1 in --version) echo "26.1.0";; init) echo "& oh-my-posh.ps1";; esac')
+        self.tool("pwsh", "exit 1")
+        results = self.check(powershell=True)
+        self.assertEqual((results["pwsh"]["status"], results["oh-my-posh"]["status"]), ("failed", "ok"))
+        self.assertTrue(any(line.startswith("Not working in PowerShell 7: SSC's profile. pwsh")
+                            for line in dependencies.notes(results, mac=False)))
 
     def test_an_fzf_without_zsh_integration_uses_the_same_fallbacks_as_the_shell(self):
         self.tool("fzf", 'case $1 in --version) echo "0.44.1 (debian)";; '
