@@ -373,6 +373,21 @@ class GetScriptTests(GetScriptBase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertFalse((self.root / "urls").exists())
 
+    def test_the_windows_installer_learns_how_get_sh_ended(self):
+        # get.ps1 sets SSC_RESULT (audit SSC-A05): a cancel on an installed
+        # system must not look like a finished installation.
+        result_file = self.root / "result"
+        for answers, word in (("", "canceled"), ("x\n", "canceled"), ("1\nx\n", "canceled"), ("2\nn\n", "canceled"),
+                              ("1\n\n", "install"), ("1\n\n", "install"), ("x\n", "canceled"), ("2\ny\n", "restore")):
+            with self.subTest(answers=answers, word=word):
+                result_file.unlink(missing_ok=True)
+                result = self.run_get(answers, "--skip-deps", env={"SSC_RESULT": str(result_file)})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result_file.read_text(), word + "\n")
+        result_file.unlink()
+        self.assertEqual(self.run_get("x\n").returncode, 0)  # Without SSC_RESULT nothing is written.
+        self.assertFalse(result_file.exists())
+
     def test_macos_offers_iterm2_only_when_it_is_missing(self):
         self.fake_mac()
         base = "install --yes {} {}"

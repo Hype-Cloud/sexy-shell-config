@@ -2,12 +2,15 @@
 
 [Architecture overview](../ARCHITECTURE.md)
 
-Branch pushes and pull requests run the shared CI workflow. Release builds reuse that workflow and proceed only after its checks pass. The separate macOS bootstrap workflow is manual and exercises `get.sh` on an Apple Silicon runner after moving Homebrew aside.
+Branch pushes and pull requests run the shared CI workflow. Release builds reuse that workflow and proceed only after its checks pass. Two heavier workflows run only on demand: the macOS bootstrap workflow exercises `get.sh` on an Apple Silicon runner after moving Homebrew aside, and the Windows integration workflow exercises `get.ps1` with real WSL2.
 
 ```mermaid
 flowchart TD
-    Branch["Branch push or pull request"] --> CI["Shared macOS and Linux CI"]
+    Branch["Branch push or pull request"] --> CI["Shared macOS, Linux and Windows CI"]
     CI --> Result["Report checks"]
+    Demand["Manual dispatch or windows-integration label"] --> Build["Build v0.0.0 archive, get.sh and get.ps1 as the release does"]
+    Build --> WSL["windows-2025: get.ps1 to get.sh in Ubuntu and Debian, PowerShell 5.1 and 7"]
+    Build --> Arm["windows-11-arm: ARM64 refusal"]
     Release["Tag push or manual Release dispatch"] --> Verify["Run shared CI at the selected ref"]
     Verify --> Checked{"Shared CI passed?"}
     Checked -->|"No"| Stop["Stop before packaging"]
@@ -22,8 +25,9 @@ flowchart TD
 ```
 
 - **CI.** The macOS job checks Bash, Zsh and AppleScript syntax, scans Git history with Gitleaks and runs the Python suite. macOS and the Ubuntu/Debian jobs also exercise installation, startup and restore in temporary homes. The macOS job checks native tool architecture and exercises iTerm2 preference setup and restore.
-- **Release verification.** The tag trigger matches `v*`. The build enforces `vMAJOR.MINOR.PATCH` with no leading zeroes in multi-digit components. It rebuilds the archive and compares bytes from the same commit, runs Gitleaks on the extracted files and runs the privacy test against the extracted payload. The workflow renders and syntax-checks `get.sh`, then creates and verifies `SHA256SUMS` for the archive and script. A failed gate stops the build before draft creation.
+- **Windows.** The CI job on `windows-2025` runs `get.ps1` dry runs in Windows PowerShell 5.1 and PowerShell 7 and checks that nothing was written, then the Pester tests in `tests/windows/get.Tests.ps1`, which simulate what a hosted runner cannot do: restart and RunOnce continuation, a refused administrator prompt, missing virtualization, declined questions and failed installations. The integration workflow, by hand or while a pull request has the `windows-integration` label, builds the test release, serves its three files to `get.ps1` and `get.sh` in place of the unpublished release (both still verify the SHA-256), and drives a real console: WSL2 install of Ubuntu or Debian, first-run user, `get.sh`, a second install, restore in Linux and `get.ps1 -Restore`. See [Windows tests](../../tests/windows/README.md).
+- **Release verification.** The tag trigger matches `v*`. The build enforces `vMAJOR.MINOR.PATCH` with no leading zeroes in multi-digit components. It rebuilds the archive and compares bytes from the same commit, runs Gitleaks on the extracted files and runs the privacy test against the extracted payload. The workflow renders and syntax-checks `get.sh`, then creates and verifies `SHA256SUMS` for the archive and script. A manual test build without a tag also renders the draft `get.ps1` (issue #6), pinning the rendered `get.sh` and the archive, and adds it to `SHA256SUMS`. A failed gate stops the build before draft creation.
 - **Publication boundary.** CI has read-only repository permissions. The release job has contents write access and checks that its checkout is the existing tag's commit before attaching the archive, rendered bootstrap and checksums to a draft. The maintainer publishes the draft after review. An explicit tag on manual dispatch takes the same build path and is the fallback when a tag push skips CI. A tagless dispatch stores the three files as workflow artifacts.
 - **Installer handoff.** The published version-specific `get.sh` uses its embedded archive checksum before extracting or executing the payload. This ties the archive to the bootstrap from that release. Details for users are in [Installation](../INSTALLATION.md#review-the-installer-before-running-it).
 
-See [CI workflow](../../.github/workflows/ci.yml), [release workflow](../../.github/workflows/release.yml), [macOS bootstrap workflow](../../.github/workflows/bootstrap-macos.yml), [privacy test](../../tests/test_privacy.py) and [startup smoke test](../../tests/startup_check.py). See [Development and releases](../DEVELOPMENT.md#continuous-integration-and-releases) for the maintainer's release steps.
+See [CI workflow](../../.github/workflows/ci.yml), [release workflow](../../.github/workflows/release.yml), [macOS bootstrap workflow](../../.github/workflows/bootstrap-macos.yml), [Windows integration workflow](../../.github/workflows/windows-integration.yml), [privacy test](../../tests/test_privacy.py) and [startup smoke test](../../tests/startup_check.py). See [Development and releases](../DEVELOPMENT.md#continuous-integration-and-releases) for the maintainer's release steps.

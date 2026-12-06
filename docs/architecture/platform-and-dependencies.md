@@ -37,4 +37,45 @@ The diagram follows operations that reach the installer. Canceling the bootstrap
 
 The default path installs required tools. `--with-tools` expands the dependency set and allows selected upgrades on macOS. `--skip-deps` uses an environment provisioned separately. Restore and recovery skip shell dependency installation.
 
-See [get.sh](../../get.sh), [install.sh](../../install.sh), [install.py](../../install.py), [bootstrap tests](../../tests/test_get.py) and [installer tests](../../tests/test_install.py).
+## Windows bootstrap (draft, issue #6)
+
+`get.ps1` prepares Windows and hands over to the same `get.sh`, which stays the only code that configures Zsh. It runs in Windows PowerShell 5.1 and PowerShell 7 through `irm | iex`, never elevates itself, changes no execution policy and asks before every change to Windows. Its WSL, resume, font and Terminal helpers are adapted from Microsoft's WSL Comfort setup (see [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)). Only the `v0.0.0` test build renders it until it is tested on real Windows.
+
+```mermaid
+flowchart TD
+    Start["irm get.ps1 | iex (or -Resume from RunOnce)"] --> Clear["Clear a pending continuation (not in a dry run)"]
+    Clear --> Arch{"Native x64 Windows?"}
+    Arch -->|"No (ARM64, x86)"| Stop["Stop, nothing changed"]
+    Arch -->|"Yes"| Ready{"WSL ready?"}
+    Ready -->|"No"| Platform["Ask, then wsl --install --no-distribution (wsl.exe asks for admin)"]
+    Platform -->|"Declined or refused"| Stop
+    Platform --> Resume["Ask: continue once after sign-in (HKCU RunOnce)"]
+    Resume --> Reboot["Ask to restart"]
+    Reboot -.->|"Next sign-in: pinned get.ps1 -Resume"| Start
+    Ready -->|"Yes"| Choose["Choose a WSL2 Ubuntu or Debian, or a new one"]
+    Choose -->|"New"| Distro["Ask, then wsl --install --distribution NAME --no-launch"]
+    Distro --> User["Open it once to create the Linux user"]
+    Choose -->|"Never opened"| User
+    Choose -->|"Set up"| Curl{"curl present?"}
+    User --> Curl
+    Curl -->|"No"| Apt["Ask, then apt-get install curl as root in the distribution"]
+    Curl -->|"Yes"| Handoff["Download pinned get.sh, check SHA-256, run it in this console"]
+    Apt --> Handoff
+    Handoff -->|"get.sh failed"| Failed["Report the code and what this run changed (distribution, user, curl); no fonts or profile"]
+    Handoff -->|"get.sh: canceled, restored or no result"| End["Say how it ended; no Windows parts"]
+    Handoff -->|"get.sh: installed or updated"| Installed{"SSC state present in Linux?"}
+    Installed -->|"No"| End
+    Installed -->|"Yes"| Extras["Ask: MesloLGS NF fonts from the pinned archive; Windows Terminal fragment"]
+    Extras --> Record["Record each font and fragment, with its SHA-256, before adding it; never replace one that is already there"
+```
+
+| Boundary | Implementation |
+| --- | --- |
+| Elevation | Only `wsl --install --no-distribution` needs administrator rights, and `wsl.exe` asks Windows for them itself. Everything else is per user: HKCU RunOnce, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` with HKCU font registration, and a Windows Terminal fragment in `%LOCALAPPDATA%`. |
+| Resume after restart | The RunOnce value is a readable command that downloads the same versioned `get.ps1` again and runs it as a script block, like the command the user ran; no `-ExecutionPolicy`, no encoded command. It is set only after a yes, cleared at every start and by `-Restore`. |
+| Handoff | `Invoke-NativeConsole` starts `wsl.exe` in the same console, so `get.sh` reads `/dev/tty`, Ctrl+C reaches it and its exit code comes back. `get.sh` writes how it ended (install, update, restore or canceled) to the file `SSC_RESULT` names, and the Linux command turns that into its exit code, so a cancel on an installed distribution is not taken for a finished installation. The command contains no quotes, so the dry-run line can be pasted as it is; `set -f` and an empty `IFS` keep each temporary path one word, also with spaces in `TMPDIR`, and a trap removes the temporary files on every exit. |
+| Failure | A failed step names what this run already changed (a WSL distribution, the Linux user, curl) and that SSC added no fonts or Terminal profile; these stay, and running SSC again continues. `get.sh` reports its own changes. |
+| Undo | `get.ps1 -Restore` removes only the fonts, font registry values and fragments listed in `%LOCALAPPDATA%\Sexy Shell Config\windows.json`, and a pending RunOnce value. Each entry is saved before its change and holds the SHA-256 of what SSC wrote: a file or value is removed only while it is in SSC's own folder and still what SSC wrote, so a later edit stays. What could not be removed stays in the record and the exit code is 1; a record that cannot be read changes nothing. WSL and distributions stay; inside Linux, `ssc restore` undoes SSC. See [restore boundaries](transactions-and-recovery.md#what-restore-leaves-alone). |
+| Windows on ARM | Refused before any change (support is a later step of issue #6). |
+
+See [get.sh](../../get.sh), [get.ps1](../../get.ps1), [Windows tests](../../tests/windows/), [install.sh](../../install.sh), [install.py](../../install.py), [bootstrap tests](../../tests/test_get.py) and [installer tests](../../tests/test_install.py).

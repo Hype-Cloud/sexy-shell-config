@@ -22,7 +22,19 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: brew install shellcheck gitleaks
-      - run: shellcheck install.sh get.sh
+      - run: shellcheck install.sh get.sh research/one-command/detect.sh
+      - name: PowerShell installer draft and one-command research (issues #6 and #7)
+        shell: bash
+        run: |
+          pwsh -NoProfile -File tests/check_powershell.ps1 get.ps1 research/one-command/detect.ps1 tests/windows/*.ps1 tests/windows/*.psm1
+          # The detection proof of concept only prints, in every shell.
+          for shell in /bin/bash /bin/zsh /bin/sh; do "$shell" research/one-command/detect.sh; done
+          pwsh -NoProfile -File research/one-command/detect.ps1
+          # Outside Windows, an unrendered get.ps1 stops with a message and keeps the session.
+          pwsh -NoProfile -Command '& ./get.ps1; if ($LASTEXITCODE -ne 1) { throw "expected 1" }; "session still open"'
+          # The same through Invoke-Expression, as irm | iex runs it (param block included).
+          pwsh -NoProfile -Command 'Get-Content -Raw ./get.ps1 | Invoke-Expression; if ($LASTEXITCODE -ne 1) { throw "expected 1" }; "session still open after iex"'
+          pwsh -NoProfile -Command 'Get-Content -Raw research/one-command/detect.ps1 | Invoke-Expression; if (Get-Variable repository -ErrorAction Ignore) { throw "variable left in the session" }'
       - run: osacompile -o "$RUNNER_TEMP/ssc-terminal-font.scpt" macos/terminal-font.applescript
       - run: |
           for file in config/zshrc config/zprofile config/*.zsh; do
@@ -79,6 +91,40 @@ jobs:
           test ! -e "$profile"
           test "$(defaults read com.googlecode.iterm2 "$key")" = CI-ORIGINAL
           defaults delete com.googlecode.iterm2 "$key"
+  windows:
+    # get.ps1 (issue #6) on real Windows, in Windows PowerShell 5.1 and
+    # PowerShell 7: dry runs only, which must print the plan and change nothing.
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Dry runs of get.ps1
+        shell: pwsh
+        run: |
+          $zero = '0' * 64
+          (Get-Content -Raw get.ps1) -replace '@SSC_VERSION@', 'v0.0.0' -replace '@SSC_GET_SHA256@', $zero -replace '@SSC_SHA256@', $zero |
+            Set-Content -Encoding ascii "$env:RUNNER_TEMP\get.ps1"
+          $runOnce = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+          $record = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+          foreach ($shell in @('powershell.exe', 'pwsh')) {
+            foreach ($options in @('-DryRun', '-Restore -DryRun')) {
+              Write-Host "== $shell $options"
+              & $shell -NoProfile -Command "& ([scriptblock]::Create((Get-Content -Raw '$env:RUNNER_TEMP\get.ps1'))) $options; if (`$LASTEXITCODE -gt 1) { exit `$LASTEXITCODE }; 'session still open'"
+              if ($LASTEXITCODE -ne 0) { throw "$shell $options failed" }
+            }
+          }
+          if ((Get-ItemProperty $runOnce -ErrorAction Ignore).SexyShellConfigResume) { throw 'a dry run armed RunOnce' }
+          if (Test-Path $record) { throw 'a dry run wrote its record' }
+      - name: Simulated Windows cases (Pester, PowerShell 7 and 5.1)
+        shell: pwsh
+        run: |
+          foreach ($shell in 'pwsh', 'powershell.exe') {
+            & $shell -NoProfile -Command "Import-Module Pester -MinimumVersion 5.0; `$r = Invoke-Pester -Path tests/windows/get.Tests.ps1 -Output Detailed -PassThru; if (`$r.FailedCount -or `$r.Result -ne 'Passed') { exit 1 }"
+            if ($LASTEXITCODE -ne 0) { throw "Pester failed in $shell" }
+          }
   linux:
     runs-on: ubuntu-24.04
     strategy:

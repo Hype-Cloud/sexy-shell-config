@@ -53,10 +53,24 @@ jobs:
           if grep -q '@SSC_' get.sh; then exit 1; fi
           bash -n get.sh
           grep -qx "SSC_VERSION='$VERSION'" get.sh
+      - name: Render the Windows installer draft (issue #6; test builds only)
+        if: github.event_name == 'workflow_dispatch' && inputs.tag == ''
+        shell: bash
+        run: |
+          # get.ps1 pins the rendered get.sh (which pins the archive) and the
+          # archive itself, from which it installs the fonts on Windows.
+          sum="$(shasum -a 256 get.sh | cut -d' ' -f1)"
+          archive="$(shasum -a 256 "ssc-$VERSION.tar.gz" | cut -d' ' -f1)"
+          sed -e "s/@SSC_VERSION@/$VERSION/" -e "s/@SSC_GET_SHA256@/$sum/" -e "s/@SSC_SHA256@/$archive/" get.ps1 > get.rendered.ps1
+          mv get.rendered.ps1 get.ps1
+          if grep -q '@SSC_' get.ps1; then exit 1; fi
+          pwsh -NoProfile -File tests/check_powershell.ps1 get.ps1
       - name: Generate and verify checksums
         shell: bash
         run: |
           shasum -a 256 "ssc-$VERSION.tar.gz" get.sh > SHA256SUMS
+          # A test build also has the rendered Windows draft.
+          if ! grep -q @SSC_ get.ps1; then shasum -a 256 get.ps1 >> SHA256SUMS; fi
           shasum -a 256 -c SHA256SUMS
       - name: Save the test build
         if: github.event_name == 'workflow_dispatch' && inputs.tag == ''
@@ -67,6 +81,7 @@ jobs:
           path: |
             ssc-v0.0.0.tar.gz
             get.sh
+            get.ps1
             SHA256SUMS
       - name: Create draft GitHub Release
         if: github.event_name == 'push' || inputs.tag != ''
