@@ -51,7 +51,7 @@ sequenceDiagram
 ```
 
 - `build_plan` stops on local edits to managed files. `restore --yes` can back up those edits and proceed with restoring originals. The plan rejects symlinked managed targets and their parent directories under the home directory. Normal file writes use a temporary file and atomic replacement for each target.
-- The journal covers the planned managed-file writes, including the manifest and original copies when affected, and optional Apple Terminal profile fonts. Packages, upstream checkouts, installed font files, the inventory and iTerm2 integration have their own lifecycles and can remain after a failed run. The installer skips the journal when there are no planned file or profile changes.
+- The journal covers the planned managed-file writes, including the manifest and original copies when affected, optional Apple Terminal profile fonts and, with the PowerShell 7 target on macOS and Linux, SSC's PowerShell files, the block in PowerShell's profile and `powershell.json`. Packages, upstream checkouts, installed font files, the inventory and iTerm2 integration have their own lifecycles and can remain after a failed run. The installer skips the journal when there are no planned file or profile changes.
 ## Release bootstrap handoff
 
 [`get.sh`](../../get.sh) downloads, verifies and extracts the release in a unique folder inside the SSC data directory and runs that copy's `install.py` with `--keep-installer`. Under the same lock as the configuration transaction, `install.py` first settles a swap that an earlier run left unfinished, then makes the verified copy the retained installer. Concurrent runs in one home therefore take turns, and no second lock is involved. The version file always names the retained copy (each copy carries its version in `.ssc-version`).
@@ -122,6 +122,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     Restore["ssc restore or get.sh option 2"] --> Config["Managed files and originals, via the journal"]
+    Restore -->|"Only as SSC wrote them; otherwise left and kept in powershell.json"| UnixPwsh["PowerShell 7 block and SSC's files (macOS and Linux)"]
     Restore --> Note{"Touch ID line added by SSC?"}
     Note -->|"Yes (macOS)"| Keep["Leave it on and print the touch_id.sh off command"]
     Note -->|"No"| Done["Report the restore"]

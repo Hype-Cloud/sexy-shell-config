@@ -22,6 +22,7 @@ flowchart TD
     Bootstrap -->|"Native bootstrap tools"| Platform["Platform tools · Homebrew, APT, upstream Git"]
     Installer -->|"Shell dependencies"| Platform
     Installer -->|"Managed files from config/"| Shell["Zsh configuration"]
+    Installer -->|"--powershell: SSC's profile files and a profile block, in the same journal"| UnixPwsh["PowerShell 7 on macOS and Linux · powershell_setup.py"]
     Installer -->|"Manage manifest, journal and backups"| State["SSC state and configuration backups"]
     Bootstrap -->|"Retain installer and record release version"| State
     Installer -->|"macOS setup and restore"| Terminal["Terminal integration · terminal_setup.py"]
@@ -34,6 +35,7 @@ flowchart TD
 - [`get.sh`](../get.sh) prepares prerequisites and verifies the archive before handing over to [`install.py`](../install.py). [`install.sh`](../install.sh) is the local entry point for a checkout, extracted release or retained copy. An explicit `ssc update` fetches the latest release bootstrap. `ssc restore` uses the retained installer offline.
 - The installer writes managed files from [`config/`](../config/) into the user's home directory. [`config/zprofile`](../config/zprofile) and [`config/zshrc`](../config/zshrc) use [`ssc-brew.zsh`](../config/ssc-brew.zsh) for native Homebrew integration. The Zsh configuration loads the available tools and the user's `~/.zshrc.local`.
 - Installer state lives in `${XDG_DATA_HOME:-$HOME/.local/share}/ssc` (the **SSC data directory** in these pages). The managed-file manifest, first-install originals, recovery journal, dependency inventory and update cache serve different operations. Timestamped configuration backups live in `~/SSC Backups`.
+- [`powershell_setup.py`](../powershell_setup.py) plans the opt-in PowerShell 7 target on macOS and Linux: SSC's profile files in the SSC data directory and a marked block in `$PROFILE.CurrentUserAllHosts`, as ordinary journaled changes of `install.py`. `pwsh` places the block with `get.ps1`'s own functions ([`powershell_block.ps1`](../powershell_block.ps1)) on a copy; Python removes it, so restore needs no `pwsh`.
 - [`touch_id.sh`](../touch_id.sh) is SSC's only code that reads or changes PAM: one marked line in `/etc/pam.d/sudo_local`, turned on and off with `ssc touch-id`. It is a system setting outside the shell configuration, so `restore` does not change it.
 - [`get.ps1`](../get.ps1) asks before each Windows change: WSL itself (`wsl.exe` requests administrator rights), a distribution, a one-time continuation after restart in the per-user RunOnce key, the missing PowerShell 7 tools (one list, installed with WinGet), the fonts and a Windows Terminal fragment per environment. Its own `-Restore` undoes only these Windows parts and lists the WinGet packages it installed; inside Linux, SSC's normal restore applies.
 - Package and system-tool changes go through the native package managers or Apple's installers. SSC writes its shell configuration as the user, and the installer preserves the user's login-shell setting.
@@ -47,8 +49,8 @@ for the review steps.
 
 | Area | Behavior to review | Primary source paths |
 | --- | --- | --- |
-| [Platform detection and dependencies](architecture/platform-and-dependencies.md) | Architecture checks, native prerequisites, dependency sources and the Windows WSL handoff | `get.sh`, `get.ps1`, `install.sh`, `install.py`, `touch_id.sh` |
-| [Transactions and recovery](architecture/transactions-and-recovery.md) | Backups, journal scope, rollback, offline restore and what restore leaves (Touch ID, Windows parts) | `get.sh`, `get.ps1`, `install.py`, `terminal_setup.py`, `touch_id.sh` |
+| [Platform detection and dependencies](architecture/platform-and-dependencies.md) | Architecture checks, native prerequisites, dependency sources, the PowerShell 7 target and the Windows WSL handoff | `get.sh`, `get.ps1`, `install.sh`, `install.py`, `powershell_setup.py`, `touch_id.sh` |
+| [Transactions and recovery](architecture/transactions-and-recovery.md) | Backups, journal scope, rollback, offline restore and what restore leaves (Touch ID, Windows parts) | `get.sh`, `get.ps1`, `install.py`, `powershell_setup.py`, `terminal_setup.py`, `touch_id.sh` |
 | [Terminal integration](architecture/terminal-integration.md) | Font files, Apple Terminal profiles, iTerm2 preferences and the Windows Terminal fragment | `get.sh`, `get.ps1`, `install.py`, `terminal_setup.py`, `macos/terminal-font.applescript` |
 | [Cleanup](architecture/cleanup.md) | Install inventory, adapter contract and optional removal instructions | `cleanup.py`, `get.sh`, `install.py`, `terminal_setup.py` |
 | [Release pipeline](architecture/release-pipeline.md) | CI (macOS, Linux, Windows), Windows WSL2 integration, archive and checksum verification, draft and publication | `.github/workflows/`, `get.sh`, `get.ps1`, `tests/windows/` |
