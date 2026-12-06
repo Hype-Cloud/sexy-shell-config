@@ -34,6 +34,11 @@ class InstallerTests(unittest.TestCase):
         shutil.copytree(ROOT, self.repo, ignore=shutil.ignore_patterns(".git", "dist", "__pycache__"))
         self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.home / "data"))
         self.env.pop("ZDOTDIR", None)
+        # The prompts these tests answer do not depend on PowerShell 7 being
+        # installed here (tests/test_powershell_setup.py covers that).
+        patcher = mock.patch.object(installer.powershell_setup, "find_pwsh", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def execute(self, *args, success=True):
         result = subprocess.run([self.repo / "install.sh", "--skip-deps", *args],

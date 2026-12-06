@@ -1093,7 +1093,8 @@ def main():
             powershell = args.powershell
             if powershell is None and powershell_previous is not None:
                 powershell = powershell_previous["enabled"]
-            elif powershell is None and pwsh_found and interactive and not args.yes and not args.dry_run:
+            elif powershell is None and pwsh_found and not previous and interactive and not args.yes and not args.dry_run:
+                # Asked on a first installation only, like Nano; an update suggests it instead.
                 powershell = choose_powershell()
                 if powershell is None:
                     print("Canceled.")

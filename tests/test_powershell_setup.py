@@ -253,6 +253,26 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(self.profile.exists())
         self.assertNotIn("ssc update --powershell", result.stdout, "a no is not asked or suggested again")
 
+    def run_main(self, *args, answers=()):
+        """install.py in this process, interactive, with ANSWERS to its questions."""
+        output = io.StringIO()
+        output.isatty = lambda: True
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(installer, "ROOT", self.repo), \
+                mock.patch.object(sys, "argv", ["install.py", "--skip-deps", *args]), \
+                mock.patch("sys.stdin.isatty", return_value=True), mock.patch("sys.stdout", output), \
+                mock.patch("builtins.input", side_effect=list(answers)) as prompt:
+            installer.main()
+        return output.getvalue(), [call.args[0] for call in prompt.call_args_list]
+
+    def test_a_first_interactive_installation_asks_and_an_update_does_not(self):
+        _, prompts = self.run_main(answers=["", "y"])
+        self.assertIn("Set up PowerShell 7 as well? [y/N]", prompts[-1])
+        self.assertTrue(json.loads(self.record.read_text())["enabled"])
+        self.record.unlink()
+        output, prompts = self.run_main("update")
+        self.assertEqual(prompts, [])
+        self.assertIn("type: ssc update --powershell", output)
+
     def test_without_a_choice_ssc_only_suggests_it(self):
         result = self.execute("install", "--yes")
         self.assertIn("PowerShell 7 is installed too. To set up SSC there as well, type: ssc update --powershell",
