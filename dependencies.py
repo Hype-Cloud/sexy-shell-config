@@ -418,12 +418,13 @@ def _why(run, hide):
 
 
 def check(mac, data, root=ROOT, path=None, timeout=TIMEOUT, environ=None,
-          distribution=Path("/usr/share/doc/fzf/examples")):
+          distribution=Path("/usr/share/doc/fzf/examples"), powershell=False):
     """What the shell SSC sets up will find, before SSC writes it: for Zsh and
     each optional tool, whether it is there, its version, whether it is built
     for this CPU, and whether SSC's use of it works. Only fixed, read-only
     commands run, each with a scratch HOME and a time limit; nothing of the
-    user's startup files is read."""
+    user's startup files is read. With powershell, also PowerShell 7 and
+    Oh My Posh with SSC's theme, as the PowerShell profile uses them."""
     path = shell_path(mac, environ) if path is None else path
     native = "arm64" if mac else platform.machine()
     results = {}
@@ -475,6 +476,15 @@ def check(mac, data, root=ROOT, path=None, timeout=TIMEOUT, environ=None,
         config = root / "config/fastfetch" / ("compact.jsonc" if mac else "linux.jsonc")
         tool("fastfetch", ["--config", str(config), "--format", "json"],
              lambda run, entry: _json_list(run[1]), "Fastfetch does not accept SSC's settings")
+        if powershell:
+            # PowerShell 7 must start (the profile step also runs it), and Oh
+            # My Posh must turn SSC's theme into a prompt script, as the
+            # profile's oh-my-posh init pwsh does at each start.
+            tool("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                          "$PSVersionTable.PSVersion.ToString()"],
+                 lambda run, entry: bool(VERSION_TEXT.match(run[1].strip())), "PowerShell 7 does not start")
+            tool("oh-my-posh", ["init", "pwsh", "--config", str(root / "config/powershell/ssc.omp.json"), "--print"],
+                 lambda run, entry: bool(run[1].strip()), "it does not set up SSC's prompt (oh-my-posh init pwsh)")
     return results
 
 
@@ -509,6 +519,11 @@ def notes(results, mac):
                          f"{remedy}.")
             if entry["status"] == "failed":
                 lines.append(f"The new shell leaves {name} off until it is updated or replaced.")
+    for name, part in (("pwsh", "SSC's profile"), ("oh-my-posh", "SSC's prompt; PowerShell keeps its own")):
+        entry = results.get(name, {})
+        if entry.get("status") == "failed":
+            version = f" {entry['version']}" if entry.get("version") else ""
+            lines.append(f"Not working in PowerShell 7: {part}. {name}{version}: {entry.get('detail', 'unknown')}.")
     for name, entry in results.items():
         if entry.get("native") is False:
             lines.append(f"{name} is not built for this {'Mac' if mac else 'computer'}'s CPU, so it runs emulated "
