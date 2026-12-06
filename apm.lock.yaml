@@ -1,0 +1,135 @@
+lockfile_version: '4'
+apm_version: 0.39.4
+manifest_targets:
+- claude
+- codex
+dependencies: []
+deployments:
+- kind: project-relative
+  target: claude
+  value: .claude/skills/ssc-checks
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/ssc-checks/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:5ac90cab3134b82a5a7e6707ab0e40f311ae4915eb7efaee5190a7d78a7e49af
+- kind: project-relative
+  target: claude
+  value: .claude/skills/ssc-platform-change
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/ssc-platform-change/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:ead1565fbd2ef692aa8edef842f3b2391dd39d78e047e39664d7138d27f65c15
+- kind: project-relative
+  target: claude
+  value: .claude/skills/ssc-release-prep
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/ssc-release-prep/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:7bbe68397802b97c94b56d7baac5c6932ceb482820d56f9c7d47aadb0d2c7029
+- kind: project-relative
+  target: codex
+  value: .agents/skills/ssc-checks
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/ssc-checks/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:5ac90cab3134b82a5a7e6707ab0e40f311ae4915eb7efaee5190a7d78a7e49af
+- kind: project-relative
+  target: codex
+  value: .agents/skills/ssc-platform-change
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/ssc-platform-change/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:ead1565fbd2ef692aa8edef842f3b2391dd39d78e047e39664d7138d27f65c15
+- kind: project-relative
+  target: codex
+  value: .agents/skills/ssc-release-prep
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/ssc-release-prep/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:7bbe68397802b97c94b56d7baac5c6932ceb482820d56f9c7d47aadb0d2c7029
+local_deployed_files:
+- .agents/skills/ssc-checks
+- .agents/skills/ssc-checks/SKILL.md
+- .agents/skills/ssc-platform-change
+- .agents/skills/ssc-platform-change/SKILL.md
+- .agents/skills/ssc-release-prep
+- .agents/skills/ssc-release-prep/SKILL.md
+- .claude/skills/ssc-checks
+- .claude/skills/ssc-checks/SKILL.md
+- .claude/skills/ssc-platform-change
+- .claude/skills/ssc-platform-change/SKILL.md
+- .claude/skills/ssc-release-prep
+- .claude/skills/ssc-release-prep/SKILL.md
+local_deployed_file_hashes:
+  .agents/skills/ssc-checks/SKILL.md: sha256:5ac90cab3134b82a5a7e6707ab0e40f311ae4915eb7efaee5190a7d78a7e49af
+  .agents/skills/ssc-platform-change/SKILL.md: sha256:ead1565fbd2ef692aa8edef842f3b2391dd39d78e047e39664d7138d27f65c15
+  .agents/skills/ssc-release-prep/SKILL.md: sha256:7bbe68397802b97c94b56d7baac5c6932ceb482820d56f9c7d47aadb0d2c7029
+  .claude/skills/ssc-checks/SKILL.md: sha256:5ac90cab3134b82a5a7e6707ab0e40f311ae4915eb7efaee5190a7d78a7e49af
+  .claude/skills/ssc-platform-change/SKILL.md: sha256:ead1565fbd2ef692aa8edef842f3b2391dd39d78e047e39664d7138d27f65c15
+  .claude/skills/ssc-release-prep/SKILL.md: sha256:7bbe68397802b97c94b56d7baac5c6932ceb482820d56f9c7d47aadb0d2c7029

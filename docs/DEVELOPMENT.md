@@ -25,6 +25,11 @@ and shell configuration.
   `extras.zsh`, `p10k.zsh`, Fastfetch layouts).
 - `fonts/meslo/`: the MesloLGS NF fonts. `macos/`: the Apple Terminal font
   script.
+- `.apm/`, `apm.yml`, `apm.lock.yaml`, `AGENTS.md`, `CLAUDE.md`,
+  `.agents/skills/` and `.claude/skills/`: instructions and skills for coding
+  agents that work on SSC (see [Agent configuration](#agent-configuration)).
+  SSC itself does not use them, and `.gitattributes` keeps them out of the
+  release archive.
 - `tests/`: the regression tests.
 
 ## Commands and shortcuts
@@ -220,6 +225,49 @@ workflow artifact. A draft is published only by hand.
 To release: update `CHANGELOG.md`, merge to `main` and wait for CI, tag that
 commit (`git tag -a vX.Y.Z -m "Sexy Shell Config vX.Y.Z"`), push the tag,
 check the draft release, its `SHA256SUMS` and `get.sh`, then publish it.
+
+## Agent configuration
+
+The instructions and skills for coding agents that work on SSC are managed
+with [APM](https://github.com/microsoft/apm), Microsoft's Agent Package
+Manager (Apache-2.0), for Claude Code and Codex. It is a development tool
+only: SSC neither installs nor runs it. `apm.yml` declares no packages;
+everything is SSC's own.
+
+- `.apm/instructions/project.instructions.md` holds the instructions: design
+  principles, architecture documentation, tests, and the rules for shell and
+  PowerShell scripts. `apm compile` writes them to `AGENTS.md`, which Codex
+  reads, and a `CLAUDE.md` that imports it for Claude Code, so each agent
+  reads every rule once. They have no `applyTo` glob: APM would also write a
+  scoped rule to `.claude/rules/`, where Claude Code would read it a second
+  time (APM 0.39.4).
+- `.apm/skills/NAME/SKILL.md` holds the skills: `ssc-checks` (run the checks
+  and report them), `ssc-platform-change` (what must agree when SSC supports
+  a new platform or package manager) and `ssc-release-prep` (prepare a release
+  up to the maintainer's approval). `apm install` copies them to
+  `.claude/skills/` for Claude Code and `.agents/skills/` for Codex, and
+  records their hashes in `apm.lock.yaml`.
+- Commit the sources, the generated files and the lockfile together; never
+  edit the generated files by hand.
+
+After a change, with APM v0.39.4 (the version CI pins,
+[installed](https://microsoft.github.io/apm/getting-started/installation/)),
+compile first, so that `apm install` finds the instructions in `AGENTS.md`
+and writes no copy to `.claude/rules/`:
+
+```sh
+apm compile
+apm install
+apm audit --ci
+```
+
+The agent configuration workflow (`.github/workflows/agent-config.yml`) runs
+when these files change. It installs APM v0.39.4 with a pinned SHA-256 and
+fails when the sources, the generated files and the lockfile disagree, or
+when `.claude/rules/` exists, or when the release archive (`git archive`)
+would contain any of these files. It is not part of the release checks. Update the
+pinned version and checksum there before anyone commits a lockfile from a
+newer APM.
 
 ## Branches
 
