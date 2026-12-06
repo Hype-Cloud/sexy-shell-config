@@ -286,6 +286,9 @@ class InstallTests(unittest.TestCase):
         result = self.execute("install", "--yes", "--powershell",
                               FAKE_PWSH_STATUS="error\tthe profile has a syntax error (Missing name.), so SSC did not change it.")
         self.assertIn(f"SSC could not add its block to {self.profile}: the profile has a syntax error", result.stdout)
+        self.assertIn("SSC's files for PowerShell 7 are in place, but PowerShell 7 does not load them yet:",
+                      result.stdout)
+        self.assertNotIn("SSC loads in new PowerShell 7", result.stdout)
         self.assertIn(powershell_setup.BLOCK[3], result.stdout)
         self.assertEqual(self.profile.read_text(), "function {\n")
         self.assertTrue((self.folder / "profile.ps1").exists(), "SSC's own files are there to load by hand")
