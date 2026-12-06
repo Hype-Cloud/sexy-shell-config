@@ -190,17 +190,25 @@ $env:PSModulePath += [IO.Path]::PathSeparator + $env:SSC_TEST_MODULES
 function global:ll { 'mine' }
 Set-Alias -Name o -Value Get-Location -Scope Global
 $SscTestResult.Loaded = $SscTestResult.Functions
+$SscTestResult.Subscribed = @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdle -ErrorAction Ignore).Count
+$SscTestResult.LAll = @(Get-Command -Name l -All -ErrorAction Ignore | ForEach-Object { "$($_.CommandType) $($_.ModuleName)" })
+$SscTestResult.DocsAll = @(Get-Command -Name docs -All -ErrorAction Ignore | ForEach-Object { "$($_.CommandType) $($_.ModuleName)" })
 $null = New-Event -SourceIdentifier PowerShell.OnIdle
 for ($i = 0; $i -lt 10 -and @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdle -ErrorAction Ignore).Count; $i++) {
     $null = Wait-Event -Timeout 1
 }
 $SscTestResult.Pending = @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdle -ErrorAction Ignore).Count
+$actionErrors = $null
+$null = Get-Job -Name PowerShell.OnIdle -ErrorAction Ignore | Receive-Job -ErrorVariable actionErrors -ErrorAction SilentlyContinue
+$SscTestResult.ActionErrors = @($actionErrors | ForEach-Object { "$_" })
+$SscTestResult.Jobs = @(Get-Job -ErrorAction Ignore | ForEach-Object { "$($_.Name) $($_.State)" })
 $SscTestResult.L = (Get-Command l).CommandType.ToString()
-$SscTestResult.Docs = docs
+$SscTestResult.Docs = try { docs } catch { "SSC docs: $_" }
 $SscTestResult.List = ll
 $SscTestResult.O = (Get-Command o).CommandType.ToString()
 $SscTestResult.Left = @(Get-Command -CommandType Function -Name ssc, status, logo, la, o -ErrorAction Ignore | ForEach-Object Name)
 '@)
+        Write-Host ($run.Result | ConvertTo-Json -Depth 4)
         $run.Errors | Should -BeNullOrEmpty
         $run.Output | Should -BeNullOrEmpty
         @($run.Result.Loaded | Sort-Object) | Should -Be @($Shortcuts | Sort-Object)
