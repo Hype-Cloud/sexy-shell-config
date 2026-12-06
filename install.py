@@ -1555,7 +1555,9 @@ def main():
             # What the new shell will find, also with --skip-deps (#75): Zsh
             # must start, or the configuration is not written; optional parts
             # that will not work are named. Read-only, a fraction of a second.
-            checked = dependencies.check(mac, data, powershell=powershell_plan.enabled)
+            # ROOT, not dependencies' default: keep_installer may have moved
+            # this copy out of get.sh's download folder (#87, WSL run 47698112070).
+            checked = dependencies.check(mac, data, root=ROOT, powershell=powershell_plan.enabled)
             dependencies.save_check(data, checked)
             dependencies.save_off(data, checked, mac)
             problem = dependencies.zsh_problem(checked)

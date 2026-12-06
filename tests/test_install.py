@@ -856,6 +856,27 @@ class InstallerTests(unittest.TestCase):
             os.close(master)
         self.assertEqual((self.home / "greeting").read_text(), "greeting\n")
 
+    def test_the_check_reads_settings_from_the_kept_installer(self):
+        # get.sh runs install.py from a download folder that keep_installer
+        # moves to installer/: the check must read SSC's settings there.
+        # 2026-12-06: it read the moved-away folder, and Fastfetch was turned off.
+        data = self.home / "data/ssc"
+        staged = data / "download.abc/ssc-v1.2.0"
+        shutil.copytree(self.repo, staged)
+        binary = self.root / "bin"
+        binary.mkdir()
+        fastfetch = binary / "fastfetch"
+        fastfetch.write_text('#!/bin/sh\n[ "$1" = --version ] && { echo fastfetch 2.57.1; exit 0; }\n'
+                             '[ "$1" = --config ] && [ -f "$2" ] || exit 158\necho "[]"\n')
+        fastfetch.chmod(0o755)
+        env = dict(self.env, PATH=f"{binary}:{self.env['PATH']}")
+        result = subprocess.run([staged / "install.sh", "--skip-deps", "--keep-installer=v1.2.0", "install", "--yes"],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(staged.exists())
+        tools = json.loads((data / "capabilities.json").read_text())["tools"]
+        self.assertEqual(tools["fastfetch"]["status"], "ok", tools["fastfetch"])
+
     def test_force_nano_can_be_toggled(self):
         self.execute("--yes")
         (self.home / ".zshrc.local").write_text("export EDITOR=vim VISUAL=vim\n")
