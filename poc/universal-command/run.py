@@ -5,6 +5,10 @@ leaves the machine, and runs only detect.* and ask.*, which install nothing.
 Needs pexpect. Usage: python3 run.py [shell ...]. Shells that are not
 installed are skipped; bash32 is Bash 3.2 installed under that name, and
 bash32-only also puts a `bash` link to it first in PATH, at /opt/bash32/bin.
+python3 run.py --serve only serves the folder, for run-windows.ps1.
+
+Under /cut/, the server announces a whole file but sends all of it except the
+last 4 bytes, then closes the connection: a download cut off near its end.
 """
 
 import functools
@@ -15,7 +19,10 @@ import shutil
 import sys
 import threading
 
-import pexpect
+try:
+    import pexpect
+except ImportError:  # python3 run.py --serve works without it
+    pexpect = None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = 8765
@@ -39,7 +46,8 @@ SHELLS = {  # name: command that starts it, interactive and without the user's s
 EXTRA = {  # variants: base shell, line typed first
     "pwsh-strict": ("pwsh", "Set-StrictMode -Version Latest"),
     "pwsh-curl-alias": ("pwsh", "Set-Alias curl Invoke-WebRequest"),  # as in Windows PowerShell 5.1
-    "bash-with-args": ("bash", "set -- x"),
+    "bash-with-args": ("bash", "set -- x"),  # $1 is set: the Bash half still runs
+    "zsh-with-args": ("zsh", "set -- x"),
     # Bash 3.2 also runs the installer, as on macOS, where /bin/bash is 3.2.
     "bash32-only": ("bash32", "PATH=/opt/bash32/bin:$PATH"),
 }
@@ -58,6 +66,23 @@ def serve():
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *args):
             pass
+
+        def do_GET(self):
+            if not self.path.startswith("/cut/"):
+                return super().do_GET()
+            name = os.path.basename(self.path)
+            path = os.path.join(HERE, name)
+            if not os.path.isfile(path):
+                return self.send_error(404)
+            with open(path, "rb") as file:
+                data = file.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data[:-4])
+            self.wfile.flush()
+            self.close_connection = True
 
     handler = functools.partial(Quiet, directory=HERE)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), handler)
@@ -99,23 +124,23 @@ def run(shell, case):
     enter(extra or "")
     enter(typed)
     expect(child, [re.escape(ready)])
-    name = {"detect": "detect", "missing": "missing"}.get(case, "ask")
+    name = {"detect": "detect", "missing": "missing", "cut": "cut/ask"}.get(case, "ask")
     enter(command(name))
     if case.startswith("ask-"):
         expect(child, [r"Continue\? \[y/N\]:? ?"])
         asked = child.after
-        child.send({"ask-yes": "y\r", "ask-no": "n\r", "ask-ctrl-c": "\x03"}[case])
+        child.send({"ask-yes": "y\r", "ask-no": "n\r", "ask-ctrl-c": "\x03", "ask-eof": "\x04"}[case])
     enter(STATUS[0])
     expect(child, [STATUS[1]])
     output, result = child.before, child.match.group(1)
     if case.startswith("ask-"):
-        output = f"{name}.sh)\"" + asked + output
+        output = f"{os.path.basename(name)}.sh)\"" + asked + output
     typed, alive = marker("ALIVE")  # the user's shell is still there
     enter(typed)
     alive = expect(child, [re.escape(alive), pexpect.TIMEOUT, pexpect.EOF], timeout=10) == 0
     child.close(force=True)
     # Keep what follows the last echo of the command; PSReadLine redraws it.
-    output = clean(output).split(f"{name}.sh)\"")[-1]
+    output = clean(output).split(f"{os.path.basename(name)}.sh)\"")[-1]
     output = "\n".join(line for line in output.splitlines() if "status=$?" not in line)
     return output.strip("\n"), result, alive
 
@@ -124,10 +149,12 @@ def main():
     os.environ.setdefault("NO_PROXY", "127.0.0.1")
     os.environ.setdefault("no_proxy", "127.0.0.1")
     serve()
+    if sys.argv[1:] == ["--serve"]:
+        threading.Event().wait()
     shells = sys.argv[1:] or [s for s in [*SHELLS, *EXTRA] if shutil.which(EXTRA.get(s, (s,))[0])]
     print(f"Command under test:\n\n    {TEMPLATE.replace('BASE', '<BASE>').replace('NAME', '<NAME>')}\n")
     for shell in shells:
-        for case in ["detect", "ask-yes", "ask-no", "ask-ctrl-c", "missing"]:
+        for case in ["detect", "ask-yes", "ask-no", "ask-ctrl-c", "ask-eof", "missing", "cut"]:
             try:
                 output, result, alive = run(shell, case)
             except pexpect.ExceptionPexpect as error:
