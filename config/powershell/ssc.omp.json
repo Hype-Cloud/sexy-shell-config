@@ -27,6 +27,20 @@
           "template": " {{ .Icon }} "
         },
         {
+          "type": "text",
+          "style": "powerline",
+          "powerline_symbol": "\ue0b4",
+          "foreground": "231",
+          "background": "25",
+          "foreground_templates": [
+            "{{ if .Env.SSC_LOGO_MONO }}232{{ end }}"
+          ],
+          "background_templates": [
+            "{{ if .Env.SSC_LOGO_MONO }}250{{ end }}"
+          ],
+          "template": " PS "
+        },
+        {
           "type": "path",
           "style": "powerline",
           "powerline_symbol": "\ue0b4",

@@ -15,17 +15,59 @@
 # Windows PowerShell 5.1 starts the Windows installer but is not managed.
 if ($PSVersionTable.PSVersion.Major -lt 7) { return }
 
+# ssc reload runs this file again inside a function, so SSC's own functions
+# and the variables its commands read later are global (function global:,
+# $global:). A first load from $PROFILE is global anyway.
+if (-not (Get-Variable -Name SscOwned -Scope Global -ErrorAction Ignore)) { $global:SscOwned = @{} }
+$global:SscProfile = $PSCommandPath
+$global:SscTools = @{}
+
 # Settings shared with SSC's Zsh on the same system (status off, logo color off).
-$SscData = if ($IsWindows) { Join-Path $env:LOCALAPPDATA 'Sexy Shell Config' }
+$global:SscData = if ($IsWindows) { Join-Path $env:LOCALAPPDATA 'Sexy Shell Config' }
     elseif ($env:XDG_DATA_HOME) { Join-Path $env:XDG_DATA_HOME 'ssc' }
     else { Join-Path $HOME '.local/share/ssc' }
 
-function Get-SscTool([string]$Name) {
-    # A program on PATH, never a function or alias of the same name.
-    Get-Command -Name $Name -CommandType Application -ErrorAction Ignore | Select-Object -First 1
+function global:Get-SscTool([string]$Name) {
+    # A program on PATH, never a function or alias of the same name. Looked up
+    # once per load: the profile asks for some tools more than once.
+    if (-not $global:SscTools.ContainsKey($Name)) {
+        $global:SscTools[$Name] = Get-Command -Name $Name -CommandType Application -ErrorAction Ignore |
+            Select-Object -First 1
+    }
+    $global:SscTools[$Name]
 }
 
-function Test-SscPlainStart([string[]]$Arguments = @([Environment]::GetCommandLineArgs() | Select-Object -Skip 1)) {
+function global:Test-SscOnPath([string]$Name) {
+    # Whether a program or script NAME is on PATH. Get-Command looks for a
+    # name that is not there slowly (about 15 ms on macOS), and the shortcuts
+    # below are usually not there.
+    $extensions = @('', '.ps1')
+    if ($IsWindows) { $extensions += @($env:PATHEXT -split ';' | Where-Object { $_ }) }
+    foreach ($folder in ($env:PATH -split [IO.Path]::PathSeparator)) {
+        if (-not $folder) { continue }
+        foreach ($extension in $extensions) {
+            if ([IO.File]::Exists([IO.Path]::Combine($folder, $Name + $extension))) { return $true }
+        }
+    }
+    return $false
+}
+
+function global:Test-SscOwned([string]$Name) {
+    # Whether NAME is still SSC's shortcut: defined by SSC and not replaced since.
+    $function = Get-Item -LiteralPath "Function:$Name" -ErrorAction Ignore
+    $owned = $global:SscOwned[$Name]
+    [bool]($function -and $owned -and $function.ScriptBlock.ToString() -eq $owned)
+}
+
+function global:Test-SscNameTaken([string]$Name) {
+    # Whether an alias, function, cmdlet, script or program has NAME, apart
+    # from SSC's own shortcut of an earlier load (ssc reload).
+    $found = $ExecutionContext.InvokeCommand.GetCommand($Name, 'Alias, Function, Filter, Cmdlet')
+    if ($found) { return -not ($found.CommandType -eq 'Function' -and (Test-SscOwned $Name)) }
+    Test-SscOnPath $Name
+}
+
+function global:Test-SscPlainStart([string[]]$Arguments = @([Environment]::GetCommandLineArgs() | Select-Object -Skip 1)) {
     # True for pwsh started without a command or script, only with switches
     # such as -NoLogo or -Login. pwsh -Command and scripts get no overview.
     foreach ($argument in $Arguments) {
@@ -34,12 +76,12 @@ function Test-SscPlainStart([string[]]$Arguments = @([Environment]::GetCommandLi
     return $true
 }
 
-function Test-SscNoColor {
+function global:Test-SscNoColor {
     # NO_COLOR with any value but an empty one (no-color.org).
     -not [string]::IsNullOrEmpty($env:NO_COLOR)
 }
 
-function Test-SscMonochrome {
+function global:Test-SscMonochrome {
     # NO_COLOR and logo color off keep the prompt's logo monochrome.
     (Test-SscNoColor) -or (Test-Path -LiteralPath (Join-Path $SscData 'logo-color-off'))
 }
@@ -65,7 +107,9 @@ if (Get-Module -Name PSReadLine) {
 $SscTheme = Join-Path $PSScriptRoot 'ssc.omp.json'
 if ((Get-SscTool 'oh-my-posh') -and (Test-Path -LiteralPath $SscTheme)) {
     if (Test-SscMonochrome) { $env:SSC_LOGO_MONO = '1' } else { Remove-Item Env:SSC_LOGO_MONO -ErrorAction Ignore }
-    try { & (Get-SscTool 'oh-my-posh').Source init pwsh --config $SscTheme | Invoke-Expression }
+    # In a scope of its own without strict mode: Oh My Posh's init script reads
+    # variables it has not set yet when it runs a second time (ssc reload).
+    try { & { Set-StrictMode -Off; & (Get-SscTool 'oh-my-posh').Source init pwsh --config $SscTheme | Invoke-Expression } }
     catch { Write-Warning "SSC: Oh My Posh did not start: $_" }
 }
 
@@ -81,10 +125,16 @@ if ((Get-SscTool 'fzf') -and (Get-Module -Name PSReadLine) -and (Import-Module P
 }
 
 # Icons in Get-ChildItem's own output where eza is missing (Windows on ARM64).
-$SscEza = Get-SscTool 'eza'
+$global:SscEza = Get-SscTool 'eza'
 if (-not $SscEza -and -not [Console]::IsOutputRedirected) { Import-Module Terminal-Icons -ErrorAction Ignore }
 
-function Show-SscStatus {
+# The prompt as SSC set it (Oh My Posh, with zoxide's hook around it), so that
+# ssc reload can tell a prompt of your own from it.
+$SscPromptFunction = Get-Item -LiteralPath Function:prompt -ErrorAction Ignore
+$global:SscPromptText = if ($SscPromptFunction) { $SscPromptFunction.ScriptBlock.ToString() } else { '' }
+Remove-Variable -Name SscPromptFunction -ErrorAction Ignore
+
+function global:Show-SscStatus {
     # The system overview, with the layouts SSC's Zsh uses.
     param([switch]$Greeting)
     $fastfetch = Get-SscTool 'fastfetch'
@@ -113,7 +163,7 @@ function Show-SscStatus {
     & $fastfetch.Source @options
 }
 
-function Set-SscMarker([string]$Name, [bool]$Present) {
+function global:Set-SscMarker([string]$Name, [bool]$Present) {
     # Creates (Present) or removes the empty file NAME in SSC's settings folder,
     # then checks the result the way the profile reads it. On failure: an
     # error, the setting as it was, and $false.
@@ -134,7 +184,7 @@ function Set-SscMarker([string]$Name, [bool]$Present) {
     return $false
 }
 
-function Invoke-SscStatus {
+function global:Invoke-SscStatus {
     # status shows the overview; status off / on: whether a new shell shows it too.
     param([string]$Choice)
     switch ($Choice) {
@@ -151,7 +201,7 @@ function Invoke-SscStatus {
     }
 }
 
-function Invoke-SscLogo {
+function global:Invoke-SscLogo {
     # logo color off / on: the prompt's logo in its system's color or monochrome.
     param([string]$What, [string]$Choice)
     if ($What -ne 'color' -or $Choice -notin @('on', 'off')) {
@@ -167,25 +217,374 @@ function Invoke-SscLogo {
     }
 }
 
+# The ssc command (issue #88): the same commands as in SSC's Zsh where
+# PowerShell has a native way, shown in help only where they work here.
+function global:Invoke-SscCommand {
+    $command = if ($args.Count) { [string]$args[0] } else { 'help' }
+    $rest = @($args | Select-Object -Skip 1)
+    switch -CaseSensitive ($command) {
+        { $_ -in 'help', '-h', '--help' } { Show-SscHelp; break }
+        'tips' { Show-SscTips @rest; break }
+        'aliases' { Show-SscShortcutList; break }
+        'status' { Invoke-SscStatus @rest; break }
+        'logo' { Invoke-SscLogo @rest; break }
+        'edit' { Edit-SscLocal; break }
+        'reload' { Invoke-SscReload; break }
+        'shell' { Switch-SscShell @rest; break }
+        'default-shell' { Invoke-SscDefaultShell @rest; break }
+        'update' { Invoke-SscUpdate @rest; break }
+        'restore' { Invoke-SscRestore @rest; break }
+        'touch-id' { Invoke-SscTouchId @rest; break }
+        'install' {
+            # Reserved: Stata users know `ssc install` for something else.
+            Write-Error 'ssc install is not an SSC command. SSC is already installed; to update it, run: ssc update'
+            break
+        }
+        default { Write-Error "Unknown SSC command: $command. To see the commands, run: ssc help" }
+    }
+}
+
+# What each shortcut does, for help and tips.
+$global:SscShortcutText = [ordered]@{
+    ssc = 'SSC''s commands: ssc help lists them'
+    tips = 'Show the tips'
+    reload = 'Load SSC''s settings again in this PowerShell'
+    status = 'Show the system overview'
+    logo = 'The prompt logo in color or monochrome: logo color on|off'
+    ll = 'List files with details'
+    la = 'List all files, hidden ones too'
+    l = 'List all files, hidden ones too'
+    docs = 'Go to Documents'
+    o = 'Open a file or folder (o . opens this one)'
+}
+
+function global:Test-SscUnix { -not $IsWindows }
+
+function global:Get-SscInstaller {
+    # The installer copy SSC keeps (macOS, Linux); an update stopped halfway
+    # can leave only the previous copy.
+    $installer = Join-Path $SscData 'installer'
+    $previous = Join-Path $SscData 'installer.previous'
+    if (-not (Test-Path -LiteralPath (Join-Path $installer 'install.py')) -and
+        (Test-Path -LiteralPath (Join-Path $previous 'install.py'))) { return $previous }
+    $installer
+}
+
+function global:Format-SscRows([object[]]$Rows) {
+    # Two columns, the second aligned.
+    if (-not $Rows) { return }
+    $width = ($Rows | ForEach-Object { $_[0].Length } | Measure-Object -Maximum).Maximum
+    foreach ($row in $Rows) { '  ' + $row[0].PadRight($width) + '  ' + $row[1] }
+}
+
+function global:Get-SscCommandRows {
+    # ssc's commands that work here: [command, description, shortcut].
+    $unix = Test-SscUnix
+    $rows = @(
+        , @('ssc help', 'Show this list', '')
+        , @('ssc tips', 'Show the commands, shortcuts and keys that work here', 'tips')
+        , @('ssc status [off|on]', 'Show the system overview, or turn it off or on at startup', 'status')
+        , @('ssc logo color [off|on]', 'The prompt logo in its system''s color or monochrome', 'logo')
+        , @('ssc aliases', 'List SSC''s shortcuts in PowerShell', '')
+        , @('ssc edit', 'Edit your own PowerShell settings (profile.local.ps1)', '')
+        , @('ssc reload', 'Load SSC''s settings again in this PowerShell', 'reload')
+    )
+    if ($unix -and (Get-SscTool 'zsh')) {
+        $rows += , @('ssc shell zsh', 'Switch this tab to Zsh, back to the one it came from', '')
+    }
+    if ($unix) {
+        $rows += , @('ssc default-shell [pwsh|zsh|restore]', 'Show or choose the shell new terminal tabs start in', '')
+        $rows += , @('ssc update [options]', 'Update SSC, or change a setting such as --no-powershell', '')
+        $rows += , @('ssc restore', 'Restore your shell configuration from before SSC', '')
+    }
+    if ($IsMacOS) { $rows += , @('ssc touch-id [on|off]', 'Use Touch ID for sudo, or stop using it', '') }
+    $rows
+}
+
+function global:Get-SscShortcutRows {
+    # SSC's shortcuts in this PowerShell: [name, description]. Names your own
+    # commands have are not SSC's here, and neither are skipped ones.
+    foreach ($name in @('ll', 'la', 'l', 'docs', 'o')) {
+        if (Test-SscOwned $name) {
+            $text = $SscShortcutText[$name]
+            if ($name -in 'll', 'la', 'l') { $text += $(if ($SscEza) { ' (eza)' } else { ' (Get-ChildItem)' }) }
+            , @($name, $text)
+        }
+    }
+    if (Get-Command -Name __zoxide_z -CommandType Function -ErrorAction Ignore) {
+        if (Get-Alias -Name z -ErrorAction Ignore) { , @('z NAME', 'Jump to a folder you visited before, by part of its name (zoxide)') }
+        if (Get-Alias -Name zi -ErrorAction Ignore) { , @('zi', 'Pick one of your recent folders from a list (zoxide)') }
+    }
+}
+
+function global:Show-SscHelp {
+    $rows = @(foreach ($row in Get-SscCommandRows) {
+        $note = ''
+        if ($row[2]) {
+            if (Test-SscOwned $row[2]) { $note = " Shortcut: $($row[2])." }
+            elseif (Get-Command -Name $row[2] -ErrorAction Ignore) { $note = " $($row[2]): the name belongs to something else here." }
+        }
+        , @($row[0], $row[1] + '.' + $note)
+    })
+    ''
+    '  Sexy Shell Config for PowerShell 7  help'
+    ''
+    'Commands'
+    Format-SscRows $rows
+    $shortcuts = @(Get-SscShortcutRows)
+    if ($shortcuts) {
+        ''
+        'Shortcuts'
+        Format-SscRows $shortcuts
+    }
+    ''
+}
+
+function global:Show-SscShortcutList {
+    # ssc aliases: SSC's shortcuts in this PowerShell, with what each does.
+    $rows = @(foreach ($name in $SscShortcutText.Keys) {
+        if (Test-SscOwned $name) { , @($name, $SscShortcutText[$name]) }
+    })
+    Format-SscRows $rows
+}
+
+function global:Show-SscTips {
+    # The commands, shortcuts and keys that work in this PowerShell, read at
+    # the time you ask: nothing of this runs at startup.
+    if ($args.Count) {
+        Write-Error 'Usage: ssc tips. Startup tips are a Zsh feature; PowerShell shows none.'
+        return
+    }
+    $readLine = [bool](Get-Module -Name PSReadLine)
+    $keys = @()
+    if ($readLine) {
+        $keys += , @('Up / Down', 'Search your history for lines that start with what you typed')
+        $keys += , @('Tab', 'Complete commands, file names and options from a menu')
+        $prediction = try { (Get-PSReadLineOption).PredictionSource } catch { 'None' }
+        if ("$prediction" -ne 'None') { $keys += , @('Right arrow', 'Accept the faded suggestion from your history') }
+        if (Get-Module -Name PSFzf) {
+            $keys += , @('Ctrl+R', 'Search your command history (fzf)')
+            $keys += , @('Ctrl+T', 'Search for a file and insert its path (fzf)')
+        }
+    }
+    $keys += , @('Ctrl+L', 'Clear the screen')
+    $keys += , @('Ctrl+C', 'Cancel the running command or clear the line')
+    if (-not $IsWindows) { $keys += , @('Ctrl+D', 'On an empty line: exit PowerShell') }
+    ''
+    '  Sexy Shell Config for PowerShell 7  tips'
+    ''
+    'Commands'
+    $commands = @(foreach ($name in 'ssc', 'tips', 'reload', 'status', 'logo') {
+        if (Test-SscOwned $name) { , @($name, $SscShortcutText[$name]) }
+    })
+    Format-SscRows ($commands + @(Get-SscShortcutRows))
+    ''
+    'Keyboard shortcuts'
+    Format-SscRows $keys
+    ''
+    'Folders'
+    Format-SscRows @(, @('cd -', 'Go back to the previous folder'))
+    ''
+    if ((Test-SscUnix) -and (Get-SscTool 'zsh')) {
+        'Zsh and PowerShell: ssc shell zsh switches this tab to Zsh; its ssc shell pwsh comes back here.'
+        ''
+    }
+}
+
+function global:Invoke-SscReload {
+    # SSC's profile again in this same PowerShell: the process, your history,
+    # variables and commands stay, and your main profile does not run again.
+    # profile.local.ps1 does run again; its functions and aliases are kept.
+    if (-not (Test-Path -LiteralPath $SscProfile)) {
+        Write-Error "SSC reload: $SscProfile is missing. Run ssc update to repair it."
+        return
+    }
+    # (Names without Ssc: the profile removes its own Ssc* helper variables.)
+    # The script block itself: a redefined function changes its FunctionInfo in place.
+    $promptBefore = (Get-Item -LiteralPath Function:prompt -ErrorAction Ignore) | ForEach-Object ScriptBlock
+    $ourPromptBefore = $SscPromptText
+    $global:SscReloading = $true
+    try { . $SscProfile }
+    finally { $global:SscReloading = $false }
+    # A prompt of your own, set after SSC's, stays. (After the first prompt,
+    # Oh My Posh and zoxide leave the prompt as it is anyway.)
+    if ($promptBefore -and $promptBefore.ToString() -ne $ourPromptBefore) {
+        Set-Item -LiteralPath Function:global:prompt -Value $promptBefore
+    }
+    'SSC reloaded in this PowerShell.'
+}
+
+function global:Edit-SscLocal {
+    # ssc edit: your own settings, which SSC loads and never changes.
+    $file = Join-Path $PSScriptRoot 'profile.local.ps1'
+    if (-not (Test-Path -LiteralPath $file)) {
+        Set-Content -LiteralPath $file -Encoding utf8 -Value @(
+            '# Your own PowerShell settings. SSC loads this file before its shortcuts and never changes it.'
+            '# Your functions and aliases win over SSC''s. To skip SSC shortcuts by name:'
+            '# $SscSkipShortcuts = @(''ll'', ''o'')'
+        )
+    }
+    $editor = if ($env:VISUAL) { $env:VISUAL } elseif ($env:EDITOR) { $env:EDITOR } else { '' }
+    if ($editor -and -not $IsWindows) { & /bin/sh -c "$editor `"`$1`"" ssc-edit $file }
+    elseif ($editor) { & cmd.exe /c "$editor `"$file`"" }
+    elseif (-not $IsWindows -and (Get-SscTool 'nano')) { & (Get-SscTool 'nano').Source $file }
+    elseif ($IsWindows) { & notepad.exe $file }
+    else { Write-Error "No editor found. Set EDITOR, or edit $file yourself."; return }
+    'Type ssc reload to use your changes.'
+}
+
+function global:Switch-SscShell {
+    # ssc shell zsh|pwsh: this tab in Zsh or back in PowerShell 7, without
+    # stacking shells. SSC returns only to a parent that it started this shell
+    # from (SSC_SHELL_PARENT names it); otherwise it starts the other shell
+    # from here, and its ssc shell pwsh comes back to this PowerShell.
+    if ($args.Count -ne 1 -or $args[0] -notin 'pwsh', 'zsh') {
+        Write-Error 'Usage: ssc shell zsh or ssc shell pwsh'
+        return
+    }
+    if ($args[0] -eq 'pwsh') { 'This tab is already in PowerShell 7.'; return }
+    if ($IsWindows) {
+        Write-Error 'ssc shell zsh: Zsh does not run in Windows itself. Open your WSL distribution instead.'
+        return
+    }
+    $parent = (Get-Process -Id $PID).Parent
+    $parentName = if ($parent) { $parent.ProcessName -replace '^-', '' } else { '' }
+    if ($parentName -eq 'zsh' -and $env:SSC_SHELL_PARENT -eq "$($parent.Id)") { exit 0 }
+    if ($parentName -eq 'zsh') {
+        'This PowerShell was started from Zsh without SSC. Type exit to go back to it.'
+        return
+    }
+    $zsh = Get-SscTool 'zsh'
+    if (-not $zsh) {
+        Write-Error 'Zsh is not installed.'
+        return
+    }
+    $saved = $env:SSC_SHELL_PARENT
+    $env:SSC_SHELL_PARENT = "$PID"
+    try { & $zsh.Source -l }
+    finally {
+        if ($null -eq $saved) { Remove-Item -LiteralPath Env:SSC_SHELL_PARENT -ErrorAction Ignore }
+        else { $env:SSC_SHELL_PARENT = $saved }
+    }
+}
+
+function global:Invoke-SscDefaultShell {
+    # ssc default-shell: the same script as in Zsh, so both share one record.
+    if ($IsWindows) {
+        'SSC does not change Windows Terminal yet. In Windows Terminal: Settings > Startup > Default profile.'
+        return
+    }
+    $script = Join-Path $HOME '.ssc-default-shell.sh'
+    if (-not (Test-Path -LiteralPath $script)) {
+        Write-Error "SSC default-shell: $script is missing. Run ssc update to repair it."
+        return
+    }
+    & /bin/sh $script @args
+}
+
+function global:ConvertTo-SscVersionKey([string]$Version) {
+    # vX.Y.Z or vX.Y.Z-beta.N / -rc.N as numbers to compare, as config/zshrc does.
+    if ($Version -notmatch '^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-(beta|rc)\.([1-9][0-9]{0,3}))?$') {
+        return $null
+    }
+    $rank = if ($Matches[4] -eq 'beta') { 1 } elseif ($Matches[4] -eq 'rc') { 2 } else { 3 }
+    , @([long]$Matches[1], [long]$Matches[2], [long]$Matches[3], $rank, [long]('0' + $Matches[5]))
+}
+
+function global:Test-SscNewer([string]$A, [string]$B) {
+    # Whether release A is newer than release B.
+    # (Not $a and $b: PowerShell's names ignore case, so they are $A and $B.)
+    $first = ConvertTo-SscVersionKey $A
+    $second = ConvertTo-SscVersionKey $B
+    if (-not $first -or -not $second) { return $false }
+    for ($i = 0; $i -lt 5; $i++) { if ($first[$i] -ne $second[$i]) { return $first[$i] -gt $second[$i] } }
+    $false
+}
+
+function global:Invoke-SscUpdate {
+    # ssc update: the latest release's get.sh, as in Zsh; with options, the
+    # installer copy changes only those settings.
+    if ($IsWindows) {
+        Write-Error 'On Windows, update SSC by running get.ps1 again (see INSTALLATION.md, Windows).'
+        return
+    }
+    if ($args.Count -and $args[0] -in 'check', 'dismiss', 'notify') {
+        Write-Error "ssc update $($args[0]) belongs to SSC's Zsh update notice: run it in Zsh."
+        return
+    }
+    $installer = Get-SscInstaller
+    if ($args.Count) {
+        if (-not (Test-Path -LiteralPath (Join-Path $installer 'install.py'))) {
+            Write-Error 'SSC update: The SSC installer copy is missing. Run the SSC installer again.'
+            return
+        }
+        $env:SSC_USAGE = 'Usage: ssc update [--extras|--no-extras] [--import-aliases|--no-import-aliases] [--force-nano|--no-force-nano] [--powershell|--no-powershell]'
+        try { & python3 -B -E -s (Join-Path $installer 'install.py') update --yes @args }
+        finally { Remove-Item -LiteralPath Env:SSC_USAGE -ErrorAction Ignore }
+        if ($LASTEXITCODE -eq 0) { 'Type ssc reload to load the change.' }
+        return
+    }
+    $script = & curl -fsSL --proto '=https' --proto-redir '=https' `
+        https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh
+    if ($LASTEXITCODE -ne 0 -or -not $script) {
+        Write-Error 'SSC update: Could not download the SSC installer. Check your internet connection and try again.'
+        return
+    }
+    $script = $script -join "`n"
+    $target = if ($script -match "(?m)^SSC_VERSION='([^']*)'") { $Matches[1] } else { '' }
+    $versionFile = Join-Path $SscData 'version'
+    $installed = if (Test-Path -LiteralPath $versionFile) { (Get-Content -LiteralPath $versionFile -TotalCount 1) } else { '' }
+    # A pre-release for testing is newer than the latest release, and an older
+    # release's installer would take it back without asking, so it does not run.
+    if ($installed -and $target -and (Test-SscNewer $installed $target)) {
+        "SSC $installed is newer than the latest release, $target. Nothing was changed."
+        return
+    }
+    & bash -c $script ssc-update --update
+}
+
+function global:Invoke-SscRestore {
+    # ssc restore: the installer's own restore, as in Zsh.
+    if ($IsWindows) {
+        Write-Error 'On Windows, restore with get.ps1 -Restore (see INSTALLATION.md, Windows).'
+        return
+    }
+    $installer = Get-SscInstaller
+    if (-not (Test-Path -LiteralPath (Join-Path $installer 'install.sh'))) {
+        Write-Error 'SSC restore: The SSC installer copy is missing. Run ./install.sh restore in your SSC folder.'
+        return
+    }
+    $answer = Read-Host 'Restore your shell configuration from before SSC? [y/N]'
+    if ($answer -notin 'y', 'Y', 'yes', 'YES') { 'Canceled.'; return }
+    $options = @('restore', '--yes')
+    if ($IsMacOS) { $options += '--macos-terminal' }
+    & /bin/bash (Join-Path $installer 'install.sh') @options @args
+}
+
+function global:Invoke-SscTouchId {
+    # ssc touch-id [status|on|off]: macOS only, through the installer copy's touch_id.sh.
+    if (-not $IsMacOS) { Write-Error 'ssc touch-id is for macOS.'; return }
+    $choice = if ($args.Count) { [string]$args[0] } else { 'status' }
+    if ($args.Count -gt 1 -or $choice -notin 'status', 'on', 'off') {
+        Write-Error 'Usage: ssc touch-id [status|on|off]'
+        return
+    }
+    $script = Join-Path (Get-SscInstaller) 'touch_id.sh'
+    if (-not (Test-Path -LiteralPath $script)) {
+        Write-Error 'SSC touch-id: The SSC installer copy is missing. Run ssc update to repair it.'
+        return
+    }
+    & /bin/sh $script $choice
+}
+
 # SSC's shortcuts, each defined only where its name is free: no alias,
 # function, cmdlet or program has it, and $SscSkipShortcuts does not list it.
 # What the rest of the profile defines or brings in later keeps its name too
 # (Remove-SscHidingShortcut below).
-# Commands SSC's Zsh has that need the installer (update, restore) come with it.
 $SscShortcuts = [ordered]@{
-    ssc = {
-        $command = $args | Select-Object -First 1
-        $rest = @($args | Select-Object -Skip 1)
-        switch ($command) {
-            'status' { Invoke-SscStatus @rest }
-            'logo' { Invoke-SscLogo @rest }
-            default {
-                'Sexy Shell Config for PowerShell 7'
-                '  ssc status [off|on]       Show the system overview, or turn it off or on for new shells'
-                '  ssc logo color [off|on]   The prompt''s logo in its system''s color or monochrome'
-            }
-        }
-    }
+    ssc = { Invoke-SscCommand @args }
+    tips = { Invoke-SscCommand tips @args }
+    reload = { Invoke-SscCommand reload @args }
     status = { Invoke-SscStatus @args }
     logo = { Invoke-SscLogo @args }
     # Listings: eza with icons where installed, else Get-ChildItem's objects.
@@ -200,17 +599,42 @@ $SscShortcuts = [ordered]@{
 }
 
 $SscLocal = Join-Path $PSScriptRoot 'profile.local.ps1'
-if (Test-Path -LiteralPath $SscLocal) { . $SscLocal }
+if ((Test-Path -LiteralPath $SscLocal) -and (Get-Variable -Name SscReloading -Scope Global -ValueOnly -ErrorAction Ignore)) {
+    # ssc reload runs this inside a function, where what the file defines
+    # would end with it: its new or changed functions and aliases go global.
+    $SscBefore = @{}
+    foreach ($SscItem in @(Get-ChildItem -Path Function:) + @(Get-ChildItem -Path Alias:)) {
+        $SscBefore["$($SscItem.CommandType):$($SscItem.Name)"] = $SscItem.Definition
+    }
+    . $SscLocal
+    foreach ($SscItem in @(Get-ChildItem -Path Function:) + @(Get-ChildItem -Path Alias:)) {
+        if ($SscBefore["$($SscItem.CommandType):$($SscItem.Name)"] -ceq $SscItem.Definition) { continue }
+        if ($SscItem.CommandType -eq 'Alias') {
+            Set-Alias -Name $SscItem.Name -Value $SscItem.Definition -Scope Global -Force
+        } else {
+            Set-Item -LiteralPath "Function:global:$($SscItem.Name)" -Value $SscItem.ScriptBlock
+        }
+    }
+} elseif (Test-Path -LiteralPath $SscLocal) {
+    . $SscLocal
+}
 
 $SscSkip = if (Test-Path Variable:SscSkipShortcuts) { @($SscSkipShortcuts) } else { @() }
 $SscDefined = @{}
 foreach ($SscName in $SscShortcuts.Keys) {
-    if ($SscSkip -contains $SscName -or (Get-Command -Name $SscName -ErrorAction Ignore)) { continue }
+    if ($SscSkip -contains $SscName -or (Test-SscNameTaken $SscName)) { continue }
     Set-Item -Path "Function:global:$SscName" -Value $SscShortcuts[$SscName]
     $SscDefined[$SscName] = $SscShortcuts[$SscName].ToString()
 }
+# A reload: a shortcut of SSC's from before that is now skipped goes.
+foreach ($SscName in @($SscOwned.Keys)) {
+    if (-not $SscDefined.ContainsKey($SscName) -and (Test-SscOwned $SscName)) {
+        Remove-Item -LiteralPath "Function:$SscName"
+    }
+}
+$global:SscOwned = $SscDefined
 
-function Remove-SscHidingShortcut([hashtable]$Defined) {
+function global:Remove-SscHidingShortcut([hashtable]$Defined) {
     # Aliases, functions and imported modules' functions that the rest of the
     # profile defines later replace SSC's shortcuts anyway (an alias even
     # comes first). A function hides cmdlets and programs, though: where the
@@ -219,8 +643,7 @@ function Remove-SscHidingShortcut([hashtable]$Defined) {
     foreach ($name in @($Defined.Keys)) {
         $function = Get-Item -LiteralPath "Function:$name" -ErrorAction Ignore
         if (-not $function -or $function.ScriptBlock.ToString() -ne $Defined[$name]) { continue }
-        $hidden = Get-Command -Name $name -All -ErrorAction Ignore |
-            Where-Object { $_.CommandType -in 'Cmdlet', 'Application', 'ExternalScript' }
+        $hidden = $ExecutionContext.InvokeCommand.GetCommand($name, 'Cmdlet') -or (Test-SscOnPath $name)
         # Not "Function:global:$name": Remove-Item finds a function by a
         # scope-qualified path but then removes nothing, without an error.
         # The plain name is the function found above.
@@ -232,17 +655,24 @@ function Remove-SscHidingShortcut([hashtable]$Defined) {
 # whole profile (PSReadLine raises PowerShell.OnIdle). Without PSReadLine,
 # or if it cannot be registered, the shortcuts simply stay as they are. The
 # names go through a global variable that the check removes: the event's
-# MessageData does not reach the action.
+# MessageData does not reach the action. A reload replaces SSC's earlier
+# check if it has not run yet, so there is never more than one.
+$SscOldIdle = Get-Variable -Name SscIdleJob -Scope Global -ValueOnly -ErrorAction Ignore
+if ($SscOldIdle) {
+    Get-EventSubscriber -SourceIdentifier PowerShell.OnIdle -ErrorAction Ignore |
+        Where-Object { $_.Action -eq $SscOldIdle } | Unregister-Event -ErrorAction Ignore
+    Remove-Variable -Name SscIdleJob -Scope Global -ErrorAction Ignore
+}
 if ($SscDefined.Count -and (Get-Module -Name PSReadLine)) {
     $global:SscIdleShortcuts = $SscDefined
     try {
-        $null = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -MaxTriggerCount 1 -Action {
+        $global:SscIdleJob = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -MaxTriggerCount 1 -Action {
             try { Remove-SscHidingShortcut $global:SscIdleShortcuts }
-            finally { Remove-Variable -Name SscIdleShortcuts -Scope Global -ErrorAction Ignore }
+            finally { Remove-Variable -Name SscIdleShortcuts, SscIdleJob -Scope Global -ErrorAction Ignore }
         }
     } catch { Remove-Variable -Name SscIdleShortcuts -Scope Global -ErrorAction Ignore }
 }
-Remove-Variable -Name SscName, SscSkip, SscShortcuts, SscLocal, SscDefined -ErrorAction Ignore
+Remove-Variable -Name SscName, SscSkip, SscShortcuts, SscLocal, SscDefined, SscBefore, SscItem, SscOldIdle -ErrorAction Ignore
 
 if ((Test-SscPlainStart) -and -not ([Console]::IsOutputRedirected -or [Console]::IsInputRedirected) -and
     -not (Test-Path -LiteralPath (Join-Path $SscData 'status-off')) -and (Get-SscTool 'fastfetch')) {
