@@ -286,6 +286,10 @@ Windows.
 `.github/workflows/ci.yml` runs the tests on macOS and in Ubuntu and Debian
 containers for branch pushes and pull requests. `bootstrap-macos.yml`
 installs SSC with `get.sh` on a macOS runner whose Homebrew was moved away.
+`tests/test_upgrade.py` installs v1.0.0 and v1.1.0 with their own installers
+from their tags into a scratch home, updates them with the current one, starts
+the new shell and restores without the network; the macOS job fetches those
+two tags for it, and without them it is skipped.
 
 A `vMAJOR.MINOR.PATCH` tag runs the release workflow, which repeats the checks
 and creates a draft release with the archive, the rendered `get.sh` and
