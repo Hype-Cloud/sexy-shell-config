@@ -94,9 +94,10 @@ jobs:
         run: |
           (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
           Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller | Format-Table Name, Version, Architecture -AutoSize
-          # The windows-11-arm image has no App Installer at all. SSC only
-          # registers one that Windows already has (tested with mocks), so the
-          # runner gets WinGet from Microsoft's own module first.
+          # windows-11-arm has App Installer but not registered for the runner
+          # account, so SSC's own registration runs (the test answers it).
+          # Only an image without App Installer at all, which SSC does not
+          # install, gets WinGet from Microsoft's module first.
           if (-not (Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller)) {
             Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser -Repository PSGallery
             Repair-WinGetPackageManager -AllUsers -Latest -Force
