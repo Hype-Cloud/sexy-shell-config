@@ -1,0 +1,263 @@
+# Tests for SSC's PowerShell 7 profile (config/powershell, issue #38).
+# Each case loads the profile in a new pwsh with its own PATH, data folders and
+# fake tools, the way a shell loads it, under Set-StrictMode -Version Latest.
+#
+#   Invoke-Pester -Path tests/powershell
+
+BeforeAll {
+    $script:Source = (Resolve-Path (Join-Path $PSScriptRoot '../../config/powershell')).Path
+    $script:Pwsh = (Get-Process -Id $PID).Path
+
+    function New-TestSetup {
+        $base = Join-Path ([IO.Path]::GetTempPath()) ('ssc-pwsh-' + [guid]::NewGuid())
+        $setup = @{
+            Base = $base
+            Profile = Join-Path $base 'profile'
+            Bin = Join-Path $base 'bin'
+            Home = Join-Path $base 'home'
+            XdgData = Join-Path $base 'data'
+            LocalAppData = Join-Path $base 'local'
+        }
+        foreach ($folder in 'Profile', 'Bin', 'Home', 'XdgData', 'LocalAppData') {
+            New-Item -ItemType Directory -Force -Path $setup[$folder] | Out-Null
+        }
+        Copy-Item -LiteralPath (Join-Path $Source 'profile.ps1'), (Join-Path $Source 'ssc.omp.json') -Destination $setup.Profile
+        # SSC's settings folder, as the profile computes it.
+        $setup.Data = if ($IsWindows) { Join-Path $setup.LocalAppData 'Sexy Shell Config' } else { Join-Path $setup.XdgData 'ssc' }
+        return $setup
+    }
+
+    function New-FakeTool([hashtable]$Setup, [string]$Name, [string[]]$Output = @()) {
+        # A program that records its arguments in NAME.log and prints Output.
+        $log = Join-Path $Setup.Base "$Name.log"
+        if ($IsWindows) {
+            $lines = @('@echo off', "echo.%*>>""$log""") + @($Output | ForEach-Object { "echo $_" })
+            Set-Content -LiteralPath (Join-Path $Setup.Bin "$Name.cmd") -Value $lines
+        } else {
+            $lines = @('#!/bin/sh', "echo ""`$*"" >> '$log'") +
+                @($Output | ForEach-Object { "printf '%s\n' '" + ($_ -replace "'", "'\''") + "'" })
+            $path = Join-Path $Setup.Bin $Name
+            Set-Content -LiteralPath $path -Value $lines
+            & chmod +x $path
+        }
+        return $log
+    }
+
+    function Invoke-Profile([hashtable]$Setup, [string]$Before = '', [string]$After = '', [hashtable]$Environment = @{}) {
+        # Loads the profile in a new pwsh, as a shell would (global scope), then
+        # runs After, which fills $SscTestResult. Returns the exit code, the
+        # output, the errors and the result.
+        $childScript = Join-Path $Setup.Base 'child.ps1'
+        $out = Join-Path $Setup.Base 'result.json'
+        $errors = Join-Path $Setup.Base 'stderr.txt'
+        Remove-Item -LiteralPath $out, $errors -ErrorAction Ignore
+        Set-Content -LiteralPath $childScript -Value @(
+            'Set-StrictMode -Version Latest'
+            '$ErrorActionPreference = ''Stop'''
+            $Before
+            '. $env:SSC_TEST_PROFILE'
+            '$SscTestResult = [ordered]@{}'
+            $After
+            '$SscTestResult | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $env:SSC_TEST_OUT'
+        )
+        $variables = [ordered]@{
+            HOME = $Setup.Home; XDG_DATA_HOME = $Setup.XdgData; LOCALAPPDATA = $Setup.LocalAppData
+            PATH = $Setup.Bin; NO_COLOR = $null; SSC_LOGO_MONO = $null
+            SSC_TEST_PROFILE = Join-Path $Setup.Profile 'profile.ps1'; SSC_TEST_SCRIPT = $childScript; SSC_TEST_OUT = $out
+        }
+        foreach ($name in $Environment.Keys) { $variables[$name] = $Environment[$name] }
+        $saved = @{}
+        foreach ($name in $variables.Keys) {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+            [Environment]::SetEnvironmentVariable($name, $variables[$name])
+        }
+        try {
+            $output = & $Pwsh -NoProfile -NonInteractive -Command '. $env:SSC_TEST_SCRIPT' 2> $errors
+            $code = $LASTEXITCODE
+        } finally {
+            foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+        }
+        [pscustomobject]@{
+            Code = $code
+            Output = @($output)
+            Errors = if (Test-Path -LiteralPath $errors) { (Get-Content -Raw -LiteralPath $errors) + '' } else { '' }
+            Result = if (Test-Path -LiteralPath $out) { Get-Content -Raw -LiteralPath $out | ConvertFrom-Json } else { $null }
+        }
+    }
+
+    $script:Shortcuts = 'ssc', 'status', 'logo', 'll', 'la', 'l', 'docs', 'o'
+    $script:ListShortcuts = '$SscTestResult.Functions = @(Get-Command -CommandType Function -Name ' +
+        ($Shortcuts -join ',') + ' -ErrorAction Ignore | ForEach-Object Name)'
+}
+
+AfterAll {
+    Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'ssc-pwsh-*' -ErrorAction Ignore |
+        Remove-Item -Recurse -Force -ErrorAction Ignore
+}
+
+Describe 'Files' {
+    It 'are ASCII only, and the profile parses' {
+        foreach ($file in 'profile.ps1', 'ssc.omp.json') {
+            $bytes = [IO.File]::ReadAllBytes((Join-Path $Source $file))
+            @($bytes | Where-Object { $_ -gt 127 }).Count | Should -Be 0 -Because $file
+        }
+        $tokens = $null; $errors = $null
+        [Management.Automation.Language.Parser]::ParseFile((Join-Path $Source 'profile.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+        $errors.Count | Should -Be 0
+    }
+
+    It 'has a theme that never checks for or installs updates' {
+        $theme = Get-Content -Raw -LiteralPath (Join-Path $Source 'ssc.omp.json') | ConvertFrom-Json
+        $theme.version | Should -Be 4
+        $theme.upgrade.auto | Should -BeFalse
+        $theme.upgrade.notice | Should -BeFalse
+        @($theme.blocks[0].segments.type) | Should -Be @('os', 'path', 'git')
+        @($theme.blocks[1].segments.type) | Should -Be @('status', 'executiontime')
+        # The logo in its system's color, monochrome with NO_COLOR or logo color off.
+        $os = $theme.blocks[0].segments[0]
+        foreach ($word in 'SSC_LOGO_MONO', 'ubuntu', 'debian', 'windows') {
+            $os.background_templates[0] | Should -Match $word
+        }
+    }
+}
+
+Describe 'Loading the profile' {
+    It 'works without any of the tools, prints nothing and leaves the prompt alone' {
+        $setup = New-TestSetup
+        New-Item -ItemType File -Path (Join-Path $setup.Home 'a.txt') | Out-Null
+        $run = Invoke-Profile $setup -After ($ListShortcuts + @'
+
+$SscTestResult.Prompt = "$(prompt)"
+$SscTestResult.Zoxide = [bool](Get-Command z -ErrorAction Ignore)
+Set-Location -LiteralPath $env:HOME
+$SscTestResult.List = @(ll | ForEach-Object { $_.GetType().Name })
+'@)
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Code | Should -Be 0
+        $run.Output | Should -BeNullOrEmpty
+        @($run.Result.Functions | Sort-Object) | Should -Be @($Shortcuts | Sort-Object)
+        $run.Result.Prompt | Should -Not -Be 'SSC-OMP'
+        $run.Result.Zoxide | Should -BeFalse
+        # Without eza, ll is Get-ChildItem: objects, not text.
+        @($run.Result.List) | Should -Be @('FileInfo')
+    }
+
+    It 'leaves names that are already taken, and the user decides first' {
+        $setup = New-TestSetup
+        New-FakeTool $setup 'o' | Out-Null
+        Set-Content -LiteralPath (Join-Path $setup.Profile 'profile.local.ps1') -Value @(
+            'function ll { ''mine'' }'
+            '$SscSkipShortcuts = @(''la'')'
+        )
+        $run = Invoke-Profile $setup -Before 'function global:status { ''theirs'' }' -After ($ListShortcuts + @'
+
+$SscTestResult.Status = status
+$SscTestResult.List = ll
+$SscTestResult.O = (Get-Command o).CommandType.ToString()
+'@)
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Status | Should -Be 'theirs'
+        $run.Result.List | Should -Be 'mine'
+        $run.Result.O | Should -Be 'Application'
+        @($run.Result.Functions) | Should -Not -Contain 'la'
+        @($run.Result.Functions) | Should -Contain 'l'
+    }
+
+    It 'uses Oh My Posh with the theme next to it, zoxide and eza, and shows no overview in a script' {
+        $setup = New-TestSetup
+        $omp = New-FakeTool $setup 'oh-my-posh' -Output "function global:prompt { 'SSC-OMP' }"
+        New-FakeTool $setup 'zoxide' -Output "function global:z { 'zoxide-z' }" | Out-Null
+        $eza = New-FakeTool $setup 'eza' -Output 'eza-out'
+        $fastfetch = New-FakeTool $setup 'fastfetch'
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Prompt = prompt
+$SscTestResult.Z = z
+$SscTestResult.List = ll
+$SscTestResult.Mono = [bool]$env:SSC_LOGO_MONO
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Output | Should -BeNullOrEmpty
+        $run.Result.Prompt | Should -Be 'SSC-OMP'
+        $run.Result.Z | Should -Be 'zoxide-z'
+        $run.Result.List | Should -Be 'eza-out'
+        $run.Result.Mono | Should -BeFalse
+        (Get-Content -Raw -LiteralPath $omp) | Should -BeLike "*init pwsh --config*$(Join-Path $setup.Profile 'ssc.omp.json')*"
+        (Get-Content -Raw -LiteralPath $eza).Trim() | Should -Be '-l --icons=auto'
+        Test-Path -LiteralPath $fastfetch | Should -BeFalse
+    }
+
+    It 'makes the logo monochrome with NO_COLOR and with logo color off' {
+        $setup = New-TestSetup
+        New-FakeTool $setup 'oh-my-posh' | Out-Null
+        $run = Invoke-Profile $setup -Environment @{ NO_COLOR = '1' } -After '$SscTestResult.Mono = $env:SSC_LOGO_MONO'
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Mono | Should -Be '1'
+
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Off = logo color off
+$SscTestResult.MonoOff = $env:SSC_LOGO_MONO
+$SscTestResult.On = logo color on
+$SscTestResult.MonoOn = [bool]$env:SSC_LOGO_MONO
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Off | Should -Match 'monochrome'
+        $run.Result.MonoOff | Should -Be '1'
+        $run.Result.On | Should -Match 'in color'
+        $run.Result.MonoOn | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $setup.Data 'logo-color-off') | Should -BeFalse
+    }
+}
+
+Describe 'status' {
+    It 'shows the overview with the layout for this system and turns the greeting off and on' {
+        $setup = New-TestSetup
+        $fastfetch = New-FakeTool $setup 'fastfetch'
+        $linux = Join-Path $setup.Home '.config/fastfetch/linux.jsonc'
+        New-Item -ItemType Directory -Force -Path (Split-Path $linux) | Out-Null
+        Set-Content -LiteralPath $linux -Value '{}'
+        $run = Invoke-Profile $setup -After @'
+status
+$SscTestResult.Off = ssc status off
+$SscTestResult.Marker = Test-Path -LiteralPath (Join-Path $SscData 'status-off')
+$SscTestResult.On = status on
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $call = (Get-Content -Raw -LiteralPath $fastfetch).Trim()
+        if ($IsLinux) { $call | Should -Be "--config $linux" }
+        elseif ($IsWindows) { $call | Should -BeLike '--config none --logo-type small --structure *' }
+        else { $call | Should -Be '' }
+        $run.Result.Off | Should -Match 'no longer shows'
+        $run.Result.Marker | Should -BeTrue
+        $run.Result.On | Should -Match 'shows again'
+        Test-Path -LiteralPath (Join-Path $setup.Data 'status-off') | Should -BeFalse
+    }
+
+    It 'says when Fastfetch is missing' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After 'try { status } catch { $SscTestResult.Error = "$_" }'
+        $run.Result.Error | Should -Match 'Fastfetch is not installed'
+    }
+}
+
+Describe 'Test-SscPlainStart' {
+    It 'is true only without a command or script' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Plain = @(@(), @('-NoLogo'), @('-l', '-nologo'), @('-NoExit'), @('--login')) |
+    ForEach-Object { Test-SscPlainStart -Arguments $_ }
+$SscTestResult.Command = @(@('-Command', 'x'), @('-c', 'x'), @('script.ps1'), @('-File', 'a.ps1'),
+    @('-NoExit', '-Command', 'x'), @('-NonInteractive')) | ForEach-Object { Test-SscPlainStart -Arguments $_ }
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        @($run.Result.Plain) | Should -Not -Contain $false
+        @($run.Result.Command) | Should -Not -Contain $true
+    }
+}
+
+Describe 'Windows PowerShell 5.1' -Skip:(-not $IsWindows) {
+    It 'ignores the profile' {
+        $count = & powershell.exe -NoProfile -NonInteractive -Command ". '$(Join-Path $Source 'profile.ps1')'; @(Get-Command ssc, ll -ErrorAction SilentlyContinue).Count"
+        $LASTEXITCODE | Should -Be 0
+        $count | Should -Be '0'
+    }
+}

@@ -1,0 +1,86 @@
+{
+  "$schema": "https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/v33.4.2/themes/schema.json",
+  "version": 4,
+  "final_space": true,
+  "upgrade": {
+    "source": "cdn",
+    "auto": false,
+    "notice": false
+  },
+  "blocks": [
+    {
+      "type": "prompt",
+      "alignment": "left",
+      "segments": [
+        {
+          "type": "os",
+          "style": "powerline",
+          "powerline_symbol": "",
+          "foreground": "232",
+          "background": "7",
+          "foreground_templates": [
+            "{{ if .Env.SSC_LOGO_MONO }}232{{ else if eq .OS \"debian\" \"windows\" }}231{{ end }}"
+          ],
+          "background_templates": [
+            "{{ if .Env.SSC_LOGO_MONO }}7{{ else if eq .OS \"ubuntu\" }}166{{ else if eq .OS \"debian\" }}161{{ else if eq .OS \"windows\" }}25{{ end }}"
+          ],
+          "template": " {{ .Icon }} "
+        },
+        {
+          "type": "path",
+          "style": "powerline",
+          "powerline_symbol": "",
+          "foreground": "254",
+          "background": "4",
+          "options": {
+            "style": "agnoster_short",
+            "max_depth": 3,
+            "home_icon": "~"
+          },
+          "template": " {{ .Path }} "
+        },
+        {
+          "type": "git",
+          "style": "powerline",
+          "powerline_symbol": "",
+          "foreground": "0",
+          "background": "2",
+          "background_templates": [
+            "{{ if or .Working.Changed .Staging.Changed }}3{{ end }}"
+          ],
+          "options": {
+            "branch_icon": " "
+          },
+          "template": " {{ .HEAD }}{{ if .Staging.Changed }} +{{ .Staging.String }}{{ end }}{{ if .Working.Changed }} !{{ .Working.String }}{{ end }} "
+        }
+      ]
+    },
+    {
+      "type": "rprompt",
+      "segments": [
+        {
+          "type": "status",
+          "style": "powerline",
+          "powerline_symbol": "",
+          "invert_powerline": true,
+          "foreground": "3",
+          "background": "1",
+          "template": " {{ .Code }} "
+        },
+        {
+          "type": "executiontime",
+          "style": "powerline",
+          "powerline_symbol": "",
+          "invert_powerline": true,
+          "foreground": "0",
+          "background": "3",
+          "options": {
+            "threshold": 3000,
+            "style": "round"
+          },
+          "template": " {{ .FormattedMs }} "
+        }
+      ]
+    }
+  ]
+}

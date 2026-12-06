@@ -25,6 +25,9 @@ and shell configuration.
   `extras.zsh`, `p10k.zsh`, Fastfetch layouts).
 - `fonts/meslo/`: the MesloLGS NF fonts. `macos/`: the Apple Terminal font
   script.
+- `config/powershell/`: the PowerShell 7 profile and its Oh My Posh theme
+  (issue #38). No installer deploys them yet; see
+  [PowerShell 7 profile](#powershell-7-profile-issue-38-draft).
 - `tests/`: the regression tests.
 
 ## Commands and shortcuts
@@ -197,6 +200,49 @@ reach the real iTerm2 and Apple Terminal settings whatever `HOME` says.
 with `./install.sh` and without those options, or in a separate macOS user
 account or virtual machine. Fonts, the iTerm2 profile file and everything else
 go into the test `HOME`.
+
+## PowerShell 7 profile (issue #38, draft)
+
+`config/powershell/profile.ps1` and `ssc.omp.json` are the canonical
+PowerShell 7 profile and Oh My Posh theme for Windows, macOS and Linux (WSL
+included). Nothing installs them yet: installation, update and restore come
+with the multi-environment installer, after the Windows bootstrap (PR #36).
+
+- Starting a shell runs nothing from the network (the theme turns Oh My
+  Posh's update check off) and changes nothing outside the session. Oh My
+  Posh, zoxide, eza, Fastfetch, fzf with PSFzf and Terminal-Icons are each used
+  only when installed.
+- PowerShell's own conventions: `cd`, `ls` and `Get-ChildItem` stay as they
+  are. zoxide adds `z` and `zi`; `l`, `ll` and `la` list with eza or, without
+  it, return `Get-ChildItem`'s objects.
+- Like `_ssc_alias`, SSC's shortcuts (`ssc`, `status`, `logo`, `l`, `ll`, `la`,
+  `docs`, `o`) are defined only where the name is free, after
+  `profile.local.ps1` has loaded, so the user's own definitions win.
+  `$SscSkipShortcuts` in that file skips names. `ssc update` and `ssc restore`
+  come with the installer.
+- `status off` and `logo color off` use the same files as Zsh in SSC's data
+  folder (on Windows `%LOCALAPPDATA%\Sexy Shell Config`). With `NO_COLOR` the
+  logo is monochrome. The overview shows only when pwsh starts without a
+  command or script.
+- Windows PowerShell 5.1 ignores the profile: it starts the Windows installer
+  but is not a managed shell.
+
+The reference projects named in #38 were reviewed at
+[TerminalNinja `3c45b9c`](https://github.com/naufalkmd/terminal-ninja/tree/3c45b9c72d70171ee477bf63b2d2014c85eda9e4),
+[renemarc/dotfiles `7bbbfdc`](https://github.com/renemarc/dotfiles/tree/7bbbfdc2ed95732b01a4078c93deeaf016a3e12e),
+[Excalith Dotfiles `fbe580c`](https://github.com/excalith/.dotfiles/tree/fbe580c991eb3ffa632bbc4ae5783b8ea41457cc)
+and [Squintless `57497cf`](https://github.com/sameer-zahir/squintless/tree/57497cfa74dd53e7bc08022ef9c7d796018532a9)
+(all MIT). No code was copied. Adopted patterns: set up only the tools that
+are installed, and keep PSReadLine's predictions in their own `try` because
+they fail in some hosts (Squintless); a separate local file for personal
+settings (renemarc/dotfiles); target objects with an ID and a label for the
+later environment menu (TerminalNinja). Not adopted: installing fonts or
+modules at startup, bundled module binaries, Starship, and WSL interop
+commands as substitutes for native tools.
+
+Run the profile's tests with PowerShell 7 and Pester 5:
+`Invoke-Pester -Path tests/powershell`. CI runs them on Ubuntu, macOS and
+Windows.
 
 ## Continuous integration and releases
 
