@@ -93,8 +93,8 @@ exit codes pass through unchanged.
   expand the alias in the definition. Test inputs adapted from other projects
   are listed in `THIRD_PARTY_NOTICES.md`, which ships in the release archive.
 - Update notices (issue #12) live in `config/zshrc`, before the startup
-  screen. Startup only reads `~/.local/share/ssc/version` (written by get.sh)
-  and the files in `~/.local/share/ssc/updates` (`latest`, `checked` with the
+  screen. Startup only reads `~/.local/share/ssc/version` (written by
+  install.py when get.sh runs it) and the files in `~/.local/share/ssc/updates` (`latest`, `checked` with the
   number of failures in a row, `dismissed`, `notify-off`) with `read` and a
   glob qualifier for the age: no process starts unless a check is due. The
   check runs as `_ssc_update_check_auto &!` with all output discarded, under a

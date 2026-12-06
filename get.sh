@@ -4,8 +4,8 @@
 #   bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh)"
 #
 # The release workflow pins the version and the SHA-256 of its archive below.
-# This script downloads that archive, verifies it, keeps a copy of the
-# installer for later restores, and runs it. Files downloaded with curl are
+# This script downloads that archive, verifies it and runs its installer,
+# which keeps its copy for later restores. Files downloaded with curl are
 # not quarantined, so macOS Gatekeeper is not involved.
 set -euo pipefail
 
@@ -773,11 +773,9 @@ main() {
   ensure_python
 
 
-  # Keep the installer next to its state so a later restore works offline.
-  # The previous copy comes back if this run fails.
-  rm -rf -- "$data/installer.previous"
-  if [[ -e $data/installer ]]; then mv -- "$data/installer" "$data/installer.previous"; fi
-  mv -- "$ssc_temp/ssc-$SSC_VERSION" "$data/installer"
+  # install.py keeps this verified copy next to its state, so a later restore
+  # works offline: under its lock it becomes $data/installer, the previous copy
+  # comes back if the run fails, and the version file names it on success.
 
   local status=0 started
   started=$(date +%Y-%m-%d_%H-%M-%S)
@@ -787,17 +785,9 @@ main() {
   fi
   # No sudo step ran in this run: install.py asks for the password once, at its end.
   [[ $touch_id != yes ]] || options+=(--touch-id)
-  "$python" -B -E -s "$data/installer/install.py" "${options[@]}" ${passed[@]+"${passed[@]}"} <&3 || status=$?
-  if (( status != 0 )); then
-    if [[ -e $data/installer.previous ]]; then
-      rm -rf -- "$data/installer"
-      mv -- "$data/installer.previous" "$data/installer"
-    fi
-    return "$status"
-  fi
-  rm -rf -- "$data/installer.previous"
-  # install.py removes the version file itself when it restores.
-  [[ $action == restore ]] || printf '%s\n' "$SSC_VERSION" >"$data/version"
+  "$python" -B -E -s "$ssc_temp/ssc-$SSC_VERSION/install.py" "${options[@]}" --keep-installer="$SSC_VERSION" \
+    ${passed[@]+"${passed[@]}"} <&3 || status=$?
+  (( status == 0 )) || return "$status"
   result "$action"
   if [[ $action == update ]]; then
     update_summary "$installed" "$started"
