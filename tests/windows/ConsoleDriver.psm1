@@ -140,7 +140,7 @@ function Invoke-ConsoleSession {
             foreach ($rule in $Always) { $candidates += @{ Rule = $rule; Step = -1 } }
             for ($k = $index; $k -lt $Steps.Count; $k++) {
                 $candidates += @{ Rule = $Steps[$k]; Step = $k }
-                if (-not $Steps[$k].Optional) { break }
+                if (-not $Steps[$k]['Optional']) { break }
             }
             foreach ($candidate in $candidates) {
                 $match = [regex]::Match($rest, $candidate.Rule.Expect)
@@ -150,7 +150,7 @@ function Invoke-ConsoleSession {
             }
             if ($best) {
                 $consumed += $best.Match.Index + $best.Match.Length
-                $shownText = if ($best.Rule.Secret) { '(secret)' } else { $best.Rule.Send }
+                $shownText = if ($best.Rule['Secret']) { '(secret)' } else { $best.Rule.Send }
                 Write-Host ">> matched '$($best.Rule.Expect)', typing: $shownText" -ForegroundColor Cyan
                 Start-Sleep -Milliseconds 300
                 [SscConsole]::Type("$($best.Rule.Send)`r")
@@ -169,7 +169,7 @@ function Invoke-ConsoleSession {
         $text = ([SscConsole]::ReadScreen()) -join "`n"
         $lines = $text -split "`n"
         if ($lines.Count -gt $shown) { $lines[$shown..($lines.Count - 1)] | ForEach-Object { Write-Host "  | $_" } }
-        $missing = @($Steps[$index..($Steps.Count - 1)] | Where-Object { $index -lt $Steps.Count -and -not $_.Optional })
+        $missing = @($Steps[$index..($Steps.Count - 1)] | Where-Object { $index -lt $Steps.Count -and -not $_['Optional'] })
         return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = $text; Missing = $missing.Count }
     } finally {
         [void][SscConsole]::FreeConsole()
