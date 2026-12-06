@@ -576,8 +576,11 @@ def show_powershell(plan, data, command, suggest):
     if plan.enabled:
         heading("PowerShell 7")
         local = data / powershell_setup.FOLDER / "profile.local.ps1"
-        print("SSC loads in new PowerShell 7 (pwsh) windows. Your own PowerShell settings go in\n"
-              f"  {local}")
+        if plan.loads:
+            print("SSC loads in new PowerShell 7 (pwsh) windows. Your own PowerShell settings go in\n"
+                  f"  {local}")
+        else:
+            print("SSC's files for PowerShell 7 are in place, but PowerShell 7 does not load them yet:")
     elif changed or plan.notes:
         heading("PowerShell 7")
         if plan.leftover:
