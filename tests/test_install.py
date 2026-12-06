@@ -247,10 +247,10 @@ class InstallerTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0)
             return run
 
-        url, _ = installer.FASTFETCH_DEB
+        url, _ = installer.FASTFETCH_DEBS["x86_64"]
         self.assertTrue(url.startswith("https://github.com/fastfetch-cli/fastfetch/releases/download/"))
         good = b"the expected package"
-        with mock.patch.object(installer, "FASTFETCH_DEB", (url, installer.digest(good))), \
+        with mock.patch.dict(installer.FASTFETCH_DEBS, {"x86_64": (url, installer.digest(good))}), \
                 mock.patch.object(installer.platform, "machine", return_value="x86_64"):
             with mock.patch.object(installer.subprocess, "run", side_effect=fake_run(good)) as run:
                 installer.install_fastfetch_deb(["sudo"])
@@ -263,10 +263,41 @@ class InstallerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "does not match its checksum"):
                     installer.install_fastfetch_deb(["sudo"])
             self.assertEqual(len(run.call_args_list), 1)  # Only the download, never apt.
-        with mock.patch.object(installer.platform, "machine", return_value="aarch64"), \
+        # ARM64 gets the package for its own CPU, never the x86-64 one.
+        arm_url, _ = installer.FASTFETCH_DEBS["aarch64"]
+        self.assertEqual(arm_url, url.replace("-amd64.deb", "-aarch64.deb"))
+        with mock.patch.dict(installer.FASTFETCH_DEBS, {"aarch64": (arm_url, installer.digest(good))}), \
+                mock.patch.object(installer.platform, "machine", return_value="aarch64"), \
+                mock.patch.object(installer.subprocess, "run", side_effect=fake_run(good)) as run:
+            installer.install_fastfetch_deb(["sudo"])
+            curl, apt = [call.args[0] for call in run.call_args_list]
+            self.assertEqual(curl[-1], arm_url)
+            self.assertTrue(apt[-1].endswith("fastfetch-linux-aarch64.deb"))
+        with mock.patch.object(installer.platform, "machine", return_value="armv7l"), \
                 mock.patch.object(installer.subprocess, "run") as run:
             installer.install_fastfetch_deb([])
             run.assert_not_called()
+
+    def test_64_bit_ubuntu_and_debian_on_x86_64_and_arm64_are_supported(self):
+        def detect(machine, distro="ubuntu", release="6.8.0-generic", maxsize=sys.maxsize):
+            with mock.patch.object(installer.platform, "system", return_value="Linux"), \
+                    mock.patch.object(installer.platform, "machine", return_value=machine), \
+                    mock.patch.object(installer.platform, "release", return_value=release), \
+                    mock.patch.object(installer.sys, "maxsize", maxsize), \
+                    mock.patch.object(installer.Path, "read_text", return_value=f'NAME="Test"\nID={distro}\n'):
+                return installer.detect_platform()
+
+        self.assertEqual(detect("x86_64"), "ubuntu")
+        self.assertEqual(detect("aarch64"), "ubuntu")
+        self.assertEqual(detect("aarch64", "debian"), "debian")
+        self.assertEqual(detect("aarch64", release="6.6.87.2-microsoft-standard-WSL2"), "ubuntu on WSL")
+        for machine in ("armv7l", "i686", "riscv64"):
+            with self.subTest(machine), self.assertRaisesRegex(ValueError, "64-bit Ubuntu/Debian on x86-64 or ARM64"):
+                detect(machine)
+        with self.assertRaisesRegex(ValueError, "Supported platforms"):
+            detect("aarch64", maxsize=2**31 - 1)  # A 32-bit system on a 64-bit kernel.
+        with self.assertRaisesRegex(ValueError, "Supported platforms"):
+            detect("aarch64", "fedora")
 
     def test_clean_install_reinstall_and_uninstall(self):
         self.execute()

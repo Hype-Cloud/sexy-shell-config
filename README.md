@@ -91,8 +91,9 @@ SSC sets up native Homebrew (`/opt/homebrew`) and configures Zsh to prefer it fo
 | Ubuntu x86-64 | Full installation tested on clean Ubuntu 24.04 containers. |
 | Ubuntu under WSL2 x86-64 | Tested on Ubuntu 26.04.1 over SSH. |
 | Debian x86-64 (including WSL2) | Supported APT path; automated coverage, not practically tested for v1.0.0. |
+| Ubuntu and Debian ARM64 | Automated installation tests in Ubuntu 24.04 and 26.04 and Debian 13 containers on native ARM64; not tested by hand or under WSL2. |
 
-Intel Macs, ARM64 Linux and other Linux distributions are not supported. For WSL or other terminal apps, [set the MesloLGS NF font](docs/USAGE.md#fonts-and-terminals) to display icons correctly.
+Intel Macs, 32-bit systems and other Linux distributions are not supported. For WSL or other terminal apps, [set the MesloLGS NF font](docs/USAGE.md#fonts-and-terminals) to display icons correctly.
 
 ## Commands, settings and recovery
 

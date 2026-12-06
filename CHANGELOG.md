@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Ubuntu and Debian on ARM64 (#38)
+
+- SSC installs on 64-bit ARM (aarch64) Ubuntu and Debian as on x86-64. Where
+  APT has no Fastfetch (Ubuntu 24.04), it uses the official ARM64 package,
+  verified by its checksum. Tested automatically in Ubuntu 24.04 and 26.04 and
+  Debian 13 containers on native ARM64; not yet by hand or under WSL2.
+- 32-bit systems are refused before anything is installed, also on a 64-bit
+  kernel.
+
 ### Touch ID for sudo (#34)
 
 - `ssc touch-id on` (macOS 14 and later) lets `sudo` accept Touch ID, with
