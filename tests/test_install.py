@@ -42,12 +42,12 @@ class InstallerTests(unittest.TestCase):
         return result
 
     def test_zsh_startup_files_from_another_folder_are_refused(self):
+        self.env.pop("VSCODE_INJECTION", None)  # The cases set it themselves.
         (self.home / ".zshrc").write_text("# original\n")
         cases = (({}, 'export ZDOTDIR="${XDG_CONFIG_HOME:-$HOME/.config}/zsh"\n', "~/.zshenv"),
                  ({"ZDOTDIR": str(self.root / "zsh")}, "", "the environment"),
-                 # In VS Code's terminal the user's own ZDOTDIR counts, not VS Code's temporary one.
-                 ({"ZDOTDIR": str(self.root / "vscode"), "VSCODE_INJECTION": "1", "USER_ZDOTDIR": str(self.root / "zsh")},
-                  "", "the environment"))
+                 # In VS Code's terminal ~/.zshenv still counts.
+                 ({"ZDOTDIR": str(self.root / "vscode"), "VSCODE_INJECTION": "1"}, "ZDOTDIR=~/.zsh\n", "~/.zshenv"))
         for env, zshenv, source in cases:
             with self.subTest(source=source, env=env):
                 (self.home / ".zshenv").write_text(zshenv)
@@ -60,7 +60,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_zdotdir_that_is_home_is_not_another_folder(self):
         (self.home / ".zshenv").write_text("# ZDOTDIR=~/.zsh\nZDOTDIR=$HOME; export ZDOTDIR\n")
-        self.env.update(ZDOTDIR=str(self.root / "vscode"), VSCODE_INJECTION="1", USER_ZDOTDIR=str(self.home))
+        self.env.update(ZDOTDIR=str(self.root / "vscode"), VSCODE_INJECTION="1")
         self.execute("install", "--yes")
         self.assertTrue((self.home / ".zshrc").exists())
 

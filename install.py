@@ -41,10 +41,11 @@ def startup_folder(home, environ, zshenv=True):
     """Where Zsh would read its startup files instead of home, and what sets
     it: (folder, source), or None when they are read from home. SSC manages
     ~/.zshrc and ~/.zprofile only. Runs nothing of the user's startup code:
-    it looks at the exported ZDOTDIR (in VS Code's terminal, which exports a
-    temporary one, the user's own in USER_ZDOTDIR) and, with zshenv, at
-    assignments in ~/.zshenv, the file Zsh reads before ZDOTDIR matters."""
-    value = environ.get("USER_ZDOTDIR") if environ.get("VSCODE_INJECTION") else environ.get("ZDOTDIR")
+    it looks at the exported ZDOTDIR (not in VS Code's terminal, which
+    exports a temporary one of its own and then loads the user's files) and,
+    with zshenv, at assignments in ~/.zshenv, the file Zsh reads before
+    ZDOTDIR matters."""
+    value = None if environ.get("VSCODE_INJECTION") else environ.get("ZDOTDIR")
     if value and Path(value).expanduser().resolve() != home:
         return value, "the environment"
     if not zshenv:

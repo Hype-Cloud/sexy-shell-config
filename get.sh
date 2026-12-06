@@ -89,13 +89,13 @@ ensure_native_mac() {
 # startup_folder: prints where Zsh would read its startup files instead of
 # HOME and returns 0; returns 1 when they are read from HOME (issue #58).
 # Same rules as startup_folder in install.py, and like it runs none of the
-# user's startup code: the exported ZDOTDIR (in VS Code's terminal, which
-# exports a temporary one, the user's own in USER_ZDOTDIR), then
-# assignments in ~/.zshenv, which Zsh reads before ZDOTDIR matters.
+# user's startup code: the exported ZDOTDIR (not in VS Code's terminal,
+# which exports a temporary one of its own and then loads the user's files),
+# then assignments in ~/.zshenv, which Zsh reads before ZDOTDIR matters.
 startup_folder() {
   local value line folder
   local assignment='(^|[[:space:];&|(])((export|typeset|declare)[[:space:]]+(-[[:alnum:]]+[[:space:]]+)*)?ZDOTDIR=([^[:space:]]*)'
-  if [[ -n ${VSCODE_INJECTION:-} ]]; then value=${USER_ZDOTDIR:-}; else value=${ZDOTDIR:-}; fi
+  if [[ -n ${VSCODE_INJECTION:-} ]]; then value=''; else value=${ZDOTDIR:-}; fi
   if [[ -n $value && $(cd -P -- "${value/#\~/$HOME}" 2>/dev/null && pwd) != "$(cd -P -- "$HOME" && pwd)" ]]; then
     printf '%s (ZDOTDIR, set in the environment)' "$value"
     return 0

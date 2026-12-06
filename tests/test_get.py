@@ -1104,8 +1104,8 @@ class StartupFolderTests(GetScriptBase):
 
     def test_home_vscode_and_comments_are_not_another_folder(self):
         (self.home / ".zshenv").write_text('# export ZDOTDIR="$HOME/.config/zsh"\nexport ZDOTDIR="$HOME"\n')
-        # VS Code's terminal exports a temporary ZDOTDIR and keeps the user's own in USER_ZDOTDIR.
-        env = {"ZDOTDIR": str(self.root / "vscode-zsh"), "VSCODE_INJECTION": "1", "USER_ZDOTDIR": str(self.home)}
+        # VS Code's terminal exports a temporary ZDOTDIR of its own.
+        env = {"ZDOTDIR": str(self.root / "vscode-zsh"), "VSCODE_INJECTION": "1"}
         result = self.run_get("1\nx\n", env=env)
         self.assertIn("Use Nano as your default terminal editor?", result.stdout, result.stderr)
         self.assertNotIn("ZDOTDIR", result.stderr)
