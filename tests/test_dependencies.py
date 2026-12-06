@@ -82,19 +82,21 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(re.findall(r"apt-get install -y (\S+) <&3", text), [self.manifest["bootstrap"]["apt"]["python"]])
 
     def test_get_ps1_lists_the_winget_packages_of_the_manifest(self):
-        # get.ps1 runs on Windows without Python, so it keeps its own table.
+        # get.ps1 runs on Windows without Python, so it keeps its own tables:
+        # the PowerShell 7 packages, and the optional tools of -WithTools.
         text = (ROOT / "get.ps1").read_text()
-        body = text[text.index("function Get-SscPackageList {"):]
-        body = body[:body.index("\n    }\n")]
-        both = re.findall(r"'([^']*)'", re.search(r"\$both = @\(([^)]*)\)", body).group(1))
-        rows = re.findall(r"\[pscustomobject\]@\{ Id = '([^']+)'; Name = '([^']+)'; Command = '([^']+)'; "
-                          r"Architectures = (\$both|@\([^)]*\)); Options = @\(([^)]*)\); Family = '([^']*)' \}", body)
-        self.assertEqual(len(rows), body.count("[pscustomobject]"))
-        listed = [{"id": id_, "name": name, "command": command,
-                   "architectures": both if architectures == "$both" else re.findall(r"'([^']*)'", architectures),
-                   "options": re.findall(r"'([^']*)'", options), "family": family or None}
-                  for id_, name, command, architectures, options, family in rows]
-        self.assertEqual(listed, self.manifest["packages"]["winget"]["powershell"])
+        for function, group in (("Get-SscPackageList", "powershell"), ("Get-SscExtraPackageList", "tools")):
+            body = text[text.index(f"function {function} {{"):]
+            body = body[:body.index("\n    }\n")]
+            both = re.findall(r"'([^']*)'", re.search(r"\$both = @\(([^)]*)\)", body).group(1))
+            rows = re.findall(r"\[pscustomobject\]@\{ Id = '([^']+)'; Name = '([^']+)'; Command = '([^']+)'; "
+                              r"Architectures = (\$both|@\([^)]*\)); Options = @\(([^)]*)\); Family = '([^']*)' \}", body)
+            self.assertEqual(len(rows), body.count("[pscustomobject]"))
+            listed = [{"id": id_, "name": name, "command": command,
+                       "architectures": both if architectures == "$both" else re.findall(r"'([^']*)'", architectures),
+                       "options": re.findall(r"'([^']*)'", options), "family": family or None}
+                      for id_, name, command, architectures, options, family in rows]
+            self.assertEqual(listed, self.manifest["packages"]["winget"][group], function)
 
     def test_checkouts_are_fetched_on_the_systems_the_manifest_names(self):
         fetched = {}

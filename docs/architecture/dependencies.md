@@ -24,6 +24,7 @@ flowchart LR
 | `packages.homebrew` | `required`, `tools` (`--with-tools`), `powershell` (`--powershell`) | `install.py` `install_brew_dependencies` |
 | `packages.apt` | `required`, `tools` (`--with-tools`) | `install.py` `install_apt_dependencies` |
 | `packages.winget.powershell` | ID, name, command, architectures, options, MSIX family | `get.ps1` `Get-SscPackageList` (its own copy) |
+| `packages.winget.tools` | the same, for the optional tools of `get.ps1 -WithTools` | `get.ps1` `Get-SscExtraPackageList` (its own copy) |
 | `bootstrap` | Homebrew's installer package URL and Developer ID team, the Python package for Homebrew and APT | `get.sh` (its own copy) |
 
 `dependencies.load` accepts exactly this shape: every key at every level and no other, no key twice, the entry names `install.py` uses, 40-digit commits and 64-digit SHA-256 values in lower case, sources of the form `https://github.com/OWNER/REPO.git`, artifact URLs on GitHub whose path names the version, package names of letters, digits and `+._@-`, WinGet options of one word each, nothing listed twice (also across groups), no `NaN`, a regular file (not a link) of at most 64 KB. The manifest holds no command, path or download destination: what to run with a value stays in the code. A manifest that does not pass stops `install` and `update` before the lock, so nothing is created or changed; `restore` and `recover` never read it.

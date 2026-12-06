@@ -63,7 +63,7 @@ HOMEBREW_PACKAGE = re.compile(r"https://github\.com/Homebrew/brew/releases/(late
 EMPTY = {
     "schema": SCHEMA, "checkouts": {}, "artifacts": {},
     "packages": {"homebrew": {"required": [], "tools": [], "powershell": []},
-                 "apt": {"required": [], "tools": []}, "winget": {"powershell": []}},
+                 "apt": {"required": [], "tools": []}, "winget": {"powershell": [], "tools": []}},
     "bootstrap": {},
 }
 
@@ -204,10 +204,11 @@ def validate(data):
         names = [name for group in groups
                  for name in _list(entry[group], f"packages.{manager}.{group}", _pattern(PACKAGE))]
         _distinct(names, f"packages.{manager}'s groups")
-    winget = _object(packages["winget"], "packages.winget", ("powershell",))
-    entries = _list(winget["powershell"], "packages.winget.powershell", _winget_package)
+    winget = _object(packages["winget"], "packages.winget", ("powershell", "tools"))
+    entries = [entry for group in ("powershell", "tools")
+               for entry in _list(winget[group], f"packages.winget.{group}", _winget_package)]
     for key in ("id", "command"):
-        _distinct([entry[key] for entry in entries], f"packages.winget.powershell's {key} values")
+        _distinct([entry[key] for entry in entries], f"packages.winget's {key} values")
 
     bootstrap = _object(data["bootstrap"], "bootstrap", ("homebrew", "apt"))
     homebrew = _object(bootstrap["homebrew"], "bootstrap.homebrew", ("package", "team-id", "python"))
