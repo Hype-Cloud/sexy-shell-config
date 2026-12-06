@@ -536,11 +536,21 @@ class BootstrapTests(GetScriptBase):
         self.assertIn("could not start without Rosetta", result.stderr)
 
     def test_unsupported_linux_architectures_are_refused(self):
+        for machine in ("armv7l", "i686", "riscv64"):
+            with self.subTest(machine):
+                self.tool("uname", f'case "$1" in -s) echo Linux ;; -m) echo {machine} ;; '
+                                   '*) /usr/bin/uname "$@" ;; esac\n')
+                result = self.run_get("1\n\n")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("64-bit Ubuntu or Debian (x86-64 or ARM64)", result.stderr)
+                self.assertFalse((self.root / "urls").exists())
+
+    def test_arm64_linux_installs_like_x86_64(self):
         self.tool("uname", 'case "$1" in -s) echo Linux ;; -m) echo aarch64 ;; *) /usr/bin/uname "$@" ;; esac\n')
-        result = self.run_get("1\n\n")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("SSC supports Macs with Apple silicon and x86-64", result.stderr)
-        self.assertFalse((self.root / "urls").exists())
+        result = self.run_get("1\n\n", "--skip-deps")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.home / ".local/share/ssc/installer/install.py").is_file())
+        self.assertIn(f"/ssc-{VERSION}.tar.gz", (self.root / "urls").read_text())
 
     # Homebrew
 

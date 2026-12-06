@@ -86,10 +86,18 @@ Not checked here: Debian 13 by hand (its package archive was not reachable
 from the test environment), WSL2 on Windows, cancelling at the `sudo`
 password prompt, and APT failing halfway through on a real network.
 
+## Ubuntu and Debian on ARM64 (issue #38)
+
+- The automated CI installs, starts and restores SSC in clean `ubuntu:24.04`,
+  `ubuntu:26.04` and `debian:13` containers on native ARM64 runners, as on
+  x86-64, and checks that the container is not emulated. On Ubuntu 24.04 this
+  installs the official ARM64 Fastfetch package, verified by its checksum.
+- Not tested: real ARM64 computers by hand, and WSL2 on Windows on ARM.
+
 ## Not supported
 
-Intel Macs and ARM64 Linux. Other Linux distributions than Ubuntu and Debian
-are not supported.
+Intel Macs and 32-bit systems. Other Linux distributions than Ubuntu and
+Debian are not supported.
 
 ## Automated tests
 

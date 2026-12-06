@@ -80,18 +80,23 @@ jobs:
           test "$(defaults read com.googlecode.iterm2 "$key")" = CI-ORIGINAL
           defaults delete com.googlecode.iterm2 "$key"
   linux:
-    runs-on: ubuntu-24.04
+    # Native x86-64 and ARM64 runners; Docker pulls the image for the runner's CPU.
+    name: "linux (${{ matrix.image }}${{ matrix.arch == 'arm64' && ', arm64' || '' }})"
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       matrix:
         image: [ubuntu:24.04, ubuntu:26.04, debian:13]
+        arch: [x64, arm64]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - run: |
-          docker run --rm -v "$PWD:/source:ro" -w /source "${{ matrix.image }}" sh -ec '
+          docker run --rm -v "$PWD:/source:ro" -w /source \
+            -e EXPECTED_MACHINE=${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }} "${{ matrix.image }}" sh -ec '
+            [ "$(uname -m)" = "$EXPECTED_MACHINE" ] || { echo "Not a native $EXPECTED_MACHINE container"; exit 1; }
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends python3
@@ -99,12 +104,12 @@ jobs:
             printf "# original\n" > "$HOME/.zshrc"
             ./install.sh install --yes
             zsh -lic "$1"
-            if command -v fastfetch >/dev/null; then
-              LC_ALL=C zsh -lic "status --format json" > "$HOME/status-output"
-              grep -iq "\"type\"[[:space:]]*:[[:space:]]*\"OS\"" "$HOME/status-output" || { echo "Missing OS row"; exit 1; }
-              grep -iq "\"type\"[[:space:]]*:[[:space:]]*\"Disk\"" "$HOME/status-output" || { echo "Missing disk row"; exit 1; }
-              if grep -iq "\"type\"[[:space:]]*:[[:space:]]*\"LocalIp\"" "$HOME/status-output"; then exit 1; fi
-            fi
+            # From APT, or the official .deb for this CPU where APT has none (Ubuntu 24.04).
+            command -v fastfetch >/dev/null || { echo "Fastfetch was not installed"; exit 1; }
+            LC_ALL=C zsh -lic "status --format json" > "$HOME/status-output"
+            grep -iq "\"type\"[[:space:]]*:[[:space:]]*\"OS\"" "$HOME/status-output" || { echo "Missing OS row"; exit 1; }
+            grep -iq "\"type\"[[:space:]]*:[[:space:]]*\"Disk\"" "$HOME/status-output" || { echo "Missing disk row"; exit 1; }
+            if grep -iq "\"type\"[[:space:]]*:[[:space:]]*\"LocalIp\"" "$HOME/status-output"; then exit 1; fi
             python3 tests/startup_check.py
             ./install.sh restore
             grep -qx "# original" "$HOME/.zshrc"
