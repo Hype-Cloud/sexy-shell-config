@@ -246,6 +246,61 @@ $SscTestResult.On = status on
     }
 }
 
+Describe 'Saving status and logo color' {
+    # Each call's output and errors, as an interactive shell shows them.
+    BeforeAll {
+        $script:Calls = @'
+$ErrorActionPreference = 'Continue'
+foreach ($call in $SscTestCalls) {
+    $SscTestResult[$call] = @(Invoke-Expression $call 2>&1 | ForEach-Object { "$_" })
+}
+$SscTestResult.Mono = [bool]$env:SSC_LOGO_MONO
+'@
+    }
+
+    It 'says so and keeps the setting when the settings folder cannot be made' {
+        $setup = New-TestSetup
+        New-FakeTool $setup 'oh-my-posh' | Out-Null
+        Set-Content -LiteralPath $setup.Data -Value 'not a folder'
+        $run = Invoke-Profile $setup -Before '$SscTestCalls = "status off", "logo color off"' -After $Calls
+        $run.Errors | Should -BeNullOrEmpty
+        "$($run.Result.'status off')" | Should -Match 'could not change .*status-off.* The setting is as it was'
+        "$($run.Result.'status off')" | Should -Not -Match 'no longer shows'
+        "$($run.Result.'logo color off')" | Should -Match 'could not change .*logo-color-off'
+        "$($run.Result.'logo color off')" | Should -Not -Match 'Saved'
+        $run.Result.Mono | Should -BeFalse
+        (Get-Content -Raw -LiteralPath $setup.Data).Trim() | Should -Be 'not a folder'
+    }
+
+    It 'says so and keeps the setting when the files cannot be removed' {
+        if (-not $IsWindows -and (& id -u) -eq '0') {
+            Set-ItResult -Skipped -Because 'root can remove files from a read-only folder'
+            return
+        }
+        $setup = New-TestSetup
+        New-FakeTool $setup 'oh-my-posh' | Out-Null
+        New-Item -ItemType Directory -Force -Path $setup.Data | Out-Null
+        $markers = @('status-off', 'logo-color-off' | ForEach-Object { Join-Path $setup.Data $_ })
+        foreach ($marker in $markers) { Set-Content -LiteralPath $marker -Value '' }
+        # Windows does not remove a read-only file; Linux and macOS, nothing from a read-only folder.
+        if ($IsWindows) { foreach ($marker in $markers) { (Get-Item -LiteralPath $marker).Attributes = 'ReadOnly' } }
+        else { & chmod 555 $setup.Data }
+        try {
+            $run = Invoke-Profile $setup -Before '$SscTestCalls = "status on", "logo color on"' -After $Calls
+        } finally {
+            if ($IsWindows) { foreach ($marker in $markers) { (Get-Item -LiteralPath $marker).Attributes = 'Normal' } }
+            else { & chmod 755 $setup.Data }
+        }
+        $run.Errors | Should -BeNullOrEmpty
+        "$($run.Result.'status on')" | Should -Match 'could not change .*status-off \(.+\)\. The setting is as it was'
+        "$($run.Result.'status on')" | Should -Not -Match 'shows again'
+        "$($run.Result.'logo color on')" | Should -Match 'could not change .*logo-color-off \(.+\)'
+        "$($run.Result.'logo color on')" | Should -Not -Match 'Saved'
+        $run.Result.Mono | Should -BeTrue
+        foreach ($marker in $markers) { Test-Path -LiteralPath $marker | Should -BeTrue }
+    }
+}
+
 Describe 'Test-SscPlainStart' {
     It 'is true only without a command or script' {
         $setup = New-TestSetup
