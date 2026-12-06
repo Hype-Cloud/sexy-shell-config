@@ -287,8 +287,9 @@ modules at startup, bundled module binaries, Starship, and WSL interop
 commands as substitutes for native tools.
 
 Run the profile's tests with PowerShell 7 and Pester 5:
-`Invoke-Pester -Path tests/powershell`. CI runs them on Ubuntu, macOS and
-Windows.
+`Invoke-Pester -Path tests/powershell`. CI runs them, and on macOS and Linux
+`install.py --powershell` with the system's own `pwsh`, on Ubuntu x86-64 and
+ARM64, macOS and Windows. On ARM64 it fails unless `pwsh` is an ARM64 build.
 
 ## Continuous integration and releases
 

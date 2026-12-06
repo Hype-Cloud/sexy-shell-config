@@ -176,7 +176,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        # ubuntu-24.04-arm: ARM64 Linux, where Microsoft's APT repository has
+        # no pwsh (#66); the runner image brings its own native build.
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -186,7 +188,10 @@ jobs:
       - name: Profile tests (Pester)
         shell: pwsh
         run: |
-          "PowerShell $($PSVersionTable.PSVersion)"
+          $cpu = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture
+          "PowerShell $($PSVersionTable.PSVersion), $cpu process on $([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)"
+          # A native build only: an x64 pwsh emulated on an ARM64 runner would not test ARM64.
+          if ("$env:RUNNER_ARCH" -eq 'ARM64' -and "$cpu" -ne 'Arm64') { throw "pwsh is not an ARM64 build: $cpu" }
           if (-not (Get-Module -ListAvailable Pester | Where-Object Version -ge '5.0')) {
             Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           }
