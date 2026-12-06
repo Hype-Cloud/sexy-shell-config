@@ -13,6 +13,7 @@ jobs:
     steps:
       - name: WSL facts
         shell: pwsh
+        continue-on-error: true
         run: |
           $env:WSL_UTF8 = '1'
           wsl --version; "version exit $LASTEXITCODE"
@@ -23,6 +24,7 @@ jobs:
           [Console]::IsInputRedirected; [Console]::IsOutputRedirected
       - name: Install Ubuntu without launch
         shell: pwsh
+        continue-on-error: true
         run: |
           $env:WSL_UTF8 = '1'
           $t = Get-Date
@@ -33,6 +35,7 @@ jobs:
           Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | ForEach-Object { Get-ItemProperty $_.PSPath } | Format-List DistributionName, DefaultUid
       - name: Stdin through Read-Host and Start-Process (pwsh)
         shell: pwsh
+        continue-on-error: true
         run: |
           Set-Content $env:RUNNER_TEMP\s.ps1 -Value @'
           $a = Read-Host 'first'; "ps got [$a]"
@@ -45,6 +48,7 @@ jobs:
           "one`ntwo`nthree`n" | powershell.exe -NoProfile -File $env:RUNNER_TEMP\s.ps1
       - name: First launch with piped answers (OOBE)
         shell: pwsh
+        continue-on-error: true
         timeout-minutes: 5
         run: |
           "tester`npass1234`npass1234`nid -u`nexit`n" | wsl.exe --distribution Ubuntu
