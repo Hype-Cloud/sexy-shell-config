@@ -752,6 +752,7 @@ main() {
     if newer_version "$installed" "$SSC_VERSION"; then
       # A pre-release for testing, newer than this installer: never step back.
       printf 'Sexy Shell Config %s is installed, newer than %s. Nothing was changed.\n' "$installed" "$SSC_VERSION"
+      result current
       exit 0
     fi
     banner
