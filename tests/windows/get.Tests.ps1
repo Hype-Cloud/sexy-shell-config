@@ -57,8 +57,10 @@ Describe 'Resume after a restart (RunOnce, simulated)' {
         $command | Should -Match ([regex]::Escape("$releaseUrl/get.ps1"))
         $command | Should -Match '-Resume -Distribution Ubuntu"$'
     }
-    It 'fits the 260 characters RunOnce allows, with a long distribution name' {
-        (Get-ResumeCommand "$releaseUrl/get.ps1" 'Ubuntu-24.04-Long.Name').Length | Should -BeLessOrEqual 260
+    It 'fits the 260 characters RunOnce allows, leaving out a long distribution name' {
+        $command = Get-ResumeCommand "$releaseUrl/get.ps1" 'Ubuntu-24.04-A-Very-Long.Name'
+        $command.Length | Should -BeLessOrEqual 260
+        $command | Should -Match '-Resume"$'
     }
     It 'runs as valid PowerShell' {
         $command = Get-ResumeCommand "$releaseUrl/get.ps1" 'Debian'

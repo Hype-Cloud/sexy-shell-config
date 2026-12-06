@@ -204,15 +204,16 @@ param(
         } catch { return $true }
     }
 
-    # The command Windows runs once at the next sign-in (RunOnce, at most 260
+    # The command Windows runs once at the next sign-in (RunOnce: at most 260
     # characters). Readable on purpose: no encoded command and no execution
     # policy option. It downloads the same pinned release get.ps1 again, like
     # the command the user ran, and continues with -Resume.
     function Get-ResumeCommand([string]$Url, [string]$Name) {
-        $arguments = '-Resume'
-        if ($Name) { $arguments += " -Distribution $Name" }
-        return 'powershell.exe -NoExit -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol=3072; ' +
-            "& ([scriptblock]::Create((irm $Url -UseBasicParsing))) $arguments`""
+        $start = 'powershell.exe -NoExit -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol=3072; ' +
+            "& ([scriptblock]::Create((irm $Url -UseBasicParsing))) -Resume"
+        # Without a name that does not fit, get.ps1 asks for the distribution again.
+        if ($Name -and ("$start -Distribution $Name`"").Length -le 260) { return "$start -Distribution $Name`"" }
+        return "$start`""
     }
 
     # Adapted from Microsoft's Set-ResumeAfterReboot and Clear-ResumeAfterReboot:

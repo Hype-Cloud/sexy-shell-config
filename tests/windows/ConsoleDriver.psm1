@@ -114,7 +114,7 @@ function Invoke-ConsoleSession {
     $attached = $false
     while (-not $attached) {
         try { [SscConsole]::Attach([uint32]$process.Id); $attached = $true } catch {
-            if ($process.HasExited -or (Get-Date) -gt $deadline) { throw "Could not attach to the console of $FilePath: $_" }
+            if ($process.HasExited -or (Get-Date) -gt $deadline) { throw "Could not attach to the console of ${FilePath}: $_" }
             Start-Sleep -Milliseconds 200
         }
     }
