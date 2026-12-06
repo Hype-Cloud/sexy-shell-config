@@ -130,6 +130,8 @@ the tip, with the commands that act on it:
 
 ### Touch ID for sudo (macOS)
 
+Comes with the next release; v1.1.0 has no `ssc touch-id`.
+
 `ssc touch-id on` lets `sudo` accept your fingerprint instead of your
 password. It is off unless you turn it on (the installer offers it once, see
 [Installation](INSTALLATION.md#touch-id-for-sudo-mac)), and it changes a
