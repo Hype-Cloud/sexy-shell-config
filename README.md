@@ -13,10 +13,10 @@ SSC sets up Zsh, the prompt, fonts and a collection of command-line tools in one
 Open Terminal or iTerm2 on macOS, or your Linux terminal (inside WSL if you're on Windows):
 
 ```sh
-bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh)"
+bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh || echo exit 1)"
 ```
 
-Choose **1) Install or update**, answer the setup questions, then run `exec zsh -l` when prompted. SSC handles Homebrew or APT, missing Python and shell dependencies. The bootstrap needs Bash, curl, internet access and administrator permissions when required.
+Choose **1) Install or update**, answer the setup questions, then run `exec zsh -l` when prompted. SSC handles Homebrew or APT, missing Python and shell dependencies. The bootstrap needs Bash, curl, internet access and administrator permissions when required. If the download fails, curl says why and the command ends with an error, without running anything.
 
 You can choose Nano as your default terminal editor. On macOS, SSC can configure Apple Terminal's font and optionally set up iTerm2, Apple's Command Line Tools and [Touch ID for sudo](docs/USAGE.md#touch-id-for-sudo-macos). Where PowerShell 7 is installed, SSC can [set it up too](docs/INSTALLATION.md#powershell-7-macos-and-linux); Zsh stays your shell. Your existing shell configuration is backed up before it is replaced.
 

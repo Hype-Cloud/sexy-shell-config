@@ -43,10 +43,19 @@ maintainer decides to ship it, so v1.2.0 does not include it.
 
 SSC can now set up PowerShell 7 next to Zsh on macOS and Linux, installs on
 64-bit ARM Ubuntu and Debian, and can let `sudo` accept Touch ID on a Mac.
-The installer checks the release archive before it installs anything else,
-and an update stopped at any point keeps a working configuration. As before,
-nothing is downloaded, installed or removed without being asked, and nothing
-about you or your computer is sent.
+The install command reports a failed download, the installer checks the
+release archive before it installs anything else, and an update stopped at
+any point keeps a working configuration. As before, nothing is downloaded,
+installed or removed without being asked, and nothing about you or your
+computer is sent.
+
+### Installation (#58)
+
+- The install command ends with an error when the download fails, instead of
+  ending without one and running nothing. Same command otherwise:
+  `bash -c "$(curl -fsSL …/get.sh || echo exit 1)"`.
+- Checking `get.sh` before running it checks only its own line of
+  `SHA256SUMS`, so it works without downloading the release archive too.
 
 ### PowerShell 7 on macOS and Linux (#38)
 
