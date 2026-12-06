@@ -99,6 +99,25 @@ flowchart TD
 
 `recover_transaction` leaves values already at their before image alone. A value that matches neither image is left for manual review. Other matching changes can still be repaired. The journal's allowed paths constrain file recovery. A recovery dry run lists Apple Terminal profiles to check. It compares current font values only during a live recovery. On restart, a pending journal blocks a new write. After accepting the interactive recovery offer, rerun the installer to start a new operation.
 
+## What restore leaves alone
+
+`restore` works on the shell configuration in one home directory. Two optional parts have their own lifecycle and their own undo:
+
+```mermaid
+flowchart TD
+    Restore["ssc restore or get.sh option 2"] --> Config["Managed files and originals, via the journal"]
+    Restore --> Note{"Touch ID line added by SSC?"}
+    Note -->|"Yes (macOS)"| Keep["Leave it on and print the touch_id.sh off command"]
+    Note -->|"No"| Done["Report the restore"]
+    Keep --> Done
+    WinRestore["get.ps1 -Restore (Windows)"] --> WinParts["Recorded fonts, Terminal fragments, pending RunOnce value"]
+    WinRestore -.->|"Never"| WSL["WSL, distributions and Linux files"]
+    Off["ssc touch-id off"] --> PAM["SSC's marked line in /etc/pam.d/sudo_local"]
+```
+
+- **Touch ID for sudo** is a system setting for every account on the Mac. [`touch_id.sh`](../../touch_id.sh) writes it with `sudo install -S` and reads it back; it is not part of the configuration journal, and `restore` names it instead of removing it. `ssc touch-id off` removes only SSC's marked line.
+- **Windows parts** of the Windows bootstrap live outside WSL. After a restore inside Linux, `get.ps1` sees that SSC's state is gone and offers no Windows parts. `get.ps1 -Restore` removes only what its record lists, and a dry run changes nothing, a pending continuation included.
+
 `restore` returns the recorded managed configuration to its pre-SSC state and can run from the retained installer offline. `recover` instead undoes the interrupted operation. The user's `~/.zshrc.local` stays in place. See [Terminal integration](terminal-integration.md) for profile recovery and [Cleanup](cleanup.md) for post-restore instructions.
 
-See [install.py](../../install.py), [installer tests](../../tests/test_install.py), [release bootstrap tests](../../tests/test_get.py) and [terminal tests](../../tests/test_terminal_setup.py).
+See [install.py](../../install.py), [touch_id.sh](../../touch_id.sh), [get.ps1](../../get.ps1), [installer tests](../../tests/test_install.py), [Touch ID tests](../../tests/test_touch_id.py), [Windows tests](../../tests/windows/), [release bootstrap tests](../../tests/test_get.py) and [terminal tests](../../tests/test_terminal_setup.py).

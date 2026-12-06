@@ -201,7 +201,11 @@ function Invoke-ConsoleSession {
     & (Get-Process -Id $PID).Path -NoProfile -Command "Import-Module '$module'; Invoke-ConsoleDriverLoop $($process.Id) '$requestFile'"
     if (-not (Test-Path -LiteralPath $resultFile)) { throw 'The console driver did not report a result.' }
     $result = Get-Content -Raw -LiteralPath $resultFile | ConvertFrom-Json
-    if ($result.Error) { throw $result.Error }
+    if ($result.Error) {
+        Write-Host '--- screen when the driver stopped'
+        ("$($result.Text)" -split "`n") | Where-Object { $_.Trim() } | ForEach-Object { Write-Host "  | $_" }
+        throw $result.Error
+    }
     $process.WaitForExit()
     return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = $result.Text; Missing = $result.Missing }
 }

@@ -49,6 +49,9 @@ function Run-GetPs1([string]$Phase, [hashtable[]]$Steps, [switch]$Restore) {
         '-ExitFile', "`"$exitFile`"")
     if ($Restore) { $arguments += '-Restore' } else { $arguments += @('-Distribution', $Distribution) }
     $result = Invoke-ConsoleSession -FilePath $Shell -ArgumentList $arguments -Steps $Steps -Always @($sudo)
+    Write-Host "--- screen of $Phase"
+    ($result.Text -split "`n") | Where-Object { $_.Trim() } | ForEach-Object { Write-Host "  | $_" }
+    Write-Host "--- end of screen"
     $code = if (Test-Path $exitFile) { [int](Get-Content $exitFile) } else { -1 }
     Check "$Phase`: get.ps1 exit code 0 (got $code)" { $code -eq 0 }
     Check "$Phase`: every expected question was asked" { $result.Missing -eq 0 }

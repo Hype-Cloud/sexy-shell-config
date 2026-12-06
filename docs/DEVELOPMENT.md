@@ -27,6 +27,7 @@ and shell configuration.
   script.
 - `tests/`: the regression tests.
 - `get.ps1` and `research/one-command/`: a draft Windows bootstrap (issue #6)
+  with its tests in `tests/windows/` (see [Windows tests](../tests/windows/README.md))
   and the one-command research with its detection proof of concept
   (issue #7). Not part of a release yet; see
   [the research notes](../research/one-command/README.md).

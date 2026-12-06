@@ -112,7 +112,8 @@ Findings so far:
 | Windows 11, PowerShell 5.1 | | pending (needs the user's go-ahead in the Windows session) | pending; static review passed |
 | Windows 11, PowerShell 7 | | not installed on the test PC | |
 | Windows 11 without WSL | | pending | pending |
-| Windows Server 2025 (CI), PowerShell 5.1 and 7 | | | CI job: dry run and `-Restore -DryRun` must change nothing |
+| Windows Server 2025 (CI), PowerShell 5.1 and 7 | | | dry runs change nothing; full WSL2 install in [Windows tests](../../tests/windows/README.md) |
+| Windows 11 on ARM (CI) | | | refused, nothing changed |
 | Windows on ARM | | not available | |
 
 ## `get.ps1` (draft for issue #6)

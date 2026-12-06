@@ -43,10 +43,12 @@ The default path installs required tools. `--with-tools` expands the dependency 
 
 ```mermaid
 flowchart TD
-    Start["irm get.ps1 | iex"] --> Arch{"Native x64 Windows?"}
+    Start["irm get.ps1 | iex (or -Resume from RunOnce)"] --> Clear["Clear a pending continuation (not in a dry run)"]
+    Clear --> Arch{"Native x64 Windows?"}
     Arch -->|"No (ARM64, x86)"| Stop["Stop, nothing changed"]
     Arch -->|"Yes"| Ready{"WSL ready?"}
     Ready -->|"No"| Platform["Ask, then wsl --install --no-distribution (wsl.exe asks for admin)"]
+    Platform -->|"Declined or refused"| Stop
     Platform --> Resume["Ask: continue once after sign-in (HKCU RunOnce)"]
     Resume --> Reboot["Ask to restart"]
     Reboot -.->|"Next sign-in: pinned get.ps1 -Resume"| Start
@@ -59,8 +61,10 @@ flowchart TD
     Curl -->|"No"| Apt["Ask, then apt-get install curl as root in the distribution"]
     Curl -->|"Yes"| Handoff["Download pinned get.sh, check SHA-256, run it in this console"]
     Apt --> Handoff
-    Handoff -->|"Exit code not 0"| Done["Stop, Windows unchanged"]
-    Handoff -->|"0"| Extras["Ask: MesloLGS NF fonts from the pinned archive; Windows Terminal fragment"]
+    Handoff -->|"Exit code not 0"| Failed["Report the code and what this run changed (distribution, user, curl); no fonts or profile"]
+    Handoff -->|"0"| Installed{"SSC state present in Linux?"}
+    Installed -->|"No: restored in Linux"| End["End without Windows parts"]
+    Installed -->|"Yes"| Extras["Ask: MesloLGS NF fonts from the pinned archive; Windows Terminal fragment"]
     Extras --> Record["Record what was added for -Restore"]
 ```
 
@@ -69,6 +73,8 @@ flowchart TD
 | Elevation | Only `wsl --install --no-distribution` needs administrator rights, and `wsl.exe` asks Windows for them itself. Everything else is per user: HKCU RunOnce, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` with HKCU font registration, and a Windows Terminal fragment in `%LOCALAPPDATA%`. |
 | Resume after restart | The RunOnce value is a readable command that downloads the same versioned `get.ps1` again and runs it as a script block, like the command the user ran; no `-ExecutionPolicy`, no encoded command. It is set only after a yes, cleared at every start and by `-Restore`. |
 | Handoff | `Invoke-NativeConsole` starts `wsl.exe` in the same console, so `get.sh` reads `/dev/tty`, Ctrl+C reaches it and its exit code comes back. The Linux command contains no quotes, because Windows PowerShell 5.1 does not escape them for native programs. |
-| Undo | `get.ps1 -Restore` removes only the fonts and fragments listed in `%LOCALAPPDATA%\Sexy Shell Config\windows.json` and a pending RunOnce value. WSL and distributions stay; inside Linux, `ssc restore` undoes SSC. |
+| Failure | A failed step names what this run already changed (a WSL distribution, the Linux user, curl) and that SSC added no fonts or Terminal profile; these stay, and running SSC again continues. `get.sh` reports its own changes. |
+| Undo | `get.ps1 -Restore` removes only the fonts and fragments listed in `%LOCALAPPDATA%\Sexy Shell Config\windows.json` and a pending RunOnce value. WSL and distributions stay; inside Linux, `ssc restore` undoes SSC. See [restore boundaries](transactions-and-recovery.md#what-restore-leaves-alone). |
+| Windows on ARM | Refused before any change (support is a later step of issue #6). |
 
-See [get.sh](../../get.sh), [get.ps1](../../get.ps1), [install.sh](../../install.sh), [install.py](../../install.py), [bootstrap tests](../../tests/test_get.py) and [installer tests](../../tests/test_install.py).
+See [get.sh](../../get.sh), [get.ps1](../../get.ps1), [Windows tests](../../tests/windows/), [install.sh](../../install.sh), [install.py](../../install.py), [bootstrap tests](../../tests/test_get.py) and [installer tests](../../tests/test_install.py).

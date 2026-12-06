@@ -40,6 +40,28 @@ flowchart TD
     Running -->|"Yes"| Manual["Clear the setup record and report manual selection"]
 ```
 
+## Windows Terminal (draft, issue #6)
+
+With WSL the terminal runs on Windows, so the Windows bootstrap [`get.ps1`](../../get.ps1), not `terminal_setup.py`, handles its font and profile, after `get.sh` succeeded and only while SSC's state exists in the distribution. Each part is a separate question.
+
+```mermaid
+flowchart TD
+    Done["get.sh succeeded, SSC state present"] --> FontQ{"MesloLGS NF missing and the user agrees?"}
+    FontQ -->|"Yes"| Archive["Download the release archive, check its pinned SHA-256, extract fonts with tar.exe"]
+    Archive --> UserFonts["Copy missing faces to %LOCALAPPDATA%\Microsoft\Windows\Fonts and register them under HKCU"]
+    FontQ -->|"No"| TermQ
+    UserFonts --> TermQ{"Windows Terminal present and the user agrees?"}
+    TermQ -->|"Yes"| Fragment["Write a fragment: profile with a stable GUID, wsl.exe command and the font"]
+    Fragment --> Nudge["Touch settings.json's date so the Terminal reloads; its content is not changed"]
+    UserFonts --> Record["windows.json lists added fonts and fragments"]
+    Fragment --> Record
+    Record --> Undo["get.ps1 -Restore removes exactly those"]
+```
+
+- **Fonts.** Per user, no administrator rights. Faces that already exist are skipped and not recorded, so `-Restore` never removes fonts SSC did not add. A face in use stays until Windows Terminal closes; `-Restore` then keeps it in the record and asks to run again.
+- **Fragment.** One JSON file per distribution in `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\Sexy Shell Config`. It sets only the font, keeps the Terminal's colors and is not made the default profile. Running SSC again rewrites the same file with the same GUID.
+- Adapted from Microsoft's WSL Comfort setup (see [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)). The Windows integration workflow checks files, registry values, the record and `-Restore`; whether Windows Terminal loads the fragment is not tested in CI.
+
 The font is selected on the machine that runs the terminal app. With WSL or SSH that can be a different machine or OS from the shell. See [Fonts and terminals](../USAGE.md#fonts-and-terminals) for user setup.
 
-See [get.sh](../../get.sh), [install.py](../../install.py), [terminal_setup.py](../../terminal_setup.py), [AppleScript](../../macos/terminal-font.applescript) and [terminal tests](../../tests/test_terminal_setup.py).
+See [get.sh](../../get.sh), [get.ps1](../../get.ps1), [install.py](../../install.py), [terminal_setup.py](../../terminal_setup.py), [AppleScript](../../macos/terminal-font.applescript), [terminal tests](../../tests/test_terminal_setup.py) and [Windows tests](../../tests/windows/).

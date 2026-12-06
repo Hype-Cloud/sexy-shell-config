@@ -4,13 +4,18 @@
 
 Source baseline [`9f385ab`](https://github.com/Hype-Cloud/sexy-shell-config/commit/9f385abaec04232367291853a16aad26251ae712) on `main`.
 
-Sexy Shell Config installs and maintains a Zsh configuration for Apple Silicon macOS and x86-64 Ubuntu and Debian, including WSL. Bash handles bootstrap, Python handles installation and recovery, and Zsh runs the installed configuration. The package managers and terminal apps retain responsibility for their own packages and preferences.
+Sexy Shell Config installs and maintains a Zsh configuration for Apple Silicon macOS and x86-64 Ubuntu and Debian, including WSL. Bash handles bootstrap, Python handles installation and recovery, and Zsh runs the installed configuration. The package managers and terminal apps retain responsibility for their own packages and preferences. On Windows, a draft PowerShell bootstrap (`get.ps1`, issue #6, rendered only into test builds) prepares WSL2 and hands over to the same `get.sh`; it configures no shell itself.
 
 ## Components and data flow
 
 ```mermaid
 flowchart TD
     Release["GitHub release assets"] -->|"Rendered script and matching archive"| Bootstrap["Release bootstrap · get.sh"]
+    Release -.->|"Test builds only"| WinBoot["Windows bootstrap · get.ps1 (draft)"]
+    WinBoot -->|"WSL2 distribution, then pinned get.sh in the same console"| Bootstrap
+    WinBoot -->|"Opt-in fonts and Terminal fragment, own record and -Restore"| WinParts["Windows user settings · fonts, Windows Terminal, RunOnce"]
+    Bootstrap -->|"macOS opt-in, in the Homebrew or CLT sudo window"| TouchID["Touch ID for sudo · touch_id.sh"]
+    Installer -->|"--touch-id; restore leaves it on and names the off command"| TouchID
     Bootstrap -->|"Selected options and verified installer payload"| Installer["Installer · install.py"]
     Local["Local entry point · install.sh"] -->|"Checkout or retained installer"| Installer
     Bootstrap -->|"Native bootstrap tools"| Platform["Platform tools · Homebrew, APT, upstream Git"]
@@ -28,6 +33,8 @@ flowchart TD
 - [`get.sh`](../get.sh) prepares prerequisites and verifies the archive before handing over to [`install.py`](../install.py). [`install.sh`](../install.sh) is the local entry point for a checkout, extracted release or retained copy. An explicit `ssc update` fetches the latest release bootstrap. `ssc restore` uses the retained installer offline.
 - The installer writes managed files from [`config/`](../config/) into the user's home directory. [`config/zprofile`](../config/zprofile) and [`config/zshrc`](../config/zshrc) use [`ssc-brew.zsh`](../config/ssc-brew.zsh) for native Homebrew integration. The Zsh configuration loads the available tools and the user's `~/.zshrc.local`.
 - Installer state lives in `${XDG_DATA_HOME:-$HOME/.local/share}/ssc` (the **SSC data directory** in these pages). The managed-file manifest, first-install originals, recovery journal, dependency inventory and update cache serve different operations. Timestamped configuration backups live in `~/SSC Backups`.
+- [`touch_id.sh`](../touch_id.sh) is SSC's only code that reads or changes PAM: one marked line in `/etc/pam.d/sudo_local`, turned on and off with `ssc touch-id`. It is a system setting outside the shell configuration, so `restore` does not change it.
+- [`get.ps1`](../get.ps1) asks before each Windows change: WSL itself (`wsl.exe` requests administrator rights), a distribution, a one-time continuation after restart in the per-user RunOnce key, the fonts and a Windows Terminal fragment. Its own `-Restore` undoes only these Windows parts; inside Linux, SSC's normal restore applies.
 - Package and system-tool changes go through the native package managers or Apple's installers. SSC writes its shell configuration as the user, and the installer preserves the user's login-shell setting.
 
 ## Detailed architecture
@@ -39,11 +46,11 @@ for the review steps.
 
 | Area | Behavior to review | Primary source paths |
 | --- | --- | --- |
-| [Platform detection and dependencies](architecture/platform-and-dependencies.md) | Architecture checks, native prerequisites and dependency sources | `get.sh`, `install.sh`, `install.py` |
-| [Transactions and recovery](architecture/transactions-and-recovery.md) | Backups, journal scope, rollback and offline restore | `get.sh`, `install.py`, `terminal_setup.py` |
-| [Terminal integration](architecture/terminal-integration.md) | Font files, Apple Terminal profiles and iTerm2 preferences | `get.sh`, `install.py`, `terminal_setup.py`, `macos/terminal-font.applescript` |
+| [Platform detection and dependencies](architecture/platform-and-dependencies.md) | Architecture checks, native prerequisites, dependency sources and the Windows WSL handoff | `get.sh`, `get.ps1`, `install.sh`, `install.py`, `touch_id.sh` |
+| [Transactions and recovery](architecture/transactions-and-recovery.md) | Backups, journal scope, rollback, offline restore and what restore leaves (Touch ID, Windows parts) | `get.sh`, `get.ps1`, `install.py`, `terminal_setup.py`, `touch_id.sh` |
+| [Terminal integration](architecture/terminal-integration.md) | Font files, Apple Terminal profiles, iTerm2 preferences and the Windows Terminal fragment | `get.sh`, `get.ps1`, `install.py`, `terminal_setup.py`, `macos/terminal-font.applescript` |
 | [Cleanup](architecture/cleanup.md) | Install inventory, adapter contract and optional removal instructions | `cleanup.py`, `get.sh`, `install.py`, `terminal_setup.py` |
-| [Release pipeline](architecture/release-pipeline.md) | CI, archive and checksum verification, draft and publication | `.github/workflows/`, `get.sh` |
+| [Release pipeline](architecture/release-pipeline.md) | CI (macOS, Linux, Windows), Windows WSL2 integration, archive and checksum verification, draft and publication | `.github/workflows/`, `get.sh`, `get.ps1`, `tests/windows/` |
 | [Shell startup and command registration](architecture/shell-startup.md) | Loading order, command namespace and shortcut ownership | `config/zprofile`, `config/zshrc`, `config/ssc-brew.zsh`, `config/extras.zsh`, `config/tips.zsh` |
 | [Alias import](architecture/alias-import.md) | Static parsing, conflict resolution and restore | `alias_import.py`, `install.py`, `config/zshrc` |
 | [Update notifications](architecture/update-notifications.md) | Startup cache, background checks, manual checks and preferences | `config/zshrc`, `get.sh`, `install.py` |
