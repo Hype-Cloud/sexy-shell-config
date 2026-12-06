@@ -220,7 +220,8 @@ tagged `vX.Y.Z-beta.N` or `vX.Y.Z-rc.N` and marked as a pre-release on GitHub.
 Neither `ssc-update` nor the update notice offers one, and the `latest` links
 never lead to one: you install it only with its own tag. Use a computer whose
 configuration you can lose, or one with a backup of your own, and read the
-pre-release's notes for what it is meant to test.
+pre-release's notes for what it is meant to test. What to test and how to
+report it: [Testing a pre-release](BETA_TESTING.md).
 
 Install it, or update an installation to it, with that release's `get.sh`:
 
