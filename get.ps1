@@ -826,7 +826,9 @@ param(
             New-Item -ItemType Directory -Path (Split-Path $Path -Parent) -Force | Out-Null
             $last = 0
         }
-        $newline = if ($text.Contains("`r`n") -or -not $text.Contains("`n")) { "`r`n" } else { "`n" }
+        # The file's own line endings; a new or one-line file gets the system's
+        # (CRLF on Windows, LF where install.py runs this on macOS and Linux).
+        $newline = if ($text.Contains("`r`n")) { "`r`n" } elseif ($text.Contains("`n")) { "`n" } else { [Environment]::NewLine }
         $at = 0
         if ($last -gt 0) {
             $end = $text.IndexOf("`n", $last)

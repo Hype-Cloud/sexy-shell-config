@@ -1,0 +1,316 @@
+"""SSC for PowerShell 7 on macOS and Linux (issue #38): powershell_setup.py,
+powershell_block.ps1 and install.py --powershell.
+
+Tests marked "real pwsh" run where PowerShell 7 is installed (the macOS CI
+runner); the others use a stand-in pwsh that follows powershell_block.ps1's
+protocol, so they run everywhere."""
+import contextlib
+import io
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import powershell_setup  # noqa: E402
+
+os.environ["SSC_PAM_DIR"] = "/nonexistent/ssc-test-pam.d"
+spec = importlib.util.spec_from_file_location("ssc_installer_powershell", ROOT / "install.py")
+installer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(installer)
+
+PWSH = powershell_setup.find_pwsh()
+BLOCK_LF = "\n".join(powershell_setup.BLOCK) + "\n"
+# The same profiles as tests/windows/native.Tests.ps1: (name, text, part that stays before the block).
+PROFILES = (
+    ("LF lines", "Set-Alias ll Get-ChildItem\n$x = 1\n", ""),
+    ("CRLF lines", "Set-Alias ll Get-ChildItem\r\n", ""),
+    ("no final newline", "Set-Alias ll Get-ChildItem", ""),
+    ("using statements", "using namespace System.Text\nusing namespace System.IO\n[StringBuilder]::new() | Out-Null\n",
+     "using namespace System.Text\nusing namespace System.IO\n"),
+    ("a param block", "param([switch]$Quiet)\nWrite-Output 1\n", "param([switch]$Quiet)\n"),
+    ("code after a param block on the same line", "param([switch]$Quiet) Write-Output 1\r\n", "param([switch]$Quiet)"),
+    ("a param block without a final newline", "param([switch]$Quiet)", "param([switch]$Quiet)"),
+)
+# A stand-in for pwsh running powershell_block.ps1: reports the profile path
+# pwsh would use and puts the block at the top of the copy (FAKE_PWSH_STATUS
+# makes it answer something else).
+FAKE_PWSH = textwrap.dedent("""\
+    #!/usr/bin/env python3
+    import os, sys
+    from pathlib import Path
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.environ["HOME"], ".config")
+    print(os.environ.get("FAKE_PWSH_PROFILE") or os.path.join(config, "powershell", "profile.ps1"))
+    status = os.environ.get("FAKE_PWSH_STATUS")
+    if status:
+        print(status)
+        sys.exit(0)
+    copy = Path(sys.argv[-1])
+    text = copy.read_text() if copy.exists() else ""
+    block = os.environ["SSC_PROFILE_BLOCK"]
+    if block.split("\\n")[0] in text:
+        print("unchanged")
+    else:
+        copy.write_text(block + "\\n" + text)
+        print("changed")
+""")
+
+
+def snapshot(path):
+    return installer.snapshot(path)
+
+
+class WithoutBlockTests(unittest.TestCase):
+    def test_takes_the_block_out_with_its_line_break(self):
+        for newline in ("\n", "\r\n"):
+            before = f"using namespace System.Text{newline}"
+            after = f"Write-Output 1{newline}"
+            text = before + newline.join(powershell_setup.BLOCK) + newline + after
+            content, blank = powershell_setup.without_block(text.encode())
+            self.assertEqual(content, (before + after).encode())
+            self.assertFalse(blank)
+
+    def test_a_profile_with_only_the_block_is_blank_after(self):
+        self.assertEqual(powershell_setup.without_block(BLOCK_LF.encode()), (b"", True))
+
+    def test_keeps_the_encoding(self):
+        for bom, codec in powershell_setup.BOMS:
+            text = "Write-Output 'Grüße'\r\n"
+            content = bom + (BLOCK_LF + text).encode(codec)
+            self.assertEqual(powershell_setup.without_block(content), (bom + text.encode(codec), False))
+
+    def test_no_block_is_none(self):
+        self.assertIsNone(powershell_setup.without_block(b"Write-Output 1\n"))
+
+    def test_refuses_a_block_without_end_and_text_in_another_encoding(self):
+        with self.assertRaisesRegex(ValueError, "no end line"):
+            powershell_setup.without_block((powershell_setup.START + "\nWrite-Output 1\n").encode())
+        with self.assertRaisesRegex(ValueError, "not UTF-8 or UTF-16"):
+            powershell_setup.without_block(bytes((0x23, 0x20, 0xE9, 0x0D, 0x0A)))
+
+
+class FindPwshTests(unittest.TestCase):
+    def test_windows_pwsh_through_wsl_is_not_this_system_s(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for name in ("pwsh", "pwsh.exe"):
+                (Path(temp) / name).write_text("#!/bin/sh\n")
+                (Path(temp) / name).chmod(0o755)
+            with mock.patch.dict(os.environ, {"PATH": temp}):
+                self.assertEqual(powershell_setup.find_pwsh(), str(Path(temp) / "pwsh"))
+                with mock.patch("os.path.realpath", return_value="/mnt/c/Program Files/PowerShell/7/pwsh.exe"):
+                    self.assertIsNone(powershell_setup.find_pwsh())
+
+    def test_profile_path_follows_xdg_config_home(self):
+        home = Path("/home/someone")
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}):
+            self.assertEqual(powershell_setup.profile_path(home), home / ".config/powershell/profile.ps1")
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/elsewhere"}):
+            self.assertEqual(powershell_setup.profile_path(home), Path("/elsewhere/powershell/profile.ps1"))
+
+
+@unittest.skipUnless(PWSH, "real pwsh: PowerShell 7 is not installed here")
+class RealPwshTests(unittest.TestCase):
+    """powershell_block.ps1 with this system's pwsh and get.ps1's functions."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+        patcher = mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_CONFIG_HOME": "", "XDG_DATA_HOME": ""})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.profile = powershell_setup.profile_path(self.home)
+
+    def test_pwsh_reports_the_profile_path_ssc_computes(self):
+        reported, content, error = powershell_setup.run_block_helper(PWSH, ROOT, None)
+        self.assertIsNone(error)
+        self.assertEqual(Path(reported), self.profile)
+        self.assertEqual(content.decode(), BLOCK_LF, "a new profile gets the block with LF lines")
+
+    def test_block_goes_on_top_and_python_gives_back_the_exact_bytes(self):
+        for name, text, prefix in PROFILES:
+            with self.subTest(name):
+                original = text.encode()
+                _, content, error = powershell_setup.run_block_helper(PWSH, ROOT, (original, 0o644))
+                self.assertIsNone(error)
+                now = content.decode()
+                self.assertTrue(now.startswith(prefix + powershell_setup.START), now)
+                self.assertTrue(now.endswith(text[len(prefix):]), now)
+                _, again, error = powershell_setup.run_block_helper(PWSH, ROOT, (content, 0o644))
+                self.assertEqual((again, error), (None, None), "the block is there once")
+                self.assertEqual(powershell_setup.without_block(content), (original, False))
+
+    def test_encodings_round_trip(self):
+        for bom, codec in powershell_setup.BOMS[:2]:
+            original = bom + "Write-Output 'Grüße'\r\n".encode(codec)
+            _, content, error = powershell_setup.run_block_helper(PWSH, ROOT, (original, 0o644))
+            self.assertIsNone(error)
+            self.assertTrue(content.startswith(bom))
+            self.assertEqual(powershell_setup.without_block(content), (original, False))
+
+    def test_refuses_what_get_ps1_refuses(self):
+        for content, message in ((bytes((0x23, 0x20, 0xE9, 0x0A)), "not UTF-8 or UTF-16"),
+                                 (b"function {\n", "syntax error")):
+            _, changed, error = powershell_setup.run_block_helper(PWSH, ROOT, (content, 0o644))
+            self.assertIsNone(changed)
+            self.assertIn(message, error)
+            self.assertNotIn(tempfile.gettempdir(), error, "the message names the profile, not SSC's copy")
+
+
+class InstallTests(unittest.TestCase):
+    """install.py --powershell with the stand-in pwsh (or real pwsh where marked)."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.data = self.home / "data"
+        self.repo = self.root / "repo"
+        shutil.copytree(ROOT, self.repo, ignore=shutil.ignore_patterns(".git", "dist", "__pycache__"))
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        (self.bin / "pwsh").write_text(FAKE_PWSH)
+        (self.bin / "pwsh").chmod(0o755)
+        self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.data),
+                        PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}")
+        for name in ("ZDOTDIR", "XDG_CONFIG_HOME", "FAKE_PWSH_STATUS", "FAKE_PWSH_PROFILE"):
+            self.env.pop(name, None)
+        self.profile = self.home / ".config/powershell/profile.ps1"
+        self.folder = self.data / "ssc/powershell"
+        self.record = self.data / "ssc/powershell.json"
+
+    def execute(self, *args, success=True, **env):
+        result = subprocess.run([self.repo / "install.sh", "--skip-deps", *args], env=dict(self.env, **env),
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return result
+
+    def test_install_update_and_restore(self):
+        self.profile.parent.mkdir(parents=True)
+        self.profile.write_text("Set-Alias ll Get-ChildItem\n")
+        self.profile.chmod(0o600)
+        result = self.execute("install", "--yes", "--powershell")
+        self.assertIn("SSC loads in new PowerShell 7 (pwsh) windows.", result.stdout)
+        self.assertEqual(self.profile.read_text(), BLOCK_LF + "Set-Alias ll Get-ChildItem\n")
+        self.assertEqual(self.profile.stat().st_mode & 0o777, 0o600, "the profile keeps its permissions")
+        for name in powershell_setup.FILES:
+            self.assertEqual((self.folder / name).read_bytes(), (ROOT / "config/powershell" / name).read_bytes())
+        self.assertEqual(json.loads(self.record.read_text()),
+                         {"enabled": True, "profile": str(self.profile), "created": False})
+        backup = next((self.home / "SSC Backups").glob("*_pre-install"))
+        self.assertEqual((backup / "home/.config/powershell/profile.ps1").read_text(), "Set-Alias ll Get-ChildItem\n")
+
+        (self.folder / "profile.local.ps1").write_text("# mine\n")
+        (self.folder / "ssc.omp.json").write_text("{}")
+        result = self.execute("update", "--yes")
+        self.assertEqual((self.folder / "ssc.omp.json").read_bytes(), (ROOT / "config/powershell/ssc.omp.json").read_bytes(),
+                         "an update brings SSC's files back")
+        self.assertEqual(self.profile.read_text().count(powershell_setup.START), 1)
+
+        result = self.execute("restore", "--yes")
+        self.assertIn("SSC's PowerShell 7 setup was removed.", result.stdout)
+        self.assertEqual(self.profile.read_text(), "Set-Alias ll Get-ChildItem\n")
+        self.assertEqual(sorted(path.name for path in self.folder.iterdir()), ["profile.local.ps1"])
+        self.assertFalse(self.record.exists())
+
+    def test_a_profile_ssc_created_is_removed_again(self):
+        self.execute("install", "--yes", "--powershell")
+        self.assertEqual(self.profile.read_text(), BLOCK_LF)
+        self.assertTrue(json.loads(self.record.read_text())["created"])
+        self.execute("restore", "--yes")
+        self.assertFalse(self.profile.exists())
+
+    def test_turning_it_off_is_remembered(self):
+        self.execute("install", "--yes", "--powershell")
+        result = self.execute("update", "--yes", "--no-powershell")
+        self.assertIn("SSC no longer loads in PowerShell 7.", result.stdout)
+        self.assertFalse(self.profile.exists())
+        self.assertFalse((self.folder / "profile.ps1").exists())
+        self.assertEqual(json.loads(self.record.read_text()), {"enabled": False})
+        result = self.execute("update", "--yes")
+        self.assertFalse(self.profile.exists())
+        self.assertNotIn("ssc update --powershell", result.stdout, "a no is not asked or suggested again")
+
+    def test_without_a_choice_ssc_only_suggests_it(self):
+        result = self.execute("install", "--yes")
+        self.assertIn("PowerShell 7 is installed too. To set up SSC there as well, type: ssc update --powershell",
+                      result.stdout)
+        self.assertFalse(self.profile.exists())
+        self.assertFalse(self.record.exists())
+
+    def test_problems_leave_the_profile_and_say_what_to_add(self):
+        self.profile.parent.mkdir(parents=True)
+        self.profile.write_text("function {\n")
+        result = self.execute("install", "--yes", "--powershell",
+                              FAKE_PWSH_STATUS="error\tthe profile has a syntax error (Missing name.), so SSC did not change it.")
+        self.assertIn(f"SSC could not add its block to {self.profile}: the profile has a syntax error", result.stdout)
+        self.assertIn(powershell_setup.BLOCK[3], result.stdout)
+        self.assertEqual(self.profile.read_text(), "function {\n")
+        self.assertTrue((self.folder / "profile.ps1").exists(), "SSC's own files are there to load by hand")
+
+        elsewhere = self.root / "elsewhere.ps1"
+        result = self.execute("update", "--yes", FAKE_PWSH_PROFILE=str(elsewhere))
+        self.assertIn(f"pwsh reads its profile from {elsewhere}", result.stdout)
+        self.assertFalse(elsewhere.exists())
+
+    def test_a_linked_profile_is_not_changed(self):
+        self.profile.parent.mkdir(parents=True)
+        target = self.root / "dotfiles-profile.ps1"
+        target.write_text("# managed elsewhere\n")
+        self.profile.symlink_to(target)
+        result = self.execute("install", "--yes", "--powershell")
+        self.assertIn("a link or not a file, so SSC did not change it", result.stdout)
+        self.assertEqual(target.read_text(), "# managed elsewhere\n")
+        self.assertTrue(self.profile.is_symlink())
+
+    def test_an_interrupted_write_rolls_the_profile_back(self):
+        self.profile.parent.mkdir(parents=True)
+        self.profile.write_text("Write-Output 1\n")
+        self.execute("install", "--yes")
+        real_write = installer.write
+        calls = []
+
+        def failing_write(path, value):
+            calls.append(path)
+            if path == self.data / "ssc" / powershell_setup.RECORD:
+                raise OSError("disk full")
+            real_write(path, value)
+
+        argv = ["install.py", "--skip-deps", "update", "--yes", "--powershell"]
+        with mock.patch.dict(os.environ, {k: v for k, v in self.env.items()}, clear=True), \
+                mock.patch.object(installer, "ROOT", self.repo), mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(installer, "write", failing_write), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                installer.main()
+        self.assertIn(self.profile, calls, "the profile was written before the failure")
+        self.assertEqual(self.profile.read_text(), "Write-Output 1\n")
+        self.assertFalse((self.data / "ssc/write-in-progress").exists())
+
+    @unittest.skipUnless(PWSH, "real pwsh: PowerShell 7 is not installed here")
+    def test_real_pwsh_loads_ssc_and_restore_gives_the_profile_back(self):
+        self.env["PATH"] = os.environ["PATH"]  # This system's pwsh, not the stand-in.
+        self.profile.parent.mkdir(parents=True)
+        self.profile.write_text("using namespace System.Text\n$global:Mine = 'kept'\n")
+        self.execute("install", "--yes", "--powershell")
+        loaded = subprocess.run(
+            [PWSH, "-NoLogo", "-NonInteractive", "-Command",
+             "if (Get-Command Show-SscStatus -ErrorAction Ignore) { 'ssc-loaded' }; $global:Mine"],
+            env=dict(self.env, POWERSHELL_TELEMETRY_OPTOUT="1"), capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertIn("ssc-loaded", loaded.stdout, loaded.stdout + loaded.stderr)
+        self.assertIn("kept", loaded.stdout)
+        self.execute("restore", "--yes")
+        self.assertEqual(self.profile.read_text(), "using namespace System.Text\n$global:Mine = 'kept'\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

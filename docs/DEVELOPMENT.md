@@ -213,7 +213,13 @@ PowerShell 7 profile and Oh My Posh theme for Windows, macOS and Linux (WSL
 included). On Windows, `get.ps1` installs them for the PowerShell 7 target
 (see [platform and dependencies](architecture/platform-and-dependencies.md#windows-installer-draft-issues-6-and-38)):
 in `%LOCALAPPDATA%\Sexy Shell Config\powershell`, loaded by a marked block at
-the top of PowerShell 7's own profile. macOS and Linux do not install them yet.
+the top of PowerShell 7's own profile. On macOS and Linux, `install.py
+--powershell` (asked by `get.sh` when a native `pwsh` is found, remembered in
+`powershell.json`) copies them to `$data/powershell` and adds the same kind of
+block, placed by `get.ps1`'s own functions run through `powershell_block.ps1`
+inside install.py's transaction. Restore removes the block in Python, without
+pwsh. Oh My Posh comes from Homebrew on macOS; Linux has no APT package, so
+PowerShell keeps its own prompt there unless the user installs it.
 
 - Starting a shell runs nothing from the network (the theme turns Oh My
   Posh's update check off) and changes nothing outside the session. Oh My

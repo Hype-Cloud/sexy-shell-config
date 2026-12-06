@@ -790,8 +790,8 @@ _ssc_myip() {
   printf 'Public IPv4    %s\n\n' "${public_ip:-Unavailable}"
 }
 
-# ssc update: updates SSC itself, not the system. With --extras or --no-extras
-# it only changes that setting using the installed version.
+# ssc update: updates SSC itself, not the system. With options such as
+# --extras or --powershell it only changes those settings, with the installed version.
 _ssc_update() {
   local installer="$_ssc_data/installer" script
   if [[ ${1-} == (check|dismiss|notify) ]]; then
@@ -805,7 +805,7 @@ _ssc_update() {
     fi
     local update
     _ssc_name update; update=$REPLY
-    SSC_USAGE="Usage: $update [--extras|--no-extras] [--import-aliases|--no-import-aliases] [--force-nano|--no-force-nano], $update check, $update dismiss, or $update notify [on|off]" \
+    SSC_USAGE="Usage: $update [--extras|--no-extras] [--import-aliases|--no-import-aliases] [--force-nano|--no-force-nano] [--powershell|--no-powershell], $update check, $update dismiss, or $update notify [on|off]" \
       python3 -B -E -s "$installer/install.py" update --yes "$@" || return
     _ssc_name reload reload
     print -r -- "Type $REPLY to load the change."
