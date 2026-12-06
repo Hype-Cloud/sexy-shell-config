@@ -352,15 +352,17 @@ class GetScriptTests(GetScriptBase):
     def test_a_stopped_update_leaves_a_working_copy_and_the_next_run_settles_it(self):
         self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
         self.assert_settled(VERSION)
+        # Each update is to a newer release than the last, as real updates are
+        # (an update never steps back): stopped at v9.9.10+2n, settled at v9.9.11+2n.
         stopped = {"between the renames": (None, VERSION, VERSION),
-                   "after the renames": ("v9.9.11", VERSION, VERSION),
-                   "after the version file": ("v9.9.12", VERSION, "v9.9.12"),
-                   "after the configuration": ("v9.9.13", VERSION, VERSION)}
+                   "after the renames": ("v9.9.12", VERSION, VERSION),
+                   "after the version file": ("v9.9.14", VERSION, "v9.9.14"),
+                   "after the configuration": ("v9.9.16", VERSION, VERSION)}
         current = VERSION
         for number, (stop, expected) in enumerate(stopped.items()):
             with self.subTest(stop):
                 expected = tuple(current if value == VERSION else value for value in expected)
-                result = self.update(self.get_script(f"v9.9.1{number}", stop))
+                result = self.update(self.get_script(f"v9.9.{10 + 2 * number}", stop))
                 self.assertEqual(result.returncode, 137, result.stdout + result.stderr)
                 self.assertEqual(self.kept(), expected)
                 if stop == "after the configuration":
@@ -369,8 +371,8 @@ class GetScriptTests(GetScriptBase):
                     subprocess.run([sys.executable, "-B", "-c", "import sys, pathlib; sys.path.insert(0, sys.argv[1]); "
                                     "import install; install.settle_installer(pathlib.Path(sys.argv[2]))",
                                     str(data / "installer"), str(data)], check=True, capture_output=True)
-                    self.assertEqual(self.kept(), ("v9.9.13", None, "v9.9.13"))
-                current = f"v9.9.2{number}"
+                    self.assertEqual(self.kept(), ("v9.9.16", None, "v9.9.16"))
+                current = f"v9.9.{11 + 2 * number}"
                 result = self.update(self.get_script(current))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assert_settled(current)
