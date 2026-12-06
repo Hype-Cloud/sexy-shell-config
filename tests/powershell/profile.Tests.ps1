@@ -43,6 +43,13 @@ BeforeAll {
         return $log
     }
 
+    function Set-TestVariable([string]$Name, $Value) {
+        # Not [Environment]::SetEnvironmentVariable: PowerShell passes $null to
+        # it as an empty string, which leaves the variable set.
+        if ($null -eq $Value) { Remove-Item -LiteralPath "Env:$Name" -ErrorAction Ignore }
+        else { Set-Item -LiteralPath "Env:$Name" -Value $Value }
+    }
+
     function Invoke-Profile([hashtable]$Setup, [string]$Before = '', [string]$After = '', [hashtable]$Environment = @{}) {
         # Loads the profile in a new pwsh, as a shell would (global scope), then
         # runs After, which fills $SscTestResult. Returns the exit code, the
@@ -69,13 +76,13 @@ BeforeAll {
         $saved = @{}
         foreach ($name in $variables.Keys) {
             $saved[$name] = [Environment]::GetEnvironmentVariable($name)
-            [Environment]::SetEnvironmentVariable($name, $variables[$name])
+            Set-TestVariable $name $variables[$name]
         }
         try {
             $output = & $Pwsh -NoProfile -NonInteractive -Command '. $env:SSC_TEST_SCRIPT' 2> $errors
             $code = $LASTEXITCODE
         } finally {
-            foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+            foreach ($name in $saved.Keys) { Set-TestVariable $name $saved[$name] }
         }
         [pscustomobject]@{
             Code = $code

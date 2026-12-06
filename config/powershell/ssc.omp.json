@@ -15,7 +15,7 @@
         {
           "type": "os",
           "style": "powerline",
-          "powerline_symbol": "",
+          "powerline_symbol": "\ue0b4",
           "foreground": "232",
           "background": "7",
           "foreground_templates": [
@@ -29,7 +29,7 @@
         {
           "type": "path",
           "style": "powerline",
-          "powerline_symbol": "",
+          "powerline_symbol": "\ue0b4",
           "foreground": "254",
           "background": "4",
           "options": {
@@ -42,14 +42,14 @@
         {
           "type": "git",
           "style": "powerline",
-          "powerline_symbol": "",
+          "powerline_symbol": "\ue0b4",
           "foreground": "0",
           "background": "2",
           "background_templates": [
             "{{ if or .Working.Changed .Staging.Changed }}3{{ end }}"
           ],
           "options": {
-            "branch_icon": " "
+            "branch_icon": "\ue0a0 "
           },
           "template": " {{ .HEAD }}{{ if .Staging.Changed }} +{{ .Staging.String }}{{ end }}{{ if .Working.Changed }} !{{ .Working.String }}{{ end }} "
         }
@@ -61,7 +61,7 @@
         {
           "type": "status",
           "style": "powerline",
-          "powerline_symbol": "",
+          "powerline_symbol": "\ue0b6",
           "invert_powerline": true,
           "foreground": "3",
           "background": "1",
@@ -70,7 +70,7 @@
         {
           "type": "executiontime",
           "style": "powerline",
-          "powerline_symbol": "",
+          "powerline_symbol": "\ue0b6",
           "invert_powerline": true,
           "foreground": "0",
           "background": "3",

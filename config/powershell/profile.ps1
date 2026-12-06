@@ -32,9 +32,14 @@ function Test-SscPlainStart([string[]]$Arguments = @([Environment]::GetCommandLi
     return $true
 }
 
+function Test-SscNoColor {
+    # NO_COLOR with any value but an empty one (no-color.org).
+    -not [string]::IsNullOrEmpty($env:NO_COLOR)
+}
+
 function Test-SscMonochrome {
     # NO_COLOR and logo color off keep the prompt's logo monochrome.
-    (Test-Path Env:NO_COLOR) -or (Test-Path -LiteralPath (Join-Path $SscData 'logo-color-off'))
+    (Test-SscNoColor) -or (Test-Path -LiteralPath (Join-Path $SscData 'logo-color-off'))
 }
 
 # Line editing: history search with the arrows, a menu for Tab and inline
@@ -49,7 +54,7 @@ if (Get-Module -Name PSReadLine) {
     } catch { }
     # Predictions can fail in hosts without a full console: on their own.
     try { Set-PSReadLineOption -PredictionSource History -PredictionViewStyle InlineView } catch { }
-    if (-not (Test-Path Env:NO_COLOR)) {
+    if (-not (Test-SscNoColor)) {
         try { Set-PSReadLineOption -Colors @{ InlinePrediction = "$([char]27)[90m" } } catch { }
     }
 }
@@ -102,7 +107,7 @@ function Show-SscStatus {
     }
     # --pipe false forces colors for the greeting; with NO_COLOR, --pipe true.
     if ($Greeting) { $options += @('--pipe', 'false') }
-    if (Test-Path Env:NO_COLOR) { $options += @('--pipe', 'true') }
+    if (Test-SscNoColor) { $options += @('--pipe', 'true') }
     & $fastfetch.Source @options
 }
 
@@ -140,7 +145,7 @@ function Invoke-SscLogo {
         Remove-Item -LiteralPath $off -Force -ErrorAction Ignore
     }
     if (Test-SscMonochrome) { $env:SSC_LOGO_MONO = '1' } else { Remove-Item Env:SSC_LOGO_MONO -ErrorAction Ignore }
-    if ($Choice -eq 'on' -and (Test-Path Env:NO_COLOR)) {
+    if ($Choice -eq 'on' -and (Test-SscNoColor)) {
         'Saved. The prompt''s logo stays monochrome while NO_COLOR is set.'
     } else {
         'Saved. The prompt''s logo is now ' + $(if ($Choice -eq 'on') { 'in color.' } else { 'monochrome.' })
@@ -180,7 +185,7 @@ $SscShortcuts = [ordered]@{
 $SscLocal = Join-Path $PSScriptRoot 'profile.local.ps1'
 if (Test-Path -LiteralPath $SscLocal) { . $SscLocal }
 
-$SscSkip = @(Get-Variable -Name SscSkipShortcuts -ValueOnly -ErrorAction Ignore)
+$SscSkip = if (Test-Path Variable:SscSkipShortcuts) { @($SscSkipShortcuts) } else { @() }
 foreach ($SscName in $SscShortcuts.Keys) {
     if ($SscSkip -contains $SscName -or (Get-Command -Name $SscName -ErrorAction Ignore)) { continue }
     Set-Item -Path "Function:global:$SscName" -Value $SscShortcuts[$SscName]
