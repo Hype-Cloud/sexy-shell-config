@@ -50,20 +50,26 @@ class Fakes(unittest.TestCase):
         path.write_text("#!/bin/sh\n" + body)
         path.chmod(0o755)
 
-    def sudo(self, works=True, corrupt=False):
-        # install is run by hand: the real one cannot set the owner root without root.
+    def sudo(self, works=True, corrupt=False, edit=False):
+        """sudo runs touch_id.sh's root command (a /bin/sh -c guard) without root.
+        install is a fake: the real one cannot set the owner root without root.
+        edit: someone changes sudo_local during the password prompt."""
         self.tool("sudo", f'''echo "sudo $*" >> "{self.root}/log"
             [ "$1" = -p ] && shift 2
             {"" if works else "exit 1"}
-            case "$1" in
-              install)
-                while [ $# -gt 2 ]; do [ "$1" = -m ] && mode=$2; shift; done
-                [ -e "$2" ] && chmod 644 "$2"
-                cat "$1" > "$2" {'&& echo garbage >> "$2"' if corrupt else ""}
-                chmod "$mode" "$2" ;;
-              rm) shift; exec rm "$@" ;;
-              *) exit 99 ;;
-            esac\n''')
+            {f'chmod u+w "{self.local}" 2>/dev/null; echo "# edited meanwhile" >> "{self.local}"' if edit else ""}
+            [ "$1" = /bin/sh ] || exit 99
+            shift
+            PATH="{self.root}/root-bin:$PATH" exec /bin/sh "$@"\n''')
+        root_bin = self.root / "root-bin"
+        root_bin.mkdir(exist_ok=True)
+        install = root_bin / "install"
+        install.write_text(f'''#!/bin/sh
+            while [ $# -gt 2 ]; do [ "$1" = -m ] && mode=$2; shift; done
+            [ -e "$2" ] && chmod 644 "$2"
+            cat "$1" > "$2" {'&& echo garbage >> "$2"' if corrupt else ""}
+            chmod "$mode" "$2"\n''')
+        install.chmod(0o755)
 
     def env(self, **extra):
         return dict(os.environ, PATH=f"{self.bin}:/usr/bin:/bin", HOME=str(self.home),
@@ -166,7 +172,8 @@ class TouchIdScriptTests(Fakes):
         result = self.run_script("off")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.local.exists())
-        self.assertEqual(self.log(), [f"sudo -p Mac password for %u:  rm -f -- {self.local}"])
+        self.assertEqual(len(self.log()), 1)
+        self.assertTrue(self.log()[0].endswith(f" {self.local} rm -f -- {self.local}"), self.log())
         (self.root / "log").unlink()
         self.assertEqual(self.run_script("off").returncode, 0)  # Off again: nothing to do, no password.
         self.assertEqual(self.log(), [])
@@ -192,10 +199,113 @@ class TouchIdScriptTests(Fakes):
         self.sudo(works=False)  # A wrong password, Ctrl+C, or no administrator.
         result = self.run_script("on")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Your password works as before", result.stderr)
+        self.assertIn("your password works as before", result.stderr)
         self.assertFalse(self.local.exists())
         self.sudo(corrupt=True)
-        self.assertEqual(self.run_script("on").returncode, 1)  # Read back, and found different.
+        result = self.run_script("on")
+        self.assertEqual(result.returncode, 1)  # Read back, and found different: says what is there now.
+        self.assertIn("could not confirm the result. Now: Touch ID for sudo is on (turned on by SSC).", result.stderr)
+        self.assertIn(f"Before, there was no {self.local}.", result.stderr)
+
+
+@unittest.skipUnless(MAC, "touch_id.sh reads file modes with macOS stat")
+class TouchIdFailClosedTests(Fakes):
+    """Audit SSC-A01 (#48): every step before sudo is checked; a failed step
+    changes nothing and runs no sudo, and sudo_local is only written while it
+    is still what SSC read. All against the fake pam.d."""
+
+    OWN = "# mine\nauth       optional       /opt/homebrew/lib/pam/pam_reattach.so\n"
+
+    def turned_on_over_own_rules(self):
+        self.make_local(self.OWN)
+        self.assertEqual(self.run_script("on").returncode, 0)
+        (self.root / "log").unlink()
+        return self.local.read_text()
+
+    def assert_nothing_changed(self, result, before, verb):
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"SSC could not turn {verb} Touch ID for sudo", result.stderr)
+        self.assertIn("Nothing was changed", result.stderr)
+        self.assertEqual(self.log(), [])  # sudo never ran
+        self.assertEqual(self.local.read_text() if self.local.exists() else None, before)
+
+    def test_a_failed_transform_never_reads_as_an_empty_file(self):
+        # awk fails (a read error, say) after writing nothing: before, the empty
+        # output looked like "only SSC's lines" and the whole file was removed.
+        before = self.turned_on_over_own_rules()
+        self.tool("awk", 'case "$*" in *held*) exit 2 ;; esac\nexec /usr/bin/awk "$@"\n')
+        self.assert_nothing_changed(self.run_script("off"), before, "off")
+
+    def test_a_failed_read_while_turning_on_changes_nothing(self):
+        self.make_local(self.OWN)
+        for tool in ("cat", "tail"):
+            with self.subTest(tool=tool):
+                self.tool(tool, "exit 1\n")
+                self.assert_nothing_changed(self.run_script("on"), self.OWN, "on")
+                (self.bin / tool).unlink()
+
+    def test_no_room_for_the_backup_or_the_staged_file_changes_nothing(self):
+        before = self.turned_on_over_own_rules()
+        backups = self.home / "SSC Backups"
+        backups.chmod(0o500)  # Denied, like a full or read-only disk.
+        self.addCleanup(backups.chmod, 0o700)
+        result = self.run_script("off")
+        self.assert_nothing_changed(result, before, "off")
+        self.assertIn("could not save a copy", result.stderr)
+        backups.chmod(0o700)
+        staging = self.root / "staging"
+        staging.mkdir(mode=0o500)
+        self.addCleanup(staging.chmod, 0o700)
+        result = subprocess.run(["sh", SCRIPT, "off"], env=self.env(TMPDIR=str(staging)),
+                                capture_output=True, text=True, timeout=30)
+        self.assert_nothing_changed(result, before, "off")
+
+    def test_an_edit_made_during_the_password_prompt_is_kept(self):
+        for existing in (None, self.OWN):
+            with self.subTest(existing=existing):
+                self.local.unlink(missing_ok=True)
+                if existing:
+                    self.make_local(existing)
+                self.sudo(edit=True)
+                result = self.run_script("on")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("changed while SSC was working, so SSC did not write it", result.stderr)
+                self.assertEqual(self.local.read_text(), (existing or "") + "# edited meanwhile\n")
+
+    def test_turning_off_removes_only_the_exact_file_ssc_created(self):
+        # The same lines plus anything else (here an empty line) is not SSC's
+        # file any more: only SSC's pair goes, the file stays.
+        self.make_local(f"{HEADER}\n{MARK}\n{LINE}\n\n")
+        result = self.run_script("off")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.local.read_text(), f"{HEADER}\n\n")
+        # Only SSC's pair, without Apple's header: the result is empty, and
+        # an empty file from a successful step is written, not removed.
+        self.local.unlink()
+        self.make_local(f"{MARK}\n{LINE}\n")
+        result = self.run_script("off")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.local.read_text(), "")
+
+    def test_turning_off_keeps_a_copy_of_what_it_changed(self):
+        before = self.turned_on_over_own_rules()
+        result = self.run_script("off")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.local.read_text(), self.OWN)
+        copies = sorted((self.home / "SSC Backups").glob("*_touch-id*/sudo_local"))
+        self.assertEqual([path.read_text() for path in copies], [self.OWN, before])  # on's, then off's
+        self.assertIn(str(copies[-1].parent), result.stdout)
+
+    def test_a_write_that_reads_back_wrong_names_the_copy(self):
+        before = self.turned_on_over_own_rules()
+        self.sudo(corrupt=True)
+        result = self.run_script("off")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not confirm the result", result.stderr)
+        copy = sorted((self.home / "SSC Backups").glob("*_touch-id*/sudo_local"))[-1]
+        self.assertIn(f"saved in {copy}", result.stderr)
+        self.assertEqual(sorted(path.read_text() for path in (self.home / "SSC Backups").glob("*/sudo_local")),
+                         sorted([self.OWN, before]))
 
     def test_status_and_usage(self):
         self.assertEqual(self.run_script().stdout, "Touch ID for sudo is off.\n")

@@ -19,8 +19,11 @@ and shell configuration.
   `touch_id.sh` (POSIX sh, so `get.sh` can run it before Python exists) is
   SSC's only code that reads or changes PAM: Touch ID for sudo, one marked
   line in `/etc/pam.d/sudo_local` (issue #34). `ssc touch-id`, `get.sh` and
-  `install.py` all run it. Tests set `SSC_PAM_DIR` to a fake folder and use a
-  fake sudo; no test reads the real `/etc/pam.d`.
+  `install.py` all run it. Every change is staged and checked before sudo
+  runs, and the root command writes only while `sudo_local` is unchanged.
+  Tests set `SSC_PAM_DIR` to a fake folder and use a fake sudo (and fake
+  failing tools for the fail-closed cases); no test reads the real
+  `/etc/pam.d`.
 - `config/`: the managed shell configuration (`zshrc`, `zprofile`, `tips.zsh`,
   `extras.zsh`, `p10k.zsh`, Fastfetch layouts).
 - `fonts/meslo/`: the MesloLGS NF fonts. `macos/`: the Apple Terminal font

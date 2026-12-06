@@ -145,12 +145,15 @@ once to make the change.
   the lid closed, inside tmux or screen, or when no finger is enrolled), `sudo`
   asks for the password as before. SSC does not promise Touch ID there.
 - An existing `sudo_local` keeps its lines, owner and permissions; SSC adds
-  its marked line at the end and saves the previous file in `~/SSC Backups`.
+  its marked line at the end. Before each change, on or off, SSC saves the
+  current file in `~/SSC Backups`. If any step before the change fails, or
+  `sudo_local` changes while SSC waits for your password, nothing is written;
+  if the result cannot be confirmed, SSC says what the file holds now.
   If Touch ID for sudo is already on (your own line), SSC leaves it alone. On
   macOS 13 or when `sudo_local` is not a plain file, SSC changes nothing and
   says why.
-- `ssc touch-id off` removes only SSC's line (and the file, if SSC created it
-  and nothing else is in it). `ssc touch-id` shows whether it is on.
+- `ssc touch-id off` removes only SSC's line, and the file only when it is
+  still exactly the one SSC created. `ssc touch-id` shows whether it is on.
 - `ssc restore` does not change it: it says that Touch ID for sudo stays on
   and shows the command that turns it off,
   `sh ~/.local/share/ssc/installer/touch_id.sh off`.

@@ -15,6 +15,13 @@
   `--touch-id` and `--no-touch-id` decide without asking.
 - The installer downloads and verifies the release archive before installing
   Homebrew, so that step can use the archive's `touch_id.sh`.
+- Turning it on or off fails closed (audit SSC-A01, #48): SSC first saves
+  `sudo_local` in `~/SSC Backups` (also when turning it off), checks every
+  read and write of the new file, and writes it as root only if `sudo_local`
+  is still what SSC read, so an edit made meanwhile is never overwritten. Off
+  removes the file only when it is exactly the one SSC created. If the
+  result cannot be confirmed, SSC says what the file holds now and where the
+  copy is.
 
 ## v1.1.0
 
