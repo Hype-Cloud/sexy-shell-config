@@ -30,6 +30,8 @@
 #
 # Options: -DryRun shows what would happen and changes nothing.
 # -PowerShell and -Distribution NAME choose without the list (one or both).
+# -WithTools adds optional command-line tools to PowerShell 7 on Windows (jq,
+# ripgrep, fd, bat, lazygit), like --with-tools on macOS and Linux.
 # -Restore removes SSC's Windows changes; WinGet packages stay, with the
 # commands to remove them.
 # Written for Windows PowerShell 5.1 and PowerShell 7, ASCII only. It never
@@ -46,7 +48,8 @@ param(
     [string]$Distribution,
     [switch]$PowerShell,
     [switch]$Restore,
-    [switch]$Resume
+    [switch]$Resume,
+    [switch]$WithTools
 )
 
 & {
@@ -673,6 +676,23 @@ param(
         )
     }
 
+    # The optional tools of -WithTools, the Windows part of --with-tools. Their
+    # manifests (checked 2026-12-06, #67) have portable native x64 and ARM64
+    # builds, installed for the current user without administrator rights.
+    # Not here: Python (nothing in SSC for Windows needs it, and a Store alias
+    # named python.exe would hide whether it works), toilet (no Windows build)
+    # and Docker (needs administrator rights and its own setup).
+    function Get-SscExtraPackageList {
+        $both = @('x64', 'arm64')
+        return @(
+            [pscustomobject]@{ Id = 'jqlang.jq'; Name = 'jq'; Command = 'jq'; Architectures = $both; Options = @(); Family = '' }
+            [pscustomobject]@{ Id = 'BurntSushi.ripgrep.MSVC'; Name = 'ripgrep'; Command = 'rg'; Architectures = $both; Options = @(); Family = '' }
+            [pscustomobject]@{ Id = 'sharkdp.fd'; Name = 'fd'; Command = 'fd'; Architectures = $both; Options = @(); Family = '' }
+            [pscustomobject]@{ Id = 'sharkdp.bat'; Name = 'bat'; Command = 'bat'; Architectures = $both; Options = @(); Family = '' }
+            [pscustomobject]@{ Id = 'JesseDuffield.lazygit'; Name = 'lazygit'; Command = 'lazygit'; Architectures = $both; Options = @(); Family = '' }
+        )
+    }
+
     # The CPU a Windows program is built for, from its PE header: x64, arm64
     # (also ARM64X), x86, arm or other; $null if it is not a program. ARM64EC
     # programs carry the x64 value and count as x64.
@@ -728,15 +748,19 @@ param(
 
     # For each package: present (native or of unknown build), foreign (built
     # for another CPU, so it runs emulated; kept, and not installed twice),
-    # missing, or unavailable (no native build).
+    # missing, or unavailable (no native build). With -WithTools, the optional
+    # tools follow, marked Extra.
     function Get-SscToolPlan([string]$Architecture) {
-        foreach ($package in Get-SscPackageList) {
+        $packages = @(Get-SscPackageList | ForEach-Object { @{ Package = $_; Extra = $false } })
+        if ($WithTools) { $packages += @(Get-SscExtraPackageList | ForEach-Object { @{ Package = $_; Extra = $true } }) }
+        foreach ($entry in $packages) {
+            $package = $entry.Package
             $found = Find-SscTool $package
             $state = 'missing'
             if ($found -and $found.Architecture -and $found.Architecture -ne 'other' -and $found.Architecture -ne $Architecture) { $state = 'foreign' }
             elseif ($found) { $state = 'present' }
             elseif ($package.Architectures -notcontains $Architecture) { $state = 'unavailable' }
-            [pscustomobject]@{ Package = $package; State = $state; Path = $found.Path; Architecture = $found.Architecture }
+            [pscustomobject]@{ Package = $package; State = $state; Path = $found.Path; Architecture = $found.Architecture; Extra = $entry.Extra }
         }
     }
 
@@ -954,10 +978,12 @@ param(
 
     # The PowerShell 7 target: the missing native tools with WinGet (after one
     # question), then SSC's profile from the release archive. Returns
-    # @{ Ok; Configured; Problems }: Configured once PowerShell 7 loads SSC's
-    # profile, Ok if nothing went wrong. A problem never undoes what worked.
+    # @{ Ok; Configured; Problems; Notes }: Configured once PowerShell 7 loads
+    # SSC's profile, Ok if nothing went wrong. A problem never undoes what
+    # worked. What goes wrong with an optional tool (-WithTools) is a note:
+    # the profile works without it, so the target still counts as done.
     function Install-PowerShellTarget($Record, [string]$Architecture) {
-        $result = [pscustomobject]@{ Ok = $false; Configured = $false; Problems = @() }
+        $result = [pscustomobject]@{ Ok = $false; Configured = $false; Problems = @(); Notes = @() }
         Say "PowerShell 7 on Windows ($Architecture)" Cyan
         $plan = @(Get-SscToolPlan $Architecture)
         foreach ($item in $plan) {
@@ -966,7 +992,7 @@ param(
                 'present' { Say "  ${name}: $($item.Path)" DarkGray }
                 'foreign' { Say "  ${name}: $($item.Path) is built for $($item.Architecture), so it runs emulated. SSC leaves it and installs no second copy." Yellow }
                 'unavailable' { Say "  ${name}: no native $Architecture build yet; the profile works without it." DarkGray }
-                'missing' { Say "  ${name}: missing" }
+                'missing' { Say "  ${name}: missing$(if ($item.Extra) { ' (optional)' })" }
             }
         }
         $missing = @($plan | Where-Object { $_.State -eq 'missing' })
@@ -978,22 +1004,39 @@ param(
             $result.Ok = $true
             return $result
         }
+        # With only optional tools missing, no WinGet or a no leaves them out
+        # and SSC's profile is still set up.
+        $required = @($missing | Where-Object { -not $_.Extra }).Count -gt 0
         if ($missing.Count) {
             $winget = Get-WinGetPath
             if (-not $winget) {
                 Say 'WinGet (the Windows Package Manager in App Installer) is not available for your account.' Yellow
                 if (Read-YesNo 'Register App Installer for your account now? Nothing is downloaded.' $true) { $winget = Register-WinGet }
                 if (-not $winget) {
-                    $result.Problems += 'WinGet is not available, so nothing was installed. Install App Installer as Microsoft describes at https://learn.microsoft.com/windows/package-manager/winget/ and run SSC again.'
-                    return $result
+                    $guidance = 'Install App Installer as Microsoft describes at https://learn.microsoft.com/windows/package-manager/winget/ and run SSC again.'
+                    if ($required) {
+                        $result.Problems += "WinGet is not available, so nothing was installed. $guidance"
+                        return $result
+                    }
+                    $result.Notes += "WinGet is not available, so the optional tools were not installed. $guidance"
+                    $missing = @()
                 }
             }
+        }
+        if ($missing.Count) {
             Say "SSC installs $(Join-Done @($missing | ForEach-Object { $_.Package.Name })) with WinGet: native $Architecture builds from the winget source, for your account where the package offers that."
             Say 'Installing accepts their licenses and the winget source agreement. Windows asks first if an installer needs administrator rights.' DarkGray
             if (-not (Read-YesNo 'Install them now?' $true)) {
-                $result.Problems += 'You declined the installation, so nothing was installed for PowerShell 7.'
-                return $result
+                if ($required) {
+                    $result.Problems += 'You declined the installation, so nothing was installed for PowerShell 7.'
+                    return $result
+                }
+                $result.Notes += 'You declined the installation, so the optional tools were not installed.'
+                $missing = @()
             }
+        }
+        if ($missing.Count) {
+            $failed = @()
             foreach ($item in $missing) {
                 Say "Installing $($item.Package.Name) ($($item.Package.Id))..." Cyan
                 $code = Install-WinGetPackage $winget $item.Package $Architecture
@@ -1001,18 +1044,23 @@ param(
                     if ($Record.packages -notcontains $item.Package.Id) { $Record.packages += $item.Package.Id }
                     Save-SscRecord $Record
                 } elseif (-not (Test-AlreadyInstalled $code)) {
-                    $result.Problems += "$($item.Package.Name) could not be installed (WinGet exit code $code)."
+                    $failed += $item.Package.Id
+                    $message = "$($item.Package.Name) could not be installed (WinGet exit code $code)."
+                    if ($item.Extra) { $result.Notes += $message } else { $result.Problems += $message }
                 }
             }
             # New commands work in this session at once, without a new window.
             Update-SscPath
             foreach ($item in $missing) {
                 $found = Find-SscTool $item.Package
+                $message = $null
                 if (-not $found) {
-                    if (-not ($result.Problems -match [regex]::Escape($item.Package.Name))) { $result.Problems += "$($item.Package.Name) was installed, but its command is not found." }
+                    if ($failed -notcontains $item.Package.Id) { $message = "$($item.Package.Name) was installed, but its command is not found." }
                 } elseif ($found.Architecture -and $found.Architecture -ne 'other' -and $found.Architecture -ne $Architecture) {
-                    $result.Problems += "$($item.Package.Name) at $($found.Path) is built for $($found.Architecture), not $Architecture."
+                    $message = "$($item.Package.Name) at $($found.Path) is built for $($found.Architecture), not $Architecture."
                 }
+                if (-not $message) { continue }
+                if ($item.Extra) { $result.Notes += $message } else { $result.Problems += $message }
             }
         }
         $pwsh = Find-SscTool (Get-SscPackageList)[0]
@@ -1331,9 +1379,9 @@ param(
                 try {
                     $result = Install-PowerShellTarget $record $architecture
                 } catch {
-                    $result = [pscustomobject]@{ Ok = $false; Configured = $false; Problems = @("$($_.Exception.Message)") }
+                    $result = [pscustomobject]@{ Ok = $false; Configured = $false; Problems = @("$($_.Exception.Message)"); Notes = @() }
                 }
-                foreach ($problem in $result.Problems) { Say "  $problem" Yellow }
+                foreach ($problem in @($result.Problems) + @($result.Notes)) { Say "  $problem" Yellow }
                 $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $(if ($result.Ok) { 0 } else { 1 }); Open = 'PowerShell 7 (pwsh)' }
                 if ($result.Configured) { $ready += [pscustomobject]@{ Name = 'PowerShell 7'; CommandLine = 'pwsh.exe -NoLogo'; File = 'powershell-7.json' } }
             } else {

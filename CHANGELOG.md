@@ -30,6 +30,11 @@ maintainer decides to ship it, so v1.2.0 does not include it.
   settings still win. `get.ps1 -Restore` removes the block and lists the
   packages with the command to remove each. WinGet gets `--no-upgrade`, so a
   tool that is installed but not found on PATH is left as it is (#74).
+- `get.ps1 -WithTools` adds optional tools to PowerShell 7 on Windows, like
+  `--with-tools` on macOS and Linux: jq, ripgrep, fd, bat and lazygit, native
+  x64 and ARM64 builds installed for your account (#67). One that cannot be
+  installed is reported, and the profile is still set up. Python, toilet and
+  Docker are not part of it on Windows.
 - Windows on ARM (ARM64) is supported, for PowerShell 7 and for WSL2 (with
   Ubuntu and Debian on ARM64). eza has no ARM64 build yet; the profile lists
   files without it. Tested automatically on x64 and ARM64 runners; not yet on
@@ -105,7 +110,9 @@ computer is sent.
   new shell will find (#75): Zsh must start, or nothing is changed; fzf's
   keys, zoxide, eza with icons and the system overview are each tried the way
   the shell uses them, and any that will not work is named with what to do.
-  The check only reads and takes a fraction of a second.
+  One that is installed but broken is left off by the new shell (no `cd`,
+  `ls` or startup errors) until it is updated or replaced. The check only
+  reads and takes a fraction of a second.
 - SSC can now move its own Oh My Zsh, Powerlevel10k and fzf checkouts to a
   new pinned commit safely (#76). The new commit is downloaded and checked
   next to the old one and swapped in together with your configuration; a

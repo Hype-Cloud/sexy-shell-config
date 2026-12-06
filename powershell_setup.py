@@ -195,6 +195,7 @@ class Plan:
         self.notes = []
         self.enabled = False
         self.leftover = False  # Something of SSC's could not be taken out: the record keeps it.
+        self.loads = False  # The profile pwsh reads has SSC's block (now, or already).
 
 
 def digest(content):
@@ -265,9 +266,11 @@ def plan(home, data, root, previous, enabled, snapshot):
             elif Path(reported) != profile:
                 result.notes.append(f"pwsh reads its profile from {reported}, not {profile}, so SSC did not "
                                     "change it. " + add_lines_note(reported))
-            elif content is not None:
-                result.changes.append((profile, before, (content, before[1] if before else 0o644)))
-                created = created or before is None
+            else:
+                result.loads = True
+                if content is not None:
+                    result.changes.append((profile, before, (content, before[1] if before else 0o644)))
+                    created = created or before is None
         record = {"enabled": True, "profile": str(profile), "created": created, "files": files}
         if moved and len(result.changes) > changes and result.changes[changes][0] == recorded_profile:
             record["previous"] = str(recorded_profile)  # For a recovery journal that names it.

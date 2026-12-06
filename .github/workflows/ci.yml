@@ -41,6 +41,8 @@ jobs:
             zsh -fn "$file" || exit
           done
       - run: gitleaks git --redact .
+      - name: Release tags for the upgrade test (tests/test_upgrade.py)
+        run: git fetch --no-tags --depth=1 origin refs/tags/v1.0.0:refs/tags/v1.0.0 refs/tags/v1.1.0:refs/tags/v1.1.0
       - run: python3 -m unittest discover -s tests
       - name: Install with Homebrew and restore on macOS
         shell: bash

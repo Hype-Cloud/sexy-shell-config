@@ -87,19 +87,21 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(re.findall(r"apt-get install -y (\S+) <&3", text), [self.manifest["bootstrap"]["apt"]["python"]])
 
     def test_get_ps1_lists_the_winget_packages_of_the_manifest(self):
-        # get.ps1 runs on Windows without Python, so it keeps its own table.
+        # get.ps1 runs on Windows without Python, so it keeps its own tables:
+        # the PowerShell 7 packages, and the optional tools of -WithTools.
         text = (ROOT / "get.ps1").read_text()
-        body = text[text.index("function Get-SscPackageList {"):]
-        body = body[:body.index("\n    }\n")]
-        both = re.findall(r"'([^']*)'", re.search(r"\$both = @\(([^)]*)\)", body).group(1))
-        rows = re.findall(r"\[pscustomobject\]@\{ Id = '([^']+)'; Name = '([^']+)'; Command = '([^']+)'; "
-                          r"Architectures = (\$both|@\([^)]*\)); Options = @\(([^)]*)\); Family = '([^']*)' \}", body)
-        self.assertEqual(len(rows), body.count("[pscustomobject]"))
-        listed = [{"id": id_, "name": name, "command": command,
-                   "architectures": both if architectures == "$both" else re.findall(r"'([^']*)'", architectures),
-                   "options": re.findall(r"'([^']*)'", options), "family": family or None}
-                  for id_, name, command, architectures, options, family in rows]
-        self.assertEqual(listed, self.manifest["packages"]["winget"]["powershell"])
+        for function, group in (("Get-SscPackageList", "powershell"), ("Get-SscExtraPackageList", "tools")):
+            body = text[text.index(f"function {function} {{"):]
+            body = body[:body.index("\n    }\n")]
+            both = re.findall(r"'([^']*)'", re.search(r"\$both = @\(([^)]*)\)", body).group(1))
+            rows = re.findall(r"\[pscustomobject\]@\{ Id = '([^']+)'; Name = '([^']+)'; Command = '([^']+)'; "
+                              r"Architectures = (\$both|@\([^)]*\)); Options = @\(([^)]*)\); Family = '([^']*)' \}", body)
+            self.assertEqual(len(rows), body.count("[pscustomobject]"))
+            listed = [{"id": id_, "name": name, "command": command,
+                       "architectures": both if architectures == "$both" else re.findall(r"'([^']*)'", architectures),
+                       "options": re.findall(r"'([^']*)'", options), "family": family or None}
+                      for id_, name, command, architectures, options, family in rows]
+            self.assertEqual(listed, self.manifest["packages"]["winget"][group], function)
 
     def test_checkouts_are_fetched_on_the_systems_the_manifest_names(self):
         fetched = {}
@@ -382,9 +384,9 @@ class CapabilityTests(unittest.TestCase):
         path.write_text(f"#!/bin/sh\n{script}\n")
         path.chmod(0o755)
 
-    def check(self, mac=False, timeout=5):
+    def check(self, mac=False, timeout=5, powershell=False):
         results = dependencies.check(mac, self.data, path=str(self.bin) + os.pathsep + "/bin" + os.pathsep + "/usr/bin",
-                                     timeout=timeout, distribution=self.distribution)
+                                     timeout=timeout, distribution=self.distribution, powershell=powershell)
         self.assertNotIn(str(self.root), json.dumps(results))  # No local path.
         return results
 
@@ -415,6 +417,24 @@ class CapabilityTests(unittest.TestCase):
         self.assertEqual(problem, "Zsh does not start (exit code 1: zsh: cannot load <path>)")
         self.tool("zsh", "echo")  # Exit code 0, but no version: not a working Zsh.
         self.assertTrue(dependencies.zsh_problem(self.check()).startswith("Zsh does not start"))
+
+    def test_powershell_7_and_its_prompt_are_checked_only_with_the_powershell_target(self):
+        self.assertNotIn("pwsh", self.check())
+        self.tool("pwsh", 'case $1 in --version) echo "PowerShell 7.5.2";; *) echo "7.5.2";; esac')
+        self.tool("oh-my-posh", 'case $1 in --version) echo "19.8.0";; '
+                                'init) echo "unknown flag: --print" >&2; exit 1;; esac')
+        results = self.check(powershell=True)
+        self.assertEqual((results["pwsh"]["status"], results["pwsh"]["version"]), ("ok", "7.5.2"))
+        self.assertEqual(results["oh-my-posh"]["status"], "failed")
+        self.assertIn("Not working in PowerShell 7: SSC's prompt; PowerShell keeps its own. oh-my-posh 19.8.0: it does "
+                      "not set up SSC's prompt (oh-my-posh init pwsh) (exit code 1: unknown flag: --print).",
+                      dependencies.notes(results, mac=False))
+        self.tool("oh-my-posh", 'case $1 in --version) echo "26.1.0";; init) echo "& oh-my-posh.ps1";; esac')
+        self.tool("pwsh", "exit 1")
+        results = self.check(powershell=True)
+        self.assertEqual((results["pwsh"]["status"], results["oh-my-posh"]["status"]), ("failed", "ok"))
+        self.assertTrue(any(line.startswith("Not working in PowerShell 7: SSC's profile. pwsh")
+                            for line in dependencies.notes(results, mac=False)))
 
     def test_an_fzf_without_zsh_integration_uses_the_same_fallbacks_as_the_shell(self):
         self.tool("fzf", 'case $1 in --version) echo "0.44.1 (debian)";; '
