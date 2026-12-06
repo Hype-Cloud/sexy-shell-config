@@ -14,6 +14,9 @@ import tempfile
 import unittest
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sandbox  # noqa: E402,F401  What tests may change: see tests/sandbox.py.
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import cleanup  # noqa: E402
@@ -110,7 +113,8 @@ class ManifestTests(unittest.TestCase):
                     mock.patch.object(installer, "install_brew_dependencies", return_value="git"), \
                     mock.patch.object(installer, "install_apt_dependencies"), \
                     mock.patch.object(installer.subprocess, "run", return_value=mock.Mock(returncode=1, stdout=b"")), \
-                    mock.patch.object(installer, "install_pinned", return_value=None) as pinned:
+                    mock.patch.object(installer, "install_pinned", return_value=None) as pinned, \
+                    mock.patch.dict(os.environ, SSC_TEST_SANDBOX=""):  # Every package step is a mock.
                 installer.install_dependencies(self.root, False)  # Linux: fzf without --zsh.
             fetched[system] = {call.args[2] for call in pinned.call_args_list}
         self.assertEqual(installer.CHECKOUTS, self.manifest["checkouts"])

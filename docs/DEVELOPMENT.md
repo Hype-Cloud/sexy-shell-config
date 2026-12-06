@@ -219,6 +219,31 @@ v1.1.0 left it, and checks bytes and digests after each failure, interruption
 and recovery. A pin bump needs no test change there: the tests bring their own
 commits.
 
+**What tests may change: files in their own temporary `HOME`, nothing
+else.** A test `HOME` does not hold packages or system settings, and
+`--skip-deps` is only an argument that a script can lose on the way (on
+2026-12-06 `get.sh` dropped it in a follow-up run and a test installed a
+real Homebrew formula). So every test module first imports
+`tests/sandbox.py`, which sets `SSC_TEST_SANDBOX`, an environment variable
+that every child process inherits:
+
+- `install_dependencies` in `install.py` stops before Homebrew or APT runs,
+  and `install.py` refuses `--macos-terminal`, `--iterm2-profile` and
+  `--with-iterm2` (outside `--dry-run`);
+- `touch_id.sh` stops unless `SSC_PAM_DIR` names a fake folder;
+- in the Pester tests, `get.ps1`'s `Invoke-NativeConsole`, which every
+  WinGet, WSL and App Installer change goes through, throws instead of
+  running; the scripts that install for real on Windows run only when
+  `GITHUB_ACTIONS` is `true`.
+
+A test that fakes those steps entirely turns the variable off for that call
+only (`mock.patch.dict(os.environ, SSC_TEST_SANDBOX="")`). A test that builds
+a child's environment from scratch adds `sandbox.ENV`. As a second line, the
+test run fails at exit when Homebrew's `Cellar` or `Caskroom` or dpkg's
+status file changed while it ran (also when you installed something yourself
+meanwhile: run it again). `test_install.py` checks that every test module
+imports `sandbox`.
+
 **A test `HOME` on a Mac isolates files, not settings.** macOS keeps app
 preferences per user account, not per `HOME`: `defaults` and AppleScript
 reach the real iTerm2 and Apple Terminal settings whatever `HOME` says.

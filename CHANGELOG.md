@@ -93,6 +93,8 @@ computer is sent.
   linked profile stays, with a note.
 - On a Mac, Oh My Posh comes from Homebrew. Ubuntu and Debian have no package
   for it, so PowerShell keeps its own prompt there unless you install it.
+- If Homebrew cannot install Oh My Posh, the Zsh setup still goes on: SSC
+  installs it on its own after Zsh's packages and says so.
 
 ### Dependencies (#74)
 

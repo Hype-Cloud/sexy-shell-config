@@ -7,8 +7,12 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sandbox  # noqa: E402,F401  What tests may change: see tests/sandbox.py.
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASES = ("v1.0.0", "v1.1.0")

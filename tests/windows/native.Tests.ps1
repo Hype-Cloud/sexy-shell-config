@@ -14,6 +14,8 @@ BeforeDiscovery {
 }
 
 BeforeAll {
+    # get.ps1's Invoke-NativeConsole stops when a test reaches it without a mock (no WinGet or WSL changes).
+    $env:SSC_TEST_SANDBOX = '1'
     $path = Join-Path $PSScriptRoot '..\..\get.ps1'
     $tokens = $null; $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path), [ref]$tokens, [ref]$errors)

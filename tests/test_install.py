@@ -15,6 +15,9 @@ import tempfile
 import unittest
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sandbox  # noqa: E402,F401  What tests may change: see tests/sandbox.py.
+
 ROOT = Path(__file__).resolve().parents[1]
 # Restore asks touch_id.sh about Touch ID for sudo: never the host's /etc/pam.d.
 os.environ["SSC_PAM_DIR"] = "/nonexistent/ssc-test-pam.d"
@@ -202,6 +205,44 @@ class InstallerTests(unittest.TestCase):
                                 env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result
+
+    def test_the_test_sandbox_stops_package_managers_and_terminal_settings(self):
+        # 2026-12-06: a script dropped --skip-deps on its way to install.py, and
+        # a test installed a real Homebrew formula. SSC_TEST_SANDBOX reaches
+        # every child process, whatever its arguments (tests/sandbox.py).
+        self.assertEqual(self.env.get("SSC_TEST_SANDBOX"), "1")
+
+        def without_skip_deps(*args):
+            result = subprocess.run([self.repo / "install.sh", *args], env=self.env, capture_output=True,
+                                    text=True, stdin=subprocess.DEVNULL)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("tests never run Homebrew or APT", result.stderr)
+
+        without_skip_deps("install", "--yes")
+        self.assertFalse((self.home / ".zshrc").exists())
+        self.execute("install", "--yes")
+        zshrc = (self.home / ".zshrc").read_bytes()
+        for args in (("update", "--yes"), ("update", "--yes", "--powershell")):
+            with self.subTest(args=args):
+                without_skip_deps(*args)
+                self.assertEqual((self.home / ".zshrc").read_bytes(), zshrc)
+        self.execute("restore", "--yes")
+        if platform.system() == "Darwin":
+            for option in ("--macos-terminal", "--iterm2-profile"):
+                with self.subTest(option=option):
+                    result = self.execute("install", "--yes", option, success=False)
+                    self.assertIn("would change terminal settings", result.stderr)
+                    self.assertFalse((self.home / ".zshrc").exists())
+        # Touch ID for sudo: never the real /etc/pam.d.
+        env = {key: value for key, value in self.env.items() if key != "SSC_PAM_DIR"}
+        result = subprocess.run(["sh", self.repo / "touch_id.sh", "state"], env=env, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("never use the real /etc/pam.d", result.stderr)
+
+    def test_every_test_module_runs_in_the_sandbox(self):
+        for module in sorted(Path(__file__).parent.glob("test_*.py")):
+            with self.subTest(module.name):
+                self.assertRegex(module.read_text(), r"\nimport sandbox\b")
 
     def test_zsh_startup_files_from_another_folder_are_refused(self):
         self.env.pop("VSCODE_INJECTION", None)  # The cases set it themselves.
@@ -393,6 +434,41 @@ class InstallerTests(unittest.TestCase):
         env = run.call_args_list[0].kwargs["env"]
         self.assertEqual((env.get("HOMEBREW_NO_INSTALL_UPGRADE"), env.get("HOMEBREW_NO_AUTO_UPDATE")), ("1", "1"))
         self.assertNotIn("HOMEBREW_NO_UPGRADE", env)  # Not a Homebrew setting.
+
+    def test_a_failed_powershell_formula_leaves_the_zsh_packages_alone(self):
+        # Oh My Posh is for PowerShell 7 only, whose profile works without it:
+        # its failure must not stop the Zsh setup (one brew install for both did).
+        def packages(command, **kwargs):
+            return {("list", "--formula"): "unrelated", ("--prefix", "git"): "/testbrew/opt/git"}[tuple(command[1:])]
+
+        code = 1
+
+        def run(command, **kwargs):
+            if "oh-my-posh" in command:
+                raise subprocess.CalledProcessError(code, command)
+            return subprocess.CompletedProcess(command, 0)
+
+        with mock.patch.object(installer, "find_brew", return_value="brew"), mock.patch.object(
+            installer.subprocess, "check_output", side_effect=packages
+        ), mock.patch.object(installer.shutil, "which", return_value=None), mock.patch.object(
+            installer.subprocess, "run", side_effect=run
+        ) as calls:
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                git = installer.install_brew_dependencies(False, extra=installer.POWERSHELL_FORMULAE)
+        commands = [call.args[0] for call in calls.call_args_list]
+        self.assertEqual(commands, [["brew", "install", *installer.FORMULAE], ["brew", "install", "oh-my-posh"]])
+        self.assertEqual(git, Path("/testbrew/opt/git/bin/git"))
+        self.assertIn("could not install oh-my-posh for PowerShell 7", output.getvalue())
+        # Ctrl+C during that step still cancels the run.
+        code = 130
+        with mock.patch.object(installer, "find_brew", return_value="brew"), mock.patch.object(
+            installer.subprocess, "check_output", side_effect=packages
+        ), mock.patch.object(installer.shutil, "which", return_value=None), mock.patch.object(
+            installer.subprocess, "run", side_effect=run
+        ), self.assertRaises(subprocess.CalledProcessError) as canceled, contextlib.redirect_stdout(io.StringIO()):
+            installer.install_brew_dependencies(False, extra=installer.POWERSHELL_FORMULAE)
+        self.assertEqual(canceled.exception.returncode, 130)
 
     def test_linux_installs_missing_apt_packages_and_skips_unavailable_fastfetch(self):
         def command(args, **kwargs):
