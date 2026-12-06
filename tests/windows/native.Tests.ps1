@@ -292,6 +292,24 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         $result.Ok | Should -BeFalse
         $result.Problems -join ' ' | Should -Match 'execution policy is AllSigned'
     }
+    It 'records its profile files and leaves one that is not what it wrote' {
+        Mock Get-SscToolPlan { New-Plan @() }
+        $folder = Join-Path $stateFolder 'powershell'
+        New-Item -ItemType Directory $folder -Force | Out-Null
+        Set-Content (Join-Path $folder 'ssc.omp.json') '{"mine": true}'
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Problems -join ' ' | Should -Match 'ssc\.omp\.json is not what SSC wrote'
+        Get-Content -Raw (Join-Path $folder 'ssc.omp.json') | Should -Match 'mine'
+        $saved = Get-Content -Raw $recordPath | ConvertFrom-Json
+        $saved.powershell.files.'profile.ps1' | Should -Be (Get-Sha256 (Join-Path $folder 'profile.ps1'))
+        $saved.powershell.files.'ssc.omp.json' | Should -BeNullOrEmpty
+        # A later version replaces SSC's own file, and only that one.
+        Set-Content (Join-Path $archive 'config\powershell\profile.ps1') '# SSC profile, newer'
+        Install-PowerShellTarget $record 'arm64' | Out-Null
+        Get-Content -Raw (Join-Path $folder 'profile.ps1') | Should -Match 'newer'
+        Get-Content -Raw (Join-Path $folder 'ssc.omp.json') | Should -Match 'mine'
+        @(Get-ChildItem $folder -Filter '*.ssc-new').Count | Should -Be 0
+    }
     It 'changes nothing in a dry run' {
         Mock Get-SscToolPlan { New-Plan @('pwsh') }
         $script:DryRun = $true
@@ -434,6 +452,24 @@ Describe "SSC's block in PowerShell's profile" {
         { Add-SscProfileBlock $file $backups } | Should -Throw
         [IO.File]::ReadAllBytes($file) | Should -Be $Bytes
     }
+    It 'never overwrites a profile that changed meanwhile, and leaves no temporary file' {
+        New-Item -ItemType Directory (Split-Path $file) -Force | Out-Null
+        [IO.File]::WriteAllText($file, "Write-Output 1`n")
+        { Write-ProfileText $file 'x' (New-Object Text.UTF8Encoding $false) 'not-its-sha' } | Should -Throw '*changed while SSC was working*'
+        [IO.File]::ReadAllText($file) | Should -Be "Write-Output 1`n"
+        Add-SscProfileBlock $file $backups | Out-Null
+        @(Get-ChildItem (Split-Path $file) -Filter '*.ssc-new').Count | Should -Be 0
+    }
+    It 'does not replace a profile that is a symbolic link' {
+        New-Item -ItemType Directory (Split-Path $file) -Force | Out-Null
+        $target = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.ps1')
+        [IO.File]::WriteAllText($target, "Write-Output 1`n")
+        try { New-Item -ItemType SymbolicLink -Path $file -Target $target -ErrorAction Stop | Out-Null }
+        catch { Set-ItResult -Skipped -Because "symbolic links need Developer Mode or administrator rights: $_"; return }
+        { Add-SscProfileBlock $file $backups } | Should -Throw '*symbolic link*'
+        (Get-Item $file).LinkType | Should -Be 'SymbolicLink'
+        [IO.File]::ReadAllText($target) | Should -Be "Write-Output 1`n"
+    }
     It 'leaves a profile without the block alone' {
         New-Item -ItemType Directory (Split-Path $file) -Force | Out-Null
         [IO.File]::WriteAllText($file, "Write-Output 1`n")
@@ -458,7 +494,8 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
         New-Item -ItemType Directory (Split-Path $profilePath) -Force | Out-Null
         [IO.File]::WriteAllText($profilePath, "Set-Alias ll Get-ChildItem`r`n")
         $added = Add-SscProfileBlock $profilePath (Join-Path $stateFolder 'Backups')
-        Save-SscRecord @{ fonts = @(); profiles = @(); packages = @('JanDeDobbeleer.OhMyPosh', 'junegunn.fzf'); powershell = @{ profile = $profilePath; created = $false; backup = $added.Backup } }
+        $files = @{ 'profile.ps1' = (Get-Sha256 (Join-Path $folder 'profile.ps1')); 'ssc.omp.json' = (Get-Sha256 (Join-Path $folder 'ssc.omp.json')) }
+        Save-SscRecord @{ fonts = @(); profiles = @(); packages = @('JanDeDobbeleer.OhMyPosh', 'junegunn.fzf'); powershell = @{ profile = $profilePath; created = $false; backup = $added.Backup; files = $files } }
     }
     AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
 
@@ -472,6 +509,39 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
         Should -Invoke Invoke-NativeConsole -Times 0
         Test-Path $recordPath | Should -BeFalse
         $LASTEXITCODE | Should -Be 0
+    }
+    It 'leaves a block changed inside, keeps it in the record and removes it on a later -Restore' {
+        $text = [IO.File]::ReadAllText($profilePath)
+        [IO.File]::WriteAllText($profilePath, $text.Replace((Get-SscProfileBlock)[1], '# my own note'))
+        Restore-WindowsSetup
+        $LASTEXITCODE | Should -Be 1
+        [IO.File]::ReadAllText($profilePath) | Should -Match '# my own note'
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).powershell.profile | Should -Be $profilePath
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'was changed after SSC added it' }
+        [IO.File]::WriteAllText($profilePath, $text)
+        Restore-WindowsSetup
+        $LASTEXITCODE | Should -Be 0
+        [IO.File]::ReadAllText($profilePath) | Should -Be "Set-Alias ll Get-ChildItem`r`n"
+        Test-Path $recordPath | Should -BeFalse
+    }
+    It 'keeps a profile file changed since SSC wrote it, and one SSC did not write' {
+        Set-Content (Join-Path $stateFolder 'powershell\ssc.omp.json') '{"mine": true}'
+        $record = Read-SscRecord
+        $record.powershell.files.Remove('profile.ps1')
+        Save-SscRecord $record
+        Restore-WindowsSetup
+        Test-Path (Join-Path $stateFolder 'powershell\ssc.omp.json') | Should -BeTrue
+        Test-Path (Join-Path $stateFolder 'powershell\profile.ps1') | Should -BeTrue
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'ssc\.omp\.json changed after SSC added it' }
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'keeps what it could not remove in the record and says so' {
+        Mock Remove-Item { throw 'in use' } -ParameterFilter { $LiteralPath -like '*ssc.omp.json' }
+        Restore-WindowsSetup
+        $LASTEXITCODE | Should -Be 1
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).powershell.files.'ssc.omp.json' | Should -Not -BeNullOrEmpty
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'could not remove .*ssc\.omp\.json' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'PowerShell 7 changes are still there' }
     }
     It 'changes nothing in a dry run' {
         $script:DryRun = $true

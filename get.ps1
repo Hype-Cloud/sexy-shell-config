@@ -398,7 +398,10 @@ param(
         $record.profiles = @($saved.profiles | Where-Object { $_ })
         $record.packages = @($saved.packages | Where-Object { $_ })
         if ($saved.powershell -and $saved.powershell.profile) {
-            $record.powershell = @{ profile = $saved.powershell.profile; created = [bool]$saved.powershell.created; backup = $saved.powershell.backup }
+            # files: the SHA-256 of each of SSC's PowerShell files as SSC wrote it.
+            $files = @{}
+            if ($saved.powershell.files) { foreach ($item in $saved.powershell.files.PSObject.Properties) { $files[$item.Name] = "$($item.Value)" } }
+            $record.powershell = @{ profile = $saved.powershell.profile; created = [bool]$saved.powershell.created; backup = $saved.powershell.backup; files = $files }
         }
         return $record
     }
@@ -529,21 +532,31 @@ param(
             if ($removeFile) { try { Remove-Item -LiteralPath $file -Force -ErrorAction Stop } catch { $failed = $true } }
             if ($failed) { $left.fonts += $entry }
         }
+        # SSC's block and profile files, each only while it is as SSC wrote
+        # it; your profile.local.ps1 next to them stays. What could not be
+        # removed stays in the record, so -Restore can try again.
+        $folder = Join-Path $stateFolder 'powershell'
         if ($record.powershell) {
+            $blockLeft = $false
             if ($DryRun) {
                 Say "Would remove SSC's block from $($record.powershell.profile)"
             } else {
                 try { Remove-SscProfileBlock $record.powershell.profile $record.powershell.created }
-                catch { Say "$($_.Exception.Message)" Yellow; $left.powershell = $record.powershell }
+                catch { Say "$($_.Exception.Message)" Yellow; $blockLeft = $true }
             }
-        }
-        # SSC's profile files; your profile.local.ps1 next to them stays.
-        $folder = Join-Path $stateFolder 'powershell'
-        foreach ($file in 'profile.ps1', 'ssc.omp.json') {
-            $path = Join-Path $folder $file
-            if (-not (Test-Path -LiteralPath $path)) { continue }
-            if ($DryRun) { Say "Would remove $path"; continue }
-            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            $files = @{}
+            foreach ($name in 'profile.ps1', 'ssc.omp.json') {
+                $path = Join-Path $folder $name
+                $owned = "$($record.powershell.files[$name])"
+                if (-not $owned -or -not (Test-Path -LiteralPath $path)) { continue }
+                if ((Get-Sha256 $path) -ne $owned) { $kept += $path; continue }
+                if ($DryRun) { Say "Would remove $path"; continue }
+                try { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+                catch { Say "SSC could not remove $path ($($_.Exception.Message))." Yellow; $files[$name] = $owned }
+            }
+            if ($blockLeft -or $files.Count) {
+                $left.powershell = @{ profile = $record.powershell.profile; created = $record.powershell.created; backup = $record.powershell.backup; files = $files }
+            }
         }
         if (-not $DryRun -and (Test-Path -LiteralPath $folder) -and -not @(Get-ChildItem -LiteralPath $folder -Force).Count) {
             Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
@@ -557,6 +570,7 @@ param(
         if (-not (Test-RecordEmpty $left)) {
             try { Save-SscRecord $left } catch { Say "SSC could not update $recordPath ($($_.Exception.Message))." Yellow }
             if ($left.fonts.Count -or $left.profiles.Count) { Say 'Some files or registry values could not be removed (a font in use, say). Close Windows Terminal (or sign out), then run -Restore again.' Yellow }
+            if ($left.powershell) { Say "Some of SSC's PowerShell 7 changes are still there (see above). Once that is sorted out, run -Restore again." Yellow }
             $global:LASTEXITCODE = 1
         } else {
             $global:LASTEXITCODE = 0
@@ -806,11 +820,22 @@ param(
         if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $encoding = New-Object Text.UTF8Encoding $true, $true; $skip = 3 }
         elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) { $encoding = New-Object Text.UnicodeEncoding $false, $true, $true; $skip = 2 }
         elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF) { $encoding = New-Object Text.UnicodeEncoding $true, $true, $true; $skip = 2 }
-        return @{ Text = $encoding.GetString($bytes, $skip, $bytes.Length - $skip); Encoding = $encoding }
+        return @{ Text = $encoding.GetString($bytes, $skip, $bytes.Length - $skip); Encoding = $encoding; Sha256 = (Get-Sha256Bytes $bytes) }
     }
-    function Write-ProfileText([string]$Path, [string]$Text, $Encoding) {
+    # Writes the profile in one step (Write-SscFile), and only while it still
+    # has EXPECTED, the SHA-256 SSC read it with ('' for a file that was not
+    # there): a change made meanwhile, in an editor say, is never overwritten.
+    function Write-ProfileText([string]$Path, [string]$Text, $Encoding, [string]$Expected) {
+        $now = if (Test-Path -LiteralPath $Path) { Get-Sha256 $Path } else { '' }
+        if ($now -ne $Expected) { throw "$Path changed while SSC was working on it, so SSC did not change it." }
         $bytes = @($Encoding.GetPreamble()) + @($Encoding.GetBytes($Text))
-        [IO.File]::WriteAllBytes($Path, [byte[]]$bytes)
+        Write-SscFile $Path ([byte[]]$bytes)
+    }
+    # A profile that is a symbolic link (to a dotfiles folder, say) is not
+    # replaced: writing would turn the link into a file.
+    function Assert-ProfileNotLink([string]$Path) {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        if ($item -and $item.LinkType -eq 'SymbolicLink') { throw "$Path is a symbolic link, so SSC did not change it." }
     }
 
     # Adds SSC's block at the top of the profile, after any using statements
@@ -824,10 +849,13 @@ param(
         $text = ''
         $encoding = New-Object Text.UTF8Encoding $false
         $backup = $null
+        $expected = ''
         if (-not $created) {
+            Assert-ProfileNotLink $Path
             try { $read = Read-ProfileText $Path } catch { throw "$Path is not UTF-8 or UTF-16 text, so SSC did not change it." }
             $text = $read.Text
             $encoding = $read.Encoding
+            $expected = $read.Sha256
             if ($text.Contains($block[0])) { return $null }
             $errors = $null
             $ast = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$errors)
@@ -857,25 +885,36 @@ param(
         $errors = $null
         [void][Management.Automation.Language.Parser]::ParseInput($new, [ref]$null, [ref]$errors)
         if ($errors) { throw "$Path would not parse with SSC's block ($($errors[0].Message)), so SSC did not change it." }
-        Write-ProfileText $Path $new $encoding
+        Write-ProfileText $Path $new $encoding $expected
         return @{ Created = $created; Backup = $backup }
     }
 
     # Takes SSC's block out of the profile again; removes the file if SSC
-    # created it and nothing else is in it.
+    # created it and nothing else is in it. Only SSC's block exactly as SSC
+    # wrote it is removed: a block with lines changed inside it is left, with
+    # a message (throws), so -Restore keeps it in the record and can retry.
     function Remove-SscProfileBlock([string]$Path, [bool]$Created) {
         if (-not (Test-Path -LiteralPath $Path)) { return }
         $read = Read-ProfileText $Path
         $block = Get-SscProfileBlock
-        $start = $read.Text.IndexOf($block[0])
+        $start = $read.Text.IndexOf($block[0], [StringComparison]::Ordinal)
         if ($start -lt 0) { return }
-        $end = $read.Text.IndexOf($block[-1], $start)
-        if ($end -lt 0) { throw "SSC's block in $Path has no end line; remove it yourself." }
+        $end = $read.Text.IndexOf($block[-1], $start, [StringComparison]::Ordinal)
+        if ($end -lt 0) { throw "SSC's block in $Path has no end line, so SSC left it; remove it yourself." }
         $end += $block[-1].Length
+        $lines = @($read.Text.Substring($start, $end - $start) -split "`r?`n")
+        if (($lines -join "`n") -cne ($block -join "`n")) {
+            throw "SSC's block in $Path was changed after SSC added it, so SSC left it. Move your lines out of it (or remove it yourself), then run -Restore again."
+        }
+        Assert-ProfileNotLink $Path
         if ($read.Text.Substring($end).StartsWith("`r`n")) { $end += 2 } elseif ($read.Text.Substring($end).StartsWith("`n")) { $end += 1 }
         $text = $read.Text.Remove($start, $end - $start)
-        if ($Created -and -not $text.Trim()) { Remove-Item -LiteralPath $Path -Force; return }
-        Write-ProfileText $Path $text $read.Encoding
+        if ($Created -and -not $text.Trim()) {
+            if ((Get-Sha256 $Path) -ne $read.Sha256) { throw "$Path changed while SSC was working on it, so SSC did not change it." }
+            Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+            return
+        }
+        Write-ProfileText $Path $text $read.Encoding $read.Sha256
     }
 
     # SSC's release archive, downloaded once per run, checked against its
@@ -982,14 +1021,35 @@ param(
             $result.Problems += "PowerShell 7 runs as $($details.Architecture), not native $Architecture."
         }
         $folder = Join-Path $stateFolder 'powershell'
-        New-Item -ItemType Directory -Path $folder -Force | Out-Null
         $source = Join-Path (Get-SscArchive) 'config\powershell'
-        foreach ($file in 'profile.ps1', 'ssc.omp.json') { Copy-Item -LiteralPath (Join-Path $source $file) -Destination (Join-Path $folder $file) -Force }
-        # Recorded before the profile changes, so -Restore finds the block
-        # even after an interruption (it removes only SSC's marked block).
+        # Recorded before anything changes, so -Restore finds the block and
+        # the files even after an interruption (it removes only SSC's own).
         if (-not $Record.powershell -or $Record.powershell.profile -ne $details.Profile) {
-            $Record.powershell = @{ profile = $details.Profile; created = -not (Test-Path -LiteralPath $details.Profile); backup = $null }
+            $files = if ($Record.powershell) { $Record.powershell.files } else { @{} }
+            $Record.powershell = @{ profile = $details.Profile; created = -not (Test-Path -LiteralPath $details.Profile); backup = $null; files = $files }
             Save-SscRecord $Record
+        }
+        if ($null -eq $Record.powershell.files) { $Record.powershell.files = @{} }
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        # SSC's profile files are replaced only while they are SSC's: the
+        # record has what SSC wrote. A file changed since, or one that was
+        # there before SSC, stays as it is.
+        foreach ($name in 'profile.ps1', 'ssc.omp.json') {
+            $path = Join-Path $folder $name
+            $bytes = [IO.File]::ReadAllBytes((Join-Path $source $name))
+            $sha = Get-Sha256Bytes $bytes
+            $owned = "$($Record.powershell.files[$name])"
+            $current = if (Test-Path -LiteralPath $path) { Get-Sha256 $path } else { '' }
+            if ($current -and $current -ne $sha -and $current -ne $owned) {
+                $result.Problems += "$path is not what SSC wrote, so SSC left it. Your own settings go in profile.local.ps1 next to it; for SSC's version, delete $path and run SSC again."
+                continue
+            }
+            if ($current -eq $sha -and -not $owned) { continue }
+            if ($owned -ne $sha) {
+                $Record.powershell.files[$name] = $sha
+                Save-SscRecord $Record
+            }
+            if ($current -ne $sha) { Write-SscFile $path $bytes }
         }
         try {
             $added = Add-SscProfileBlock $details.Profile (Join-Path $stateFolder 'Backups')
