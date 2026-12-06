@@ -644,6 +644,41 @@ native_pwsh() {
   [[ $found != /mnt/* ]]
 }
 
+# ssc update from an earlier release (issue #71): where the system's own
+# PowerShell 7 is installed and no choice is recorded, ask once, in a
+# terminal, before the download. No is recorded by the update itself. Yes
+# leaves the update as it is and sets PowerShell 7 up afterwards in a run of
+# its own (expand_powershell), so a problem there cannot undo the update.
+offer_powershell() {
+  local argument
+  for argument in ${passed[@]+"${passed[@]}"}; do
+    case $argument in --powershell | --no-powershell) return 0 ;; esac
+  done
+  [[ ! -e $data/powershell.json ]] && native_pwsh && interactive || return 0
+  printf '\n'
+  explain 'New in this release: PowerShell 7 is installed, and SSC can set it up too:'
+  explain 'the same prompt, shortcuts and system overview. Zsh stays your shell.'
+  ask 'Set up PowerShell 7 as well? [y/N] '
+  case "$answer" in
+    y|Y|yes|YES) powershell_next=yes; options+=(--powershell-next) ;;
+    *) options+=(--no-powershell) ;;
+  esac
+}
+
+# After a successful update: PowerShell 7 with the installer copy the update
+# kept, as ssc update --powershell does. Its own backup and rollback; on
+# failure the update stays done and this says how to try again.
+expand_powershell() {
+  [[ $powershell_next == yes ]] || return 0
+  section 'PowerShell 7'
+  if [[ -r $data/installer/install.py ]] &&
+    "$python" -B -E -s "$data/installer/install.py" update --yes --powershell <&3; then
+    return 0
+  fi
+  printf '%sPowerShell 7 was not set up.%s Your SSC update is complete and stays as it is.\n' "$S_WARN" "$S_RESET"
+  printf 'To try again: %sssc update --powershell%s\n' "$S_CMD" "$S_RESET"
+}
+
 ask() {  # ask PROMPT -> sets $answer; Ctrl+D cancels.
   printf '%s' "$1"
   read -r answer <&3 || { printf '\nCanceled.\n'; result canceled; exit 0; }
@@ -662,7 +697,7 @@ main() {
   # With curl URL | bash, stdin is the script itself. Read answers from the
   # terminal instead, without replacing the stdin bash reads the script from.
   if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then exec 3</dev/tty; fi
-  local system data action options=() installed='' python='' clt_wanted='' clt_background=''
+  local system data action options=() installed='' python='' clt_wanted='' clt_background='' powershell_next=''
   got_by_get=()  # What this run installed before the installer starts: homebrew, python-brew, ...
   # Touch ID for sudo (issue #34): --touch-id or --no-touch-id decide; get.sh
   # passes the other arguments on to install.py.
@@ -700,6 +735,7 @@ main() {
     printf 'Updating Sexy Shell Config from %s to %s.\n' "${installed:-an earlier version}" "$SSC_VERSION"
     action=update
     options=(update --yes)
+    offer_powershell
   else
     banner
     printf '  1) Install or update\n'
@@ -826,6 +862,7 @@ main() {
   result "$action"
   if [[ $action == update ]]; then
     update_summary "$installed" "$started"
+    expand_powershell
   fi
   if [[ $action == install ]]; then
     # install.py ends with the next step (exec zsh -l) and the first commands to

@@ -1315,6 +1315,9 @@ def main():
                         help="Turn on Touch ID for sudo after installing (macOS 14 and later; asks for the "
                              "password unless sudo is still authorized). Off unless given; never remembered.")
     # From get.sh: what it installed in this run before starting the installer.
+    # get.sh sets up PowerShell 7 in a step of its own after this update (#71),
+    # so this run does not suggest it.
+    parser.add_argument("--powershell-next", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--installed-by-get", action="append", default=[], help=argparse.SUPPRESS,
                         choices=("homebrew", "command-line-tools", "python-apt", "python-brew"))
     # From get.sh: keep this copy as the installer for later runs (#48, SSC-A03).
@@ -1605,7 +1608,7 @@ def main():
         if note:
             powershell_plan.notes.append(note)
     # pwsh is there, but no choice was made or recorded (ssc update asks nothing).
-    suggest = pwsh_found and powershell is None and args.command in ("install", "update")
+    suggest = pwsh_found and powershell is None and args.command in ("install", "update") and not args.powershell_next
     show_powershell(powershell_plan, data, args.command, suggest)
     if args.command == "uninstall" and manifest:
         # Only text to copy: nothing is removed, and nothing is asked.

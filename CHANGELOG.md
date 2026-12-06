@@ -73,6 +73,9 @@ computer is sent.
   loaded from a marked block at the top of PowerShell's own profile, so your
   settings still win. Zsh stays your shell. `ssc update --powershell` or
   `--no-powershell` changes the choice later; it is remembered.
+- Updating from an earlier release asks the same question once (#71). Yes
+  sets PowerShell 7 up after the update, as a step of its own: if that step
+  fails, the update stays done and SSC says how to try again.
 - The profile change is part of SSC's usual backup and rollback, and
   `ssc restore` takes it out again, also without `pwsh`. SSC changes only
   what is still as it wrote it: an edited block, a changed SSC file or a
