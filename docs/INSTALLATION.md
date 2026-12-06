@@ -159,11 +159,14 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
 
 To review it first, download it and check it against the release's
 `SHA256SUMS`. This block runs nothing it downloads, and it stops with an error
-when the file does not match:
+when a download or a read fails or the file does not match (files left from an
+earlier attempt are removed first):
 
 ```powershell
 & {
+    $ErrorActionPreference = 'Stop'
     $base = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download'
+    Remove-Item -LiteralPath ssc-get.ps1, SHA256SUMS -ErrorAction Ignore
     irm "$base/get.ps1" -OutFile ssc-get.ps1
     irm "$base/SHA256SUMS" -OutFile SHA256SUMS
     $line = @(Get-Content SHA256SUMS | Where-Object { $_ -match '^[0-9a-f]{64}  get\.ps1$' })
