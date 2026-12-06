@@ -34,6 +34,23 @@
 - On a Mac, Oh My Posh comes from Homebrew. Ubuntu and Debian have no package
   for it, so PowerShell keeps its own prompt there unless you install it.
 
+### Dependencies (#74)
+
+- Every pin and package name the installer uses (the Oh My Zsh,
+  Powerlevel10k and fzf commits, the Fastfetch package and its checksums, the
+  Homebrew, APT and WinGet package names) is in one reviewed file,
+  `dependencies.json`, in the release archive. Their values did not change.
+  A damaged file stops install and update before anything changes; restore
+  does not need it.
+- Installing without `--with-tools` upgrades nothing: the setting SSC gave
+  Homebrew for that was not one Homebrew knows, so it now uses Homebrew's
+  documented `HOMEBREW_NO_INSTALL_UPGRADE`. On Windows, WinGet gets
+  `--no-upgrade`, so a tool that is installed but not found on PATH is not
+  upgraded either.
+- `python3 ~/.local/share/ssc/installer/dependencies.py observe` shows,
+  without changing anything, which versions are installed, whether SSC
+  installed them and where each command comes from. It prints no paths.
+
 ### Ubuntu and Debian on ARM64 (#38)
 
 - SSC installs on 64-bit ARM (aarch64) Ubuntu and Debian as on x86-64. Where
