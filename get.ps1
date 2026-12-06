@@ -2,16 +2,22 @@
 #
 #   irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.ps1 | iex
 #
-# SSC configures Zsh, so on Windows it runs in a WSL2 Linux distribution
-# (Ubuntu or Debian), set up by the same get.sh as on Linux: this script only
-# prepares Windows and hands over to it. Each step that changes Windows asks
-# first and can be declined:
+# It configures, as you choose from a numbered list:
+#   - PowerShell 7 on Windows (issue #38): the missing native tools with
+#     WinGet (PowerShell 7, Oh My Posh, Git, Fastfetch, zoxide, fzf, eza where
+#     there is a native build), SSC's profile in its own folder, and one marked
+#     block in PowerShell 7's profile that loads it. No WSL needed.
+#   - Zsh in a WSL2 Linux distribution (Ubuntu or Debian), set up by the same
+#     get.sh as on Linux: this script prepares Windows and hands over to it.
+# Windows on x86-64 and on ARM64; packages are native builds for the CPU.
+# Each step that changes Windows asks first and can be declined:
 #   - WSL itself, if missing (wsl.exe asks Windows for administrator rights;
 #     this script never runs elevated), a restart, and, if you agree, one
 #     automatic start of this script after you sign in again;
 #   - a new Ubuntu or Debian distribution, if you want one;
+#   - the missing packages for PowerShell 7, after one list of them;
 #   - after SSC is installed: the MesloLGS NF fonts for your account and a
-#     Windows Terminal profile for the distribution (a separate file; your
+#     Windows Terminal profile for each environment (a separate file; your
 #     Terminal settings file is not changed).
 # The release workflow pins the version and the SHA-256 of get.sh and of the
 # release archive below; nothing downloaded runs or is installed unless it
@@ -23,7 +29,11 @@
 #   & ([scriptblock]::Create((Get-Content -Raw ssc-get.ps1))) -DryRun
 #
 # Options: -DryRun shows what would happen and changes nothing.
-# -Distribution NAME skips the choice. -Restore removes SSC's Windows changes.
+# -PowerShell and -Distribution NAME choose without the list (one or both).
+# -WithTools adds optional command-line tools to PowerShell 7 on Windows (jq,
+# ripgrep, fd, bat, lazygit), like --with-tools on macOS and Linux.
+# -Restore removes SSC's Windows changes; WinGet packages stay, with the
+# commands to remove them.
 # Written for Windows PowerShell 5.1 and PowerShell 7, ASCII only. It never
 # calls exit (that would close the window with irm | iex), changes no
 # execution policy and keeps its variables in a script block.
@@ -36,8 +46,10 @@
 param(
     [switch]$DryRun,
     [string]$Distribution,
+    [switch]$PowerShell,
     [switch]$Restore,
-    [switch]$Resume
+    [switch]$Resume,
+    [switch]$WithTools
 )
 
 & {
@@ -56,6 +68,7 @@ param(
     $resumeName = 'SexyShellConfigResume'
     $runOnce = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
     $fontRegistry = 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
+    $lxssRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
 
     function Say([string]$Text, [string]$Color) {
         if ($Color -and -not $env:NO_COLOR) { Write-Host $Text -ForegroundColor $Color } else { Write-Host $Text }
@@ -170,19 +183,39 @@ param(
     # first-run setup). -1 when WSL does not list it; 0 is root, as in a
     # distribution that was installed but never opened.
     function Get-WslDefaultUid([string]$Name) {
-        $root = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
-        foreach ($entry in @(Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
+        $properties = Get-WslRegistration $Name
+        if (-not $properties) { return -1 }
+        if ($null -ne $properties.PSObject.Properties['DefaultUid']) { return [int]$properties.DefaultUid }
+        return 0
+    }
+
+    # A distribution's entry in WSL's registry, read without starting it.
+    function Get-WslRegistration([string]$Name) {
+        foreach ($entry in @(Get-ChildItem -LiteralPath $lxssRoot -ErrorAction SilentlyContinue)) {
             $properties = Get-ItemProperty -LiteralPath $entry.PSPath -ErrorAction SilentlyContinue
-            if ($properties -and $properties.DistributionName -eq $Name) {
-                if ($null -ne $properties.PSObject.Properties['DefaultUid']) { return [int]$properties.DefaultUid }
-                return 0
-            }
+            if ($properties -and $properties.DistributionName -eq $Name) { return $properties }
         }
-        return -1
+        return $null
+    }
+
+    # Which system a distribution is, as far as the registry tells without
+    # starting it: a Flavor value where WSL records one, else the Store
+    # package (Canonical's Ubuntu, Debian's Debian). '' when it does not say,
+    # as for an imported distribution: that one is checked once chosen.
+    function Get-WslFlavor([string]$Name) {
+        $properties = Get-WslRegistration $Name
+        if (-not $properties) { return '' }
+        $flavor = $properties.PSObject.Properties['Flavor']
+        if ($flavor -and $flavor.Value) { return ([string]$flavor.Value).ToLowerInvariant() }
+        $package = $properties.PSObject.Properties['PackageFamilyName']
+        if ($package -and ([string]$package.Value) -like 'CanonicalGroupLimited.*') { return 'ubuntu' }
+        if ($package -and ([string]$package.Value) -like 'TheDebianProject.*') { return 'debian' }
+        return ''
     }
 
     # One read-only look inside a set-up WSL2 distribution: its ID and
-    # whether curl is there. No quotes: Windows PowerShell 5.1 does not escape
+    # whether curl is there. It starts the distribution, so it runs only for
+    # one the user chose. No quotes: Windows PowerShell 5.1 does not escape
     # double quotes for native programs.
     function Get-WslDetails([string]$Wsl, [string]$Name) {
         $probe = '. /etc/os-release 2>/dev/null; echo id=${ID:-unknown}; command -v curl >/dev/null && echo curl=yes || echo curl=no'
@@ -300,14 +333,15 @@ param(
     # from the name (SHA-256, not MD5, which FIPS mode refuses). SSC keeps the
     # Terminal's colors and sets only the font; it does not make the profile
     # the default.
-    function Get-TerminalFragment([string]$Name) {
+    function Get-TerminalFragment([string]$Name, [string]$CommandLine) {
+        if (-not $CommandLine) { $CommandLine = "wsl.exe --distribution $Name --cd ~" }
         $sha = [Security.Cryptography.SHA256]::Create()
         try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("sexy-shell-config:$Name")) } finally { $sha.Dispose() }
         $guid = '{' + ([guid]::new([byte[]]$hash[0..15])).ToString() + '}'
         $fragment = @{ profiles = @(@{
             guid = $guid
             name = "Sexy Shell Config - $Name"
-            commandline = "wsl.exe --distribution $Name --cd ~"
+            commandline = $CommandLine
             font = @{ face = 'MesloLGS NF' }
         }) }
         return ConvertTo-Json -InputObject $fragment -Depth 5
@@ -317,15 +351,17 @@ param(
         return [bool](Get-Command wt.exe -ErrorAction SilentlyContinue) -or
             (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal'))
     }
-    # Writes SSC's fragment for NAME and returns its path. A file already
-    # there is replaced only when the record lists it and it still has what
-    # SSC wrote; any other file is left as it is and $null is returned, also
-    # one with SSC's content that was there before SSC. The record entry is
-    # saved before the file is written.
-    function Install-TerminalProfile([string]$Name, $Record) {
+    # Writes SSC's fragment for NAME (COMMANDLINE and FILE as for
+    # Get-TerminalFragment; FILE defaults to NAME.json) and returns its path.
+    # A file already there is replaced only when the record lists it and it
+    # still has what SSC wrote; any other file is left as it is and $null is
+    # returned, also one with SSC's content that was there before SSC. The
+    # record entry is saved before the file is written.
+    function Install-TerminalProfile([string]$Name, $Record, [string]$CommandLine, [string]$File) {
         $folder = Get-TerminalFolder
-        $path = Join-Path $folder "$($Name.ToLowerInvariant()).json"
-        $bytes = (New-Object Text.UTF8Encoding $false).GetBytes((Get-TerminalFragment $Name))
+        if (-not $File) { $File = "$($Name.ToLowerInvariant()).json" }
+        $path = Join-Path $folder $File
+        $bytes = (New-Object Text.UTF8Encoding $false).GetBytes((Get-TerminalFragment $Name $CommandLine))
         $sha = Get-Sha256Bytes $bytes
         $entry = @($Record.profiles | Where-Object { $_.file -eq $path })[0]
         if (Test-Path -LiteralPath $path) {
@@ -351,16 +387,29 @@ param(
 
     # What SSC changed in Windows, for -Restore: each font file and its
     # registry value, and each Terminal fragment, with the SHA-256 of what
-    # SSC wrote. Only what was not there before is recorded, and each entry
-    # is saved before its change is made, so an interrupted run can still be
+    # SSC wrote; the WinGet packages it installed; its block in PowerShell 7's
+    # profile. Only what was not there before is recorded, and each entry is
+    # saved before its change is made, so an interrupted run can still be
     # undone; -Restore removes a file or value only while it is still SSC's.
     # A record that cannot be read throws: nothing is changed then.
     function Read-SscRecord {
-        if (-not (Test-Path -LiteralPath $recordPath)) { return @{ fonts = @(); profiles = @() } }
-        $text = [IO.File]::ReadAllText($recordPath)
-        $saved = ConvertFrom-Json -InputObject $text -ErrorAction Stop
+        $record = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null }
+        if (-not (Test-Path -LiteralPath $recordPath)) { return $record }
+        $saved = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($recordPath)) -ErrorAction Stop
         if ($null -eq $saved) { throw 'it is empty' }
-        return @{ fonts = @($saved.fonts | Where-Object { $_ }); profiles = @($saved.profiles | Where-Object { $_ }) }
+        $record.fonts = @($saved.fonts | Where-Object { $_ })
+        $record.profiles = @($saved.profiles | Where-Object { $_ })
+        $record.packages = @($saved.packages | Where-Object { $_ })
+        if ($saved.powershell -and $saved.powershell.profile) {
+            # files: the SHA-256 of each of SSC's PowerShell files as SSC wrote it.
+            $files = @{}
+            if ($saved.powershell.files) { foreach ($item in $saved.powershell.files.PSObject.Properties) { $files[$item.Name] = "$($item.Value)" } }
+            $record.powershell = @{ profile = $saved.powershell.profile; created = [bool]$saved.powershell.created; backup = $saved.powershell.backup; files = $files }
+        }
+        return $record
+    }
+    function Test-RecordEmpty($Record) {
+        return -not ($Record.fonts.Count -or $Record.profiles.Count -or $Record.packages.Count -or $Record.powershell)
     }
     # Written to a new file, then renamed over the old one, so a failed write
     # leaves the previous record.
@@ -417,54 +466,41 @@ param(
     # MesloLGS NF from the release archive, whose SHA-256 is pinned above, and
     # their names are fixed, so System.Drawing is not needed.
     function Install-SscFonts($Record) {
-        $temp = Join-Path ([IO.Path]::GetTempPath()) ("ssc-" + [guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $temp -Force | Out-Null
-        try {
-            $archive = Join-Path $temp 'ssc.tar.gz'
-            $ProgressPreference = 'SilentlyContinue'
-            Invoke-WebRequest -Uri "$releaseUrl/ssc-$version.tar.gz" -OutFile $archive -UseBasicParsing -TimeoutSec 120
-            if ((Get-Sha256 $archive) -ne $archiveSha256.ToLowerInvariant()) {
-                throw 'The SSC archive does not match its checksum; no font was installed.'
-            }
-            $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-            & $tar -xzf $archive -C $temp "ssc-$version/fonts/meslo"
-            if ($LASTEXITCODE -ne 0) { throw "tar.exe could not unpack the fonts (exit code $LASTEXITCODE)." }
-            $folder = Get-FontFolder
-            New-Item -ItemType Directory -Path $folder -Force | Out-Null
-            if (-not (Test-Path -LiteralPath $fontRegistry)) { New-Item -Path $fontRegistry -Force | Out-Null }
-            foreach ($font in $fonts) {
-                $target = Join-Path $folder "$font.ttf"
-                $name = "$font (TrueType)"
-                # A font file or a registration already there is left as it is.
-                if ((Test-Path -LiteralPath $target) -or
-                        $null -ne (Get-ItemProperty -LiteralPath $fontRegistry -Name $name -ErrorAction SilentlyContinue)) { continue }
-                $source = Join-Path $temp "ssc-$version\fonts\meslo\$font.ttf"
-                $Record.fonts += @{ file = $target; name = $name; sha256 = (Get-Sha256 $source) }
-                Save-SscRecord $Record
-                Copy-Item -LiteralPath $source -Destination $target
-                New-ItemProperty -LiteralPath $fontRegistry -Name $name -Value $target -PropertyType String | Out-Null
-            }
-        } finally {
-            Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+        $source = Join-Path (Get-SscArchive) 'fonts\meslo'
+        $folder = Get-FontFolder
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        if (-not (Test-Path -LiteralPath $fontRegistry)) { New-Item -Path $fontRegistry -Force | Out-Null }
+        foreach ($font in $fonts) {
+            $target = Join-Path $folder "$font.ttf"
+            $name = "$font (TrueType)"
+            # A font file or a registration already there is left as it is.
+            if ((Test-Path -LiteralPath $target) -or
+                    $null -ne (Get-ItemProperty -LiteralPath $fontRegistry -Name $name -ErrorAction SilentlyContinue)) { continue }
+            $file = Join-Path $source "$font.ttf"
+            $Record.fonts += @{ file = $target; name = $name; sha256 = (Get-Sha256 $file) }
+            Save-SscRecord $Record
+            Copy-Item -LiteralPath $file -Destination $target
+            New-ItemProperty -LiteralPath $fontRegistry -Name $name -Value $target -PropertyType String | Out-Null
         }
     }
 
-    # -Restore: removes only what SSC recorded (its fonts and Terminal
-    # profiles) and a pending automatic continuation. WSL, its distributions
-    # and everything inside Linux stay; inside Linux, ssc restore undoes SSC.
-    # A file or registry value is removed only while it is still what SSC
-    # wrote; one changed since is left and named. What could not be removed
-    # stays in the record for the next -Restore.
+    # -Restore: removes only what SSC recorded (its fonts, Terminal profiles,
+    # PowerShell profile block and files) and a pending automatic
+    # continuation. WinGet packages stay, with the commands to remove them;
+    # WSL, its distributions and everything inside Linux stay too. Inside
+    # Linux, ssc restore undoes SSC. A file or registry value is removed only
+    # while it is still what SSC wrote; one changed since is left and named.
+    # What could not be removed stays in the record for the next -Restore.
     function Restore-WindowsSetup {
         $pending = (Get-ItemProperty -Path $runOnce -ErrorAction SilentlyContinue).$resumeName
         if ($pending -and $DryRun) { Say 'Would cancel the automatic continuation after the next sign-in' }
         elseif ($pending) { Clear-ResumeAfterReboot }
         try { $record = Read-SscRecord } catch {
-            Say "SSC cannot read its record $recordPath ($($_.Exception.Message)), so it removes no font or Terminal profile." Yellow
+            Say "SSC cannot read its record $recordPath ($($_.Exception.Message)), so it removes nothing." Yellow
             $global:LASTEXITCODE = 1
             return
         }
-        $left = @{ fonts = @(); profiles = @() }
+        $left = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null }
         $kept = @()
         foreach ($entry in $record.profiles) {
             $path = "$($entry.file)"
@@ -499,17 +535,642 @@ param(
             if ($removeFile) { try { Remove-Item -LiteralPath $file -Force -ErrorAction Stop } catch { $failed = $true } }
             if ($failed) { $left.fonts += $entry }
         }
+        # SSC's block and profile files, each only while it is as SSC wrote
+        # it; your profile.local.ps1 next to them stays. What could not be
+        # removed stays in the record, so -Restore can try again.
+        $folder = Join-Path $stateFolder 'powershell'
+        if ($record.powershell) {
+            $blockLeft = $false
+            if ($DryRun) {
+                Say "Would remove SSC's block from $($record.powershell.profile)"
+            } else {
+                try { Remove-SscProfileBlock $record.powershell.profile $record.powershell.created }
+                catch { Say "$($_.Exception.Message)" Yellow; $blockLeft = $true }
+            }
+            $files = @{}
+            foreach ($name in 'profile.ps1', 'ssc.omp.json') {
+                $path = Join-Path $folder $name
+                $owned = "$($record.powershell.files[$name])"
+                if (-not $owned -or -not (Test-Path -LiteralPath $path)) { continue }
+                if ((Get-Sha256 $path) -ne $owned) { $kept += $path; continue }
+                if ($DryRun) { Say "Would remove $path"; continue }
+                try { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+                catch { Say "SSC could not remove $path ($($_.Exception.Message))." Yellow; $files[$name] = $owned }
+            }
+            if ($blockLeft -or $files.Count) {
+                $left.powershell = @{ profile = $record.powershell.profile; created = $record.powershell.created; backup = $record.powershell.backup; files = $files }
+            }
+        }
+        if (-not $DryRun -and (Test-Path -LiteralPath $folder) -and -not @(Get-ChildItem -LiteralPath $folder -Force).Count) {
+            Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
+        }
+        if ($record.packages.Count) {
+            Say 'SSC installed these with WinGet. They stay; to remove any you do not use, run:'
+            foreach ($id in $record.packages) { Say "  winget uninstall --id $id --exact" Cyan }
+        }
         foreach ($item in $kept) { Say "Left: $item changed after SSC added it, so it is yours now." Yellow }
         if ($DryRun) { $global:LASTEXITCODE = 0; return }
-        if ($left.fonts.Count -or $left.profiles.Count) {
+        if (-not (Test-RecordEmpty $left)) {
             try { Save-SscRecord $left } catch { Say "SSC could not update $recordPath ($($_.Exception.Message))." Yellow }
-            Say 'Some files or registry values could not be removed (a font in use, say). Close Windows Terminal (or sign out), then run -Restore again.' Yellow
+            if ($left.fonts.Count -or $left.profiles.Count) { Say 'Some files or registry values could not be removed (a font in use, say). Close Windows Terminal (or sign out), then run -Restore again.' Yellow }
+            if ($left.powershell) { Say "Some of SSC's PowerShell 7 changes are still there (see above). Once that is sorted out, run -Restore again." Yellow }
             $global:LASTEXITCODE = 1
         } else {
             $global:LASTEXITCODE = 0
             Remove-Item -LiteralPath $recordPath -Force -ErrorAction SilentlyContinue
             Say "SSC's Windows changes are removed. WSL and your Linux distributions are unchanged." Green
         }
+    }
+
+    function Join-Done([string[]]$Items) {
+        if ($Items.Count -le 1) { return "$Items" }
+        return ($Items[0..($Items.Count - 2)] -join ', ') + ' and ' + $Items[-1]
+    }
+
+    # A program's captured output and exit code. Windows PowerShell 5.1 turns
+    # stderr into errors, which 'Stop' would throw, so this continues on them.
+    function Invoke-NativeText([string]$FilePath, [string[]]$Arguments) {
+        $ErrorActionPreference = 'Continue'
+        $output = & $FilePath @Arguments 2>&1 | ForEach-Object { "$_" }
+        return @{ Lines = @($output); Code = $LASTEXITCODE }
+    }
+
+    # ---- Choosing what to configure (issue #38) ----
+
+    # The entries chosen in a numbered menu of COUNT entries, in menu order and
+    # without duplicates; an empty list for X (cancel); $null when the answer is
+    # not valid, so the menu asks again. A means all. Numbers can be separated
+    # by commas, semicolons or spaces, mixed. With at most nine entries, digits
+    # can also be written together (123); with ten or more, 12 is entry 12.
+    # The answer is only parsed, never run.
+    function ConvertFrom-SscSelection([string]$Text, [int]$Count) {
+        $value = "$Text".Trim()
+        if ($value -cmatch '^[Xx]$') { return , @() }
+        if ($value -cmatch '^[Aa]$') { return , @(1..$Count) }
+        if ($value -notmatch '^[0-9,;\s]+$' -or $value -notmatch '[0-9]') { return $null }
+        $chosen = New-Object 'System.Collections.Generic.SortedSet[int]'
+        foreach ($token in ($value -split '[,;\s]+')) {
+            if (-not $token) { continue }
+            $numbers = @()
+            if ($Count -le 9) {
+                foreach ($digit in $token.ToCharArray()) { $numbers += [int]"$digit" }
+            } else {
+                $number = 0
+                if (-not [int]::TryParse($token, [ref]$number)) { return $null }
+                $numbers += $number
+            }
+            foreach ($number in $numbers) {
+                if ($number -lt 1 -or $number -gt $Count) { return $null }
+                [void]$chosen.Add($number)
+            }
+        }
+        return , @($chosen)
+    }
+
+    # Shows the menu and asks until the answer is valid. Writes the chosen
+    # numbers to the pipeline, or nothing to cancel (X, or the end of input):
+    # callers collect them with @(...).
+    function Read-SscSelection([string[]]$Labels) {
+        Say 'Which environments would you like to configure?'
+        for ($i = 0; $i -lt $Labels.Count; $i++) { Say "  $($i + 1)) $($Labels[$i])" }
+        Say '  A) All available targets'
+        Say '  X) Cancel'
+        if ($Labels.Count -ge 10) { Say '  Separate numbers with commas or spaces: 12 means entry 12.' DarkGray }
+        while ($true) {
+            Reset-TerminalInputMode
+            $answer = Read-Host 'Select environments'
+            if ($null -eq $answer) { return }
+            $numbers = ConvertFrom-SscSelection $answer $Labels.Count
+            if ($null -ne $numbers) { return $numbers }
+            Say '  Enter numbers from the list (for example 1,2), A for all, or X to cancel.' Yellow
+        }
+    }
+
+    # ---- PowerShell 7 on Windows (issue #38): WinGet, native builds ----
+
+    # WinGet's architecture name for native 64-bit Windows; $null for others.
+    function ConvertTo-PackageArchitecture([string]$Native) {
+        switch ($Native) {
+            'AMD64' { return 'x64' }
+            'ARM64' { return 'arm64' }
+        }
+        return $null
+    }
+
+    # The packages for PowerShell 7 on Windows, by exact ID in the winget
+    # source. Their manifests (checked 2026-12-06) have native x64 and ARM64
+    # installers: PowerShell and Oh My Posh are MSIX packages (installed for
+    # the current user), Fastfetch, zoxide and fzf portable zips, Git has a
+    # per-user installer. eza has an x64 build only: on Windows on ARM, the
+    # profile lists files without it. Family: the MSIX package family.
+    function Get-SscPackageList {
+        $both = @('x64', 'arm64')
+        return @(
+            [pscustomobject]@{ Id = 'Microsoft.PowerShell'; Name = 'PowerShell 7'; Command = 'pwsh'; Architectures = $both; Options = @(); Family = 'Microsoft.PowerShell_8wekyb3d8bbwe' }
+            [pscustomobject]@{ Id = 'JanDeDobbeleer.OhMyPosh'; Name = 'Oh My Posh'; Command = 'oh-my-posh'; Architectures = $both; Options = @(); Family = 'ohmyposh.cli_96v55e8n804z4' }
+            [pscustomobject]@{ Id = 'Git.Git'; Name = 'Git'; Command = 'git'; Architectures = $both; Options = @('--scope', 'user'); Family = '' }
+            [pscustomobject]@{ Id = 'Fastfetch-cli.Fastfetch'; Name = 'Fastfetch'; Command = 'fastfetch'; Architectures = $both; Options = @(); Family = '' }
+            [pscustomobject]@{ Id = 'ajeetdsouza.zoxide'; Name = 'zoxide'; Command = 'zoxide'; Architectures = $both; Options = @(); Family = '' }
+            [pscustomobject]@{ Id = 'junegunn.fzf'; Name = 'fzf'; Command = 'fzf'; Architectures = $both; Options = @('--installer-type', 'portable'); Family = '' }
+            [pscustomobject]@{ Id = 'eza-community.eza'; Name = 'eza'; Command = 'eza'; Architectures = @('x64'); Options = @(); Family = '' }
+        )
+    }
+
+    # The optional tools of -WithTools, the Windows part of --with-tools. Their
+    # manifests (checked 2026-12-06, #67) have portable native x64 and ARM64
+    # builds, installed for the current user without administrator rights.
+    # Not here: Python (nothing in SSC for Windows needs it, and a Store alias
+    # named python.exe would hide whether it works), toilet (no Windows build)
+    # and Docker (needs administrator rights and its own setup).
+    function Get-SscExtraPackageList {
+        $both = @('x64', 'arm64')
+        return @(
+            [pscustomobject]@{ Id = 'jqlang.jq'; Name = 'jq'; Command = 'jq'; Architectures = $both; Options = @(); Family = '' }
+            [pscustomobject]@{ Id = 'BurntSushi.ripgrep.MSVC'; Name = 'ripgrep'; Command = 'rg'; Architectures = $both; Options = @(); Family = '' }
+            [pscustomobject]@{ Id = 'sharkdp.fd'; Name = 'fd'; Command = 'fd'; Architectures = $both; Options = @(); Family = '' }
+            [pscustomobject]@{ Id = 'sharkdp.bat'; Name = 'bat'; Command = 'bat'; Architectures = $both; Options = @(); Family = '' }
+            [pscustomobject]@{ Id = 'JesseDuffield.lazygit'; Name = 'lazygit'; Command = 'lazygit'; Architectures = $both; Options = @(); Family = '' }
+        )
+    }
+
+    # The CPU a Windows program is built for, from its PE header: x64, arm64
+    # (also ARM64X), x86, arm or other; $null if it is not a program. ARM64EC
+    # programs carry the x64 value and count as x64.
+    function Get-PeArchitecture([string]$Path) {
+        try {
+            $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        } catch { return $null }
+        try {
+            $reader = New-Object IO.BinaryReader($stream)
+            if ($stream.Length -lt 64 -or $reader.ReadUInt16() -ne 0x5A4D) { return $null }
+            $stream.Position = 0x3C
+            $offset = $reader.ReadInt32()
+            if ($offset -lt 64 -or $offset + 6 -gt $stream.Length) { return $null }
+            $stream.Position = $offset
+            if ($reader.ReadUInt32() -ne 0x4550) { return $null }
+            switch ([int]$reader.ReadUInt16()) {
+                0x8664 { return 'x64' }
+                0xAA64 { return 'arm64' }
+                0x014C { return 'x86' }
+                0x01C4 { return 'arm' }
+            }
+            return 'other'
+        } finally { $stream.Dispose() }
+    }
+
+    # The architecture of an installed MSIX package, from its full name
+    # (NAME_VERSION_ARCH__PUBLISHER) in the current user's package repository.
+    # Its command is an execution alias, which has no PE header to read.
+    function Get-MsixArchitecture([string]$Family) {
+        $name, $publisher = $Family -split '_', 2
+        $root = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages'
+        foreach ($key in @(Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
+            $parts = $key.PSChildName -split '_'
+            if ($parts.Count -eq 5 -and $parts[0] -eq $name -and $parts[4] -eq $publisher -and $parts[2] -ne 'neutral') {
+                return $parts[2].ToLowerInvariant()
+            }
+        }
+        return $null
+    }
+
+    # The package's command on PATH and the CPU it is built for.
+    function Find-SscTool($Package) {
+        $command = Get-Command $Package.Command -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $command) { return $null }
+        $path = $command.Source
+        $architecture = $null
+        if ($Package.Family -and (Split-Path $path -Parent) -like '*\Microsoft\WindowsApps') {
+            $architecture = Get-MsixArchitecture $Package.Family
+        }
+        if (-not $architecture) { $architecture = Get-PeArchitecture $path }
+        return [pscustomobject]@{ Path = $path; Architecture = $architecture }
+    }
+
+    # For each package: present (native or of unknown build), foreign (built
+    # for another CPU, so it runs emulated; kept, and not installed twice),
+    # missing, or unavailable (no native build). With -WithTools, the optional
+    # tools follow, marked Extra.
+    function Get-SscToolPlan([string]$Architecture) {
+        $packages = @(Get-SscPackageList | ForEach-Object { @{ Package = $_; Extra = $false } })
+        if ($WithTools) { $packages += @(Get-SscExtraPackageList | ForEach-Object { @{ Package = $_; Extra = $true } }) }
+        foreach ($entry in $packages) {
+            $package = $entry.Package
+            $found = Find-SscTool $package
+            $state = 'missing'
+            if ($found -and $found.Architecture -and $found.Architecture -ne 'other' -and $found.Architecture -ne $Architecture) { $state = 'foreign' }
+            elseif ($found) { $state = 'present' }
+            elseif ($package.Architectures -notcontains $Architecture) { $state = 'unavailable' }
+            [pscustomobject]@{ Package = $package; State = $state; Path = $found.Path; Architecture = $found.Architecture; Extra = $entry.Extra }
+        }
+    }
+
+    # WinGet when it works: App Installer's winget.exe answers --version.
+    function Get-WinGetPath {
+        $candidates = @()
+        $command = Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($command) { $candidates += $command.Source }
+        $candidates += Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+        foreach ($path in $candidates) {
+            if (-not (Test-Path -LiteralPath $path)) { continue }
+            try { if ((Invoke-NativeText $path @('--version')).Code -eq 0) { return $path } } catch { }
+        }
+        return $null
+    }
+
+    # Microsoft's documented fix when App Installer is on Windows but WinGet is
+    # not registered for this account: register it by its package family. No
+    # download and no administrator rights. Windows PowerShell runs it, whose
+    # Appx module works in every version. SSC does not install App Installer.
+    function Register-WinGet {
+        $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $code = Invoke-NativeConsole $powershell @('-NoProfile', '-NonInteractive', '-Command',
+            'Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe')
+        if ($code -ne 0) { Say "  Windows could not register App Installer (exit code $code)." Yellow }
+        return Get-WinGetPath
+    }
+
+    # One package, unattended: exact ID from the winget source, the native
+    # architecture, the package's own options (per-user scope where offered),
+    # no prompts. Returns WinGet's exit code. Without --no-upgrade, WinGet
+    # upgrades a package that is installed already but whose command SSC did
+    # not find (not on this session's PATH, say); SSC only adds what is missing.
+    function Install-WinGetPackage([string]$WinGet, $Package, [string]$Architecture) {
+        $arguments = @('install', '--id', $Package.Id, '--exact', '--source', 'winget', '--architecture', $Architecture) +
+            @($Package.Options) + @('--no-upgrade', '--silent', '--disable-interactivity', '--accept-package-agreements', '--accept-source-agreements')
+        return Invoke-NativeConsole $WinGet $arguments
+    }
+
+    # WinGet's codes for a package that is already installed.
+    function Test-AlreadyInstalled([int]$Code) { return $Code -eq -1978335189 -or $Code -eq -1978335135 }
+
+    # PATH for this session after installations: the current entries first,
+    # in their order, then the new entries of the saved machine and user PATH.
+    # Nothing is removed, so entries of this session stay.
+    function Merge-SscPath([string]$Current, [string]$Machine, [string]$User) {
+        $entries = [Collections.Generic.List[string]]::new()
+        $seen = @{}
+        foreach ($entry in @("$Current" -split ';') + @("$Machine" -split ';') + @("$User" -split ';')) {
+            $value = [Environment]::ExpandEnvironmentVariables($entry.Trim())
+            if (-not $value) { continue }
+            $key = $value.TrimEnd('\').ToLowerInvariant()
+            if ($seen.ContainsKey($key)) { continue }
+            $seen[$key] = $true
+            $entries.Add($value)
+        }
+        return $entries -join ';'
+    }
+    function Update-SscPath {
+        $env:Path = Merge-SscPath $env:Path ([Environment]::GetEnvironmentVariable('Path', 'Machine')) ([Environment]::GetEnvironmentVariable('Path', 'User'))
+    }
+
+    # ---- SSC's PowerShell profile ----
+
+    # The lines SSC adds to PowerShell 7's own profile: they load SSC's profile
+    # from SSC's folder, while it is there. ASCII, with no user-specific path.
+    function Get-SscProfileBlock {
+        return @(
+            '# >>> Sexy Shell Config >>>'
+            '# Added by SSC (get.ps1 -Restore removes it). Your settings after this block win.'
+            'if (Test-Path -LiteralPath "$env:LOCALAPPDATA\Sexy Shell Config\powershell\profile.ps1") { . "$env:LOCALAPPDATA\Sexy Shell Config\powershell\profile.ps1" }'
+            '# <<< Sexy Shell Config <<<'
+        )
+    }
+
+    # A profile file's text and the encoding to write it back with. No BOM is
+    # read as UTF-8, as PowerShell 7 does; invalid UTF-8 throws, so a file in
+    # another encoding is never rewritten.
+    function Read-ProfileText([string]$Path) {
+        $bytes = [IO.File]::ReadAllBytes($Path)
+        $encoding = New-Object Text.UTF8Encoding $false, $true
+        $skip = 0
+        if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $encoding = New-Object Text.UTF8Encoding $true, $true; $skip = 3 }
+        elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) { $encoding = New-Object Text.UnicodeEncoding $false, $true, $true; $skip = 2 }
+        elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF) { $encoding = New-Object Text.UnicodeEncoding $true, $true, $true; $skip = 2 }
+        return @{ Text = $encoding.GetString($bytes, $skip, $bytes.Length - $skip); Encoding = $encoding; Sha256 = (Get-Sha256Bytes $bytes) }
+    }
+    # Writes the profile in one step (Write-SscFile), and only while it still
+    # has EXPECTED, the SHA-256 SSC read it with ('' for a file that was not
+    # there): a change made meanwhile, in an editor say, is never overwritten.
+    function Write-ProfileText([string]$Path, [string]$Text, $Encoding, [string]$Expected) {
+        $now = if (Test-Path -LiteralPath $Path) { Get-Sha256 $Path } else { '' }
+        if ($now -ne $Expected) { throw "$Path changed while SSC was working on it, so SSC did not change it." }
+        $bytes = @($Encoding.GetPreamble()) + @($Encoding.GetBytes($Text))
+        Write-SscFile $Path ([byte[]]$bytes)
+    }
+    # A profile that is a symbolic link (to a dotfiles folder, say) is not
+    # replaced: writing would turn the link into a file.
+    function Assert-ProfileNotLink([string]$Path) {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        if ($item -and $item.LinkType -eq 'SymbolicLink') { throw "$Path is a symbolic link, so SSC did not change it." }
+    }
+
+    # Adds SSC's block at the top of the profile, after any using statements
+    # and param block (which must come first), so that the settings already in
+    # it run after SSC's and win. The file keeps its encoding and line endings,
+    # and a copy goes to BACKUPS first. Returns $null if the block is already
+    # there, else @{ Created; Backup }. A profile that does not parse is not changed.
+    function Add-SscProfileBlock([string]$Path, [string]$Backups) {
+        $block = Get-SscProfileBlock
+        $created = -not (Test-Path -LiteralPath $Path)
+        $text = ''
+        $encoding = New-Object Text.UTF8Encoding $false
+        $backup = $null
+        $expected = ''
+        if (-not $created) {
+            Assert-ProfileNotLink $Path
+            try { $read = Read-ProfileText $Path } catch { throw "$Path is not UTF-8 or UTF-16 text, so SSC did not change it." }
+            $text = $read.Text
+            $encoding = $read.Encoding
+            $expected = $read.Sha256
+            if ($text.Contains($block[0])) { return $null }
+            $errors = $null
+            $ast = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$errors)
+            if ($errors) { throw "$Path has a syntax error ($($errors[0].Message)), so SSC did not change it." }
+            $last = 0
+            foreach ($statement in @($ast.UsingStatements)) { if ($statement.Extent.EndOffset -gt $last) { $last = $statement.Extent.EndOffset } }
+            if ($ast.ParamBlock -and $ast.ParamBlock.Extent.EndOffset -gt $last) { $last = $ast.ParamBlock.Extent.EndOffset }
+            New-Item -ItemType Directory -Path $Backups -Force | Out-Null
+            $backup = Join-Path $Backups ('profile-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.ps1')
+            Copy-Item -LiteralPath $Path -Destination $backup -Force
+        } else {
+            New-Item -ItemType Directory -Path (Split-Path $Path -Parent) -Force | Out-Null
+            $last = 0
+        }
+        $newline = if ($text.Contains("`r`n") -or -not $text.Contains("`n")) { "`r`n" } else { "`n" }
+        $at = 0
+        if ($last -gt 0) {
+            $end = $text.IndexOf("`n", $last)
+            $rest = if ($end -lt 0) { $text.Substring($last) } else { $text.Substring($last, $end - $last) }
+            # Code on the same line after the param block or a using statement,
+            # or no line break after it: the block starts right there (its
+            # first line is a comment), so that code still comes after the
+            # block and -Restore gives back the exact bytes.
+            if ($end -lt 0 -or $rest.Trim()) { $at = $last } else { $at = $end + 1 }
+        }
+        $new = $text.Insert($at, ($block -join $newline) + $newline)
+        $errors = $null
+        [void][Management.Automation.Language.Parser]::ParseInput($new, [ref]$null, [ref]$errors)
+        if ($errors) { throw "$Path would not parse with SSC's block ($($errors[0].Message)), so SSC did not change it." }
+        Write-ProfileText $Path $new $encoding $expected
+        return @{ Created = $created; Backup = $backup }
+    }
+
+    # Takes SSC's block out of the profile again; removes the file if SSC
+    # created it and nothing else is in it. Only SSC's block exactly as SSC
+    # wrote it is removed: a block with lines changed inside it is left, with
+    # a message (throws), so -Restore keeps it in the record and can retry.
+    function Remove-SscProfileBlock([string]$Path, [bool]$Created) {
+        if (-not (Test-Path -LiteralPath $Path)) { return }
+        $read = Read-ProfileText $Path
+        $block = Get-SscProfileBlock
+        $start = $read.Text.IndexOf($block[0], [StringComparison]::Ordinal)
+        if ($start -lt 0) { return }
+        $end = $read.Text.IndexOf($block[-1], $start, [StringComparison]::Ordinal)
+        if ($end -lt 0) { throw "SSC's block in $Path has no end line, so SSC left it; remove it yourself." }
+        $end += $block[-1].Length
+        $lines = @($read.Text.Substring($start, $end - $start) -split "`r?`n")
+        if (($lines -join "`n") -cne ($block -join "`n")) {
+            throw "SSC's block in $Path was changed after SSC added it, so SSC left it. Move your lines out of it (or remove it yourself), then run -Restore again."
+        }
+        Assert-ProfileNotLink $Path
+        if ($read.Text.Substring($end).StartsWith("`r`n")) { $end += 2 } elseif ($read.Text.Substring($end).StartsWith("`n")) { $end += 1 }
+        $text = $read.Text.Remove($start, $end - $start)
+        if ($Created -and -not $text.Trim()) {
+            if ((Get-Sha256 $Path) -ne $read.Sha256) { throw "$Path changed while SSC was working on it, so SSC did not change it." }
+            Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+            return
+        }
+        Write-ProfileText $Path $text $read.Encoding $read.Sha256
+    }
+
+    # SSC's release archive, downloaded once per run, checked against its
+    # pinned SHA-256 and unpacked (fonts and the PowerShell profile) to a
+    # temporary folder. Returns the ssc-VERSION folder inside it.
+    function Get-SscArchive {
+        if ($runCache.Archive) { return $runCache.Archive }
+        $temp = Join-Path ([IO.Path]::GetTempPath()) ("ssc-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $temp -Force | Out-Null
+        $runCache.Temp = $temp
+        $archive = Join-Path $temp 'ssc.tar.gz'
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest -Uri "$releaseUrl/ssc-$version.tar.gz" -OutFile $archive -UseBasicParsing -TimeoutSec 120
+        if ((Get-Sha256 $archive) -ne $archiveSha256.ToLowerInvariant()) {
+            throw 'The SSC archive does not match its checksum; nothing from it was installed.'
+        }
+        $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+        & $tar -xzf $archive -C $temp "ssc-$version/fonts/meslo" "ssc-$version/config/powershell"
+        if ($LASTEXITCODE -ne 0) { throw "tar.exe could not unpack the SSC archive (exit code $LASTEXITCODE)." }
+        $runCache.Archive = Join-Path $temp "ssc-$version"
+        return $runCache.Archive
+    }
+
+    # PowerShell 7's own view: its architecture, its profile path and its
+    # execution policy, from pwsh itself.
+    function Get-PwshDetails([string]$Pwsh) {
+        $result = Invoke-NativeText $Pwsh @('-NoProfile', '-NonInteractive', '-Command',
+            '[Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString(); $PROFILE.CurrentUserAllHosts; (Get-ExecutionPolicy).ToString()')
+        $lines = @($result.Lines | Where-Object { "$_".Trim() })
+        if ($result.Code -ne 0 -or $lines.Count -lt 3) { return $null }
+        return @{ Architecture = $lines[0].Trim().ToLowerInvariant(); Profile = $lines[1].Trim(); Policy = $lines[2].Trim() }
+    }
+
+    # The PowerShell 7 target: the missing native tools with WinGet (after one
+    # question), then SSC's profile from the release archive. Returns
+    # @{ Ok; Configured; Problems; Notes }: Configured once PowerShell 7 loads
+    # SSC's profile, Ok if nothing went wrong. A problem never undoes what
+    # worked. What goes wrong with an optional tool (-WithTools) is a note:
+    # the profile works without it, so the target still counts as done.
+    function Install-PowerShellTarget($Record, [string]$Architecture) {
+        $result = [pscustomobject]@{ Ok = $false; Configured = $false; Problems = @(); Notes = @() }
+        Say "PowerShell 7 on Windows ($Architecture)" Cyan
+        $plan = @(Get-SscToolPlan $Architecture)
+        foreach ($item in $plan) {
+            $name = $item.Package.Name
+            switch ($item.State) {
+                'present' { Say "  ${name}: $($item.Path)" DarkGray }
+                'foreign' { Say "  ${name}: $($item.Path) is built for $($item.Architecture), so it runs emulated. SSC leaves it and installs no second copy." Yellow }
+                'unavailable' { Say "  ${name}: no native $Architecture build yet; the profile works without it." DarkGray }
+                'missing' { Say "  ${name}: missing$(if ($item.Extra) { ' (optional)' })" }
+            }
+        }
+        $missing = @($plan | Where-Object { $_.State -eq 'missing' })
+        if ($DryRun) {
+            foreach ($item in $missing) {
+                Say "  would run: winget $((@('install', '--id', $item.Package.Id, '--exact', '--source', 'winget', '--architecture', $Architecture) + @($item.Package.Options) + @('--no-upgrade', '--silent', '--disable-interactivity', '--accept-package-agreements', '--accept-source-agreements')) -join ' ')" Cyan
+            }
+            Say "  then put SSC's profile in $(Join-Path $stateFolder 'powershell') and load it from PowerShell 7's profile"
+            $result.Ok = $true
+            return $result
+        }
+        # With only optional tools missing, no WinGet or a no leaves them out
+        # and SSC's profile is still set up.
+        $required = @($missing | Where-Object { -not $_.Extra }).Count -gt 0
+        if ($missing.Count) {
+            $winget = Get-WinGetPath
+            if (-not $winget) {
+                Say 'WinGet (the Windows Package Manager in App Installer) is not available for your account.' Yellow
+                if (Read-YesNo 'Register App Installer for your account now? Nothing is downloaded.' $true) { $winget = Register-WinGet }
+                if (-not $winget) {
+                    $guidance = 'Install App Installer as Microsoft describes at https://learn.microsoft.com/windows/package-manager/winget/ and run SSC again.'
+                    if ($required) {
+                        $result.Problems += "WinGet is not available, so nothing was installed. $guidance"
+                        return $result
+                    }
+                    $result.Notes += "WinGet is not available, so the optional tools were not installed. $guidance"
+                    $missing = @()
+                }
+            }
+        }
+        if ($missing.Count) {
+            Say "SSC installs $(Join-Done @($missing | ForEach-Object { $_.Package.Name })) with WinGet: native $Architecture builds from the winget source, for your account where the package offers that."
+            Say 'Installing accepts their licenses and the winget source agreement. Windows asks first if an installer needs administrator rights.' DarkGray
+            if (-not (Read-YesNo 'Install them now?' $true)) {
+                if ($required) {
+                    $result.Problems += 'You declined the installation, so nothing was installed for PowerShell 7.'
+                    return $result
+                }
+                $result.Notes += 'You declined the installation, so the optional tools were not installed.'
+                $missing = @()
+            }
+        }
+        if ($missing.Count) {
+            $failed = @()
+            foreach ($item in $missing) {
+                Say "Installing $($item.Package.Name) ($($item.Package.Id))..." Cyan
+                $code = Install-WinGetPackage $winget $item.Package $Architecture
+                if ($code -eq 0) {
+                    if ($Record.packages -notcontains $item.Package.Id) { $Record.packages += $item.Package.Id }
+                    Save-SscRecord $Record
+                } elseif (-not (Test-AlreadyInstalled $code)) {
+                    $failed += $item.Package.Id
+                    $message = "$($item.Package.Name) could not be installed (WinGet exit code $code)."
+                    if ($item.Extra) { $result.Notes += $message } else { $result.Problems += $message }
+                }
+            }
+            # New commands work in this session at once, without a new window.
+            Update-SscPath
+            foreach ($item in $missing) {
+                $found = Find-SscTool $item.Package
+                $message = $null
+                if (-not $found) {
+                    if ($failed -notcontains $item.Package.Id) { $message = "$($item.Package.Name) was installed, but its command is not found." }
+                } elseif ($found.Architecture -and $found.Architecture -ne 'other' -and $found.Architecture -ne $Architecture) {
+                    $message = "$($item.Package.Name) at $($found.Path) is built for $($found.Architecture), not $Architecture."
+                }
+                if (-not $message) { continue }
+                if ($item.Extra) { $result.Notes += $message } else { $result.Problems += $message }
+            }
+        }
+        $pwsh = Find-SscTool (Get-SscPackageList)[0]
+        $details = if ($pwsh) { Get-PwshDetails $pwsh.Path } else { $null }
+        if (-not $details) {
+            $result.Problems += 'PowerShell 7 does not start, so SSC did not set up its profile.'
+            return $result
+        }
+        if ($details.Architecture -ne $Architecture) {
+            $result.Problems += "PowerShell 7 runs as $($details.Architecture), not native $Architecture."
+        }
+        $folder = Join-Path $stateFolder 'powershell'
+        $source = Join-Path (Get-SscArchive) 'config\powershell'
+        # PowerShell may now read another profile than the one recorded (say,
+        # Documents moved to OneDrive). SSC's block leaves the old one first,
+        # so the record never loses a block; an edited one stays recorded.
+        if ($Record.powershell -and $Record.powershell.profile -and $Record.powershell.profile -ne $details.Profile) {
+            try { Remove-SscProfileBlock $Record.powershell.profile ([bool]$Record.powershell.created) }
+            catch {
+                $result.Problems += "PowerShell 7 now reads its profile from $($details.Profile), so SSC did not set it up there: $($_.Exception.Message)"
+                return $result
+            }
+        }
+        # Recorded before anything changes, so -Restore finds the block and
+        # the files even after an interruption (it removes only SSC's own).
+        if (-not $Record.powershell -or $Record.powershell.profile -ne $details.Profile) {
+            $files = if ($Record.powershell) { $Record.powershell.files } else { @{} }
+            $Record.powershell = @{ profile = $details.Profile; created = -not (Test-Path -LiteralPath $details.Profile); backup = $null; files = $files }
+            Save-SscRecord $Record
+        }
+        if ($null -eq $Record.powershell.files) { $Record.powershell.files = @{} }
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        # SSC's profile files are replaced only while they are SSC's: the
+        # record has what SSC wrote. A file changed since, or one that was
+        # there before SSC, stays as it is.
+        foreach ($name in 'profile.ps1', 'ssc.omp.json') {
+            $path = Join-Path $folder $name
+            $bytes = [IO.File]::ReadAllBytes((Join-Path $source $name))
+            $sha = Get-Sha256Bytes $bytes
+            $owned = "$($Record.powershell.files[$name])"
+            $current = if (Test-Path -LiteralPath $path) { Get-Sha256 $path } else { '' }
+            if ($current -and $current -ne $sha -and $current -ne $owned) {
+                $result.Problems += "$path is not what SSC wrote, so SSC left it. Your own settings go in profile.local.ps1 next to it; for SSC's version, delete $path and run SSC again."
+                continue
+            }
+            if ($current -eq $sha -and -not $owned) { continue }
+            if ($owned -ne $sha) {
+                $Record.powershell.files[$name] = $sha
+                Save-SscRecord $Record
+            }
+            if ($current -ne $sha) { Write-SscFile $path $bytes }
+        }
+        try {
+            $added = Add-SscProfileBlock $details.Profile (Join-Path $stateFolder 'Backups')
+        } catch {
+            $result.Problems += "$($_.Exception.Message) To load SSC's profile, add this line to it yourself: $((Get-SscProfileBlock)[2])"
+            return $result
+        }
+        if ($added -and $added.Backup) {
+            $Record.powershell.backup = $added.Backup
+            Save-SscRecord $Record
+            Say "Your PowerShell profile is saved as $($added.Backup)." DarkGray
+        }
+        $result.Configured = $true
+        Say "PowerShell 7 loads SSC's profile from $($details.Profile)." Green
+        if ($details.Policy -in @('Restricted', 'AllSigned')) {
+            $result.Problems += "PowerShell 7's execution policy is $($details.Policy), so it runs no unsigned profile. SSC does not change it; see Get-Help about_Execution_Policies."
+        }
+        $result.Ok = ($result.Problems.Count -eq 0)
+        return $result
+    }
+
+    # ---- Zsh in WSL ----
+
+    # The WSL2 Ubuntu and Debian distributions SSC can use, set up or never
+    # opened, and new ones it can install (ONLY: just that name). Read from
+    # wsl --list and the registry only: no distribution is started before the
+    # user chooses it (#58). One whose system the registry does not tell is
+    # offered and checked once chosen. WSL1, other systems and root-only
+    # distributions are listed and left alone. Set-up distributions come
+    # first, the WSL default before others.
+    function Get-WslChoices([string]$Wsl, [string]$Only) {
+        $installed = @(Get-WslDistributions $Wsl)
+        $choices = @()
+        foreach ($item in $installed) {
+            if ($Only -and $item.Name -ne $Only) { continue }
+            if ($item.Version -ne 2) {
+                Say "  $($item.Name): WSL1, skipped (SSC needs WSL2: wsl --set-version $($item.Name) 2)" DarkGray
+                continue
+            }
+            $uid = Get-WslDefaultUid $item.Name
+            $flavor = Get-WslFlavor $item.Name
+            if ($flavor -and $supportedIds -notcontains $flavor) {
+                Say "  $($item.Name): $flavor is not supported (Ubuntu or Debian)" DarkGray
+            } elseif ($uid -eq 0 -and $newDistributions -contains $item.Name) {
+                $choices += [pscustomobject]@{ Name = $item.Name; Default = $item.Default; Action = 'open'; Note = 'not set up yet' }
+            } elseif ($uid -eq 0) {
+                Say "  $($item.Name): its default user is root; open it once and create your Linux user" DarkGray
+            } else {
+                $note = if ($flavor) { '' } else { 'system checked when chosen' }
+                $choices += [pscustomobject]@{ Name = $item.Name; Default = $item.Default; Action = 'check'; Note = $note }
+            }
+        }
+        foreach ($name in $newDistributions) {
+            if ($Only -and $name -ne $Only) { continue }
+            if (-not ($installed | Where-Object { $_.Name -eq $name })) {
+                $choices += [pscustomobject]@{ Name = $name; Default = $false; Action = 'install'; Note = 'install it' }
+            }
+        }
+        # Windows PowerShell 5.1 does not keep the order of equal items, so the list position is the last key.
+        for ($i = 0; $i -lt $choices.Count; $i++) { $choices[$i] | Add-Member -NotePropertyName Order -NotePropertyValue $i }
+        return @($choices | Sort-Object @{ Expression = { $_.Action -eq 'install' } }, @{ Expression = { -not $_.Default } }, Order)
     }
 
     # The command run inside the distribution: download the pinned get.sh,
@@ -525,6 +1186,90 @@ param(
             "{ [ `$(sha256sum < `$f | cut -c1-64) = $Sha256 ] || { echo SSC: get.sh does not match its checksum, not run. >&2; false; }; } && " +
             'SSC_RESULT=$r bash $f; s=$?; [ $s -eq 0 ] || exit $s; ' +
             'case $(cat $r) in install|update) exit 0 ;; restore) exit 80 ;; canceled) exit 81 ;; esac; exit 82'
+    }
+
+    function Show-WslPlan($Chosen) {
+        $name = $Chosen.Name
+        switch ($Chosen.Action) {
+            'install' { Say "  ask to install $name (wsl --install --distribution $name --no-launch), then open it to create your Linux user" }
+            'open' { Say "  open $name once to create your Linux user" }
+            'curl' { Say "  ask to install curl in $name with apt" }
+            'check' { Say "  check that $name is Ubuntu or Debian with curl (it starts $name; asks before installing curl with apt)" }
+        }
+        Say "  run SSC $version in $name, with the release's get.sh (SHA-256 $getSha256):"
+        Say "    wsl --distribution $name --exec bash -c '$(Get-LinuxCommand "$releaseUrl/get.sh" $getSha256)'" Cyan
+    }
+
+    # SSC in one WSL distribution: install it or create its Linux user if
+    # needed, curl if missing, then the release's get.sh inside it. Returns
+    # @{ Ok; Code; Installed }; Installed is false after a restore through get.sh.
+    function Install-WslTarget([string]$Wsl, $Chosen) {
+        $name = $Chosen.Name
+        $result = [pscustomobject]@{ Ok = $false; Code = 1; Installed = $false; Status = 'done' }
+        # What this run changed before the Linux installer, for the message if it fails.
+        $done = @()
+        if ($Chosen.Action -eq 'install') {
+            if (-not (Read-YesNo "Install $name in WSL now?" $true)) { Say "Nothing was changed in WSL." Yellow; return $result }
+            if (-not (Install-NewDistro $Wsl $name)) { return $result }
+            $done += "installed $name in WSL"
+            $Chosen.Action = 'open'
+        }
+        if ($Chosen.Action -eq 'open') {
+            if (-not (Initialize-Distro $Wsl $name)) {
+                Say "Error: $name has no Linux user yet. Open it from the Start menu, create your user, then run SSC again." Red
+                return $result
+            }
+            $done += "created your Linux user in $name"
+            $Chosen.Action = 'check'
+        }
+        if ($Chosen.Action -eq 'check') {
+            $details = Get-WslDetails $Wsl $name
+            if ($supportedIds -notcontains $details.id) {
+                $what = if ($details.id -eq 'unknown') { "SSC could not read which system $name runs" } else { "$name runs $($details.id)" }
+                $before = if ($done) { " This run $(Join-Done $done)." } else { ' Nothing was changed.' }
+                Say "Error: $what; SSC supports Ubuntu and Debian in WSL.$before" Red
+                $result.Status = 'unsupported'
+                return $result
+            }
+            $Chosen.Action = if ($details.curl -eq 'yes') { 'ready' } else { 'curl' }
+        }
+        if ($Chosen.Action -eq 'curl') {
+            Say "$name has no curl, which SSC's installer needs."
+            if (-not (Read-YesNo "Install curl in $name with apt (as root inside $name)?" $true)) {
+                $before = if ($done) { "This run $(Join-Done $done)." } else { 'Nothing was changed.' }
+                Say "Error: $before Install curl yourself (wsl -d $name -- sudo apt install curl), then run SSC again." Red
+                return $result
+            }
+            $code = Invoke-NativeConsole $Wsl @('--distribution', $name, '--user', 'root', '--exec', 'sh', '-c',
+                'apt-get update && apt-get install -y curl ca-certificates')
+            if ($code -ne 0) { Say "Error: curl could not be installed in $name (exit code $code)." Red; return $result }
+            $done += "installed curl in $name"
+        }
+        Say "Installing SSC $version in $name. The Linux installer asks its own questions now." Cyan
+        $code = Invoke-NativeConsole $Wsl @('--distribution', $name, '--exec', 'bash', '-c', (Get-LinuxCommand "$releaseUrl/get.sh" $getSha256))
+        $result.Code = $code
+        # How get.sh ended (Get-LinuxCommand): only an installation or update
+        # goes on to the Windows parts for this distribution.
+        $before = if ($done) { " Before it, this run $(Join-Done $done)." } else { '' }
+        switch ($code) {
+            80 { Say "SSC's configuration in $name is restored, so no Windows fonts or Terminal profile are offered for it.$before" DarkGray; $result.Ok = $true; $result.Code = 0; $result.Status = 'restored'; return $result }
+            81 { Say "Canceled in $name.$before"; $result.Ok = $true; $result.Code = 0; $result.Status = 'canceled'; return $result }
+            82 { Say "The installer in $name did not say how it ended, so SSC offers no Windows changes for it. Run SSC again.$before" Yellow; $result.Code = 1; return $result }
+        }
+        if ($code -ne 0) {
+            Say "The installer in $name ended with code $code; its messages above say what it changed." Yellow
+            if ($done) { Say "Before it, this run $(Join-Done $done). These stay; run SSC again to continue." Yellow }
+            return $result
+        }
+        $result.Ok = $true
+        # And SSC's state must be there now.
+        $state = Invoke-WslText $Wsl @('--distribution', $name, '--exec', 'sh', '-c',
+            'test -f ${XDG_DATA_HOME:-$HOME/.local/share}/ssc/state.json')
+        $result.Installed = ($state.Code -eq 0)
+        if (-not $result.Installed) {
+            Say "SSC is not installed in $name now, so no Windows fonts or Terminal profile are offered for it. To undo them, run this command with -Restore." DarkGray
+        }
+        return $result
     }
 
     Say 'Sexy Shell Config for Windows' Magenta
@@ -547,183 +1292,154 @@ param(
     if (-not $DryRun) { Clear-ResumeAfterReboot }
     if ($Resume) { Say 'Continuing the SSC setup after the restart.' DarkGray }
 
+    # 64-bit Windows on x86-64 or ARM64. The registry has the native
+    # architecture also when this PowerShell runs as a 32-bit or emulated process.
     $native = Get-NativeArchitecture
-    if ($native -eq 'ARM64') {
-        return Stop-Ssc 'Windows on ARM is not supported yet (planned in issue #6). Nothing was changed.'
-    }
-    if ($native -ne 'AMD64') {
-        return Stop-Ssc "SSC supports 64-bit x86 Windows; this computer reports $native. Nothing was changed."
+    $architecture = ConvertTo-PackageArchitecture $native
+    if (-not $architecture) {
+        return Stop-Ssc "SSC supports 64-bit Windows on x86-64 or ARM64; this computer reports $native. Nothing was changed."
     }
 
-    $wsl = Get-WslPath
-    if (-not (Test-WslReady $wsl)) {
-        if (-not $wsl) { return Stop-Ssc 'This Windows has no wsl.exe. SSC needs Windows 10 version 2004 or later.' }
-        return Install-WslPlatform $wsl $Distribution
+    # What SSC can configure here: PowerShell 7 on Windows (no WSL needed) and
+    # Zsh in each WSL2 Ubuntu or Debian distribution. -PowerShell and
+    # -Distribution choose without the list; after the restart that finishes
+    # a WSL installation (-Resume), only WSL is left to do.
+    $targets = @()
+    $explicit = $PowerShell -or [bool]$Distribution
+    $wsl = $null
+    if (-not $Resume -and ($PowerShell -or -not $explicit)) {
+        $note = if (Find-SscTool (Get-SscPackageList)[0]) { '' } else { 'installs PowerShell 7' }
+        $targets += [pscustomobject]@{ Kind = 'powershell'; Label = 'PowerShell 7 (Windows)'; Note = $note; Choice = $null }
     }
-
-    # The choice: WSL2 Ubuntu or Debian distributions, set up or never opened,
-    # and new ones SSC can install. WSL1 and other systems are listed and left alone.
-    $installed = @(Get-WslDistributions $wsl)
-    $choices = @()
-    foreach ($item in $installed) {
-        if ($Distribution -and $item.Name -ne $Distribution) { continue }
-        if ($item.Version -ne 2) {
-            Say "  $($item.Name): WSL1, skipped (SSC needs WSL2: wsl --set-version $($item.Name) 2)" DarkGray
-            continue
-        }
-        $uid = Get-WslDefaultUid $item.Name
-        if ($uid -eq 0 -and $newDistributions -contains $item.Name) {
-            $choices += [pscustomobject]@{ Name = $item.Name; Default = $item.Default; Action = 'open'; Note = 'not set up yet' }
-            continue
-        }
-        $details = Get-WslDetails $wsl $item.Name
-        if ($supportedIds -notcontains $details.id) {
-            Say "  $($item.Name): $($details.id) is not supported (Ubuntu or Debian)" DarkGray
-        } elseif ($uid -eq 0) {
-            Say "  $($item.Name): its default user is root; open it once and create your Linux user" DarkGray
-        } else {
-            $action = if ($details.curl -eq 'yes') { 'ready' } else { 'curl' }
-            $choices += [pscustomobject]@{ Name = $item.Name; Default = $item.Default; Action = $action; Note = '' }
-        }
-    }
-    foreach ($name in $newDistributions) {
-        if ($Distribution -and $name -ne $Distribution) { continue }
-        if (-not ($installed | Where-Object { $_.Name -eq $name })) {
-            $choices += [pscustomobject]@{ Name = $name; Default = $false; Action = 'install'; Note = 'install it' }
-        }
-    }
-    if ($choices.Count -eq 0) {
-        if ($Distribution) { return Stop-Ssc "SSC cannot use or install $Distribution (Ubuntu or Debian on WSL2). Nothing was changed." }
-        return Stop-Ssc 'No WSL2 distribution is ready for SSC (see above). Nothing was changed.'
-    }
-    # Set-up distributions first (the WSL default before others), then the rest.
-    # Windows PowerShell 5.1 does not keep the order of equal items, so the list position is the last key.
-    for ($i = 0; $i -lt $choices.Count; $i++) { $choices[$i] | Add-Member -NotePropertyName Order -NotePropertyValue $i }
-    $choices = @($choices | Sort-Object @{ Expression = { $_.Action -eq 'install' } }, @{ Expression = { -not $_.Default } }, Order)
-    $chosen = $choices[0]
-    if ($choices.Count -gt 1) {
-        Say 'Install SSC into which WSL distribution?'
-        for ($i = 0; $i -lt $choices.Count; $i++) {
-            $note = @()
-            if ($choices[$i].Default) { $note += 'WSL default' }
-            if ($choices[$i].Note) { $note += $choices[$i].Note }
-            $suffix = if ($note) { " ($($note -join ', '))" } else { '' }
-            Say "  $($i + 1)) $($choices[$i].Name)$suffix"
-        }
-        if (-not $DryRun) {
-            Reset-TerminalInputMode
-            $answer = "$(Read-Host 'Number [1]')".Trim()
-            if ($answer) {
-                $number = 0
-                if (-not [int]::TryParse($answer, [ref]$number) -or $number -lt 1 -or $number -gt $choices.Count) {
-                    return Stop-Ssc 'No such number. Nothing was changed.'
-                }
-                $chosen = $choices[$number - 1]
+    if ($Resume -or $Distribution -or -not $explicit) {
+        $wsl = Get-WslPath
+        if (Test-WslReady $wsl) {
+            foreach ($choice in @(Get-WslChoices $wsl $Distribution)) {
+                $notes = @()
+                if ($choice.Default) { $notes += 'WSL default' }
+                if ($choice.Note) { $notes += $choice.Note }
+                $targets += [pscustomobject]@{ Kind = 'wsl'; Label = "Zsh ($($choice.Name) WSL2)"; Note = ($notes -join ', '); Choice = $choice }
             }
+            if ($Distribution -and -not @($targets | Where-Object { $_.Kind -eq 'wsl' }).Count) {
+                return Stop-Ssc "SSC cannot use or install $Distribution (Ubuntu or Debian on WSL2). Nothing was changed."
+            }
+        } elseif ($wsl) {
+            $targets += [pscustomobject]@{ Kind = 'wsl-platform'; Label = 'Zsh (WSL2)'; Note = 'installs WSL first, then Windows restarts'; Choice = $null }
+        } elseif ($explicit -or $Resume) {
+            return Stop-Ssc 'This Windows has no wsl.exe. SSC needs Windows 10 version 2004 or later for WSL.'
+        } else {
+            Say 'Zsh in WSL is not offered: this Windows has no wsl.exe (WSL needs Windows 10 version 2004 or later).' DarkGray
         }
     }
-    $name = $chosen.Name
+    if (-not $targets.Count) { return Stop-Ssc 'No environment is ready for SSC (see above). Nothing was changed.' }
 
-    $linux = Get-LinuxCommand "$releaseUrl/get.sh" $getSha256
+    $selected = $targets
+    if ($targets.Count -gt 1 -and -not $explicit) {
+        $labels = @($targets | ForEach-Object { if ($_.Note) { "$($_.Label) - $($_.Note)" } else { $_.Label } })
+        if ($DryRun) {
+            Say 'Which environments would you like to configure?'
+            for ($i = 0; $i -lt $labels.Count; $i++) { Say "  $($i + 1)) $($labels[$i])" }
+        } else {
+            $numbers = @(Read-SscSelection $labels)
+            if (-not $numbers.Count) { Say 'Canceled. Nothing was changed.'; $global:LASTEXITCODE = 0; return }
+            $selected = @($numbers | ForEach-Object { $targets[$_ - 1] })
+        }
+    }
 
     if ($DryRun) {
-        Say 'Dry run: nothing is changed. SSC would:' Yellow
-        switch ($chosen.Action) {
-            'install' { Say "  ask to install $name (wsl --install --distribution $name --no-launch), then open it to create your Linux user" }
-            'open' { Say "  open $name once to create your Linux user" }
-            'curl' { Say "  ask to install curl in $name with apt" }
-        }
-        Say "  run SSC $version in $name, with the release's get.sh (SHA-256 $getSha256):"
-        Say "    wsl --distribution $name --exec bash -c '$linux'" Cyan
-        if (-not (Test-FontsPresent)) { Say '  ask to install the MesloLGS NF fonts for your Windows account' }
-        if (Test-WindowsTerminal) { Say "  ask to add the Windows Terminal profile 'Sexy Shell Config - $name'" }
-        $global:LASTEXITCODE = 0
-        return
-    }
-
-    # What this run changed before the Linux installer, for the message if it fails.
-    $done = @()
-    function Join-Done([string[]]$Items) {
-        if ($Items.Count -le 1) { return "$Items" }
-        return ($Items[0..($Items.Count - 2)] -join ', ') + ' and ' + $Items[-1]
-    }
-    if ($chosen.Action -eq 'install') {
-        if (-not (Read-YesNo "Install $name in WSL now?" $true)) { return Stop-Ssc 'Nothing was changed.' }
-        if (-not (Install-NewDistro $wsl $name)) { $global:LASTEXITCODE = 1; return }
-        $done += "installed $name in WSL"
-        $chosen.Action = 'open'
-    }
-    if ($chosen.Action -eq 'open') {
-        if (-not (Initialize-Distro $wsl $name)) {
-            return Stop-Ssc "$name has no Linux user yet. Open it from the Start menu, create your user, then run SSC again."
-        }
-        $done += "created your Linux user in $name"
-        if ((Get-WslDetails $wsl $name).curl -ne 'yes') { $chosen.Action = 'curl' }
-    }
-    if ($chosen.Action -eq 'curl') {
-        Say "$name has no curl, which SSC's installer needs."
-        if (-not (Read-YesNo "Install curl in $name with apt (as root inside $name)?" $true)) {
-            $before = if ($done) { "This run $(Join-Done $done)." } else { 'Nothing was changed.' }
-            return Stop-Ssc "$before Install curl yourself (wsl -d $name -- sudo apt install curl), then run SSC again."
-        }
-        $code = Invoke-NativeConsole $wsl @('--distribution', $name, '--user', 'root', '--exec', 'sh', '-c',
-            'apt-get update && apt-get install -y curl ca-certificates')
-        if ($code -ne 0) { return Stop-Ssc "curl could not be installed in $name (exit code $code)." }
-        $done += "installed curl in $name"
-    }
-
-    Say "Installing SSC $version in $name. The Linux installer asks its own questions now." Cyan
-    $code = Invoke-NativeConsole $wsl @('--distribution', $name, '--exec', 'bash', '-c', $linux)
-    # How get.sh ended (Get-LinuxCommand): only an installation or update
-    # goes on to the Windows parts.
-    $before = if ($done) { " Before it, this run $(Join-Done $done)." } else { '' }
-    switch ($code) {
-        80 { Say "SSC's configuration in $name is restored, so no Windows fonts or Terminal profile are offered. To undo them, run this command with -Restore.$before" DarkGray; $global:LASTEXITCODE = 0; return }
-        81 { Say "Canceled in $name. Nothing was changed in Windows.$before"; $global:LASTEXITCODE = 0; return }
-        82 { Say "The installer in $name did not say how it ended, so SSC offers no Windows changes. Run SSC again.$before" Yellow; $global:LASTEXITCODE = 1; return }
-    }
-    if ($code -ne 0) {
-        Say "The installer in $name ended with code $code; its messages above say what it changed." Yellow
-        if ($done) { Say "Before it, this run $(Join-Done $done). These stay; run SSC again to continue." Yellow }
-        Say 'SSC added no fonts or Terminal profile to Windows.' Yellow
-        $global:LASTEXITCODE = $code
-        return
-    }
-
-    # And SSC's state must be there now.
-    $state = Invoke-WslText $wsl @('--distribution', $name, '--exec', 'sh', '-c',
-        'test -f ${XDG_DATA_HOME:-$HOME/.local/share}/ssc/state.json')
-    if ($state.Code -ne 0) {
-        Say "SSC is not installed in $name now, so no Windows fonts or Terminal profile are offered. To undo them, run this command with -Restore." DarkGray
-        $global:LASTEXITCODE = 0
-        return
-    }
-
-    # Optional Windows parts, each with its own question. A failure here
-    # leaves SSC installed in Linux.
-    try { $record = Read-SscRecord } catch {
-        Say "SSC cannot read its record $recordPath ($($_.Exception.Message)), so it adds no fonts or Terminal profile. SSC is installed in $name." Yellow
-        $global:LASTEXITCODE = 0
-        return
-    }
-    try {
-        if (-not (Test-FontsPresent) -and
-                (Read-YesNo 'Install the MesloLGS NF fonts for your Windows account (for the prompt icons)?' $true)) {
-            Install-SscFonts $record
-            Say 'Fonts installed. Restart Windows Terminal to use them.' Green
-        }
-        if ((Test-WindowsTerminal) -and
-                (Read-YesNo "Add a Windows Terminal profile 'Sexy Shell Config - $name' with that font?" $true)) {
-            if (Install-TerminalProfile $name $record) {
-                Say "Profile added. Open Windows Terminal and choose 'Sexy Shell Config - $name'." Green
-            } else {
-                Say "A different file is already at $(Join-Path (Get-TerminalFolder) "$($name.ToLowerInvariant()).json"); SSC leaves it and adds no profile." Yellow
+        Say 'Dry run: nothing is changed. For each environment, SSC would:' Yellow
+        foreach ($target in $selected) {
+            Say "$($target.Label):"
+            switch ($target.Kind) {
+                'powershell' { [void](Install-PowerShellTarget $null $architecture) }
+                'wsl' { Show-WslPlan $target.Choice }
+                'wsl-platform' { Install-WslPlatform $wsl $Distribution }
             }
         }
-    } catch {
-        Say "A Windows step did not finish: $($_.Exception.Message) SSC is installed in $name." Yellow
+        if (-not (Test-FontsPresent)) { Say '  ask to install the MesloLGS NF fonts for your Windows account' }
+        if (Test-WindowsTerminal) { Say '  ask to add a Windows Terminal profile with that font for each environment' }
+        $global:LASTEXITCODE = 0
+        return
     }
-    Say "Done. Open $name (or its Terminal profile) to use SSC. To undo the Windows changes, run this command with -Restore." Green
+    Say "Configuring: $(Join-Done @($selected | ForEach-Object { $_.Label }))" Cyan
+
+    # Each environment on its own: a failure is reported and the next one
+    # still runs. The WSL installation comes last, because it ends with a restart.
+    try { $record = Read-SscRecord } catch {
+        return Stop-Ssc "SSC cannot read its record $recordPath ($($_.Exception.Message)). Fix or move it, then run SSC again. Nothing was changed."
+    }
+    $runCache = @{ Archive = $null; Temp = $null }
+    $outcomes = @()
+    $ready = @()
+    try {
+        foreach ($target in @($selected | Where-Object { $_.Kind -ne 'wsl-platform' })) {
+            if ($target.Kind -eq 'powershell') {
+                try {
+                    $result = Install-PowerShellTarget $record $architecture
+                } catch {
+                    $result = [pscustomobject]@{ Ok = $false; Configured = $false; Problems = @("$($_.Exception.Message)"); Notes = @() }
+                }
+                foreach ($problem in @($result.Problems) + @($result.Notes)) { Say "  $problem" Yellow }
+                $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $(if ($result.Ok) { 0 } else { 1 }); Open = 'PowerShell 7 (pwsh)' }
+                if ($result.Configured) { $ready += [pscustomobject]@{ Name = 'PowerShell 7'; CommandLine = 'pwsh.exe -NoLogo'; File = 'powershell-7.json' } }
+            } else {
+                $result = Install-WslTarget $wsl $target.Choice
+                $open = if ($result.Installed) { $target.Choice.Name } else { '' }
+                $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $result.Code; Open = $open; Status = $result.Status }
+                if ($result.Installed) { $ready += [pscustomobject]@{ Name = $target.Choice.Name; CommandLine = ''; File = '' } }
+            }
+        }
+
+        # Optional Windows parts, each with its own question. A failure here
+        # leaves the environments as they are.
+        if ($ready.Count) {
+            try {
+                if (-not (Test-FontsPresent) -and
+                        (Read-YesNo 'Install the MesloLGS NF fonts for your Windows account (for the prompt icons)?' $true)) {
+                    Install-SscFonts $record
+                    Say 'Fonts installed. Restart Windows Terminal to use them.' Green
+                }
+                if (Test-WindowsTerminal) {
+                    foreach ($item in $ready) {
+                        if (Read-YesNo "Add a Windows Terminal profile 'Sexy Shell Config - $($item.Name)' with that font?" $true) {
+                            if (Install-TerminalProfile $item.Name $record $item.CommandLine $item.File) {
+                                Say "Profile added. Open Windows Terminal and choose 'Sexy Shell Config - $($item.Name)'." Green
+                            } else {
+                                $file = if ($item.File) { $item.File } else { "$($item.Name.ToLowerInvariant()).json" }
+                                Say "A different file is already at $(Join-Path (Get-TerminalFolder) $file); SSC leaves it and adds no profile." Yellow
+                            }
+                        }
+                    }
+                }
+            } catch {
+                Say "A Windows step did not finish: $($_.Exception.Message)" Yellow
+            }
+        }
+    } finally {
+        if ($runCache.Temp) { Remove-Item -LiteralPath $runCache.Temp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    if (@($selected | Where-Object { $_.Kind -eq 'wsl-platform' }).Count) {
+        Install-WslPlatform $wsl $Distribution
+        $outcomes += [pscustomobject]@{ Label = 'Zsh (WSL2)'; Ok = ($LASTEXITCODE -eq 0); Code = $LASTEXITCODE; Open = '' }
+    }
+
+    if ($outcomes.Count -gt 1) {
+        Say 'Summary:'
+        foreach ($outcome in $outcomes) {
+            $status = if ($outcome.Status) { $outcome.Status } else { 'done' }
+            if ($outcome.Ok) { Say "  $($outcome.Label): $status" Green } else { Say "  $($outcome.Label): not finished (see above)" Yellow }
+        }
+    }
+    $failed = @($outcomes | Where-Object { -not $_.Ok })
+    if ($failed.Count) {
+        $global:LASTEXITCODE = $(if ($failed[0].Code) { $failed[0].Code } else { 1 })
+        return
+    }
+    $open = @($outcomes | Where-Object { $_.Open } | ForEach-Object { $_.Open })
+    if ($open.Count) {
+        Say "Done. Open $(Join-Done $open) (or its Terminal profile) to use SSC. To undo the Windows changes, run this command with -Restore." Green
+    }
     $global:LASTEXITCODE = 0
 }
 

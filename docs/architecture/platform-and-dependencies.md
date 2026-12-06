@@ -37,45 +37,46 @@ The diagram follows operations that reach the installer. Canceling the bootstrap
 
 The default path installs required tools. `--with-tools` expands the dependency set and allows selected upgrades on macOS. `--skip-deps` uses an environment provisioned separately. Restore and recovery skip shell dependency installation.
 
-## Windows bootstrap (draft, issue #6)
+## Windows installer (draft, issues #6 and #38)
 
-`get.ps1` prepares Windows and hands over to the same `get.sh`, which stays the only code that configures Zsh. It runs in Windows PowerShell 5.1 and PowerShell 7 through `irm | iex`, never elevates itself, changes no execution policy and asks before every change to Windows. Its WSL, resume, font and Terminal helpers are adapted from Microsoft's WSL Comfort setup (see [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)). Only the `v0.0.0` test build renders it until it is tested on real Windows.
+`get.ps1` configures the environments the user picks: PowerShell 7 on Windows itself (issue #38), and Zsh in WSL2 Ubuntu or Debian, where it hands over to the same `get.sh`, which stays the only code that configures Zsh. It runs in Windows PowerShell 5.1 and PowerShell 7 through `irm | iex`, never elevates itself, changes no execution policy and asks before every change to Windows. Its WSL, resume, font and Terminal helpers are adapted from Microsoft's WSL Comfort setup (see [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)). Only the `v0.0.0` test build renders it until it is tested on real Windows.
 
 ```mermaid
 flowchart TD
     Start["irm get.ps1 | iex (or -Resume from RunOnce)"] --> Clear["Clear a pending continuation (not in a dry run)"]
-    Clear --> Arch{"Native x64 Windows?"}
-    Arch -->|"No (ARM64, x86)"| Stop["Stop, nothing changed"]
-    Arch -->|"Yes"| Ready{"WSL ready?"}
-    Ready -->|"No"| Platform["Ask, then wsl --install --no-distribution (wsl.exe asks for admin)"]
-    Platform -->|"Declined or refused"| Stop
-    Platform --> Resume["Ask: continue once after sign-in (HKCU RunOnce)"]
-    Resume --> Reboot["Ask to restart"]
-    Reboot -.->|"Next sign-in: pinned get.ps1 -Resume"| Start
-    Ready -->|"Yes"| Choose["Choose a WSL2 Ubuntu or Debian, or a new one"]
-    Choose -->|"New"| Distro["Ask, then wsl --install --distribution NAME --no-launch"]
-    Distro --> User["Open it once to create the Linux user"]
-    Choose -->|"Never opened"| User
-    Choose -->|"Set up"| Curl{"curl present?"}
-    User --> Curl
-    Curl -->|"No"| Apt["Ask, then apt-get install curl as root in the distribution"]
-    Curl -->|"Yes"| Handoff["Download pinned get.sh, check SHA-256, run it in this console"]
-    Apt --> Handoff
-    Handoff -->|"get.sh failed"| Failed["Report the code and what this run changed (distribution, user, curl); no fonts or profile"]
-    Handoff -->|"get.sh: canceled, restored or no result"| End["Say how it ended; no Windows parts"]
-    Handoff -->|"get.sh: installed or updated"| Installed{"SSC state present in Linux?"}
-    Installed -->|"No"| End
-    Installed -->|"Yes"| Extras["Ask: MesloLGS NF fonts from the pinned archive; Windows Terminal fragment"]
-    Extras --> Record["Record each font and fragment, with its SHA-256, before adding it; never replace one that is already there"
+    Clear --> Arch{"Native 64-bit Windows, x64 or ARM64?"}
+    Arch -->|"No (x86, other)"| Stop["Stop, nothing changed"]
+    Arch -->|"Yes"| Targets["List from wsl --list and the registry, starting no distribution: PowerShell 7 (Windows), Zsh per WSL2 distribution (or WSL to install)"]
+    Targets -->|"One entry, -PowerShell or -Distribution"| Chosen["Chosen environments"]
+    Targets -->|"Several"| Menu["Numbered list: 1,2 / 1 2 / 12 / A; X cancels; invalid answers ask again"]
+    Menu --> Chosen
+    Chosen --> Pwsh["PowerShell 7: plan of native tools"]
+    Pwsh --> WinGet{"Tools missing?"}
+    WinGet -->|"Yes"| Get["WinGet working, or register App Installer after a yes"]
+    Get --> Install["One yes, then winget install --id ID --exact --architecture x64/arm64, silent"]
+    Install --> Verify["Refresh PATH; check each program's CPU (PE header, MSIX package)"]
+    WinGet -->|"No"| Profile
+    Verify --> Profile["SSC's profile to %LOCALAPPDATA%; marked block at the top of $PROFILE.CurrentUserAllHosts"]
+    Chosen --> Wsl["Zsh: install or open the distribution, check it is Ubuntu or Debian, curl, pinned get.sh in this console"]
+    Profile --> Extras["Ask: MesloLGS NF fonts; a Windows Terminal fragment per environment"]
+    Wsl -->|"get.sh installed or updated, SSC state present"| Extras
+    Wsl -->|"get.sh canceled, restored or failed"| Skip["Say how it ended; no Windows parts for it"]
+    Extras --> Record["Record each font, fragment and the profile block before adding it; never replace a font or fragment that is already there"]
+    Chosen --> Platform["WSL missing: ask, wsl --install --no-distribution, continuation, restart (last)"]
+    Platform -.->|"Next sign-in: pinned get.ps1 -Resume"| Start
 ```
 
 | Boundary | Implementation |
 | --- | --- |
-| Elevation | Only `wsl --install --no-distribution` needs administrator rights, and `wsl.exe` asks Windows for them itself. Everything else is per user: HKCU RunOnce, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` with HKCU font registration, and a Windows Terminal fragment in `%LOCALAPPDATA%`. |
-| Resume after restart | The RunOnce value is a readable command that downloads the same versioned `get.ps1` again and runs it as a script block, like the command the user ran; no `-ExecutionPolicy`, no encoded command. It is set only after a yes, cleared at every start and by `-Restore`. |
+| Architecture | The native CPU comes from the registry, also when PowerShell runs emulated. x64 and ARM64 are supported; WinGet gets `--architecture x64` or `arm64`. After installing, SSC reads each program's PE header (or, for MSIX packages, the package's architecture) and reports any build that is not native. A tool already present as an emulated build is reported and kept, not installed twice. eza has no ARM64 build yet: on Windows on ARM it is left out and the profile lists files with `Get-ChildItem`. |
+| WinGet | Used only for the PowerShell 7 target. A working `winget --version` is enough; if it is missing, SSC offers Microsoft's registration of App Installer for the current user (no download, no administrator rights) and otherwise points to Microsoft's instructions. Packages are exact IDs from the `winget` source: Microsoft.PowerShell and JanDeDobbeleer.OhMyPosh (MSIX, per user), Git.Git (`--scope user`), Fastfetch-cli.Fastfetch, ajeetdsouza.zoxide, junegunn.fzf (`--installer-type portable`) and eza-community.eza. One question lists them and says that installing accepts their licenses and the source agreement; then they install with `--silent --disable-interactivity`. Only missing tools are installed, and with `--no-upgrade`, so WinGet never upgrades a package that is already installed (its command not on PATH, say): it reports it as installed. A failed package is reported and the others continue. `-WithTools` adds optional packages to the same list: jqlang.jq, BurntSushi.ripgrep.MSVC, sharkdp.fd, sharkdp.bat and JesseDuffield.lazygit, all portable with native x64 and ARM64 builds (#67). What goes wrong with one of them is a note, not a failure of the target, and with only these missing, a no or a missing WinGet leaves them out and the profile is still set up. Python stays out on Windows: nothing in SSC's Windows target needs it, and the Store's `python.exe` alias in WindowsApps would hide whether a real interpreter works. |
+| PATH | After installing, the session's PATH gets the new entries of the saved machine and user PATH, after its own entries, which keep their order. SSC writes no PATH itself; installers and WinGet do. |
+| WSL discovery | The list comes from `wsl --list --verbose` and WSL's registry (default user, and the system where the registry says it: a `Flavor` value or the Store package). No distribution is started before the user chooses it. One whose system the registry does not say, such as an imported one, is listed as "system checked when chosen". After the choice, SSC reads its `/etc/os-release` and checks for curl. A system other than Ubuntu or Debian stops that environment as `unsupported`, and nothing is changed in it. WSL1, other systems the registry names, and distributions whose default user is root are listed as skipped. |
+| PowerShell profile | `profile.ps1` and `ssc.omp.json` from the verified archive go to `%LOCALAPPDATA%\Sexy Shell Config\powershell`. PowerShell 7 reports its own `$PROFILE.CurrentUserAllHosts`; SSC backs that file up and adds one marked block at its top (after `using` statements and a `param` block), keeping its encoding, so the settings already in it run after SSC's and win. With code on the same line after the `param` block, the block starts right after it, so that code still follows. The edited profile must parse, or it is left as it was. A profile that does not parse, is not UTF-8 or UTF-16, or is a symbolic link is not changed. Each write goes to a temporary file that then replaces the profile, and only while the profile still has the content SSC read, so an edit made meanwhile is never overwritten and an interruption never leaves a partial file. `windows.json` records the profile and the SHA-256 of each file SSC wrote: SSC replaces or removes its two files only while they still match, and `-Restore` removes the block only while it is exactly as SSC wrote it. Anything changed is left and named; what could not be removed stays in the record for the next `-Restore`. When PowerShell reports another profile than the recorded one (Documents moved to OneDrive, say), SSC first takes its block out of the old profile under the same rule; if that block was edited, the new profile is not set up and the old one stays recorded. An execution policy that blocks profiles is reported, not changed. A profile for the current host only (`Microsoft.PowerShell_profile.ps1`) loads after this one, so it wins as well. |
+| Elevation | Only `wsl --install --no-distribution` needs administrator rights, and `wsl.exe` asks Windows for them itself. Every WinGet package SSC lists installs for the current user (MSIX, a portable zip, or Git with `--scope user`, checked in their manifests on 2026-12-06); should a later version need administrator rights, Windows asks. Everything else is per user: HKCU RunOnce, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` with HKCU font registration, a Windows Terminal fragment in `%LOCALAPPDATA%`, and SSC's folder. |
+| Resume after restart | The RunOnce value is a readable command that downloads the same versioned `get.ps1` again and runs it as a script block, like the command the user ran; no `-ExecutionPolicy`, no encoded command. It is set only after a yes, cleared at every start and by `-Restore`. A resumed run continues only with WSL. |
 | Handoff | `Invoke-NativeConsole` starts `wsl.exe` in the same console, so `get.sh` reads `/dev/tty`, Ctrl+C reaches it and its exit code comes back. `get.sh` writes how it ended (install, update, restore or canceled) to the file `SSC_RESULT` names, and the Linux command turns that into its exit code, so a cancel on an installed distribution is not taken for a finished installation. The command contains no quotes, so the dry-run line can be pasted as it is; `set -f` and an empty `IFS` keep each temporary path one word, also with spaces in `TMPDIR`, and a trap removes the temporary files on every exit. |
-| Failure | A failed step names what this run already changed (a WSL distribution, the Linux user, curl) and that SSC added no fonts or Terminal profile; these stay, and running SSC again continues. `get.sh` reports its own changes. |
-| Undo | `get.ps1 -Restore` removes only the fonts, font registry values and fragments listed in `%LOCALAPPDATA%\Sexy Shell Config\windows.json`, and a pending RunOnce value. Each entry is saved before its change and holds the SHA-256 of what SSC wrote: a file or value is removed only while it is in SSC's own folder and still what SSC wrote, so a later edit stays. What could not be removed stays in the record and the exit code is 1; a record that cannot be read changes nothing. WSL and distributions stay; inside Linux, `ssc restore` undoes SSC. See [restore boundaries](transactions-and-recovery.md#what-restore-leaves-alone). |
-| Windows on ARM | Refused before any change (support is a later step of issue #6). |
+| Failure | Each environment is installed on its own; a failure is reported, the next one still runs, and a summary lists each one. A failed WSL step names what this run already changed (a distribution, the Linux user, curl). The exit code is not 0 when any environment did not finish. |
+| Undo | `get.ps1 -Restore` removes only what `%LOCALAPPDATA%\Sexy Shell Config\windows.json` lists (fonts, font registry values, fragments, SSC's profile block) and SSC's profile files, and cancels a pending RunOnce value. Each entry is saved before its change; a font or fragment holds the SHA-256 of what SSC wrote and is removed only while it is in SSC's own folder and still what SSC wrote, so a later edit stays. What could not be removed stays in the record and the exit code is 1; a record that cannot be read changes nothing. The WinGet packages stay; it lists `winget uninstall` commands for them. WSL and distributions stay; inside Linux, `ssc restore` undoes SSC. See [restore boundaries](transactions-and-recovery.md#what-restore-leaves-alone). |
 
 See [get.sh](../../get.sh), [get.ps1](../../get.ps1), [Windows tests](../../tests/windows/), [install.sh](../../install.sh), [install.py](../../install.py), [bootstrap tests](../../tests/test_get.py) and [installer tests](../../tests/test_install.py).

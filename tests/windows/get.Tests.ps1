@@ -267,6 +267,10 @@ Describe 'Ownership of the Windows changes (audit SSC-A02, simulated folders)' {
         $meslo = Join-Path $archiveRoot "ssc-$version\fonts\meslo"
         New-Item -ItemType Directory -Force $meslo | Out-Null
         Set-Content (Join-Path $meslo 'MesloLGS NF Regular.ttf') 'ssc font'
+        # get.ps1 unpacks the fonts and the PowerShell profile together, once per run.
+        New-Item -ItemType Directory -Force (Join-Path $archiveRoot "ssc-$version\config\powershell") | Out-Null
+        Set-Content (Join-Path $archiveRoot "ssc-$version\config\powershell\profile.ps1") '# SSC profile'
+        $script:runCache = @{ Archive = $null; Temp = $null }
         $script:archive = Join-Path $archiveRoot 'ssc.tar.gz'
         & (Join-Path $env:SystemRoot 'System32\tar.exe') -czf $archive -C $archiveRoot "ssc-$version"
         $script:archiveSha256 = Get-Sha256 $archive

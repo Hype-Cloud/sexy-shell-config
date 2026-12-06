@@ -210,8 +210,10 @@ go into the test `HOME`.
 
 `config/powershell/profile.ps1` and `ssc.omp.json` are the canonical
 PowerShell 7 profile and Oh My Posh theme for Windows, macOS and Linux (WSL
-included). Nothing installs them yet: installation, update and restore come
-with the multi-environment installer, after the Windows bootstrap (PR #36).
+included). On Windows, `get.ps1` installs them for the PowerShell 7 target
+(see [platform and dependencies](architecture/platform-and-dependencies.md#windows-installer-draft-issues-6-and-38)):
+in `%LOCALAPPDATA%\Sexy Shell Config\powershell`, loaded by a marked block at
+the top of PowerShell 7's own profile. macOS and Linux do not install them yet.
 
 - Starting a shell runs nothing from the network (the theme turns Oh My
   Posh's update check off) and changes nothing outside the session. Oh My

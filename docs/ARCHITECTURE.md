@@ -4,7 +4,7 @@
 
 Source baseline [`dbfe8db`](https://github.com/Hype-Cloud/sexy-shell-config/commit/dbfe8dba0ce8ed4f689c4b43e3476e8c345e3d9a) (PR #36, on top of `main` with Touch ID for sudo, #37).
 
-Sexy Shell Config installs and maintains a Zsh configuration for Apple Silicon macOS and 64-bit Ubuntu and Debian (x86-64 or ARM64), including WSL. Bash handles bootstrap, Python handles installation and recovery, and Zsh runs the installed configuration. The package managers and terminal apps retain responsibility for their own packages and preferences. On Windows, a draft PowerShell bootstrap (`get.ps1`, issue #6, rendered only into test builds) prepares WSL2 and hands over to the same `get.sh`; it configures no shell itself.
+Sexy Shell Config installs and maintains a Zsh configuration for Apple Silicon macOS and 64-bit Ubuntu and Debian (x86-64 or ARM64), including WSL. Bash handles bootstrap, Python handles installation and recovery, and Zsh runs the installed configuration. The package managers and terminal apps retain responsibility for their own packages and preferences. On Windows, a draft PowerShell installer (`get.ps1`, issues #6 and #38, rendered only into test builds) configures what the user picks from a numbered list: PowerShell 7 on Windows itself, with native WinGet packages and SSC's PowerShell profile, and Zsh in WSL2 distributions, where it hands over to the same `get.sh`. It runs on x86-64 and ARM64 Windows.
 
 ## Components and data flow
 
@@ -14,6 +14,7 @@ flowchart TD
     Release -.->|"Test builds only"| WinBoot["Windows bootstrap · get.ps1 (draft)"]
     WinBoot -->|"WSL2 distribution, then pinned get.sh in the same console"| Bootstrap
     WinBoot -->|"Opt-in fonts and Terminal fragment, own record and -Restore"| WinParts["Windows user settings · fonts, Windows Terminal, RunOnce"]
+    WinBoot -->|"PowerShell 7 target: native packages via WinGet, profile block"| WinPwsh["PowerShell 7 on Windows · config/powershell"]
     Bootstrap -->|"macOS opt-in, in the Homebrew or CLT sudo window"| TouchID["Touch ID for sudo · touch_id.sh"]
     Installer -->|"--touch-id; restore leaves it on and names the off command"| TouchID
     Bootstrap -->|"Selected options and verified installer payload"| Installer["Installer · install.py"]
@@ -34,7 +35,7 @@ flowchart TD
 - The installer writes managed files from [`config/`](../config/) into the user's home directory. [`config/zprofile`](../config/zprofile) and [`config/zshrc`](../config/zshrc) use [`ssc-brew.zsh`](../config/ssc-brew.zsh) for native Homebrew integration. The Zsh configuration loads the available tools and the user's `~/.zshrc.local`.
 - Installer state lives in `${XDG_DATA_HOME:-$HOME/.local/share}/ssc` (the **SSC data directory** in these pages). The managed-file manifest, first-install originals, recovery journal, dependency inventory and update cache serve different operations. Timestamped configuration backups live in `~/SSC Backups`.
 - [`touch_id.sh`](../touch_id.sh) is SSC's only code that reads or changes PAM: one marked line in `/etc/pam.d/sudo_local`, turned on and off with `ssc touch-id`. It is a system setting outside the shell configuration, so `restore` does not change it.
-- [`get.ps1`](../get.ps1) asks before each Windows change: WSL itself (`wsl.exe` requests administrator rights), a distribution, a one-time continuation after restart in the per-user RunOnce key, the fonts and a Windows Terminal fragment. Its own `-Restore` undoes only these Windows parts; inside Linux, SSC's normal restore applies.
+- [`get.ps1`](../get.ps1) asks before each Windows change: WSL itself (`wsl.exe` requests administrator rights), a distribution, a one-time continuation after restart in the per-user RunOnce key, the missing PowerShell 7 tools (one list, installed with WinGet), the fonts and a Windows Terminal fragment per environment. Its own `-Restore` undoes only these Windows parts and lists the WinGet packages it installed; inside Linux, SSC's normal restore applies.
 - Package and system-tool changes go through the native package managers or Apple's installers. SSC writes its shell configuration as the user, and the installer preserves the user's login-shell setting.
 
 ## Detailed architecture

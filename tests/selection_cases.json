@@ -1,0 +1,347 @@
+{
+ "about": "Answers to SSC's numbered environment list (issue #38) and what they select. Shared by the implementations of the list: get.ps1 (tests/windows/native.Tests.ps1) and any later one. expected: the entries in list order, \"cancel\" for X, \"invalid\" to ask again.",
+ "cases": [
+  {
+   "count": 3,
+   "answer": "1, 2, 3",
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "1,2,3",
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "1 2 3",
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "123",
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "1;2;3",
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "1; 2; 3",
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "1 ; 2 ; 3",
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "A",
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "a",
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "1, 2;3",
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "1\t2\t3",
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "3 2 1",
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "1,,2,,3",
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "  2  ",
+   "expected": [
+    2
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "3,1",
+   "expected": [
+    1,
+    3
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "2,2,1 1",
+   "expected": [
+    1,
+    2
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "31",
+   "expected": [
+    1,
+    3
+   ]
+  },
+  {
+   "count": 1,
+   "answer": "1",
+   "expected": [
+    1
+   ]
+  },
+  {
+   "count": 9,
+   "answer": "98",
+   "expected": [
+    8,
+    9
+   ]
+  },
+  {
+   "count": 3,
+   "answer": "x",
+   "expected": "cancel"
+  },
+  {
+   "count": 3,
+   "answer": "X",
+   "expected": "cancel"
+  },
+  {
+   "count": 3,
+   "answer": " X ",
+   "expected": "cancel"
+  },
+  {
+   "count": 3,
+   "answer": "",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "   ",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "4",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "0",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "14",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "1-3",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "1.2",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "A,1",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "all",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "1,x",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "-1",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "+1",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "1e1",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "$(Remove-Item x)",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "; rm -rf ~",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "1 | Out-Null",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "\u0661",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "\uff11",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "xx",
+   "expected": "invalid"
+  },
+  {
+   "count": 3,
+   "answer": "aa",
+   "expected": "invalid"
+  },
+  {
+   "count": 12,
+   "answer": "12",
+   "expected": [
+    12
+   ]
+  },
+  {
+   "count": 12,
+   "answer": "1 2",
+   "expected": [
+    1,
+    2
+   ]
+  },
+  {
+   "count": 12,
+   "answer": "1,12",
+   "expected": [
+    1,
+    12
+   ]
+  },
+  {
+   "count": 12,
+   "answer": "12 12 1",
+   "expected": [
+    1,
+    12
+   ]
+  },
+  {
+   "count": 12,
+   "answer": "123",
+   "expected": "invalid"
+  },
+  {
+   "count": 12,
+   "answer": "13",
+   "expected": "invalid"
+  },
+  {
+   "count": 12,
+   "answer": "A",
+   "expected": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ]
+  },
+  {
+   "count": 12,
+   "answer": "99999999999",
+   "expected": "invalid"
+  }
+ ]
+}

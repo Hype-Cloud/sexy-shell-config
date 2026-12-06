@@ -70,29 +70,41 @@ jobs:
           }
           ./tests/windows/Test-WslIntegration.ps1 -Shell '${{ matrix.shell }}' -Distribution '${{ matrix.distribution }}' -Artifacts $dir
 
-  arm64:
-    # The refusal on Windows on ARM (support is planned in issue #6, not built).
+  native:
+    # PowerShell 7 on Windows (issue #38): WinGet installs native builds on
+    # x64 and on Windows on ARM; SSC's profile loads in a new pwsh; restore.
     needs: build
-    runs-on: windows-11-arm
-    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-11-arm]
+    name: native PowerShell 7 (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ssc-windows-test
           path: ${{ runner.temp }}/ssc-test
-      - name: get.ps1 refuses and changes nothing
+      - name: WinGet and PowerShell before the test (runner setup, not SSC)
         shell: pwsh
         run: |
-          $get = "$env:RUNNER_TEMP\ssc-test\get.ps1"
           (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
-          $before = (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction Ignore).Count
-          foreach ($shell in 'powershell.exe', 'pwsh') {
-            $output = & $shell -NoProfile -Command "& ([scriptblock]::Create((Get-Content -Raw '$get'))); 'exit=' + `$LASTEXITCODE" 2>&1 | Out-String
-            Write-Host $output
-            if ($output -notmatch 'Windows on ARM is not supported yet') { throw "$shell did not refuse ARM64" }
-            if ($output -notmatch 'exit=1') { throw "$shell did not end with exit code 1" }
+          Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller | Format-Table Name, Version, Architecture -AutoSize
+          # windows-11-arm has App Installer but not registered for the runner
+          # account, so SSC's own registration runs (the test answers it).
+          # Only an image without App Installer at all, which SSC does not
+          # install, gets WinGet from Microsoft's module first.
+          if (-not (Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller)) {
+            Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser -Repository PSGallery
+            Repair-WinGetPackageManager -AllUsers -Latest -Force
           }
-          if (Test-Path "$env:LOCALAPPDATA\Sexy Shell Config") { throw 'a record was written' }
-          if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -ErrorAction Ignore).SexyShellConfigResume) { throw 'RunOnce was set' }
-          if ((Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction Ignore).Count -ne $before) { throw 'WSL changed' }
-          'ARM64 refusal checked in Windows PowerShell 5.1 and PowerShell 7.'
+          Get-Command winget, pwsh, git -ErrorAction SilentlyContinue | Format-Table Name, Source -AutoSize
+          if (Get-Command winget -ErrorAction SilentlyContinue) { winget --version }
+          $global:LASTEXITCODE = 0
+      - name: get.ps1 -PowerShell, real WinGet
+        shell: pwsh
+        run: ./tests/windows/Test-NativePowerShell.ps1 -Artifacts "$env:RUNNER_TEMP\ssc-test"

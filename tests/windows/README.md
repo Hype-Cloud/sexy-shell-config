@@ -1,4 +1,4 @@
-# Windows tests (issue #6)
+# Windows tests (issues #6 and #38)
 
 `get.ps1` is tested on GitHub-hosted Windows runners: free standard runners
 only, no paid or self-hosted machines. The tests never change `get.ps1` to
@@ -9,9 +9,10 @@ make it testable; they run the same file a release would ship.
 | Parse, ASCII only, no `exit` | static | `tests/check_powershell.ps1` (macOS job) | every push |
 | Dry runs change nothing (RunOnce, record) | **real**, Windows Server 2025, PowerShell 5.1 and 7 | `ci.yml` windows job | every push |
 | Restart and RunOnce continuation, refused UAC prompt, missing virtualization, declined questions, failed and retried distribution installs, Terminal fragment and `-Restore` details | **simulated** (Pester 5 mocks), PowerShell 5.1 and 7 | `get.Tests.ps1` in the `ci.yml` windows job | every push |
+| Answers to the list of environments (shared cases in `tests/selection_cases.json`), WinGet commands and missing or declined WinGet, failed packages, native architecture from program headers, PATH merging, the profile block (encodings, `using`, `param`, syntax errors) and `-Restore` of the PowerShell 7 parts | **simulated** (Pester 5 mocks), PowerShell 5.1 and 7 | `native.Tests.ps1` in the `ci.yml` windows job | every push |
 | Ownership (audit SSC-A02): an existing or user-edited fragment, a font registry value already there or changed, an interrupted font copy, a record that cannot be saved or read, denied removal, record entries outside SSC's folders | **simulated** (Pester 5, test folders and a test registry key) | `get.Tests.ps1` | every push |
 | WSL2 install of Ubuntu and Debian, first-run non-root user, `get.ps1` to `get.sh` handoff with this commit's build, packages, Zsh and the Fastfetch greeting, fonts, Terminal fragment, a second install, a cancel on the installed distribution with a space in `TMPDIR` (audit SSC-A05), restore in Linux, `get.ps1 -Restore` | **real**, Windows Server 2025 with WSL 2, PowerShell 5.1 and 7 | `Test-WslIntegration.ps1` in `windows-integration.yml` | by hand, or while a PR has the `windows-integration` label |
-| Refusal on Windows on ARM | **real**, `windows-11-arm` | `windows-integration.yml` | as above |
+| PowerShell 7 on Windows: `get.ps1 -PowerShell -WithTools` installs the missing tools and the optional ones (jq, ripgrep, fd, bat, lazygit) with real WinGet, each a native build, a new `pwsh` loads SSC with Oh My Posh, a second run, `-Restore` | **real**, Windows Server 2025 (x64) and `windows-11-arm` (ARM64), launched from PowerShell 5.1 | `Test-NativePowerShell.ps1` in `windows-integration.yml` | as above |
 
 ## How the real tests work
 
