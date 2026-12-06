@@ -161,17 +161,17 @@ Describe 'The packages and their plan' {
         $plan.eza | Should -Be 'unavailable'
         (@(Get-SscToolPlan 'x64') | Where-Object { $_.Package.Command -eq 'eza' }).State | Should -Be 'missing'
     }
-    It 'installs one package unattended: exact ID, winget source, native architecture, its own options' {
+    It 'installs one package unattended and never upgrades it: exact ID, winget source, native architecture, its own options' {
         Mock Invoke-NativeConsole { 0 }
         $fzf = Get-SscPackageList | Where-Object Id -eq 'junegunn.fzf'
         Install-WinGetPackage 'winget.exe' $fzf 'arm64' | Should -Be 0
         Should -Invoke Invoke-NativeConsole -Times 1 -ParameterFilter {
             $FilePath -eq 'winget.exe' -and ($ArgumentList -join ' ') -eq
-                'install --id junegunn.fzf --exact --source winget --architecture arm64 --installer-type portable --silent --disable-interactivity --accept-package-agreements --accept-source-agreements'
+                'install --id junegunn.fzf --exact --source winget --architecture arm64 --installer-type portable --no-upgrade --silent --disable-interactivity --accept-package-agreements --accept-source-agreements'
         }
         $git = Get-SscPackageList | Where-Object Id -eq 'Git.Git'
         Install-WinGetPackage 'winget.exe' $git 'x64' | Out-Null
-        Should -Invoke Invoke-NativeConsole -Times 1 -ParameterFilter { ($ArgumentList -join ' ') -match '--architecture x64 --scope user --silent' }
+        Should -Invoke Invoke-NativeConsole -Times 1 -ParameterFilter { ($ArgumentList -join ' ') -match '--architecture x64 --scope user --no-upgrade --silent' }
     }
 }
 

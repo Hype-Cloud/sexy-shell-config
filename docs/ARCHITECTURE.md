@@ -50,6 +50,7 @@ for the review steps.
 | Area | Behavior to review | Primary source paths |
 | --- | --- | --- |
 | [Platform detection and dependencies](architecture/platform-and-dependencies.md) | Architecture checks, native prerequisites, dependency sources, the PowerShell 7 target and the Windows WSL handoff | `get.sh`, `get.ps1`, `install.sh`, `install.py`, `powershell_setup.py`, `touch_id.sh` |
+| [Dependency manifest](architecture/dependencies.md) | Pins and package names in `dependencies.json`, the strict check, ownership, call sites, what is verified, missing-only installs and the read-only observation | `dependencies.json`, `dependencies.py`, `install.py`, `get.sh`, `get.ps1`, `tests/check_dependencies.py` |
 | [Transactions and recovery](architecture/transactions-and-recovery.md) | Backups, journal scope, rollback, offline restore and what restore leaves (Touch ID, Windows parts) | `get.sh`, `get.ps1`, `install.py`, `powershell_setup.py`, `terminal_setup.py`, `touch_id.sh` |
 | [Terminal integration](architecture/terminal-integration.md) | Font files, Apple Terminal profiles, iTerm2 preferences and the Windows Terminal fragment | `get.sh`, `get.ps1`, `install.py`, `terminal_setup.py`, `macos/terminal-font.applescript` |
 | [Cleanup](architecture/cleanup.md) | Install inventory, adapter contract and optional removal instructions | `cleanup.py`, `get.sh`, `install.py`, `terminal_setup.py` |

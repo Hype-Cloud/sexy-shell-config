@@ -28,7 +28,8 @@ maintainer decides to ship it, so v1.2.0 does not include it.
   one), for your account where the package allows. It then loads SSC's profile
   from a marked block at the top of your PowerShell profile, so your own
   settings still win. `get.ps1 -Restore` removes the block and lists the
-  packages with the command to remove each.
+  packages with the command to remove each. WinGet gets `--no-upgrade`, so a
+  tool that is installed but not found on PATH is left as it is (#74).
 - Windows on ARM (ARM64) is supported, for PowerShell 7 and for WSL2 (with
   Ubuntu and Debian on ARM64). eza has no ARM64 build yet; the profile lists
   files without it. Tested automatically on x64 and ARM64 runners; not yet on
@@ -78,6 +79,21 @@ computer is sent.
   linked profile stays, with a note.
 - On a Mac, Oh My Posh comes from Homebrew. Ubuntu and Debian have no package
   for it, so PowerShell keeps its own prompt there unless you install it.
+
+### Dependencies (#74)
+
+- Every pin and package name the installer uses (the Oh My Zsh,
+  Powerlevel10k and fzf commits, the Fastfetch package and its checksums, the
+  Homebrew, APT and WinGet package names) is in one reviewed file,
+  `dependencies.json`, in the release archive. Their values did not change.
+  A damaged file stops install and update before anything changes; restore
+  does not need it.
+- Installing without `--with-tools` upgrades nothing: the setting SSC gave
+  Homebrew for that was not one Homebrew knows, so it now uses Homebrew's
+  documented `HOMEBREW_NO_INSTALL_UPGRADE`.
+- `python3 ~/.local/share/ssc/installer/dependencies.py observe` shows,
+  without changing anything, which versions are installed, whether SSC
+  installed them and where each command comes from. It prints no paths.
 
 ### Ubuntu and Debian on ARM64 (#38)
 
