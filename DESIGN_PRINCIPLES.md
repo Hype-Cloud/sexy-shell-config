@@ -48,4 +48,6 @@ Maintain accurate documentation alongside the code. Changes to functionality, ar
 
 Keep solutions as simple as possible, but as extensible as necessary. Avoid unnecessary dependencies, duplication and overengineering.
 
+Zsh is SSC's primary shell and reference experience; PowerShell 7 is a supported native companion. Aim for equivalent core capabilities in each shell, with its own conventions rather than identical implementations. When a feature has no practical native equivalent in a shell, ship it where it works, document the limitation and keep it out of that shell's help, tips and menus. Parity never justifies emulation or extra frameworks, and it never excuses broken core functionality or a security, restore or data-loss regression in any shell.
+
 SSC exists to make the terminal more accessible and capable — never to get in the user's way.
