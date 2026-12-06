@@ -209,30 +209,33 @@ foreach ($SscName in $SscShortcuts.Keys) {
 }
 
 function Remove-SscHidingShortcut([hashtable]$Defined) {
-    # Aliases and functions defined later in the profile replace SSC's
-    # shortcuts anyway (an alias even comes first). A function hides cmdlets,
-    # programs and commands of modules not imported yet, though: where the
+    # Aliases, functions and imported modules' functions that the rest of the
+    # profile defines later replace SSC's shortcuts anyway (an alias even
+    # comes first). A function hides cmdlets and programs, though: where the
     # rest of the profile brought one in (a module, a folder added to PATH),
     # SSC's shortcut of that name goes, if it is still SSC's.
     foreach ($name in @($Defined.Keys)) {
         $function = Get-Item -LiteralPath "Function:$name" -ErrorAction Ignore
         if (-not $function -or $function.ScriptBlock.ToString() -ne $Defined[$name]) { continue }
-        $hidden = Get-Command -Name $name -All -ErrorAction Ignore | Where-Object {
-            $_.CommandType -in 'Cmdlet', 'Application', 'ExternalScript' -or ($_.CommandType -eq 'Function' -and $_.ModuleName)
-        }
+        $hidden = Get-Command -Name $name -All -ErrorAction Ignore |
+            Where-Object { $_.CommandType -in 'Cmdlet', 'Application', 'ExternalScript' }
         if ($hidden) { Remove-Item -Path "Function:global:$name" }
     }
 }
 
 # That check runs once, at the first idle moment at the prompt, after the
 # whole profile (PSReadLine raises PowerShell.OnIdle). Without PSReadLine,
-# or if it cannot be registered, the shortcuts simply stay as they are.
+# or if it cannot be registered, the shortcuts simply stay as they are. The
+# names go through a global variable that the check removes: the event's
+# MessageData does not reach the action.
 if ($SscDefined.Count -and (Get-Module -Name PSReadLine)) {
+    $global:SscIdleShortcuts = $SscDefined
     try {
-        $null = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -MaxTriggerCount 1 -MessageData $SscDefined -Action {
-            Remove-SscHidingShortcut $Event.MessageData
+        $null = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -MaxTriggerCount 1 -Action {
+            try { Remove-SscHidingShortcut $global:SscIdleShortcuts }
+            finally { Remove-Variable -Name SscIdleShortcuts -Scope Global -ErrorAction Ignore }
         }
-    } catch { }
+    } catch { Remove-Variable -Name SscIdleShortcuts -Scope Global -ErrorAction Ignore }
 }
 Remove-Variable -Name SscName, SscSkip, SscShortcuts, SscLocal, SscDefined -ErrorAction Ignore
 
