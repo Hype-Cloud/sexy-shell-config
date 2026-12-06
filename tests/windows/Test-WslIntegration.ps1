@@ -9,6 +9,8 @@
 #   2. checks: WSL2 (not WSL1), the Linux user, SSC and its tools, Zsh, the
 #      login shell left alone, the backup, the Windows files and records;
 #   3. a second install over the first (an update of the same version);
+#   3b. a cancel at get.sh's menu, with a space in TMPDIR (audit SSC-A05):
+#      no Windows question, no temporary file left;
 #   4. restore inside Linux through get.ps1 (get.sh option 2);
 #   5. get.ps1 -Restore for the Windows parts.
 #
@@ -138,7 +140,8 @@ Check 'the Terminal fragment is valid and complete' {
 }
 Check 'the record lists four fonts and the fragment' {
     $saved = Get-Content -Raw $record | ConvertFrom-Json
-    @($saved.fonts).Count -eq 4 -and @($saved.profiles).Count -eq 1 -and @($saved.profiles)[0] -eq $fragment
+    @($saved.fonts).Count -eq 4 -and @($saved.profiles).Count -eq 1 -and @($saved.profiles)[0].file -eq $fragment -and
+        @($saved.fonts | Where-Object { $_.sha256 -match '^[0-9a-f]{64}$' }).Count -eq 4
 }
 Check 'the earlier automatic continuation was cleared at start' {
     -not (Get-ItemProperty $runOnce -ErrorAction Ignore).SexyShellConfigResume
@@ -160,12 +163,31 @@ Check 'the record still lists four fonts and one fragment' {
 }
 Check 'SSC is still installed' { (Linux 'test -f ~/.local/share/ssc/state.json').Code -eq 0 }
 
+# 3b. Cancel at get.sh's menu on an installed distribution, with a space in
+# TMPDIR inside Linux (passed through WSLENV): the old state.json must not
+# count as a finished installation.
+$tmp = '/tmp/ssc test dir'
+Linux "mkdir -p '$tmp'" | Out-Null
+$savedTmp = $env:TMPDIR; $savedWslEnv = $env:WSLENV
+$env:TMPDIR = $tmp
+$env:WSLENV = (@($env:WSLENV, 'TMPDIR/u') | Where-Object { $_ }) -join ':'
+try {
+    $cancel = Run-GetPs1 'Cancel on an installed distribution' @(@{ Expect = 'Your choice \[1/2/X\]'; Send = 'x' })
+} finally { $env:TMPDIR = $savedTmp; $env:WSLENV = $savedWslEnv }
+Check 'the cancel says so and offers no Windows changes' {
+    $cancel.Text -match "Canceled in $Distribution" -and $cancel.Text -notmatch 'Add a Windows Terminal profile|Install the MesloLGS NF fonts|Done\.'
+}
+Check 'the cancel left no temporary file in a TMPDIR with a space' { (Linux "ls -A '$tmp' | wc -l").Text.Trim() -eq '0' }
+Check 'SSC is still installed after the cancel' { (Linux 'test -f ~/.local/share/ssc/state.json').Code -eq 0 }
+
 # 4. Restore inside Linux, through get.ps1 and get.sh's option 2.
 $linuxRestore = Run-GetPs1 'Restore in Linux' @(
     @{ Expect = 'Your choice \[1/2/X\]'; Send = '2' },
     @{ Expect = 'Restore your original shell configuration\? \[y/N\]'; Send = 'y' }
 )
-Check 'the Linux restore did not offer Windows fonts or a profile' { $linuxRestore.Text -notmatch 'Add a Windows Terminal profile' }
+Check 'the Linux restore did not offer Windows fonts or a profile' {
+    $linuxRestore.Text -match 'is restored, so no Windows fonts' -and $linuxRestore.Text -notmatch 'Add a Windows Terminal profile'
+}
 Check 'SSC state is gone after the restore' { (Linux 'test -e ~/.local/share/ssc/state.json').Code -ne 0 }
 Check 'SSC files are gone from the home folder' { (Linux 'test ! -e ~/.p10k.zsh').Code -eq 0 }
 Check 'the backups are kept' { (Linux 'ls ~/"SSC Backups"').Code -eq 0 }

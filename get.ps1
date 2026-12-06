@@ -64,6 +64,7 @@ param(
     $fonts = @('MesloLGS NF Regular', 'MesloLGS NF Bold', 'MesloLGS NF Italic', 'MesloLGS NF Bold Italic')
     $resumeName = 'SexyShellConfigResume'
     $runOnce = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+    $fontRegistry = 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
 
     function Say([string]$Text, [string]$Color) {
         if ($Color -and -not $env:NO_COLOR) { Write-Host $Text -ForegroundColor $Color } else { Write-Host $Text }
@@ -326,12 +327,27 @@ param(
         return [bool](Get-Command wt.exe -ErrorAction SilentlyContinue) -or
             (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal'))
     }
-    function Install-TerminalProfile([string]$Name, [string]$CommandLine, [string]$File) {
+    # Writes SSC's fragment for NAME (COMMANDLINE and FILE as for
+    # Get-TerminalFragment; FILE defaults to NAME.json) and returns its path.
+    # A file already there is replaced only when it is SSC's (the same
+    # content, or what the record says SSC wrote); any other file is left as
+    # it is and $null is returned. The record entry is saved before the file
+    # is written.
+    function Install-TerminalProfile([string]$Name, $Record, [string]$CommandLine, [string]$File) {
         $folder = Get-TerminalFolder
-        New-Item -ItemType Directory -Path $folder -Force | Out-Null
         if (-not $File) { $File = "$($Name.ToLowerInvariant()).json" }
         $path = Join-Path $folder $File
-        [IO.File]::WriteAllText($path, (Get-TerminalFragment $Name $CommandLine), (New-Object Text.UTF8Encoding $false))
+        $bytes = (New-Object Text.UTF8Encoding $false).GetBytes((Get-TerminalFragment $Name $CommandLine))
+        $sha = Get-Sha256Bytes $bytes
+        $entry = @($Record.profiles | Where-Object { $_.file -eq $path })[0]
+        if (Test-Path -LiteralPath $path) {
+            $current = Get-Sha256 $path
+            if ($current -ne $sha -and -not ($entry -and $entry.sha256 -eq $current)) { return $null }
+        }
+        if ($entry) { $entry.sha256 = $sha } else { $Record.profiles += @{ file = $path; sha256 = $sha } }
+        Save-SscRecord $Record
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        [IO.File]::WriteAllBytes($path, $bytes)
         foreach ($settings in @(
                 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json',
                 'Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json',
@@ -342,28 +358,43 @@ param(
         return $path
     }
 
-    # What SSC changed in Windows, for -Restore: the fonts it added, the
-    # Terminal profiles it wrote, the WinGet packages it installed and its
-    # block in PowerShell 7's profile. Only what was not there before is recorded.
+    # What SSC changed in Windows, for -Restore: each font file and its
+    # registry value, and each Terminal fragment, with the SHA-256 of what
+    # SSC wrote; the WinGet packages it installed; its block in PowerShell 7's
+    # profile. Only what was not there before is recorded, and each entry is
+    # saved before its change is made, so an interrupted run can still be
+    # undone; -Restore removes a file or value only while it is still SSC's.
+    # A record that cannot be read throws: nothing is changed then.
     function Read-SscRecord {
         $record = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null }
-        if (Test-Path -LiteralPath $recordPath) {
-            $saved = Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json
-            $record.fonts = @($saved.fonts | Where-Object { $_ })
-            $record.profiles = @($saved.profiles | Where-Object { $_ })
-            $record.packages = @($saved.packages | Where-Object { $_ })
-            if ($saved.powershell -and $saved.powershell.profile) {
-                $record.powershell = @{ profile = $saved.powershell.profile; created = [bool]$saved.powershell.created; backup = $saved.powershell.backup }
-            }
+        if (-not (Test-Path -LiteralPath $recordPath)) { return $record }
+        $saved = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($recordPath)) -ErrorAction Stop
+        if ($null -eq $saved) { throw 'it is empty' }
+        $record.fonts = @($saved.fonts | Where-Object { $_ })
+        $record.profiles = @($saved.profiles | Where-Object { $_ })
+        $record.packages = @($saved.packages | Where-Object { $_ })
+        if ($saved.powershell -and $saved.powershell.profile) {
+            $record.powershell = @{ profile = $saved.powershell.profile; created = [bool]$saved.powershell.created; backup = $saved.powershell.backup }
         }
         return $record
     }
     function Test-RecordEmpty($Record) {
         return -not ($Record.fonts.Count -or $Record.profiles.Count -or $Record.packages.Count -or $Record.powershell)
     }
+    # Written to a new file, then renamed over the old one, so a failed write
+    # leaves the previous record.
     function Save-SscRecord($Record) {
         New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
-        [IO.File]::WriteAllText($recordPath, (ConvertTo-Json -InputObject $Record -Depth 4), (New-Object Text.UTF8Encoding $false))
+        $temp = "$recordPath.new"
+        [IO.File]::WriteAllText($temp, (ConvertTo-Json -InputObject $Record -Depth 4), (New-Object Text.UTF8Encoding $false))
+        if (Test-Path -LiteralPath $recordPath) { [IO.File]::Replace($temp, $recordPath, $null) } else { [IO.File]::Move($temp, $recordPath) }
+    }
+    # True when PATH is a file directly in FOLDER with the extension EXTENSION.
+    function Test-InFolder([string]$Path, [string]$Folder, [string]$Extension) {
+        if (-not $Path) { return $false }
+        try { $full = [IO.Path]::GetFullPath($Path) } catch { return $false }
+        return [IO.Path]::GetDirectoryName($full) -eq [IO.Path]::GetFullPath($Folder).TrimEnd('\') -and
+            [IO.Path]::GetExtension($full) -eq $Extension
     }
 
     # .NET directly: Get-FileHash comes from a script module that Windows
@@ -372,6 +403,10 @@ param(
         $sha = [Security.Cryptography.SHA256]::Create()
         $stream = [IO.File]::OpenRead($Path)
         try { return (($sha.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') }) -join '') } finally { $stream.Dispose(); $sha.Dispose() }
+    }
+    function Get-Sha256Bytes([byte[]]$Bytes) {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return (($sha.ComputeHash($Bytes) | ForEach-Object { $_.ToString('x2') }) -join '') } finally { $sha.Dispose() }
     }
     function Get-FontFolder { return Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts' }
     function Test-FontsPresent {
@@ -391,14 +426,18 @@ param(
         $source = Join-Path (Get-SscArchive) 'fonts\meslo'
         $folder = Get-FontFolder
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
-        $registry = 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
-        if (-not (Test-Path -LiteralPath $registry)) { New-Item -Path $registry -Force | Out-Null }
+        if (-not (Test-Path -LiteralPath $fontRegistry)) { New-Item -Path $fontRegistry -Force | Out-Null }
         foreach ($font in $fonts) {
             $target = Join-Path $folder "$font.ttf"
-            if (Test-Path -LiteralPath $target) { continue }
-            Copy-Item -LiteralPath (Join-Path $source "$font.ttf") -Destination $target
-            New-ItemProperty -Path $registry -Name "$font (TrueType)" -Value $target -PropertyType String -Force | Out-Null
-            $Record.fonts += @{ file = $target; name = "$font (TrueType)" }
+            $name = "$font (TrueType)"
+            # A font file or a registration already there is left as it is.
+            if ((Test-Path -LiteralPath $target) -or
+                    $null -ne (Get-ItemProperty -LiteralPath $fontRegistry -Name $name -ErrorAction SilentlyContinue)) { continue }
+            $file = Join-Path $source "$font.ttf"
+            $Record.fonts += @{ file = $target; name = $name; sha256 = (Get-Sha256 $file) }
+            Save-SscRecord $Record
+            Copy-Item -LiteralPath $file -Destination $target
+            New-ItemProperty -LiteralPath $fontRegistry -Name $name -Value $target -PropertyType String | Out-Null
         }
     }
 
@@ -406,24 +445,52 @@ param(
     # PowerShell profile block and files) and a pending automatic
     # continuation. WinGet packages stay, with the commands to remove them;
     # WSL, its distributions and everything inside Linux stay too. Inside
-    # Linux, ssc restore undoes SSC.
+    # Linux, ssc restore undoes SSC. A file or registry value is removed only
+    # while it is still what SSC wrote; one changed since is left and named.
+    # What could not be removed stays in the record for the next -Restore.
     function Restore-WindowsSetup {
         $pending = (Get-ItemProperty -Path $runOnce -ErrorAction SilentlyContinue).$resumeName
         if ($pending -and $DryRun) { Say 'Would cancel the automatic continuation after the next sign-in' }
         elseif ($pending) { Clear-ResumeAfterReboot }
-        $record = Read-SscRecord
-        $left = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null }
-        foreach ($path in $record.profiles) {
-            if ($DryRun) { Say "Would remove $path"; continue }
-            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-            if (Test-Path -LiteralPath $path) { $left.profiles += $path }
+        try { $record = Read-SscRecord } catch {
+            Say "SSC cannot read its record $recordPath ($($_.Exception.Message)), so it removes nothing." Yellow
+            $global:LASTEXITCODE = 1
+            return
         }
-        $registry = 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
-        foreach ($font in $record.fonts) {
-            if ($DryRun) { Say "Would remove $($font.file)"; continue }
-            Remove-ItemProperty -Path $registry -Name $font.name -ErrorAction SilentlyContinue
-            Remove-Item -LiteralPath $font.file -Force -ErrorAction SilentlyContinue
-            if (Test-Path -LiteralPath $font.file) { $left.fonts += $font }
+        $left = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null }
+        $kept = @()
+        foreach ($entry in $record.profiles) {
+            $path = "$($entry.file)"
+            if (-not (Test-InFolder $path (Get-TerminalFolder) '.json')) { Say "Skipped a record entry outside SSC's Terminal folder: $path" Yellow; continue }
+            if (-not (Test-Path -LiteralPath $path)) { continue }
+            if ((Get-Sha256 $path) -ne "$($entry.sha256)") { $kept += $path; continue }
+            if ($DryRun) { Say "Would remove $path"; continue }
+            try { Remove-Item -LiteralPath $path -Force -ErrorAction Stop } catch { $left.profiles += $entry }
+        }
+        foreach ($entry in $record.fonts) {
+            $file = "$($entry.file)"
+            $font = [IO.Path]::GetFileNameWithoutExtension($file)
+            if (-not (Test-InFolder $file (Get-FontFolder) '.ttf') -or $fonts -notcontains $font -or "$($entry.name)" -ne "$font (TrueType)") {
+                Say "Skipped a record entry that is not one of SSC's fonts: $file" Yellow
+                continue
+            }
+            $value = (Get-ItemProperty -LiteralPath $fontRegistry -Name $entry.name -ErrorAction SilentlyContinue).($entry.name)
+            $removeValue = $value -eq $file
+            if ($null -ne $value -and -not $removeValue) { $kept += "the registry value '$($entry.name)' (now $value)" }
+            $removeFile = $false
+            if (Test-Path -LiteralPath $file) {
+                $removeFile = (Get-Sha256 $file) -eq "$($entry.sha256)"
+                if (-not $removeFile) { $kept += $file }
+            }
+            if ($DryRun) {
+                if ($removeValue) { Say "Would remove the registry value '$($entry.name)'" }
+                if ($removeFile) { Say "Would remove $file" }
+                continue
+            }
+            $failed = $false
+            if ($removeValue) { try { Remove-ItemProperty -LiteralPath $fontRegistry -Name $entry.name -ErrorAction Stop } catch { $failed = $true } }
+            if ($removeFile) { try { Remove-Item -LiteralPath $file -Force -ErrorAction Stop } catch { $failed = $true } }
+            if ($failed) { $left.fonts += $entry }
         }
         if ($record.powershell) {
             if ($DryRun) {
@@ -448,10 +515,11 @@ param(
             Say 'SSC installed these with WinGet. They stay; to remove any you do not use, run:'
             foreach ($id in $record.packages) { Say "  winget uninstall --id $id --exact" Cyan }
         }
+        foreach ($item in $kept) { Say "Left: $item changed after SSC added it, so it is yours now." Yellow }
         if ($DryRun) { $global:LASTEXITCODE = 0; return }
         if (-not (Test-RecordEmpty $left)) {
-            Save-SscRecord $left
-            if ($left.fonts.Count -or $left.profiles.Count) { Say 'Some files are in use. Close Windows Terminal (or sign out), then run -Restore again.' Yellow }
+            try { Save-SscRecord $left } catch { Say "SSC could not update $recordPath ($($_.Exception.Message))." Yellow }
+            if ($left.fonts.Count -or $left.profiles.Count) { Say 'Some files or registry values could not be removed (a font in use, say). Close Windows Terminal (or sign out), then run -Restore again.' Yellow }
             $global:LASTEXITCODE = 1
         } else {
             $global:LASTEXITCODE = 0
@@ -871,16 +939,22 @@ param(
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
         $source = Join-Path (Get-SscArchive) 'config\powershell'
         foreach ($file in 'profile.ps1', 'ssc.omp.json') { Copy-Item -LiteralPath (Join-Path $source $file) -Destination (Join-Path $folder $file) -Force }
+        # Recorded before the profile changes, so -Restore finds the block
+        # even after an interruption (it removes only SSC's marked block).
+        if (-not $Record.powershell -or $Record.powershell.profile -ne $details.Profile) {
+            $Record.powershell = @{ profile = $details.Profile; created = -not (Test-Path -LiteralPath $details.Profile); backup = $null }
+            Save-SscRecord $Record
+        }
         try {
             $added = Add-SscProfileBlock $details.Profile (Join-Path $stateFolder 'Backups')
         } catch {
             $result.Problems += "$($_.Exception.Message) To load SSC's profile, add this line to it yourself: $((Get-SscProfileBlock)[2])"
             return $result
         }
-        if ($added) {
-            $Record.powershell = @{ profile = $details.Profile; created = $added.Created; backup = $added.Backup }
+        if ($added -and $added.Backup) {
+            $Record.powershell.backup = $added.Backup
             Save-SscRecord $Record
-            if ($added.Backup) { Say "Your PowerShell profile is saved as $($added.Backup)." DarkGray }
+            Say "Your PowerShell profile is saved as $($added.Backup)." DarkGray
         }
         $result.Configured = $true
         Say "PowerShell 7 loads SSC's profile from $($details.Profile)." Green
@@ -932,14 +1006,19 @@ param(
         return @($choices | Sort-Object @{ Expression = { $_.Action -eq 'install' } }, @{ Expression = { -not $_.Default } }, Order)
     }
 
-    # Inside the distribution: download the pinned get.sh, check its SHA-256,
-    # run it from the file (so its questions read the terminal) and remove it.
-    # No quotes, so the -DryRun line can be pasted as it is. get.sh's exit code comes back.
-    function Get-LinuxCommand {
-        return "f=`$(mktemp) || exit 1; " +
-            "curl -fsSL --proto =https --tlsv1.2 -o `$f $releaseUrl/get.sh && " +
-            "{ [ `$(sha256sum < `$f | cut -c1-64) = $getSha256 ] || { echo SSC: get.sh does not match its checksum, not run. >&2; false; }; } && " +
-            "bash `$f; s=`$?; rm -f -- `$f; exit `$s"
+    # The command run inside the distribution: download the pinned get.sh,
+    # check its SHA-256, run it from the file (so its questions read the
+    # terminal) and remove it. It has no quotes, so the -DryRun line can be
+    # pasted as it is; set -f and an empty IFS keep each path one word, with
+    # spaces in TMPDIR too. get.sh writes how it ended to SSC_RESULT; the
+    # exit code is get.sh's when it failed, else 0 for an installation or
+    # update, 80 for a restore, 81 for a cancel and 82 when it said nothing.
+    function Get-LinuxCommand([string]$Url, [string]$Sha256) {
+        return 'set -f; IFS=; trap rm\ -f\ --\ \$f\ \$r EXIT; f=$(mktemp) && r=$(mktemp) || exit 1; ' +
+            "curl -fsSL --proto =https --tlsv1.2 -o `$f $Url && " +
+            "{ [ `$(sha256sum < `$f | cut -c1-64) = $Sha256 ] || { echo SSC: get.sh does not match its checksum, not run. >&2; false; }; } && " +
+            'SSC_RESULT=$r bash $f; s=$?; [ $s -eq 0 ] || exit $s; ' +
+            'case $(cat $r) in install|update) exit 0 ;; restore) exit 80 ;; canceled) exit 81 ;; esac; exit 82'
     }
 
     function Show-WslPlan($Chosen) {
@@ -950,7 +1029,7 @@ param(
             'curl' { Say "  ask to install curl in $name with apt" }
         }
         Say "  run SSC $version in $name, with the release's get.sh (SHA-256 $getSha256):"
-        Say "    wsl --distribution $name --exec bash -c '$(Get-LinuxCommand)'" Cyan
+        Say "    wsl --distribution $name --exec bash -c '$(Get-LinuxCommand "$releaseUrl/get.sh" $getSha256)'" Cyan
     }
 
     # SSC in one WSL distribution: install it or create its Linux user if
@@ -958,7 +1037,7 @@ param(
     # @{ Ok; Code; Installed }; Installed is false after a restore through get.sh.
     function Install-WslTarget([string]$Wsl, $Chosen) {
         $name = $Chosen.Name
-        $result = [pscustomobject]@{ Ok = $false; Code = 1; Installed = $false }
+        $result = [pscustomobject]@{ Ok = $false; Code = 1; Installed = $false; Status = 'done' }
         # What this run changed before the Linux installer, for the message if it fails.
         $done = @()
         if ($Chosen.Action -eq 'install') {
@@ -988,16 +1067,23 @@ param(
             $done += "installed curl in $name"
         }
         Say "Installing SSC $version in $name. The Linux installer asks its own questions now." Cyan
-        $code = Invoke-NativeConsole $Wsl @('--distribution', $name, '--exec', 'bash', '-c', (Get-LinuxCommand))
+        $code = Invoke-NativeConsole $Wsl @('--distribution', $name, '--exec', 'bash', '-c', (Get-LinuxCommand "$releaseUrl/get.sh" $getSha256))
         $result.Code = $code
+        # How get.sh ended (Get-LinuxCommand): only an installation or update
+        # goes on to the Windows parts for this distribution.
+        $before = if ($done) { " Before it, this run $(Join-Done $done)." } else { '' }
+        switch ($code) {
+            80 { Say "SSC's configuration in $name is restored, so no Windows fonts or Terminal profile are offered for it.$before" DarkGray; $result.Ok = $true; $result.Code = 0; $result.Status = 'restored'; return $result }
+            81 { Say "Canceled in $name.$before"; $result.Ok = $true; $result.Code = 0; $result.Status = 'canceled'; return $result }
+            82 { Say "The installer in $name did not say how it ended, so SSC offers no Windows changes for it. Run SSC again.$before" Yellow; $result.Code = 1; return $result }
+        }
         if ($code -ne 0) {
             Say "The installer in $name ended with code $code; its messages above say what it changed." Yellow
             if ($done) { Say "Before it, this run $(Join-Done $done). These stay; run SSC again to continue." Yellow }
             return $result
         }
         $result.Ok = $true
-        # After a restore inside Linux (option 2 of get.sh), SSC's state is gone:
-        # then the Windows parts are not offered for it.
+        # And SSC's state must be there now.
         $state = Invoke-WslText $Wsl @('--distribution', $name, '--exec', 'sh', '-c',
             'test -f ${XDG_DATA_HOME:-$HOME/.local/share}/ssc/state.json')
         $result.Installed = ($state.Code -eq 0)
@@ -1009,16 +1095,6 @@ param(
 
     Say 'Sexy Shell Config for Windows' Magenta
 
-    if (-not ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows)) {
-        return Stop-Ssc ('This is the Windows installer. On macOS and Linux, run in Bash or Zsh: ' +
-            "bash -c `"`$(curl -fsSL https://github.com/$repository/releases/latest/download/get.sh)`"")
-    }
-    if ($version -like '@*@' -or $getSha256 -like '@*@' -or $archiveSha256 -like '@*@') {
-        return Stop-Ssc 'Use the get.ps1 attached to a release; this copy has no pinned version.'
-    }
-    if ($Distribution -and $Distribution -notmatch '^[A-Za-z0-9._-]+$') {
-        return Stop-Ssc "$Distribution is not a WSL distribution name."
-    }
     $stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
     $recordPath = Join-Path $stateFolder 'windows.json'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -1076,7 +1152,7 @@ param(
             for ($i = 0; $i -lt $labels.Count; $i++) { Say "  $($i + 1)) $($labels[$i])" }
         } else {
             $numbers = @(Read-SscSelection $labels)
-            if (-not $numbers.Count) { Say 'Canceled. Nothing was changed.'; $global:LASTEXITCODE = 1; return }
+            if (-not $numbers.Count) { Say 'Canceled. Nothing was changed.'; $global:LASTEXITCODE = 0; return }
             $selected = @($numbers | ForEach-Object { $targets[$_ - 1] })
         }
     }
@@ -1100,7 +1176,9 @@ param(
 
     # Each environment on its own: a failure is reported and the next one
     # still runs. The WSL installation comes last, because it ends with a restart.
-    $record = Read-SscRecord
+    try { $record = Read-SscRecord } catch {
+        return Stop-Ssc "SSC cannot read its record $recordPath ($($_.Exception.Message)). Fix or move it, then run SSC again. Nothing was changed."
+    }
     $runCache = @{ Archive = $null; Temp = $null }
     $outcomes = @()
     $ready = @()
@@ -1118,7 +1196,7 @@ param(
             } else {
                 $result = Install-WslTarget $wsl $target.Choice
                 $open = if ($result.Installed) { $target.Choice.Name } else { '' }
-                $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $result.Code; Open = $open }
+                $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $result.Code; Open = $open; Status = $result.Status }
                 if ($result.Installed) { $ready += [pscustomobject]@{ Name = $target.Choice.Name; CommandLine = ''; File = '' } }
             }
         }
@@ -1135,16 +1213,17 @@ param(
                 if (Test-WindowsTerminal) {
                     foreach ($item in $ready) {
                         if (Read-YesNo "Add a Windows Terminal profile 'Sexy Shell Config - $($item.Name)' with that font?" $true) {
-                            $path = Install-TerminalProfile $item.Name $item.CommandLine $item.File
-                            if ($record.profiles -notcontains $path) { $record.profiles += $path }
-                            Say "Profile added. Open Windows Terminal and choose 'Sexy Shell Config - $($item.Name)'." Green
+                            if (Install-TerminalProfile $item.Name $record $item.CommandLine $item.File) {
+                                Say "Profile added. Open Windows Terminal and choose 'Sexy Shell Config - $($item.Name)'." Green
+                            } else {
+                                $file = if ($item.File) { $item.File } else { "$($item.Name.ToLowerInvariant()).json" }
+                                Say "A different file is already at $(Join-Path (Get-TerminalFolder) $file); SSC leaves it and adds no profile." Yellow
+                            }
                         }
                     }
                 }
             } catch {
                 Say "A Windows step did not finish: $($_.Exception.Message)" Yellow
-            } finally {
-                if (-not (Test-RecordEmpty $record)) { Save-SscRecord $record }
             }
         }
     } finally {
@@ -1159,7 +1238,8 @@ param(
     if ($outcomes.Count -gt 1) {
         Say 'Summary:'
         foreach ($outcome in $outcomes) {
-            if ($outcome.Ok) { Say "  $($outcome.Label): done" Green } else { Say "  $($outcome.Label): not finished (see above)" Yellow }
+            $status = if ($outcome.Status) { $outcome.Status } else { 'done' }
+            if ($outcome.Ok) { Say "  $($outcome.Label): $status" Green } else { Say "  $($outcome.Label): not finished (see above)" Yellow }
         }
     }
     $failed = @($outcomes | Where-Object { -not $_.Ok })

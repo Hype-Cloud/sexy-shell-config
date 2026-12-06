@@ -609,7 +609,14 @@ update_summary() {
 
 ask() {  # ask PROMPT -> sets $answer; Ctrl+D cancels.
   printf '%s' "$1"
-  read -r answer <&3 || { printf '\nCanceled.\n'; exit 0; }
+  read -r answer <&3 || { printf '\nCanceled.\n'; result canceled; exit 0; }
+}
+
+# For the Windows installer (get.ps1): one word saying how this run ended
+# (install, update, restore, current or canceled), written to the file
+# SSC_RESULT names. Without SSC_RESULT, nothing is written.
+result() {
+  [[ -z ${SSC_RESULT:-} ]] || printf '%s\n' "$1" >"$SSC_RESULT" 2>/dev/null || true
 }
 
 main() {
@@ -649,6 +656,7 @@ main() {
     [[ -f $data/state.json ]] || fail 'SSC is not installed yet. Run the SSC installer first.'
     if [[ $installed == "$SSC_VERSION" ]]; then
       printf 'Sexy Shell Config %s is up to date.\n' "$SSC_VERSION"
+      result current
       exit 0
     fi
     banner
@@ -664,7 +672,7 @@ main() {
     case "$answer" in
       1) action=install ;;
       2) action=restore ;;
-      *) printf 'Canceled.\n'; exit 0 ;;
+      *) printf 'Canceled.\n'; result canceled; exit 0 ;;
     esac
   fi
 
@@ -685,7 +693,7 @@ main() {
     case "$answer" in
       ''|y|Y|yes|YES) options+=(--force-nano) ;;
       n|N|no|NO) options+=(--no-force-nano) ;;
-      x|X) printf 'Canceled.\n'; exit 0 ;;
+      x|X) printf 'Canceled.\n'; result canceled; exit 0 ;;
       *) fail 'Choose Y or N and try again.' ;;
     esac
     options=(install --yes "${options[@]}")
@@ -713,7 +721,7 @@ main() {
     fi
   elif [[ $action == restore ]]; then
     ask $'\nRestore your original shell configuration? [y/N] '
-    case "$answer" in y|Y|yes|YES) ;; *) printf 'Canceled.\n'; exit 0 ;; esac
+    case "$answer" in y|Y|yes|YES) ;; *) printf 'Canceled.\n'; result canceled; exit 0 ;; esac
     options=(restore --yes)
     if [[ $system == Darwin ]]; then options+=(--macos-terminal); fi
   fi
@@ -770,6 +778,7 @@ main() {
   rm -rf -- "$data/installer.previous"
   # install.py removes the version file itself when it restores.
   [[ $action == restore ]] || printf '%s\n' "$SSC_VERSION" >"$data/version"
+  result "$action"
   if [[ $action == update ]]; then
     update_summary "$installed" "$started"
   fi
