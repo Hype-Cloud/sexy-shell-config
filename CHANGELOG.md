@@ -15,6 +15,11 @@
   from a marked block at the top of your PowerShell profile, so your own
   settings still win. `get.ps1 -Restore` removes the block and lists the
   packages with the command to remove each.
+- `get.ps1 -WithTools` adds optional tools to PowerShell 7 on Windows, like
+  `--with-tools` on macOS and Linux: jq, ripgrep, fd, bat and lazygit, native
+  x64 and ARM64 builds installed for your account (#67). One that cannot be
+  installed is reported, and the profile is still set up. Python, toilet and
+  Docker are not part of it on Windows.
 - Windows on ARM (ARM64) is supported, for PowerShell 7 and for WSL2 (with
   Ubuntu and Debian on ARM64). eza has no ARM64 build yet; the profile lists
   files without it. Tested automatically on x64 and ARM64 runners; not yet on

@@ -1,8 +1,9 @@
 # Test-only: PowerShell 7 on Windows (issue #38) on a GitHub-hosted runner,
-# x64 or ARM64. Runs the CI build of get.ps1 with -PowerShell in a console of
-# its own and answers like a person (ConsoleDriver.psm1):
+# x64 or ARM64. Runs the CI build of get.ps1 with -PowerShell -WithTools in a
+# console of its own and answers like a person (ConsoleDriver.psm1):
 #
-#   1. install: WinGet installs the missing native tools, SSC's profile is
+#   1. install: WinGet installs the missing native tools and the optional
+#      ones (jq, ripgrep, fd, bat, lazygit), SSC's profile is
 #      put in place and loaded from PowerShell 7's profile, fonts, Terminal;
 #   2. checks: every tool resolves to a native build, a new pwsh loads SSC,
 #      the record lists what was installed;
@@ -40,7 +41,7 @@ function Run-GetPs1([string]$Phase, [hashtable[]]$Steps, [switch]$Restore) {
     $exitFile = Join-Path $env:RUNNER_TEMP "ssc-exit-$([guid]::NewGuid().ToString('N')).txt"
     $arguments = @('-NoProfile', '-File', "`"$runner`"", '-GetPs1', "`"$getPs1`"", '-Artifacts', "`"$Artifacts`"",
         '-ExitFile', "`"$exitFile`"")
-    $arguments += $(if ($Restore) { '-Restore' } else { '-PowerShell' })
+    $arguments += $(if ($Restore) { '-Restore' } else { '-PowerShell', '-WithTools' })
     if ($Steps.Count) {
         $result = Invoke-ConsoleSession -FilePath 'powershell.exe' -ArgumentList $arguments -Steps $Steps
     } else {
@@ -69,8 +70,11 @@ $record = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\windows.json'
 $folder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\powershell'
 New-Item -ItemType Directory -Force (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal') | Out-Null
 Write-Host "Native architecture: $architecture"
-foreach ($package in Get-SscPackageList) {
+$packages = @(Get-SscPackageList) + @(Get-SscExtraPackageList)
+$before = @{}
+foreach ($package in $packages) {
     $found = Find-SscTool $package
+    $before[$package.Id] = $found
     Write-Host ("Before: {0,-12} {1}" -f $package.Name, $(if ($found) { "$($found.Path) ($($found.Architecture))" } else { 'missing' }))
 }
 
@@ -85,10 +89,16 @@ Check 'the archive came from the CI build' { $fresh.Text -match 'serving ssc-v0\
 
 # 2. Checks, with PATH as a new window would have it (kept for the rest).
 $env:Path = Merge-SscPath $env:Path ([Environment]::GetEnvironmentVariable('Path', 'Machine')) ([Environment]::GetEnvironmentVariable('Path', 'User'))
-foreach ($package in Get-SscPackageList) {
+foreach ($package in $packages) {
     $found = Find-SscTool $package
     if ($package.Architectures -notcontains $architecture) {
         Check "$($package.Name) has no $architecture build, so SSC did not install it" { $fresh.Text -match "$($package.Name): no native $architecture build" }
+        continue
+    }
+    # One the runner image had, built for another CPU: SSC keeps it and adds no second copy.
+    $earlier = $before[$package.Id]
+    if ($earlier -and $earlier.Architecture -and @($architecture, 'other') -notcontains $earlier.Architecture) {
+        Check "$($package.Name) was there as $($earlier.Architecture), so SSC left it" { $fresh.Text -match "$([regex]::Escape($package.Name)): .* so it runs emulated" }
         continue
     }
     Check "$($package.Name) is on PATH" { [bool]$found }
@@ -102,7 +112,7 @@ Write-Host "Record: $(Get-Content -Raw $record)"
 Check "the record names PowerShell 7's profile ($profilePath)" { $profilePath -and (Test-Path $profilePath) }
 Check "the profile has SSC's block" { (Get-Content -Raw $profilePath).Contains((Get-SscProfileBlock)[2]) }
 Check "SSC's profile and theme are in its folder" { (Test-Path "$folder\profile.ps1") -and (Test-Path "$folder\ssc.omp.json") }
-Check 'every recorded package is one SSC lists' { @($recorded.packages | Where-Object { (Get-SscPackageList).Id -notcontains $_ }).Count -eq 0 }
+Check 'every recorded package is one SSC lists' { @($recorded.packages | Where-Object { $packages.Id -notcontains $_ }).Count -eq 0 }
 $loaded = Invoke-NewPwsh 'if ((Get-Command Show-SscStatus -ErrorAction Ignore) -and (Get-Command ll -ErrorAction Ignore)) { "ssc-loaded" }; [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture'
 Write-Host $loaded
 Check 'a new pwsh loads SSC (Show-SscStatus and ll)' { $loaded -match 'ssc-loaded' }
@@ -141,7 +151,7 @@ Check "SSC's profile files are removed" { -not (Test-Path "$folder\profile.ps1")
 Check 'the record is removed' { -not (Test-Path $record) }
 if (@($recorded.packages).Count) {
     Check 'the WinGet packages are listed for removal, not removed' {
-        $restore.Text -match 'winget uninstall --id' -and (Find-SscTool (Get-SscPackageList | Where-Object Id -eq @($recorded.packages)[0]))
+        $restore.Text -match 'winget uninstall --id' -and (Find-SscTool ($packages | Where-Object Id -eq @($recorded.packages)[0]))
     }
 }
 
