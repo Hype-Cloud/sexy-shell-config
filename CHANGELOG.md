@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Installation (#58)
+
+- The install command ends with an error when the download fails, instead of
+  ending without one and running nothing. Same command otherwise:
+  `bash -c "$(curl -fsSL …/get.sh || echo exit 1)"`.
+- Checking `get.sh` before running it checks only its own line of
+  `SHA256SUMS`, so it works without downloading the release archive too.
+
 ### Touch ID for sudo (#34)
 
 - `ssc touch-id on` (macOS 14 and later) lets `sudo` accept Touch ID, with
