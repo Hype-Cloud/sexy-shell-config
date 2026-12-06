@@ -64,6 +64,24 @@ style
 section() { printf '\n%s%s%s\n' "$S_HEAD" "$1" "$S_RESET"; }
 explain() { printf '%s%s%s\n' "$S_DIM" "$1" "$S_RESET"; }
 
+# A release version (vX.Y.Z, or a vX.Y.Z-beta.N / -rc.N pre-release, as the
+# release workflow accepts them) as a key that sorts in release order: a
+# pre-release before its release, beta before rc. Fails for anything else.
+version_key() {
+  local re='^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-(beta|rc)\.([1-9][0-9]{0,3}))?$'
+  local rank=3
+  [[ $1 =~ $re ]] || return 1
+  case ${BASH_REMATCH[5]} in beta) rank=1 ;; rc) rank=2 ;; esac
+  printf '%09d%09d%09d%d%04d' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "$rank" "${BASH_REMATCH[6]:-0}"
+}
+
+# Whether release $1 is newer than release $2; false unless both are releases.
+newer_version() {
+  local a b
+  a=$(version_key "$1") && b=$(version_key "$2") || return 1
+  [[ $a > $b ]]
+}
+
 sha256() {
   if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
@@ -651,6 +669,11 @@ main() {
       printf 'Sexy Shell Config %s is up to date.\n' "$SSC_VERSION"
       exit 0
     fi
+    if newer_version "$installed" "$SSC_VERSION"; then
+      # A pre-release for testing, newer than this installer: never step back.
+      printf 'Sexy Shell Config %s is installed, newer than %s. Nothing was changed.\n' "$installed" "$SSC_VERSION"
+      exit 0
+    fi
     banner
     printf 'Updating Sexy Shell Config from %s to %s.\n' "${installed:-an earlier version}" "$SSC_VERSION"
     action=update
@@ -666,6 +689,9 @@ main() {
       2) action=restore ;;
       *) printf 'Canceled.\n'; exit 0 ;;
     esac
+    # An older release's installer does not know a newer one's files.
+    [[ $action != install ]] || ! newer_version "$installed" "$SSC_VERSION" ||
+      fail "SSC $installed is installed, newer than this installer ($SSC_VERSION). To go back to $SSC_VERSION, type ssc-restore first, then run this installer again."
   fi
 
   if [[ $action == install ]]; then

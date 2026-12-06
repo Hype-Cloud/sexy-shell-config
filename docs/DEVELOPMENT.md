@@ -221,6 +221,13 @@ To release: update `CHANGELOG.md`, merge to `main` and wait for CI, tag that
 commit (`git tag -a vX.Y.Z -m "Sexy Shell Config vX.Y.Z"`), push the tag,
 check the draft release, its `SHA256SUMS` and `get.sh`, then publish it.
 
+A pre-release for testers takes the same path with a `vX.Y.Z-beta.N` or
+`vX.Y.Z-rc.N` tag (N from 1). Its draft is marked as a pre-release; keep it
+marked when you publish, so GitHub's latest release, which `ssc update` and the
+update notice use, stays on the last stable version. Testers install it with
+that release's own `get.sh`. A later `ssc update` moves them to the next
+stable release once it is newer, and never back to an older one.
+
 ## Branches
 
 `variant/clt-bootstrap` keeps the earlier bootstrap that installed Apple's

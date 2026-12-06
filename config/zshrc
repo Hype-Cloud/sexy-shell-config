@@ -371,12 +371,30 @@ _ssc_version() {
   [[ $1 == v(0|[1-9][0-9](#c0,8)).(0|[1-9][0-9](#c0,8)).(0|[1-9][0-9](#c0,8)) ]]
 }
 
-# Whether release $1 is newer than release $2 (both valid): number by number.
+# Whether $1 is a version this computer may have installed: a stable tag, or
+# a pre-release the maintainer published for testing (vX.Y.Z-beta.N or
+# vX.Y.Z-rc.N, like the release workflow). The latest-release check itself
+# only ever accepts stable tags (_ssc_version).
+_ssc_installable() {
+  setopt localoptions extendedglob
+  [[ $1 == v(0|[1-9][0-9](#c0,8)).(0|[1-9][0-9](#c0,8)).(0|[1-9][0-9](#c0,8))(|-(beta|rc).[1-9][0-9](#c0,3)) ]]
+}
+
+# Whether release $1 is newer than release $2 (both valid): number by number,
+# then a pre-release before its release, beta before rc, and by its number.
 _ssc_newer() {
-  local -a a=(${(s:.:)${1#v}}) b=(${(s:.:)${2#v}})
+  local -a a=(${(s:.:)${${1#v}%%-*}}) b=(${(s:.:)${${2#v}%%-*}})
   local i
   for i in 1 2 3; do
     (( a[i] == b[i] )) || return $(( a[i] < b[i] ))
+  done
+  # Same version: none, rc.N, beta.N rank as 3, 2, 1 (then N).
+  local pa=${1#*-} pb=${2#*-}
+  [[ $pa == "$1" ]] && pa=3.0 || pa=${${pa/rc./2.}/beta./1.}
+  [[ $pb == "$2" ]] && pb=3.0 || pb=${${pb/rc./2.}/beta./1.}
+  local -a x=(${(s:.:)pa}) y=(${(s:.:)pb})
+  for i in 1 2; do
+    (( x[i] == y[i] )) || return $(( x[i] < y[i] ))
   done
   return 1
 }
@@ -405,7 +423,7 @@ _ssc_update_available() {
   local installed
   _ssc_line "$_ssc_data/version"; installed=$REPLY
   _ssc_line "$_ssc_updates/latest"
-  _ssc_version "$installed" && _ssc_version "$REPLY" && _ssc_newer "$REPLY" "$installed"
+  _ssc_installable "$installed" && _ssc_version "$REPLY" && _ssc_newer "$REPLY" "$installed"
 }
 
 # The startup notice, below the tip: one line, the commands on a second.
@@ -542,10 +560,12 @@ _ssc_update_command() {
       local saved=0
       { _ssc_update_folder create && _ssc_update_write "$_ssc_updates/latest" "$latest" &&
         _ssc_update_write "$_ssc_updates/checked" 0; } 2>/dev/null && saved=1
-      if ! _ssc_version "$installed"; then
+      if ! _ssc_installable "$installed"; then
         print -r -- "The latest SSC release is $latest. This installation's version is unknown (installed from a folder, not a release)."
       elif _ssc_newer "$latest" "$installed"; then
         print -r -- "SSC $latest is available; you have $installed. To update, run: $update"
+      elif _ssc_newer "$installed" "$latest"; then
+        print -r -- "SSC $installed is newer than the latest release, $latest. There is nothing to update."
       else
         print -r -- "SSC $installed is up to date."
       fi
@@ -816,6 +836,15 @@ _ssc_update() {
     print -u2 'SSC update: Could not download the SSC installer. Check your internet connection and try again.'
     return 1
   }
+  # A pre-release for testing is newer than the latest release, and an older
+  # release's installer would take it back without asking, so it does not run.
+  local installed target=${${(M)${(f)script}:#SSC_VERSION=*}[1]}
+  target=${${target#SSC_VERSION=\'}%\'}
+  _ssc_line "$_ssc_data/version"; installed=$REPLY
+  if _ssc_installable "$installed" && _ssc_version "$target" && _ssc_newer "$installed" "$target"; then
+    print -r -- "SSC $installed is newer than the latest release, $target. Nothing was changed."
+    return 0
+  fi
   bash -c "$script" ssc-update --update
 }
 
