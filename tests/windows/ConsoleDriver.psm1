@@ -98,23 +98,30 @@ public static class SscConsole {
 }
 '@
 
-function Invoke-ConsoleSession {
-    param(
-        [Parameter(Mandatory)] [string]$FilePath,
-        [string[]]$ArgumentList = @(),
-        [hashtable[]]$Steps = @(),
-        [hashtable[]]$Always = @(),
-        [int]$TimeoutMinutes = 30,
-        [int]$StepTimeoutMinutes = 15
-    )
-    # A new console of its own (not this step's redirected one), 220 x 32000,
-    # so nothing scrolls away during an installation.
-    $process = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -PassThru -WindowStyle Hidden
-    $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+function Get-Key($Object, [string]$Name) {
+    $property = $Object.PSObject.Properties[$Name]
+    if ($property) { return $property.Value }
+    return $null
+}
+function Out([string]$Text) { [Console]::Out.WriteLine($Text); [Console]::Out.Flush() }
+
+# Runs in a helper process of its own: attaching to the program's console
+# means leaving the helper's console, which the calling CI step keeps.
+function Invoke-ConsoleDriverLoop([int]$ProcessId, [string]$RequestFile) {
+    $request = Get-Content -Raw -LiteralPath $RequestFile | ConvertFrom-Json
+    $Steps = @($request.Steps)
+    $Always = @($request.Always)
+    $process = [Diagnostics.Process]::GetProcessById($ProcessId)
+    $deadline = (Get-Date).AddMinutes($request.TimeoutMinutes)
+    $result = @{ Text = ''; Missing = 0; Error = '' }
     $attached = $false
     while (-not $attached) {
-        try { [SscConsole]::Attach([uint32]$process.Id); $attached = $true } catch {
-            if ($process.HasExited -or (Get-Date) -gt $deadline) { throw "Could not attach to the console of ${FilePath}: $_" }
+        try { [SscConsole]::Attach([uint32]$ProcessId); $attached = $true } catch {
+            if ($process.HasExited -or (Get-Date) -gt $deadline) {
+                $result.Error = "Could not attach to the console: $_"
+                ConvertTo-Json $result | Set-Content -LiteralPath $request.ResultFile
+                return
+            }
             Start-Sleep -Milliseconds 200
         }
     }
@@ -123,54 +130,80 @@ function Invoke-ConsoleSession {
     $stepStarted = Get-Date
     $text = ''
     $shown = 0
-    try {
-        while ($true) {
-            $text = ([SscConsole]::ReadScreen()) -join "`n"
-            # Echo new screen lines to the job log as they appear.
-            $lines = $text -split "`n"
-            for (; $shown -lt $lines.Count - 1; $shown++) { Write-Host "  | $($lines[$shown])" }
-            $rest = if ($consumed -lt $text.Length) { $text.Substring($consumed) } else { '' }
-            # Candidates: Always rules, the current step and optional steps up
-            # to the next required one. The earliest match on screen wins.
-            $best = $null
-            $candidates = @()
-            foreach ($rule in $Always) { $candidates += @{ Rule = $rule; Step = -1 } }
-            for ($k = $index; $k -lt $Steps.Count; $k++) {
-                $candidates += @{ Rule = $Steps[$k]; Step = $k }
-                if (-not $Steps[$k]['Optional']) { break }
-            }
-            foreach ($candidate in $candidates) {
-                $match = [regex]::Match($rest, $candidate.Rule.Expect)
-                if ($match.Success -and (-not $best -or $match.Index -lt $best.Match.Index)) {
-                    $best = @{ Match = $match; Rule = $candidate.Rule; Step = $candidate.Step }
-                }
-            }
-            if ($best) {
-                $consumed += $best.Match.Index + $best.Match.Length
-                $shownText = if ($best.Rule['Secret']) { '(secret)' } else { $best.Rule.Send }
-                Write-Host ">> matched '$($best.Rule.Expect)', typing: $shownText" -ForegroundColor Cyan
-                Start-Sleep -Milliseconds 300
-                [SscConsole]::Type("$($best.Rule.Send)`r")
-                if ($best.Step -ge 0) { $index = $best.Step + 1; $stepStarted = Get-Date }
-                continue
-            }
-            if ($process.HasExited) { break }
-            if ((Get-Date) -gt $deadline -or ((Get-Date) - $stepStarted).TotalMinutes -gt $StepTimeoutMinutes) {
-                $waiting = if ($index -lt $Steps.Count) { $Steps[$index].Expect } else { 'the program to end' }
-                try { $process.Kill() } catch { }
-                throw "Timed out waiting for: $waiting"
-            }
-            Start-Sleep -Milliseconds 500
-        }
-        $process.WaitForExit()
+    while ($true) {
         $text = ([SscConsole]::ReadScreen()) -join "`n"
+        # Echo new screen lines to the job log as they appear.
         $lines = $text -split "`n"
-        for ($k = $shown; $k -lt $lines.Count; $k++) { Write-Host "  | $($lines[$k])" }
-        $missing = @(for ($k = $index; $k -lt $Steps.Count; $k++) { if (-not $Steps[$k]['Optional']) { $Steps[$k] } })
-        return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = $text; Missing = $missing.Count }
-    } finally {
-        [void][SscConsole]::FreeConsole()
+        for (; $shown -lt $lines.Count - 1; $shown++) { Out "  | $($lines[$shown])" }
+        $rest = if ($consumed -lt $text.Length) { $text.Substring($consumed) } else { '' }
+        # Candidates: Always rules, the current step and optional steps up
+        # to the next required one. The earliest match on screen wins.
+        $best = $null
+        $candidates = @()
+        foreach ($rule in $Always) { $candidates += @{ Rule = $rule; Step = -1 } }
+        for ($k = $index; $k -lt $Steps.Count; $k++) {
+            $candidates += @{ Rule = $Steps[$k]; Step = $k }
+            if (-not (Get-Key $Steps[$k] 'Optional')) { break }
+        }
+        foreach ($candidate in $candidates) {
+            $match = [regex]::Match($rest, $candidate.Rule.Expect)
+            if ($match.Success -and (-not $best -or $match.Index -lt $best.Match.Index)) {
+                $best = @{ Match = $match; Rule = $candidate.Rule; Step = $candidate.Step }
+            }
+        }
+        if ($best) {
+            $consumed += $best.Match.Index + $best.Match.Length
+            $send = "$(Get-Key $best.Rule 'Send')"
+            $shownText = if (Get-Key $best.Rule 'Secret') { '(secret)' } else { $send }
+            Out ">> matched '$($best.Rule.Expect)', typing: $shownText"
+            Start-Sleep -Milliseconds 300
+            [SscConsole]::Type("$send`r")
+            if ($best.Step -ge 0) { $index = $best.Step + 1; $stepStarted = Get-Date }
+            continue
+        }
+        if ($process.HasExited) { break }
+        if ((Get-Date) -gt $deadline -or ((Get-Date) - $stepStarted).TotalMinutes -gt $request.StepTimeoutMinutes) {
+            $waiting = if ($index -lt $Steps.Count) { $Steps[$index].Expect } else { 'the program to end' }
+            for (; $shown -lt $lines.Count; $shown++) { Out "  | $($lines[$shown])" }
+            try { $process.Kill() } catch { }
+            $result.Error = "Timed out waiting for: $waiting"
+            break
+        }
+        Start-Sleep -Milliseconds 500
     }
+    $text = ([SscConsole]::ReadScreen()) -join "`n"
+    $lines = $text -split "`n"
+    for (; $shown -lt $lines.Count; $shown++) { Out "  | $($lines[$shown])" }
+    $result.Text = $text
+    $result.Missing = @(for ($k = $index; $k -lt $Steps.Count; $k++) { if (-not (Get-Key $Steps[$k] 'Optional')) { $k } }).Count
+    ConvertTo-Json $result | Set-Content -LiteralPath $request.ResultFile -Encoding utf8
 }
 
-Export-ModuleMember -Function Invoke-ConsoleSession
+function Invoke-ConsoleSession {
+    param(
+        [Parameter(Mandatory)] [string]$FilePath,
+        [string[]]$ArgumentList = @(),
+        [hashtable[]]$Steps = @(),
+        [hashtable[]]$Always = @(),
+        [int]$TimeoutMinutes = 40,
+        [int]$StepTimeoutMinutes = 15
+    )
+    # A new console of its own (not this step's redirected one).
+    $process = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -PassThru -WindowStyle Hidden
+    [void]$process.Handle  # Keeps the exit code readable after the program ends.
+    $temp = [IO.Path]::GetTempPath()
+    $id = [guid]::NewGuid().ToString('N')
+    $requestFile = Join-Path $temp "ssc-driver-$id.json"
+    $resultFile = Join-Path $temp "ssc-driver-$id-result.json"
+    ConvertTo-Json -Depth 5 @{ Steps = @($Steps); Always = @($Always); TimeoutMinutes = $TimeoutMinutes
+        StepTimeoutMinutes = $StepTimeoutMinutes; ResultFile = $resultFile } | Set-Content -LiteralPath $requestFile -Encoding utf8
+    $module = Join-Path $PSScriptRoot 'ConsoleDriver.psm1'
+    & (Get-Process -Id $PID).Path -NoProfile -Command "Import-Module '$module'; Invoke-ConsoleDriverLoop $($process.Id) '$requestFile'"
+    if (-not (Test-Path -LiteralPath $resultFile)) { throw 'The console driver did not report a result.' }
+    $result = Get-Content -Raw -LiteralPath $resultFile | ConvertFrom-Json
+    if ($result.Error) { throw $result.Error }
+    $process.WaitForExit()
+    return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = $result.Text; Missing = $result.Missing }
+}
+
+Export-ModuleMember -Function Invoke-ConsoleSession, Invoke-ConsoleDriverLoop
