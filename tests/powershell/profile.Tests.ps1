@@ -361,7 +361,7 @@ $SscTestResult.Docs = [bool](Get-Command -Name docs -CommandType Function -Error
 $SscTestResult.Checks = @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdle -ErrorAction Ignore).Count
 '@)
         $run.Errors | Should -BeNullOrEmpty
-        @($run.Result.Reload) | Should -Be @('SSC reloaded in this PowerShell.') * 3
+        @($run.Result.Reload) | Should -Be (@('SSC reloaded in this PowerShell.') * 3)
         $run.Result.SamePid | Should -BeTrue
         $run.Result.Typed | Should -Be 'typed'
         $run.Result.Alias | Should -BeTrue

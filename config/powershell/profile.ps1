@@ -324,7 +324,7 @@ function global:Show-SscHelp {
             if (Test-SscOwned $row[2]) { $note = " Shortcut: $($row[2])." }
             elseif (Get-Command -Name $row[2] -ErrorAction Ignore) { $note = " $($row[2]): the name belongs to something else here." }
         }
-        , @($row[0], $row[1] + '.' + $note)
+        , @($row[0], ($row[1] + '.' + $note))
     })
     ''
     '  Sexy Shell Config for PowerShell 7  help'
