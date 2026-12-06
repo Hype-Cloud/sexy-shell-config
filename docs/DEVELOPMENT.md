@@ -16,6 +16,11 @@ and shell configuration.
   of the configuration before SSC as text, never running it (issue #10).
   `cleanup.py` records what SSC installs and prints the removal commands after
   a restore (issue #16).
+  `dependencies.json` holds every pin and package name `install.py` uses, and
+  `dependencies.py` checks it strictly and observes what a computer has
+  (issue #74). Change a pin or package name there only; tests compare the
+  copies `get.sh` and `get.ps1` keep. See
+  [Dependency manifest](architecture/dependencies.md).
   `touch_id.sh` (POSIX sh, so `get.sh` can run it before Python exists) is
   SSC's only code that reads or changes PAM: Touch ID for sudo, one marked
   line in `/etc/pam.d/sudo_local` (issue #34). `ssc touch-id`, `get.sh` and
@@ -194,7 +199,10 @@ shellcheck get.sh install.sh
 After installing into a test `HOME`, `python3 tests/startup_check.py` drives
 real login shells through a pseudo-terminal and checks the startup overview
 with Powerlevel10k's instant prompt, `reload`, `status`, the compact layout and
-non-interactive shells. CI runs it on macOS and Linux.
+non-interactive shells. CI runs it on macOS and Linux, followed by
+`python3 tests/check_dependencies.py`, which prints what the installation
+resolved (versions, sources, CPUs; no paths) and fails when a checkout is not
+at its pin.
 
 **A test `HOME` on a Mac isolates files, not settings.** macOS keeps app
 preferences per user account, not per `HOME`: `defaults` and AppleScript

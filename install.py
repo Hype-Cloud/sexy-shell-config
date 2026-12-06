@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import alias_import  # noqa: E402  (next to this file)
 import cleanup  # noqa: E402
+import dependencies  # noqa: E402
 import powershell_setup  # noqa: E402
 
 FILES = {
@@ -33,38 +34,30 @@ FILES = {
     ".ssc-tips.zsh": "tips.zsh",
     ".ssc-extras.zsh": "extras.zsh",
 }
-FORMULAE = (
-    "zsh", "git", "curl", "nano", "eza", "fastfetch", "fzf", "zoxide",
-    "powerlevel10k", "zsh-autosuggestions", "zsh-syntax-highlighting",
-    "zsh-you-should-use",
-)
-TOOLS = ("python", "toilet", "jq", "ripgrep", "fd", "bat", "lazygit")
-APT_PACKAGES = (
-    "zsh", "git", "curl", "ca-certificates", "nano", "eza", "fzf", "zoxide",
-    "zsh-autosuggestions", "zsh-syntax-highlighting",
-)
+# Pins and package names come from dependencies.json in this release (#74).
+# A manifest that does not load stops install and update in main(); restore
+# and recover never need it.
+try:
+    DEPENDENCIES, DEPENDENCIES_ERROR = dependencies.load(), None
+except dependencies.ManifestError as error:
+    DEPENDENCIES, DEPENDENCIES_ERROR = dependencies.EMPTY, error
+FORMULAE = tuple(DEPENDENCIES["packages"]["homebrew"]["required"])
+TOOLS = tuple(DEPENDENCIES["packages"]["homebrew"]["tools"])
+POWERSHELL_FORMULAE = tuple(DEPENDENCIES["packages"]["homebrew"]["powershell"])
+APT_PACKAGES = tuple(DEPENDENCIES["packages"]["apt"]["required"])
+APT_TOOLS = tuple(DEPENDENCIES["packages"]["apt"]["tools"])
 # For the install command only: a package's setup question (tzdata on a minimal
 # system) takes its default instead of waiting. Through env, so sudo keeps it;
 # nothing is exported and no system setting changes.
 APT_INSTALL = ("/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--no-install-recommends")
-APT_TOOLS = ("python3", "toilet", "jq", "ripgrep", "fd-find", "bat", "lazygit")
-FZF_LEGACY_VERSION = "d7d2ac39513f2068f70fbe717d212c9bce8750ed"
-P10K_VERSION = "35833ea15f14b71dbcebc7e54c104d8d56ca5268"
+# SSC's own Git checkouts, each at its pinned commit.
+CHECKOUTS = DEPENDENCIES["checkouts"]
 NATIVE_BREW = "/opt/homebrew/bin/brew"
-OMZ_VERSION = "d745fbf3bd49a5038e089d7d343ca89db0cbaaff"
 # Ubuntu 24.04 (the default WSL release) has no Fastfetch package. Use the
-# official .deb for this CPU from the Fastfetch release, pinned to this version
+# official .deb for this CPU from the Fastfetch release, pinned to its version
 # and checksum.
-FASTFETCH_DEBS = {
-    "x86_64": (
-        "https://github.com/fastfetch-cli/fastfetch/releases/download/2.71.0/fastfetch-linux-amd64.deb",
-        "6dc0b71c03e58f9f981a6b3c62b4fa3fb30b9d5ee9fa783302c91ea4c2a3600e",
-    ),
-    "aarch64": (
-        "https://github.com/fastfetch-cli/fastfetch/releases/download/2.71.0/fastfetch-linux-aarch64.deb",
-        "ee894a030fb6fecc5151ebe83ce55c9c72966fd1c708ee6be23af448c0a5f149",
-    ),
-}
+FASTFETCH = DEPENDENCIES["artifacts"].get("fastfetch-deb", {"version": None, "files": {}})
+FASTFETCH_DEBS = {machine: (file["url"], file["sha256"]) for machine, file in FASTFETCH["files"].items()}
 
 
 def detect_platform():
@@ -111,8 +104,13 @@ def install_brew_dependencies(with_tools, data=None, extra=()):
     if not brew:
         raise ValueError(HOMEBREW_MISSING)
 
-    env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_INSTALL_CLEANUP="1",
-               HOMEBREW_NO_UPGRADE="1")
+    env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_INSTALL_CLEANUP="1")
+    if not with_tools:
+        # Homebrew's documented switch (the HOMEBREW_NO_UPGRADE set before is no
+        # Homebrew setting): brew install leaves a formula that is installed but
+        # outdated as it is, also one SSC names by an alias. --with-tools
+        # upgrades the selected formulae on purpose, as before.
+        env["HOMEBREW_NO_INSTALL_UPGRADE"] = "1"
 
     def run(*args):
         subprocess.run([brew, *args], check=True, env=env)
@@ -237,7 +235,7 @@ def install_fastfetch_deb(prefix):
         print("Fastfetch is unavailable in the configured APT repositories. Skipping it.")
         return
     url, checksum = FASTFETCH_DEBS[platform.machine()]
-    print("Fastfetch is not in your APT repositories. Installing the official Fastfetch 2.71.0 "
+    print(f"Fastfetch is not in your APT repositories. Installing the official Fastfetch {FASTFETCH['version']} "
           "package from GitHub, verified by its SHA-256 checksum.")
     with tempfile.TemporaryDirectory(prefix="ssc-fastfetch-") as temp:
         package = Path(temp) / url.rsplit("/", 1)[1]
@@ -261,11 +259,14 @@ def install_dependencies(data, with_tools, formulae=()):
         git = "git"
         fzf = subprocess.run(["/usr/bin/fzf", "--zsh"], capture_output=True)
         if fzf.returncode or not fzf.stdout:
-            install_checkout(data / "fzf-legacy", git,
-                             "https://github.com/junegunn/fzf.git", FZF_LEGACY_VERSION)
-        install_checkout(data / "powerlevel10k", git,
-                         "https://github.com/romkatv/powerlevel10k.git", P10K_VERSION)
-    install_checkout(data / "oh-my-zsh", git, "https://github.com/ohmyzsh/ohmyzsh.git", OMZ_VERSION)
+            install_pinned(data, git, "fzf-legacy")
+        install_pinned(data, git, "powerlevel10k")
+    install_pinned(data, git, "oh-my-zsh")
+
+
+def install_pinned(data, git, name):
+    """One of SSC's own checkouts, at the commit dependencies.json pins."""
+    install_checkout(data / name, git, CHECKOUTS[name]["source"], CHECKOUTS[name]["commit"])
 
 
 def record_get_installs(data, installed, mac):
@@ -1020,6 +1021,9 @@ def main():
     data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share") / "ssc"
     if not data.is_absolute():
         raise ValueError("XDG_DATA_HOME must be an absolute path.")
+    if DEPENDENCIES_ERROR and args.command in (None, "install", "update"):
+        raise ValueError(f"This SSC download is damaged ({DEPENDENCIES_ERROR}), so it cannot install or update. "
+                         "Nothing was changed. Download SSC again; restoring does not need this file.")
     os.umask(0o077)
     with lock(data, args.dry_run):
         state = data / "state.json"
@@ -1182,7 +1186,7 @@ def main():
                         raise KeyboardInterrupt from error
                     print(f"iTerm2 setup failed. Continuing with the shell configuration. {error}", file=sys.stderr)
             cancel_hint("Setting up required tools")
-            install_dependencies(data, args.with_tools, ("oh-my-posh",) if powershell_plan.enabled and mac else ())
+            install_dependencies(data, args.with_tools, POWERSHELL_FORMULAE if powershell_plan.enabled and mac else ())
         profiles = []
         if (args.fonts or args.iterm2_profile) and not args.macos_terminal and args.command != "uninstall":
             from terminal_setup import install_fonts

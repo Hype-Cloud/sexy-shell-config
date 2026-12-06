@@ -158,7 +158,7 @@ class InstallerTests(unittest.TestCase):
             }
             if command[0] == "brew":
                 return listings[tuple(command[1:])]
-            return installer.OMZ_VERSION
+            return installer.CHECKOUTS["oh-my-zsh"]["commit"]
 
         with mock.patch.object(installer, "find_brew", return_value="brew"), mock.patch.object(
             installer.subprocess, "check_output", side_effect=packages
@@ -176,6 +176,27 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("toilet", commands[1])
         self.assertEqual(commands[2], ["brew", "upgrade", "python"])
         self.assertEqual(git, Path("/testbrew/opt/git/bin/git"))
+        # --with-tools upgrades on purpose, also a formula named by an alias.
+        self.assertNotIn("HOMEBREW_NO_INSTALL_UPGRADE", run.call_args_list[1].kwargs["env"])
+
+    def test_default_homebrew_install_adds_only_missing_formulae_and_upgrades_nothing(self):
+        # Issue #74: no update, no outdated query, no upgrade; brew install gets
+        # only what is missing, with Homebrew's documented no-upgrade switch.
+        def packages(command, **kwargs):
+            return {("list", "--formula"): "eza fzf unrelated", ("--prefix", "git"): "/testbrew/opt/git"}[tuple(command[1:])]
+
+        with mock.patch.object(installer, "find_brew", return_value="brew"), mock.patch.object(
+            installer.subprocess, "check_output", side_effect=packages
+        ), mock.patch.object(installer.shutil, "which", return_value=None), mock.patch.object(
+            installer.subprocess, "run"
+        ) as run:
+            with contextlib.redirect_stdout(io.StringIO()):
+                installer.install_brew_dependencies(False)
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [["brew", "install", *[f for f in installer.FORMULAE if f not in ("eza", "fzf")]]])
+        env = run.call_args_list[0].kwargs["env"]
+        self.assertEqual((env.get("HOMEBREW_NO_INSTALL_UPGRADE"), env.get("HOMEBREW_NO_AUTO_UPDATE")), ("1", "1"))
+        self.assertNotIn("HOMEBREW_NO_UPGRADE", env)  # Not a Homebrew setting.
 
     def test_linux_installs_missing_apt_packages_and_skips_unavailable_fastfetch(self):
         def command(args, **kwargs):

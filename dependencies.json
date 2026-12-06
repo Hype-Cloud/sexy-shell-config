@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "checkouts": {
+    "oh-my-zsh": {
+      "source": "https://github.com/ohmyzsh/ohmyzsh.git",
+      "commit": "d745fbf3bd49a5038e089d7d343ca89db0cbaaff",
+      "systems": ["macos", "linux"]
+    },
+    "powerlevel10k": {
+      "source": "https://github.com/romkatv/powerlevel10k.git",
+      "commit": "35833ea15f14b71dbcebc7e54c104d8d56ca5268",
+      "systems": ["linux"]
+    },
+    "fzf-legacy": {
+      "source": "https://github.com/junegunn/fzf.git",
+      "commit": "d7d2ac39513f2068f70fbe717d212c9bce8750ed",
+      "systems": ["linux"]
+    }
+  },
+  "artifacts": {
+    "fastfetch-deb": {
+      "version": "2.71.0",
+      "systems": ["linux"],
+      "files": {
+        "x86_64": {
+          "url": "https://github.com/fastfetch-cli/fastfetch/releases/download/2.71.0/fastfetch-linux-amd64.deb",
+          "sha256": "6dc0b71c03e58f9f981a6b3c62b4fa3fb30b9d5ee9fa783302c91ea4c2a3600e"
+        },
+        "aarch64": {
+          "url": "https://github.com/fastfetch-cli/fastfetch/releases/download/2.71.0/fastfetch-linux-aarch64.deb",
+          "sha256": "ee894a030fb6fecc5151ebe83ce55c9c72966fd1c708ee6be23af448c0a5f149"
+        }
+      }
+    }
+  },
+  "packages": {
+    "homebrew": {
+      "required": [
+        "zsh", "git", "curl", "nano", "eza", "fastfetch", "fzf", "zoxide",
+        "powerlevel10k", "zsh-autosuggestions", "zsh-syntax-highlighting", "zsh-you-should-use"
+      ],
+      "tools": ["python", "toilet", "jq", "ripgrep", "fd", "bat", "lazygit"],
+      "powershell": ["oh-my-posh"]
+    },
+    "apt": {
+      "required": [
+        "zsh", "git", "curl", "ca-certificates", "nano", "eza", "fzf", "zoxide",
+        "zsh-autosuggestions", "zsh-syntax-highlighting"
+      ],
+      "tools": ["python3", "toilet", "jq", "ripgrep", "fd-find", "bat", "lazygit"]
+    },
+    "winget": {
+      "powershell": [
+        {"id": "Microsoft.PowerShell", "name": "PowerShell 7", "command": "pwsh", "architectures": ["x64", "arm64"], "options": [], "family": "Microsoft.PowerShell_8wekyb3d8bbwe"},
+        {"id": "JanDeDobbeleer.OhMyPosh", "name": "Oh My Posh", "command": "oh-my-posh", "architectures": ["x64", "arm64"], "options": [], "family": "ohmyposh.cli_96v55e8n804z4"},
+        {"id": "Git.Git", "name": "Git", "command": "git", "architectures": ["x64", "arm64"], "options": ["--scope", "user"], "family": null},
+        {"id": "Fastfetch-cli.Fastfetch", "name": "Fastfetch", "command": "fastfetch", "architectures": ["x64", "arm64"], "options": [], "family": null},
+        {"id": "ajeetdsouza.zoxide", "name": "zoxide", "command": "zoxide", "architectures": ["x64", "arm64"], "options": [], "family": null},
+        {"id": "junegunn.fzf", "name": "fzf", "command": "fzf", "architectures": ["x64", "arm64"], "options": ["--installer-type", "portable"], "family": null},
+        {"id": "eza-community.eza", "name": "eza", "command": "eza", "architectures": ["x64"], "options": [], "family": null}
+      ],
+      "tools": [
+        {"id": "jqlang.jq", "name": "jq", "command": "jq", "architectures": ["x64", "arm64"], "options": [], "family": null},
+        {"id": "BurntSushi.ripgrep.MSVC", "name": "ripgrep", "command": "rg", "architectures": ["x64", "arm64"], "options": [], "family": null},
+        {"id": "sharkdp.fd", "name": "fd", "command": "fd", "architectures": ["x64", "arm64"], "options": [], "family": null},
+        {"id": "sharkdp.bat", "name": "bat", "command": "bat", "architectures": ["x64", "arm64"], "options": [], "family": null},
+        {"id": "JesseDuffield.lazygit", "name": "lazygit", "command": "lazygit", "architectures": ["x64", "arm64"], "options": [], "family": null}
+      ]
+    }
+  },
+  "bootstrap": {
+    "homebrew": {
+      "package": "https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg",
+      "team-id": "927JGANW46",
+      "python": "python3"
+    },
+    "apt": {
+      "python": "python3"
+    }
+  }
+}

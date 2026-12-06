@@ -65,6 +65,7 @@ jobs:
               fastfetch --version >/dev/null
           '
           python3 tests/startup_check.py
+          python3 tests/check_dependencies.py
           # Every tool the shell uses must be native ARM64 (or Universal with ARM64) from the native Homebrew.
           test "$(zsh -lc 'print -r -- $HOMEBREW_PREFIX')" = /opt/homebrew
           for tool in zsh git fastfetch eza fzf zoxide; do
@@ -157,6 +158,7 @@ jobs:
             grep -iq "\"type\"[[:space:]]*:[[:space:]]*\"Disk\"" "$HOME/status-output" || { echo "Missing disk row"; exit 1; }
             if grep -iq "\"type\"[[:space:]]*:[[:space:]]*\"LocalIp\"" "$HOME/status-output"; then exit 1; fi
             python3 tests/startup_check.py
+            python3 tests/check_dependencies.py
             ./install.sh restore
             grep -qx "# original" "$HOME/.zshrc"
             test ! -e "$HOME/.p10k.zsh"
