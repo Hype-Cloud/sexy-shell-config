@@ -21,6 +21,7 @@ BeforeAll {
     $script:releaseUrl = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/download/v9.9.9'
     $script:resumeName = 'SexyShellConfigResume'
     $script:runOnce = 'HKCU:\Software\SSC-Pester\RunOnce'
+    $script:fontRegistry = 'HKCU:\Software\SSC-Pester\Fonts'
     $script:fonts = @('MesloLGS NF Regular')
     $script:DryRun = $false
     function Restart-Computer { }
@@ -193,9 +194,19 @@ Describe 'Windows Terminal fragment and -Restore (simulated folders)' {
         $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
         $script:recordPath = Join-Path $stateFolder 'windows.json'
         $script:DryRun = $false
+        Remove-Item $fontRegistry -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -Path $fontRegistry -Force | Out-Null
         Mock Write-Host { }
-        # The real per-user font registry is not touched in this test.
-        Mock Remove-ItemProperty { } -ParameterFilter { $Path -like '*\Fonts' }
+        # An SSC font as Install-SscFonts leaves it: file, registry value, record entry.
+        function New-SscFont($Record) {
+            New-Item -ItemType Directory -Force (Get-FontFolder) | Out-Null
+            $file = Join-Path (Get-FontFolder) 'MesloLGS NF Regular.ttf'
+            Set-Content $file 'font'
+            New-ItemProperty -LiteralPath $fontRegistry -Name 'MesloLGS NF Regular (TrueType)' -Value $file -PropertyType String | Out-Null
+            $Record.fonts += @{ file = $file; name = 'MesloLGS NF Regular (TrueType)'; sha256 = (Get-Sha256 $file) }
+            return $file
+        }
+        function Get-FontValue { (Get-ItemProperty -LiteralPath $fontRegistry -ErrorAction SilentlyContinue).'MesloLGS NF Regular (TrueType)' }
     }
     AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
 
@@ -208,22 +219,23 @@ Describe 'Windows Terminal fragment and -Restore (simulated folders)' {
         @($first.profiles[0].PSObject.Properties.Name) | Sort-Object | Should -Be @('commandline', 'font', 'guid', 'name')
     }
     It 'removes only what the record lists, and keeps the files of others' {
-        $path = Install-TerminalProfile 'Ubuntu'
+        $record = @{ fonts = @(); profiles = @() }
+        $path = Install-TerminalProfile 'Ubuntu' $record
         $other = Join-Path (Get-TerminalFolder) 'mine.json'
         Set-Content $other '{}'
-        $font = Join-Path $env:LOCALAPPDATA 'MesloLGS NF Regular.ttf'
-        Set-Content $font 'x'
-        Save-SscRecord @{ fonts = @(@{ file = $font; name = 'MesloLGS NF Regular (TrueType)' }); profiles = @($path) }
+        $font = New-SscFont $record
+        Save-SscRecord $record
         Restore-WindowsSetup
         Test-Path $path | Should -BeFalse
         Test-Path $font | Should -BeFalse
+        Get-FontValue | Should -BeNullOrEmpty
         Test-Path $other | Should -BeTrue
         Test-Path $recordPath | Should -BeFalse
         $LASTEXITCODE | Should -Be 0
     }
     It 'changes nothing in a dry run, a pending continuation included' {
-        $path = Install-TerminalProfile 'Debian'
-        Save-SscRecord @{ fonts = @(); profiles = @($path) }
+        $record = @{ fonts = @(); profiles = @() }
+        $path = Install-TerminalProfile 'Debian' $record
         Set-ResumeAfterReboot 'powershell.exe -Command "x"'
         $script:DryRun = $true
         Restore-WindowsSetup
@@ -233,5 +245,132 @@ Describe 'Windows Terminal fragment and -Restore (simulated folders)' {
         $script:DryRun = $false
         Restore-WindowsSetup
         (Get-ItemProperty $runOnce -ErrorAction SilentlyContinue).$resumeName | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Ownership of the Windows changes (audit SSC-A02, simulated folders)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:DryRun = $false
+        Remove-Item $fontRegistry -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -Path $fontRegistry -Force | Out-Null
+        Mock Write-Host { }
+        $script:fragment = Join-Path (Get-TerminalFolder) 'ubuntu.json'
+        $script:fontFile = Join-Path (Get-FontFolder) 'MesloLGS NF Regular.ttf'
+        $script:fontName = 'MesloLGS NF Regular (TrueType)'
+        # A release archive with one font, served by a mocked download.
+        $script:archiveRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $meslo = Join-Path $archiveRoot "ssc-$version\fonts\meslo"
+        New-Item -ItemType Directory -Force $meslo | Out-Null
+        Set-Content (Join-Path $meslo 'MesloLGS NF Regular.ttf') 'ssc font'
+        $script:archive = Join-Path $archiveRoot 'ssc.tar.gz'
+        & (Join-Path $env:SystemRoot 'System32\tar.exe') -czf $archive -C $archiveRoot "ssc-$version"
+        $script:archiveSha256 = Get-Sha256 $archive
+        Mock Invoke-WebRequest { Copy-Item $script:archive $OutFile }
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It 'never replaces a Terminal fragment it did not write' {
+        New-Item -ItemType Directory -Force (Get-TerminalFolder) | Out-Null
+        Set-Content $fragment '{"mine": true}'
+        $record = @{ fonts = @(); profiles = @() }
+        Install-TerminalProfile 'Ubuntu' $record | Should -BeNullOrEmpty
+        Get-Content -Raw $fragment | Should -Match 'mine'
+        $record.profiles.Count | Should -Be 0
+        Test-Path $recordPath | Should -BeFalse
+    }
+    It 'keeps a fragment the user changed after SSC wrote it, and says so' {
+        $record = @{ fonts = @(); profiles = @() }
+        Install-TerminalProfile 'Ubuntu' $record | Should -Be $fragment
+        Add-Content $fragment ' '
+        Install-TerminalProfile 'Ubuntu' $record | Should -BeNullOrEmpty  # A later run leaves it too.
+        Restore-WindowsSetup
+        Test-Path $fragment | Should -BeTrue
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'changed after SSC added it' }
+        Test-Path $recordPath | Should -BeFalse
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'skips a font whose registry value is already there, and leaves that value' {
+        New-ItemProperty -LiteralPath $fontRegistry -Name $fontName -Value 'C:\Elsewhere\meslo.ttf' -PropertyType String | Out-Null
+        $record = @{ fonts = @(); profiles = @() }
+        Install-SscFonts $record
+        Test-Path $fontFile | Should -BeFalse
+        $record.fonts.Count | Should -Be 0
+        (Get-ItemProperty -LiteralPath $fontRegistry).$fontName | Should -Be 'C:\Elsewhere\meslo.ttf'
+    }
+    It 'records each font before copying it, so an interrupted copy can be undone' {
+        Mock Copy-Item { throw 'disk full' } -ParameterFilter { $Destination -like '*Fonts*' }
+        $record = @{ fonts = @(); profiles = @() }
+        { Install-SscFonts $record } | Should -Throw '*disk full*'
+        @((Get-Content -Raw $recordPath | ConvertFrom-Json).fonts).Count | Should -Be 1
+        Restore-WindowsSetup
+        Test-Path $recordPath | Should -BeFalse
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'changes nothing when the record cannot be saved' {
+        Mock Save-SscRecord { throw 'access denied' }
+        $record = @{ fonts = @(); profiles = @() }
+        { Install-SscFonts $record } | Should -Throw '*access denied*'
+        Test-Path $fontFile | Should -BeFalse
+        (Get-ItemProperty -LiteralPath $fontRegistry -ErrorAction SilentlyContinue).$fontName | Should -BeNullOrEmpty
+        { Install-TerminalProfile 'Ubuntu' $record } | Should -Throw '*access denied*'
+        Test-Path $fragment | Should -BeFalse
+    }
+    It 'installs and restores a font and its registry value' {
+        $record = @{ fonts = @(); profiles = @() }
+        Install-SscFonts $record
+        (Get-ItemProperty -LiteralPath $fontRegistry).$fontName | Should -Be $fontFile
+        Restore-WindowsSetup
+        Test-Path $fontFile | Should -BeFalse
+        (Get-ItemProperty -LiteralPath $fontRegistry -ErrorAction SilentlyContinue).$fontName | Should -BeNullOrEmpty
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'leaves a registry value that now points elsewhere and a font file that changed' {
+        $record = @{ fonts = @(); profiles = @() }
+        Install-SscFonts $record
+        Set-ItemProperty -LiteralPath $fontRegistry -Name $fontName -Value 'C:\Elsewhere\meslo.ttf'
+        Add-Content $fontFile 'edited'
+        Restore-WindowsSetup
+        Test-Path $fontFile | Should -BeTrue
+        (Get-ItemProperty -LiteralPath $fontRegistry).$fontName | Should -Be 'C:\Elsewhere\meslo.ttf'
+        Should -Invoke Write-Host -Times 2 -Exactly -ParameterFilter { "$Object" -match 'changed after SSC added it' }
+    }
+    It 'keeps what it could not remove in the record and does not claim success' {
+        $record = @{ fonts = @(); profiles = @() }
+        Install-SscFonts $record
+        Install-TerminalProfile 'Ubuntu' $record | Out-Null
+        Mock Remove-ItemProperty { throw 'access denied' }
+        Restore-WindowsSetup
+        $LASTEXITCODE | Should -Be 1
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "SSC's Windows changes are removed" } -Times 0 -Exactly
+        $left = Get-Content -Raw $recordPath | ConvertFrom-Json
+        @($left.fonts).Count | Should -Be 1
+        @($left.profiles).Count | Should -Be 0
+        Test-Path $fragment | Should -BeFalse
+    }
+    It 'removes nothing outside its own folders, whatever the record says' {
+        $elsewhere = Join-Path $env:LOCALAPPDATA 'important.json'
+        Set-Content $elsewhere '{}'
+        $outside = Join-Path $env:LOCALAPPDATA 'MesloLGS NF Regular.ttf'
+        Set-Content $outside 'x'
+        Save-SscRecord @{ profiles = @(@{ file = $elsewhere; sha256 = (Get-Sha256 $elsewhere) })
+            fonts = @(@{ file = $outside; name = $fontName; sha256 = (Get-Sha256 $outside) }) }
+        Restore-WindowsSetup
+        Test-Path $elsewhere | Should -BeTrue
+        Test-Path $outside | Should -BeTrue
+        Should -Invoke Write-Host -Times 2 -Exactly -ParameterFilter { "$Object" -match '^Skipped a record entry' }
+    }
+    It 'changes nothing when the record cannot be read' {
+        $record = @{ fonts = @(); profiles = @() }
+        Install-TerminalProfile 'Ubuntu' $record | Out-Null
+        Set-Content $recordPath '{ not json'
+        Restore-WindowsSetup
+        $LASTEXITCODE | Should -Be 1
+        Test-Path $fragment | Should -BeTrue
+        Get-Content -Raw $recordPath | Should -Match 'not json'
     }
 }
