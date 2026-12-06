@@ -48,7 +48,13 @@ function Run-GetPs1([string]$Phase, [hashtable[]]$Steps, [switch]$Restore) {
     $arguments = @('-NoProfile', '-File', "`"$runner`"", '-GetPs1', "`"$getPs1`"", '-Artifacts', "`"$Artifacts`"",
         '-ExitFile', "`"$exitFile`"")
     if ($Restore) { $arguments += '-Restore' } else { $arguments += @('-Distribution', $Distribution) }
-    $result = Invoke-ConsoleSession -FilePath $Shell -ArgumentList $arguments -Steps $Steps -Always @($sudo)
+    if ($Steps.Count) {
+        $result = Invoke-ConsoleSession -FilePath $Shell -ArgumentList $arguments -Steps $Steps -Always @($sudo)
+    } else {
+        # Nothing to answer: run it directly, its output goes to the log.
+        $text = (& $Shell @($arguments | ForEach-Object { $_.Trim('"') }) 2>&1 | Out-String)
+        $result = [pscustomobject]@{ Text = $text; Missing = 0 }
+    }
     Write-Host "--- screen of $Phase"
     ($result.Text -split "`n") | Where-Object { $_.Trim() } | ForEach-Object { Write-Host "  | $_" }
     Write-Host "--- end of screen"

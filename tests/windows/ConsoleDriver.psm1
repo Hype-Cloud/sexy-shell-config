@@ -111,9 +111,13 @@ function Invoke-ConsoleDriverLoop([int]$ProcessId, [string]$RequestFile) {
     $request = Get-Content -Raw -LiteralPath $RequestFile | ConvertFrom-Json
     $Steps = @($request.Steps)
     $Always = @($request.Always)
-    $process = [Diagnostics.Process]::GetProcessById($ProcessId)
     $deadline = (Get-Date).AddMinutes($request.TimeoutMinutes)
     $result = @{ Text = ''; Missing = 0; Error = '' }
+    try { $process = [Diagnostics.Process]::GetProcessById($ProcessId) } catch {
+        $result.Error = 'The program ended before the driver could attach to its console.'
+        ConvertTo-Json $result | Set-Content -LiteralPath $request.ResultFile
+        return
+    }
     $attached = $false
     while (-not $attached) {
         try { [SscConsole]::Attach([uint32]$ProcessId); $attached = $true } catch {
