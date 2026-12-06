@@ -944,14 +944,20 @@ def extras_conflicts(mac):
 
 def show_welcome(restore):
     """The first commands to try, from the same code as `tips`, so they match
-    exactly what the new shell has. tips and aliases keep the full tables."""
+    what the new shell has. tips and aliases keep the full tables. Only SSC's
+    part of ~/.zshrc runs for it: it returns before plugins and ~/.zshrc.local,
+    which the names are checked against as text, as for the startup tip."""
     print()
     zsh = shutil.which("zsh")
-    script = ('source "${ZDOTDIR:-$HOME}/.zshrc" >/dev/null 2>&1 </dev/null; '
+    script = ('_ssc_welcome_only=1; source "${ZDOTDIR:-$HOME}/.zshrc" >/dev/null 2>&1 </dev/null; '
               '(( $+functions[_ssc_tips_welcome] )) || exit 1; '
               '_ssc_tips_welcome ' + shlex.quote(restore))
     sys.stdout.flush()
-    if not zsh or subprocess.run([zsh, "-c", script], stdin=subprocess.DEVNULL).returncode:
+    try:
+        failed = not zsh or subprocess.run([zsh, "-c", script], stdin=subprocess.DEVNULL, timeout=20).returncode
+    except subprocess.TimeoutExpired:
+        failed = True
+    if failed:
         # Without the new shell's list, still say how to get help and how to go back.
         print("Type tips in a new terminal window to see your aliases, keyboard shortcuts and more.")
         print(f"To restore your original shell configuration, run: {restore}")

@@ -57,6 +57,10 @@ computer is sent.
   `bash -c "$(curl -fsSL …/get.sh || echo exit 1)"`.
 - Checking `get.sh` before running it checks only its own line of
   `SHA256SUMS`, so it works without downloading the release archive too.
+- The first commands the installer shows at the end no longer run your own
+  `~/.zshrc.local` or plugins to find them: only SSC's part of `~/.zshrc`
+  runs, and your file is read as text, as for the startup tip. A startup
+  folder that hangs no longer holds up the installer (20 seconds at most).
 
 ### Zsh startup folder (#58)
 

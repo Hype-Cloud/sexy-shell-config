@@ -635,6 +635,10 @@ if [[ -o interactive && -t 1 ]]; then
     ! _ssc_update_due || _ssc_update_check_auto </dev/null >/dev/null 2>&1 &!
   fi
 fi
+# The installer's welcome (_ssc_welcome_only, set in its own zsh -c) needs only
+# what is defined so far, like the startup tip: plugins and your own files
+# (~/.zshrc.local, the imported aliases) do not run for it (#58).
+(( ! ${+_ssc_welcome_only} )) || return 0
 # Show the greeting first. The instant prompt temporarily redirects stdout away
 # from the terminal, which would prevent the TTY check above from passing.
 if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
