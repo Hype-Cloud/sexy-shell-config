@@ -387,7 +387,7 @@ param(
         New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
         $temp = "$recordPath.new"
         [IO.File]::WriteAllText($temp, (ConvertTo-Json -InputObject $Record -Depth 4), (New-Object Text.UTF8Encoding $false))
-        if (Test-Path -LiteralPath $recordPath) { [IO.File]::Replace($temp, $recordPath, $null) } else { [IO.File]::Move($temp, $recordPath) }
+        if (Test-Path -LiteralPath $recordPath) { [IO.File]::Replace($temp, $recordPath, [NullString]::Value) } else { [IO.File]::Move($temp, $recordPath) }
     }
     # True when PATH is a file directly in FOLDER with the extension EXTENSION.
     function Test-InFolder([string]$Path, [string]$Folder, [string]$Extension) {
@@ -1095,6 +1095,16 @@ param(
 
     Say 'Sexy Shell Config for Windows' Magenta
 
+    if (-not ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows)) {
+        return Stop-Ssc ('This is the Windows installer. On macOS and Linux, run in Bash or Zsh: ' +
+            "bash -c `"`$(curl -fsSL https://github.com/$repository/releases/latest/download/get.sh)`"")
+    }
+    if ($version -like '@*@' -or $getSha256 -like '@*@' -or $archiveSha256 -like '@*@') {
+        return Stop-Ssc 'Use the get.ps1 attached to a release; this copy has no pinned version.'
+    }
+    if ($Distribution -and $Distribution -notmatch '^[A-Za-z0-9._-]+$') {
+        return Stop-Ssc "$Distribution is not a WSL distribution name."
+    }
     $stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
     $recordPath = Join-Path $stateFolder 'windows.json'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
