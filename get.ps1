@@ -350,10 +350,10 @@ param(
     }
     # Writes SSC's fragment for NAME (COMMANDLINE and FILE as for
     # Get-TerminalFragment; FILE defaults to NAME.json) and returns its path.
-    # A file already there is replaced only when it is SSC's (the same
-    # content, or what the record says SSC wrote); any other file is left as
-    # it is and $null is returned. The record entry is saved before the file
-    # is written.
+    # A file already there is replaced only when the record lists it and it
+    # still has what SSC wrote; any other file is left as it is and $null is
+    # returned, also one with SSC's content that was there before SSC. The
+    # record entry is saved before the file is written.
     function Install-TerminalProfile([string]$Name, $Record, [string]$CommandLine, [string]$File) {
         $folder = Get-TerminalFolder
         if (-not $File) { $File = "$($Name.ToLowerInvariant()).json" }
@@ -362,13 +362,16 @@ param(
         $sha = Get-Sha256Bytes $bytes
         $entry = @($Record.profiles | Where-Object { $_.file -eq $path })[0]
         if (Test-Path -LiteralPath $path) {
+            # Only a file the record lists is SSC's: one that was there
+            # before SSC stays the user's, even with the same content.
+            if (-not $entry) { return $null }
             $current = Get-Sha256 $path
-            if ($current -ne $sha -and -not ($entry -and $entry.sha256 -eq $current)) { return $null }
+            if ($current -ne $sha -and $current -ne $entry.sha256) { return $null }
         }
         if ($entry) { $entry.sha256 = $sha } else { $Record.profiles += @{ file = $path; sha256 = $sha } }
         Save-SscRecord $Record
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
-        [IO.File]::WriteAllBytes($path, $bytes)
+        Write-SscFile $path $bytes
         foreach ($settings in @(
                 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json',
                 'Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json',
@@ -409,6 +412,19 @@ param(
         $temp = "$recordPath.new"
         [IO.File]::WriteAllText($temp, (ConvertTo-Json -InputObject $Record -Depth 4), (New-Object Text.UTF8Encoding $false))
         if (Test-Path -LiteralPath $recordPath) { [IO.File]::Replace($temp, $recordPath, [NullString]::Value) } else { [IO.File]::Move($temp, $recordPath) }
+    }
+    # Writes BYTES to PATH through a new file next to it that then takes
+    # PATH's place, so an interrupted write leaves the previous file (or
+    # none), never a partial one.
+    function Write-SscFile([string]$Path, [byte[]]$Bytes) {
+        $temp = "$Path.ssc-new"
+        [IO.File]::WriteAllBytes($temp, $Bytes)
+        try {
+            if (Test-Path -LiteralPath $Path) { [IO.File]::Replace($temp, $Path, [NullString]::Value) } else { [IO.File]::Move($temp, $Path) }
+        } catch {
+            Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+            throw
+        }
     }
     # True when PATH is a file directly in FOLDER with the extension EXTENSION.
     function Test-InFolder([string]$Path, [string]$Folder, [string]$Extension) {
