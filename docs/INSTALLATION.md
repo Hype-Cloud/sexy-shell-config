@@ -15,6 +15,12 @@ Intel Macs and 32-bit systems are not supported. The one-line installer needs
 WSL) does not have it, install it first with `sudo apt-get install curl`. Zsh does not need to be installed: SSC
 installs it with APT and never changes your login shell.
 
+SSC sets up Zsh's startup files in your home folder (`~/.zshrc` and
+`~/.zprofile`). If Zsh reads them from another folder (`ZDOTDIR`, exported or
+set in `~/.zshenv`), SSC would not load there, so the installer says so and
+stops before it asks or changes anything. VS Code's terminal, which sets a
+temporary `ZDOTDIR` of its own, is fine. Restore works either way.
+
 *Zero prerequisites* means there are no tools to install by hand first. It
 does not mean zero dependencies: SSC installs what it needs, and macOS may ask
 for your administrator password.

@@ -1286,3 +1286,36 @@ class PublishedCommandTests(unittest.TestCase):
         script.write_text('read -r answer\necho "ran with $answer"\nexit 3\n')
         result = self.run_command(script.as_uri(), stdin="yes\n")
         self.assertEqual((result.stdout, result.returncode), ("ran with yes\n", 3), result.stderr)
+
+
+class StartupFolderTests(GetScriptBase):
+    """Zsh that reads its startup files from another folder than HOME is
+    refused before any question or download (issue #58); restore is not."""
+
+    def test_zdotdir_from_zshenv_or_the_environment_is_refused_first(self):
+        cases = (
+            ("~/.zshenv", 'export ZDOTDIR="$HOME/.config/zsh"\n', {}),
+            ("~/.zshenv", "[[ -d ~/.zsh ]] && typeset -gx ZDOTDIR=~/.zsh\n", {}),
+            ("the environment", "", {"ZDOTDIR": str(self.root / "zsh")}),
+        )
+        for source, zshenv, env in cases:
+            with self.subTest(source=source, zshenv=zshenv):
+                (self.home / ".zshenv").write_text(zshenv)
+                result = self.run_get("1\n", env=env)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"(ZDOTDIR, set in {source}), not from your home folder", result.stderr)
+                self.assertNotIn("Nano", result.stdout, "refused before the first question")
+                self.assertFalse((self.root / "urls").exists(), "nothing was downloaded")
+
+    def test_home_vscode_and_comments_are_not_another_folder(self):
+        (self.home / ".zshenv").write_text('# export ZDOTDIR="$HOME/.config/zsh"\nexport ZDOTDIR="$HOME"\n')
+        # VS Code's terminal exports a temporary ZDOTDIR and keeps the user's own in USER_ZDOTDIR.
+        env = {"ZDOTDIR": str(self.root / "vscode-zsh"), "VSCODE_INJECTION": "1", "USER_ZDOTDIR": str(self.home)}
+        result = self.run_get("1\nx\n", env=env)
+        self.assertIn("Use Nano as your default terminal editor?", result.stdout, result.stderr)
+        self.assertNotIn("ZDOTDIR", result.stderr)
+
+    def test_restore_is_not_refused(self):
+        (self.home / ".zshenv").write_text('export ZDOTDIR="$HOME/.config/zsh"\n')
+        result = self.run_get("2\nn\n")
+        self.assertNotIn("ZDOTDIR", result.stderr)

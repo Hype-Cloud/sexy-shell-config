@@ -57,6 +57,14 @@ computer is sent.
 - Checking `get.sh` before running it checks only its own line of
   `SHA256SUMS`, so it works without downloading the release archive too.
 
+### Zsh startup folder (#58)
+
+- When Zsh reads its startup files from another folder than your home
+  (`ZDOTDIR`, exported or set in `~/.zshenv`), the installer says so and stops
+  before its first question, instead of installing a configuration Zsh never
+  loads. SSC reads `~/.zshenv` and runs nothing of it. VS Code's terminal,
+  which exports a temporary `ZDOTDIR`, is no longer refused.
+
 ### PowerShell 7 on macOS and Linux (#38)
 
 - Where PowerShell 7 (`pwsh`) is installed, the first installation asks

@@ -86,6 +86,36 @@ ensure_native_mac() {
   fail 'This terminal runs under Rosetta. Run the installer as bash -c "$(curl -fsSL URL)", or turn off "Open using Rosetta" for your terminal app in Finder (Get Info).'
 }
 
+# startup_folder: prints where Zsh would read its startup files instead of
+# HOME and returns 0; returns 1 when they are read from HOME (issue #58).
+# Same rules as startup_folder in install.py, and like it runs none of the
+# user's startup code: the exported ZDOTDIR (in VS Code's terminal, which
+# exports a temporary one, the user's own in USER_ZDOTDIR), then
+# assignments in ~/.zshenv, which Zsh reads before ZDOTDIR matters.
+startup_folder() {
+  local value line folder
+  local assignment='(^|[[:space:];&|(])((export|typeset|declare)[[:space:]]+(-[[:alnum:]]+[[:space:]]+)*)?ZDOTDIR=([^[:space:]]*)'
+  if [[ -n ${VSCODE_INJECTION:-} ]]; then value=${USER_ZDOTDIR:-}; else value=${ZDOTDIR:-}; fi
+  if [[ -n $value && $(cd -P -- "${value/#\~/$HOME}" 2>/dev/null && pwd) != "$(cd -P -- "$HOME" && pwd)" ]]; then
+    printf '%s (ZDOTDIR, set in the environment)' "$value"
+    return 0
+  fi
+  [[ -r $HOME/.zshenv ]] || return 1
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ ! $line =~ ^[[:space:]]*# && $line =~ $assignment ]] || continue
+    folder=${BASH_REMATCH[5]%;}
+    folder=${folder#[\"\']}
+    folder=${folder%[\"\']}
+    folder=${folder%/}
+    # shellcheck disable=SC2016 # $HOME and ${HOME} as written in the file.
+    case $folder in
+      '$HOME' | '${HOME}' | '~' | "$HOME") ;;
+      *) printf '%s (ZDOTDIR, set in ~/.zshenv)' "${folder:-an empty value}"; return 0 ;;
+    esac
+  done <"$HOME/.zshenv"
+  return 1
+}
+
 # progress MESSAGE PID [LOG] [LIMIT] [SKIP] [STALL]: waits for PID and returns
 # its exit status. In a terminal it shows a moving bar and the elapsed time, so
 # a long silent step does not look stuck; when LOG reports a percentage, the bar
@@ -681,6 +711,11 @@ main() {
       2) action=restore ;;
       *) printf 'Canceled.\n'; result canceled; exit 0 ;;
     esac
+  fi
+
+  local elsewhere
+  if [[ $action != restore ]] && elsewhere=$(startup_folder); then
+    fail "Zsh reads its startup files from $elsewhere, not from your home folder. SSC sets up ~/.zshrc and ~/.zprofile only, so it would not load there. Nothing was changed."
   fi
 
   if [[ $action == install ]]; then
