@@ -86,7 +86,12 @@ first installation at a terminal asks **Set up PowerShell 7 as well? [y/N]**.
 So does `ssc update` from an earlier release, once, before it downloads
 anything; with yes, the update finishes first and PowerShell 7 is set up
 after it, with its own backup, so a problem there leaves the update in place.
-Without a terminal nothing is asked. SSC never installs PowerShell itself.
+Without a terminal nothing is asked. SSC never installs PowerShell itself: see
+Microsoft's
+[installation instructions](https://learn.microsoft.com/powershell/scripting/install/installing-powershell).
+On Ubuntu on ARM64, Microsoft's APT repository has no PowerShell package
+(checked for 24.04 and 26.04); its release `.deb` or `.tar.gz` works there, and
+you update it yourself.
 
 - `--powershell` sets it up without asking, `--no-powershell` takes it out
   again. The choice is remembered, so updates keep it; type
