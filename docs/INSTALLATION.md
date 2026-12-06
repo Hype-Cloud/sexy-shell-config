@@ -24,7 +24,8 @@ for your administrator password.
 1. **Asks its questions first:** Nano as your default terminal editor, iTerm2
    (Mac, only if it is missing, default No), Apple's Command Line Tools (Mac,
    first installation, only if they are missing), Touch ID for sudo (see
-   below) and Homebrew (Mac, only if it is missing). Before the Touch ID
+   below), PowerShell 7 (first installation, only where `pwsh` is installed,
+   see below) and Homebrew (Mac, only if it is missing). Before the Touch ID
    question SSC downloads the release archive and checks its SHA-256; nothing
    from it runs before that check.
 2. **Homebrew (Mac):** downloads Homebrew's official package and installs it
@@ -77,6 +78,30 @@ installations without a terminal are never asked.
 - If turning it on fails, or you cancel the password, SSC is still installed
   and says how to try again: `ssc touch-id on`.
 - What it changes, and how to undo it: [Touch ID for sudo](USAGE.md#touch-id-for-sudo-macos).
+
+### PowerShell 7 (macOS and Linux)
+
+Zsh stays your shell. Where PowerShell 7 (`pwsh`) is already installed, a
+first installation at a terminal asks **Set up PowerShell 7 as well? [y/N]**.
+SSC never installs PowerShell itself.
+
+- `--powershell` sets it up without asking, `--no-powershell` takes it out
+  again. The choice is remembered, so updates keep it; type
+  `ssc update --powershell` or `ssc update --no-powershell` to change it.
+- SSC copies its PowerShell profile and prompt theme to
+  `~/.local/share/ssc/powershell` and adds a marked block at the top of
+  PowerShell's own profile (`~/.config/powershell/profile.ps1`), after any
+  `using` lines, that loads them. Your lines after the block still win; your
+  own settings go in `profile.local.ps1` next to SSC's profile.
+- The change is part of SSC's backup and rollback like the Zsh files, and
+  `ssc restore` takes the block out again (also without `pwsh`). SSC only
+  changes what is still as it wrote it: an edited block, a changed SSC file or
+  a profile that is a link stays, with a note saying what to do.
+- The prompt comes from Oh My Posh. On a Mac SSC installs it with Homebrew
+  (not with `--skip-deps`). Ubuntu and Debian have no package for it, so
+  PowerShell keeps its own prompt there unless you
+  [install it yourself](https://ohmyposh.dev/docs/installation/linux);
+  everything else works without it.
 
 ### How dependencies are installed
 
