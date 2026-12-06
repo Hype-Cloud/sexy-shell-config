@@ -218,8 +218,14 @@ with the multi-environment installer, after the Windows bootstrap (PR #36).
 - Like `_ssc_alias`, SSC's shortcuts (`ssc`, `status`, `logo`, `l`, `ll`, `la`,
   `docs`, `o`) are defined only where the name is free, after
   `profile.local.ps1` has loaded, so the user's own definitions win.
-  `$SscSkipShortcuts` in that file skips names. `ssc update` and `ssc restore`
-  come with the installer.
+  `$SscSkipShortcuts` in that file skips names. Aliases and functions that
+  the rest of the profile defines later replace SSC's anyway (an alias comes
+  first). A function would hide a cmdlet, a program or a command of a module
+  not imported yet, so at the first idle moment at the prompt
+  (`PowerShell.OnIdle`, from PSReadLine) SSC removes a shortcut of its own
+  where the profile brought in such a command later (issue #65). Without
+  PSReadLine that check does not run. `ssc update` and `ssc restore` come
+  with the installer.
 - `status off` and `logo color off` use the same files as Zsh in SSC's data
   folder (on Windows `%LOCALAPPDATA%\Sexy Shell Config`). With `NO_COLOR` the
   logo is monochrome. The overview shows only when pwsh starts without a
