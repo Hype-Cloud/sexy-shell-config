@@ -1,12 +1,21 @@
 # Changelog
 
-## Unreleased
+## v1.2.0
 
-### Windows installer (#6, #38; not in a release yet)
+SSC can now set up PowerShell 7 next to Zsh on macOS and Linux, installs on
+64-bit ARM Ubuntu and Debian, and can let `sudo` accept Touch ID on a Mac.
+On Windows, a new installer sets up PowerShell 7 natively and Zsh in WSL2.
+The install command reports a failed download, the installer checks the
+release archive before it installs anything else, and an update stopped at
+any point keeps a working configuration. As before, nothing is downloaded,
+installed or removed without being asked, and nothing about you or your
+computer is sent.
 
-`get.ps1` is in the source and in test builds only. The release workflow does
-not publish it until it has been tested on a real Windows computer and a
-maintainer decides to ship it, so v1.2.0 does not include it.
+### Windows installer (#6, #38)
+
+`get.ps1` is attached to each release from v1.2.0 on, next to `get.sh`, and
+listed in `SHA256SUMS`. It runs in Windows PowerShell 5.1 and PowerShell 7,
+never elevated itself, on Windows on x64 and ARM64.
 
 - `get.ps1` prepares Windows for SSC and hands over to `get.sh` inside WSL2,
   which stays the only code that configures Zsh. It asks before each change:
@@ -44,16 +53,6 @@ maintainer decides to ship it, so v1.2.0 does not include it.
   overwritten and an interrupted write leaves the old profile. Restore takes
   out only the block and files exactly as SSC wrote them; anything else stays,
   restore says so and ends with an error, and a later `-Restore` tries again.
-
-## v1.2.0
-
-SSC can now set up PowerShell 7 next to Zsh on macOS and Linux, installs on
-64-bit ARM Ubuntu and Debian, and can let `sudo` accept Touch ID on a Mac.
-The install command reports a failed download, the installer checks the
-release archive before it installs anything else, and an update stopped at
-any point keeps a working configuration. As before, nothing is downloaded,
-installed or removed without being asked, and nothing about you or your
-computer is sent.
 
 ### Installation (#58)
 

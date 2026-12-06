@@ -1,4 +1,4 @@
-# Sexy Shell Config (SSC) installer bootstrap for Windows (draft, issue #6).
+# Sexy Shell Config (SSC) installer bootstrap for Windows (issues #6 and #38).
 #
 #   irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.ps1 | iex
 #

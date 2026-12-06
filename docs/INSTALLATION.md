@@ -8,7 +8,8 @@
 | --- | --- |
 | **macOS on Apple Silicon** (M1 or later) | Primary platform. An administrator account, if Homebrew or the optional Command Line Tools are installed. |
 | **Ubuntu or Debian** (64-bit, x86-64 or ARM64) | Uses the distribution's APT packages. `sudo` is used for APT when packages are missing. ARM64 is covered by automated tests only. |
-| **Windows with WSL2** (Ubuntu or Debian, x86-64) | As above, inside WSL. For icons, set the font in Windows Terminal ([how](USAGE.md#fonts-and-terminals)). |
+| **Windows with WSL2** (Ubuntu or Debian, x86-64 or ARM64) | As above, inside WSL, or let the [Windows installer](#windows) set up WSL2 and hand over to it. For icons, set the font in Windows Terminal ([how](USAGE.md#fonts-and-terminals)). |
+| **Windows, PowerShell 7** (x86-64 or ARM64) | The [Windows installer](#windows) installs the tools with WinGet as native builds for your account. ARM64 and the Windows installer are covered by automated tests on hosted runners. |
 
 Intel Macs and 32-bit systems are not supported. The one-line installer needs
 `bash` and `curl`. macOS includes `curl`; if Ubuntu or Debian (also in
@@ -133,6 +134,47 @@ you update it yourself.
   without setup questions (`DEBIAN_FRONTEND=noninteractive` for that command
   only).
 
+## Windows
+
+`get.ps1` sets up, as you choose from a numbered list, PowerShell 7 on
+Windows, Zsh in a WSL2 Ubuntu or Debian distribution, or both. Run it in
+Windows PowerShell or PowerShell 7 as yourself, not as administrator:
+
+```powershell
+irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.ps1 | iex
+```
+
+- Every change asks first. Only installing WSL itself needs administrator
+  rights: `wsl.exe` asks Windows for them, and `get.ps1` never runs elevated.
+  The WinGet packages for PowerShell 7 (PowerShell 7, Oh My Posh, Git,
+  Fastfetch, zoxide, fzf, eza where it has a native build) are installed for
+  your account where the package allows it, as native x64 or ARM64 builds.
+- For Zsh, it installs WSL and a distribution if you want them, then runs
+  the same release's `get.sh` inside Linux, checked by its SHA-256.
+- Options: `-DryRun` changes nothing, `-PowerShell` and `-Distribution NAME`
+  choose without the list, `-WithTools` adds jq, ripgrep, fd, bat and
+  lazygit, and `-Restore` removes SSC's Windows changes (WinGet packages stay,
+  with the commands to remove them). With `irm | iex`, pass options like this:
+  `& ([scriptblock]::Create((irm URL))) -DryRun`.
+
+To review it first, download it, check it against the release's
+`SHA256SUMS` and run it from the file, without changing the execution policy:
+
+```powershell
+$base = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download'
+irm "$base/get.ps1" -OutFile ssc-get.ps1
+irm "$base/SHA256SUMS" -OutFile SHA256SUMS
+$expected = ((Get-Content SHA256SUMS | Where-Object { $_ -like '* get.ps1' }) -split ' ')[0]
+(Get-FileHash ssc-get.ps1 -Algorithm SHA256).Hash -eq $expected   # True, or stop here
+notepad ssc-get.ps1
+& ([scriptblock]::Create((Get-Content -Raw ssc-get.ps1))) -DryRun
+```
+
+As with `get.sh`, a checksum from the same release shows that the download is
+complete, not who made it (see
+[Review the installer](#review-the-installer-before-running-it)). Releases
+before v1.2.0 have no `get.ps1`.
+
 ## Review the installer before running it
 
 Download `get.sh` and `SHA256SUMS` from the release, check `get.sh` against
@@ -231,6 +273,13 @@ curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$ve
 grep ' get.sh$' SHA256SUMS | shasum -a 256 -c
 bash get.sh            # a first installation
 bash get.sh --update   # an existing installation
+```
+
+On Windows, use that release's `get.ps1` the same way (see [Windows](#windows)),
+with `releases/download/vX.Y.Z-beta.N` in place of `releases/latest/download`:
+
+```powershell
+$base = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/download/vX.Y.Z-beta.N'
 ```
 
 While it is installed, `ssc update check` says it is newer than the latest

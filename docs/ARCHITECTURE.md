@@ -4,14 +4,14 @@
 
 Source baseline [`dbfe8db`](https://github.com/Hype-Cloud/sexy-shell-config/commit/dbfe8dba0ce8ed4f689c4b43e3476e8c345e3d9a) (PR #36, on top of `main` with Touch ID for sudo, #37).
 
-Sexy Shell Config installs and maintains a Zsh configuration for Apple Silicon macOS and 64-bit Ubuntu and Debian (x86-64 or ARM64), including WSL. Bash handles bootstrap, Python handles installation and recovery, and Zsh runs the installed configuration. The package managers and terminal apps retain responsibility for their own packages and preferences. On Windows, a draft PowerShell installer (`get.ps1`, issues #6 and #38, rendered only into test builds) configures what the user picks from a numbered list: PowerShell 7 on Windows itself, with native WinGet packages and SSC's PowerShell profile, and Zsh in WSL2 distributions, where it hands over to the same `get.sh`. It runs on x86-64 and ARM64 Windows.
+Sexy Shell Config installs and maintains a Zsh configuration for Apple Silicon macOS and 64-bit Ubuntu and Debian (x86-64 or ARM64), including WSL. Bash handles bootstrap, Python handles installation and recovery, and Zsh runs the installed configuration. The package managers and terminal apps retain responsibility for their own packages and preferences. On Windows, a PowerShell installer (`get.ps1`, issues #6 and #38, attached to each release from v1.2.0 on) configures what the user picks from a numbered list: PowerShell 7 on Windows itself, with native WinGet packages and SSC's PowerShell profile, and Zsh in WSL2 distributions, where it hands over to the same `get.sh`. It runs on x86-64 and ARM64 Windows.
 
 ## Components and data flow
 
 ```mermaid
 flowchart TD
     Release["GitHub release assets"] -->|"Rendered script and matching archive"| Bootstrap["Release bootstrap · get.sh"]
-    Release -.->|"Test builds only"| WinBoot["Windows bootstrap · get.ps1 (draft)"]
+    Release -->|"Rendered script, pinned to get.sh and the archive"| WinBoot["Windows bootstrap · get.ps1"]
     WinBoot -->|"WSL2 distribution, then pinned get.sh in the same console"| Bootstrap
     WinBoot -->|"Opt-in fonts and Terminal fragment, own record and -Restore"| WinParts["Windows user settings · fonts, Windows Terminal, RunOnce"]
     WinBoot -->|"PowerShell 7 target: native packages via WinGet, profile block"| WinPwsh["PowerShell 7 on Windows · config/powershell"]

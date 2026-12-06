@@ -10,7 +10,7 @@ SSC sets up Zsh, the prompt, fonts and a collection of command-line tools in one
 
 ## Zero prerequisites. One command.
 
-Open Terminal or iTerm2 on macOS, or your Linux terminal (inside WSL if you're on Windows):
+Open Terminal or iTerm2 on macOS, or your Linux terminal (inside WSL if you're on Windows; or use the [Windows installer](docs/INSTALLATION.md#windows) from PowerShell, which also sets up PowerShell 7):
 
 ```sh
 bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh || echo exit 1)"
@@ -92,6 +92,7 @@ SSC sets up native Homebrew (`/opt/homebrew`) and configures Zsh to prefer it fo
 | Ubuntu under WSL2 x86-64 | Tested on Ubuntu 26.04.1 over SSH. |
 | Debian x86-64 (including WSL2) | Supported APT path; automated coverage, not practically tested for v1.0.0. |
 | Ubuntu and Debian ARM64 | Automated installation tests in Ubuntu 24.04 and 26.04 and Debian 13 containers on native ARM64; not tested by hand or under WSL2. |
+| Windows x64 and ARM64 (`get.ps1`: PowerShell 7, WSL2) | Automated tests on GitHub-hosted Windows runners with real WinGet and WSL2; not yet tested on a real computer. |
 
 Intel Macs, 32-bit systems and other Linux distributions are not supported. For WSL or other terminal apps, [set the MesloLGS NF font](docs/USAGE.md#fonts-and-terminals) to display icons correctly.
 

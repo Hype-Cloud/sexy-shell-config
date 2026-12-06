@@ -43,10 +43,10 @@ and shell configuration.
   SSC itself does not use them, and `.gitattributes` keeps them out of the
   release archive.
 - `tests/`: the regression tests.
-- `get.ps1` and `research/one-command/`: a draft Windows bootstrap (issue #6)
-  with its tests in `tests/windows/` (see [Windows tests](../tests/windows/README.md))
-  and the one-command research with its detection proof of concept
-  (issue #7). Not part of a release yet; see
+- `get.ps1`: the Windows installer (issues #6 and #38), attached to each
+  release from v1.2.0 on, with its tests in `tests/windows/` (see
+  [Windows tests](../tests/windows/README.md)). `research/one-command/`: the
+  one-command research with its detection proof of concept (issue #7); see
   [the research notes](../research/one-command/README.md).
 
 ## Commands and shortcuts
@@ -259,7 +259,7 @@ go into the test `HOME`.
 `config/powershell/profile.ps1` and `ssc.omp.json` are the canonical
 PowerShell 7 profile and Oh My Posh theme for Windows, macOS and Linux (WSL
 included). On Windows, `get.ps1` installs them for the PowerShell 7 target
-(see [platform and dependencies](architecture/platform-and-dependencies.md#windows-installer-draft-issues-6-and-38)):
+(see [platform and dependencies](architecture/platform-and-dependencies.md#windows-installer-issues-6-and-38)):
 in `%LOCALAPPDATA%\Sexy Shell Config\powershell`, loaded by a marked block at
 the top of PowerShell 7's own profile. On macOS and Linux, `install.py
 --powershell` (asked by `get.sh` when a native `pwsh` is found, remembered in
@@ -328,7 +328,9 @@ two tags for it, and without them it is skipped.
 
 A `vMAJOR.MINOR.PATCH` tag runs the release workflow, which repeats the checks
 and creates a draft release with the archive, the rendered `get.sh` and
-`SHA256SUMS`. Archives are built with `git archive` and are byte-for-byte
+`get.ps1`, and `SHA256SUMS`. `get.ps1` pins the rendered `get.sh` and the
+archive by their SHA-256; the workflow checks the three pins, that it is
+ASCII only, and that it parses. Archives are built with `git archive` and are byte-for-byte
 reproducible from the tag. The workflow also scans the archive for secrets and
 checks it for private data before rendering `get.sh` with the archive's
 SHA-256.
@@ -341,7 +343,8 @@ workflow artifact. A draft is published only by hand.
 
 To release: update `CHANGELOG.md`, merge to `main` and wait for CI, tag that
 commit (`git tag -a vX.Y.Z -m "Sexy Shell Config vX.Y.Z"`), push the tag,
-check the draft release, its `SHA256SUMS` and `get.sh`, then publish it.
+check the draft release, its `SHA256SUMS`, `get.sh` and `get.ps1`, then
+publish it.
 
 A pre-release for testers takes the same path with a `vX.Y.Z-beta.N` or
 `vX.Y.Z-rc.N` tag (N from 1). Its draft is marked as a pre-release; keep it

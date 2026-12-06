@@ -40,7 +40,7 @@ The diagram follows operations that reach the installer. Canceling the bootstrap
 
 After the dependency step, and also with `--skip-deps`, `dependencies.check` runs fixed read-only commands to see what the new shell will find ([Capability checks](dependencies.md#capability-checks)). The default path installs required tools that are missing and upgrades nothing (`HOMEBREW_NO_INSTALL_UPGRADE` on macOS). `--with-tools` expands the dependency set and allows selected upgrades on macOS. `--skip-deps` uses an environment provisioned separately. Restore and recovery skip shell dependency installation.
 
-## Windows installer (draft, issues #6 and #38)
+## Windows installer (issues #6 and #38)
 
 `get.ps1` configures the environments the user picks: PowerShell 7 on Windows itself (issue #38), and Zsh in WSL2 Ubuntu or Debian, where it hands over to the same `get.sh`, which stays the only code that configures Zsh. It runs in Windows PowerShell 5.1 and PowerShell 7 through `irm | iex`, never elevates itself, changes no execution policy and asks before every change to Windows. Its WSL, resume, font and Terminal helpers are adapted from Microsoft's WSL Comfort setup (see [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)). Only the `v0.0.0` test build renders it until it is tested on real Windows.
 
