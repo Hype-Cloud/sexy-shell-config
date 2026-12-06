@@ -193,6 +193,9 @@ jobs:
           Import-Module Pester -MinimumVersion 5.0
           $result = Invoke-Pester -Path tests/powershell -Output Detailed -PassThru
           if ($result.Result -ne 'Passed') { throw "Pester: $($result.FailedCount) failed" }
+      - name: Zsh, which the installer requires before it writes anything (#75)
+        if: runner.os == 'Linux'
+        run: command -v zsh || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends zsh; }
       - name: install.py --powershell with this system's pwsh
         if: runner.os != 'Windows'
         run: python3 -m unittest -v tests.test_powershell_setup
