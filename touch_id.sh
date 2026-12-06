@@ -16,6 +16,10 @@
 set -u
 
 pam=${SSC_PAM_DIR:-/etc/pam.d}  # Tests use a fake folder.
+if [ -n "${SSC_TEST_SANDBOX:-}" ] && [ -z "${SSC_PAM_DIR:-}" ]; then  # tests/sandbox.py
+  echo 'SSC_TEST_SANDBOX is set without SSC_PAM_DIR: tests never use the real /etc/pam.d.' >&2
+  exit 1
+fi
 backups=${SSC_BACKUPS:-$HOME/SSC Backups}
 local_file=$pam/sudo_local
 MARK='# Added by Sexy Shell Config: Touch ID for sudo (ssc touch-id off removes it)'

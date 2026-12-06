@@ -164,19 +164,34 @@ def install_brew_dependencies(with_tools, data=None, extra=()):
         recorded = {c["name"] for c in (cleanup.load(data) or {}).get("components", ())
                     if c["channel"] == "brew-formula"}
         cleanup.forget(data, "brew-formula", recorded - installed)
-    if missing:
+    def install(formulae):
         try:
-            run("install", *missing)
+            run("install", *formulae)
         finally:
             if data:
                 # Only formulae that were not installed before and are now (also after
                 # a failure), by the name SSC asked for: an alias (python) maps to
                 # another name and stays unrecorded.
                 cleanup.record(data, "brew-formula",
-                               sorted(set(missing) & (list_packages("list", "--formula") - installed)))
+                               sorted(set(formulae) & (list_packages("list", "--formula") - installed)))
+
+    # PowerShell 7's formulae (Oh My Posh) on their own: its profile works
+    # without them, so their failure leaves the Zsh setup to go on.
+    later = [formula for formula in missing if formula in extra]
+    missing = [formula for formula in missing if formula not in extra]
+    if missing:
+        install(missing)
         if set(missing) & set(SHELL_PLUGINS):
             print("SSC already loads these in its shell configuration, so Homebrew's notes about "
                   "adding lines to ~/.zshrc need no action.")
+    if later:
+        try:
+            install(later)
+        except subprocess.CalledProcessError as error:
+            if error.returncode in (-signal.SIGINT, 130):
+                raise
+            print(f"Homebrew could not install {', '.join(later)} for PowerShell 7. The Zsh setup goes on; "
+                  "PowerShell 7 keeps its own prompt. To try again: ssc update --powershell", file=sys.stderr)
 
     if with_tools:
         outdated = list_packages("outdated", "--formula", "--quiet")
@@ -285,6 +300,10 @@ def install_dependencies(data, with_tools, formulae=()):
     """formulae: more Homebrew formulae on macOS (Oh My Posh for PowerShell 7).
     Returns the checkout replacements staged for the configuration
     transaction (see install_pinned)."""
+    if os.environ.get("SSC_TEST_SANDBOX"):
+        # Set by the tests (tests/sandbox.py) and inherited by every child
+        # process, also where a script dropped --skip-deps on the way here.
+        raise ValueError("SSC_TEST_SANDBOX is set: tests never run Homebrew or APT. No package was installed.")
     if platform.system() == "Darwin":
         git = install_brew_dependencies(with_tools, data, formulae)
         names = ["oh-my-zsh"]
@@ -1332,6 +1351,13 @@ def main():
     # From get.sh: keep this copy as the installer for later runs (#48, SSC-A03).
     parser.add_argument("--keep-installer", metavar="VERSION", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    # Set by the tests (tests/sandbox.py) and inherited by every child process:
+    # terminal settings live outside the test's home. install_dependencies
+    # stops in the same way.
+    if os.environ.get("SSC_TEST_SANDBOX") and not args.dry_run and (
+            args.macos_terminal or args.iterm2_profile or args.with_iterm2):
+        parser.error("SSC_TEST_SANDBOX is set: this run would change terminal settings outside the test home. "
+                     "Nothing was changed.")
     if (args.skip_deps or args.command in ("uninstall", "restore", "recover")) and args.with_tools:
         parser.error("--with-tools requires dependency installation")
     print(detect_platform())

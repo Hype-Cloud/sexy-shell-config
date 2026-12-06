@@ -16,6 +16,11 @@ make it testable; they run the same file a release would ship.
 
 ## How the real tests work
 
+The Pester tests set `SSC_TEST_SANDBOX`: a call that reaches `get.ps1`'s
+`Invoke-NativeConsole` without a mock throws instead of running WinGet or WSL.
+`Test-NativePowerShell.ps1` and `Test-WslIntegration.ps1` install for real
+and stop unless `GITHUB_ACTIONS` is `true` (a disposable hosted runner).
+
 - **WSL2, not WSL1.** The runner image has WSL 2 with a hypervisor (see
   [actions/runner-images#10563](https://github.com/actions/runner-images/issues/10563)).
   The test checks `wsl --list --verbose` (version 2), the kernel

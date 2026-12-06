@@ -14,6 +14,9 @@ import threading
 import time
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sandbox  # noqa: E402,F401  What tests may change: see tests/sandbox.py.
+
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "v9.9.9"
 IGNORED = {".git", "__pycache__", "dist"}
@@ -59,7 +62,7 @@ class GetScriptBase(unittest.TestCase):
         self.tool("uname", 'case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) /usr/bin/uname "$@" ;; esac\n')
         # touch_id.sh never reads the host's /etc/pam.d in these tests.
         self.env = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", "TERM": "dumb",
-                    "LANG": "C.UTF-8", "SSC_PAM_DIR": str(self.root / "pam.d")}
+                    "LANG": "C.UTF-8", "SSC_PAM_DIR": str(self.root / "pam.d"), **sandbox.ENV}
 
     def build_release(self, version, change=None):
         """Build ssc-VERSION.tar.gz and get.sh for it, like the release workflow."""

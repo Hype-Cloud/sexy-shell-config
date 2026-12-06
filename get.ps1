@@ -114,6 +114,10 @@ param(
     # console (so /dev/tty works inside WSL and get.sh can ask its questions)
     # and returns its exit code. Also doubles trailing backslashes.
     function Invoke-NativeConsole([string]$FilePath, [string[]]$ArgumentList) {
+        # Every WinGet, WSL and App Installer change goes through here. The
+        # Pester tests set SSC_TEST_SANDBOX and mock what they test: a call
+        # that reaches this point in a test stops instead of changing Windows.
+        if ($env:SSC_TEST_SANDBOX) { throw "SSC_TEST_SANDBOX is set: tests never run $FilePath." }
         $start = @{ FilePath = $FilePath; NoNewWindow = $true; Wait = $true; PassThru = $true }
         if ($ArgumentList) { $start.ArgumentList = (@($ArgumentList | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' ') }
         $process = Start-Process @start

@@ -14,6 +14,8 @@
 #   pwsh -File tests/windows/Test-NativePowerShell.ps1 -Artifacts DIR
 param([Parameter(Mandatory)] [string]$Artifacts)
 $ErrorActionPreference = 'Stop'
+# Installs real software: only on a disposable GitHub-hosted runner.
+if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This test installs software for real and runs only on GitHub-hosted CI runners.' }
 Import-Module (Join-Path $PSScriptRoot 'ConsoleDriver.psm1') -Force
 $runner = Join-Path $PSScriptRoot 'Start-GetPs1.ps1'
 $getPs1 = Join-Path $Artifacts 'get.ps1'
