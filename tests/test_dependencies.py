@@ -49,6 +49,10 @@ class ManifestTests(unittest.TestCase):
                               "35833ea15f14b71dbcebc7e54c104d8d56ca5268", ["linux"]),
             "fzf-legacy": ("https://github.com/junegunn/fzf.git", "d7d2ac39513f2068f70fbe717d212c9bce8750ed", ["linux"]),
         })
+        # v0.1.0 to v1.1.0 all shipped these same commits, so no checkout has an
+        # earlier one to replace yet.
+        self.assertEqual({name: entry["replaces"] for name, entry in installer.CHECKOUTS.items()},
+                         {"oh-my-zsh": [], "powerlevel10k": [], "fzf-legacy": []})
         self.assertEqual(installer.FASTFETCH["version"], "2.71.0")
         self.assertEqual(installer.FASTFETCH_DEBS, {
             "x86_64": (FASTFETCH + "amd64.deb", "6dc0b71c03e58f9f981a6b3c62b4fa3fb30b9d5ee9fa783302c91ea4c2a3600e"),
@@ -104,14 +108,13 @@ class ManifestTests(unittest.TestCase):
                     mock.patch.object(installer, "install_brew_dependencies", return_value="git"), \
                     mock.patch.object(installer, "install_apt_dependencies"), \
                     mock.patch.object(installer.subprocess, "run", return_value=mock.Mock(returncode=1, stdout=b"")), \
-                    mock.patch.object(installer, "install_checkout") as checkout:
+                    mock.patch.object(installer, "install_pinned", return_value=None) as pinned:
                 installer.install_dependencies(self.root, False)  # Linux: fzf without --zsh.
-            fetched[system] = {call.args[0].name: call.args[2:] for call in checkout.call_args_list}
+            fetched[system] = {call.args[2] for call in pinned.call_args_list}
+        self.assertEqual(installer.CHECKOUTS, self.manifest["checkouts"])
         for name, entry in self.manifest["checkouts"].items():
             for system, label in (("Darwin", "macos"), ("Linux", "linux")):
                 self.assertEqual(name in fetched[system], label in entry["systems"], (name, system))
-                if name in fetched[system]:
-                    self.assertEqual(fetched[system][name], (entry["source"], entry["commit"]))
 
     def test_a_manifest_that_is_not_exactly_right_is_refused(self):
         def change(edit):
@@ -128,6 +131,13 @@ class ManifestTests(unittest.TestCase):
             "a short commit": change(lambda d: d["checkouts"]["oh-my-zsh"].update(commit=checkout["commit"][:39])),
             "an upper-case commit": change(lambda d: d["checkouts"]["oh-my-zsh"].update(commit=checkout["commit"].upper())),
             "a branch for a commit": change(lambda d: d["checkouts"]["oh-my-zsh"].update(commit="master")),
+            "no list of earlier commits": change(lambda d: d["checkouts"]["oh-my-zsh"].pop("replaces")),
+            "a short earlier commit": change(lambda d: d["checkouts"]["oh-my-zsh"].update(
+                replaces=[checkout["commit"][:12]])),
+            "the pin as an earlier commit": change(lambda d: d["checkouts"]["oh-my-zsh"].update(
+                replaces=[checkout["commit"]])),
+            "an earlier commit twice": change(lambda d: d["checkouts"]["oh-my-zsh"].update(
+                replaces=["a" * 40, "a" * 40])),
             "an http source": change(lambda d: d["checkouts"]["oh-my-zsh"].update(
                 source=checkout["source"].replace("https", "http"))),
             "a source off GitHub": change(lambda d: d["checkouts"]["oh-my-zsh"].update(

@@ -204,6 +204,12 @@ non-interactive shells. CI runs it on macOS and Linux, followed by
 resolved (versions, sources, CPUs; no paths) and fails when a checkout is not
 at its pin.
 
+`tests/test_checkouts.py` replaces a checkout with real Git against a local
+upstream (`file://`, `uploadpack.allowAnySHA1InWant`), laid out as v0.1.0 to
+v1.1.0 left it, and checks bytes and digests after each failure, interruption
+and recovery. A pin bump needs no test change there: the tests bring their own
+commits.
+
 **A test `HOME` on a Mac isolates files, not settings.** macOS keeps app
 preferences per user account, not per `HOME`: `defaults` and AppleScript
 reach the real iTerm2 and Apple Terminal settings whatever `HOME` says.
