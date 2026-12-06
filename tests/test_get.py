@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -304,11 +305,16 @@ class GetScriptTests(GetScriptBase):
         "between the renames": "        os.rename(kept, previous)\n",
         "after the renames": "    move_root(kept)\n",
         "after the version file": '                    write(data / "version", ((version + "\\n").encode(), 0o644))\n',
+        # After the configuration transaction (this release changes .zshrc), before the version file.
+        "after the configuration": "                write(pending, None)\n",
     }
 
     def get_script(self, version, stop=None):
         """get.sh for a new release VERSION; its installer is killed at STOP."""
         def change(source):
+            if stop == "after the configuration":
+                with (source / "config/zshrc").open("a") as zshrc:
+                    zshrc.write("\n# changed in this release\n")
             if stop:
                 code = (source / "install.py").read_text()
                 line = self.STOPS[stop]
@@ -348,7 +354,8 @@ class GetScriptTests(GetScriptBase):
         self.assert_settled(VERSION)
         stopped = {"between the renames": (None, VERSION, VERSION),
                    "after the renames": ("v9.9.11", VERSION, VERSION),
-                   "after the version file": ("v9.9.12", VERSION, "v9.9.12")}
+                   "after the version file": ("v9.9.12", VERSION, "v9.9.12"),
+                   "after the configuration": ("v9.9.13", VERSION, VERSION)}
         current = VERSION
         for number, (stop, expected) in enumerate(stopped.items()):
             with self.subTest(stop):
@@ -356,6 +363,13 @@ class GetScriptTests(GetScriptBase):
                 result = self.update(self.get_script(f"v9.9.1{number}", stop))
                 self.assertEqual(result.returncode, 137, result.stdout + result.stderr)
                 self.assertEqual(self.kept(), expected)
+                if stop == "after the configuration":
+                    # The configuration is the new copy's: settling keeps that copy and names it.
+                    data = self.home / ".local/share/ssc"
+                    subprocess.run([sys.executable, "-B", "-c", "import sys, pathlib; sys.path.insert(0, sys.argv[1]); "
+                                    "import install; install.settle_installer(pathlib.Path(sys.argv[2]))",
+                                    str(data / "installer"), str(data)], check=True, capture_output=True)
+                    self.assertEqual(self.kept(), ("v9.9.13", None, "v9.9.13"))
                 current = f"v9.9.2{number}"
                 result = self.update(self.get_script(current))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

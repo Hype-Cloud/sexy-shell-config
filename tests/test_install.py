@@ -83,6 +83,40 @@ class KeptInstallerTests(unittest.TestCase):
                 installer.settle_installer(self.data)
                 self.assertEqual(self.state(), expected)
 
+    def test_settle_keeps_the_copy_that_wrote_the_state(self):
+        state = self.data / "state.json"
+        cases = {
+            # Stopped after the new copy's transaction, before the version file.
+            "state written": (b'{"new": true}', False, ("new", "v1.2.0")),
+            # Stopped during it: its journal waits, and only it knows every path in it.
+            "journal waits": (b'{"old": true}', True, ("new", "v1.1.0")),
+            # Nothing written: the previous copy matches the state.
+            "state unchanged": (b'{"old": true}', False, ("old", "v1.1.0")),
+            # A restore removed the state: no version to name.
+            "state removed": (None, False, ("new", None)),
+        }
+        for name, (content, journal, (kept, version)) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.data)
+                self.data.mkdir()
+                state.write_bytes(b'{"old": true}')
+                self.copy("installer.previous", "v1.1.0", "old")
+                new = self.copy("installer", "v1.2.0", "new")
+                (new / installer.STATE_MARK).write_text(installer.state_fingerprint(self.data) + "\n")
+                (self.data / "version").write_text("v1.1.0\n")
+                if content is None:
+                    state.unlink()
+                    (self.data / "version").unlink()
+                else:
+                    state.write_bytes(content)
+                if journal:
+                    (self.data / "write-in-progress").write_text("{}")
+                installer.settle_installer(self.data)
+                names, copies, named = self.state()
+                self.assertEqual(copies, {"installer": kept})
+                self.assertNotIn("installer.previous", names)
+                self.assertEqual(named, version)
+
     def keep(self, command="update", error=None):
         """Runs keep_installer for a copy unpacked like get.sh does; ERROR ends the run."""
         staged = self.copy("download.abc/ssc-v1.2.0", content="new")

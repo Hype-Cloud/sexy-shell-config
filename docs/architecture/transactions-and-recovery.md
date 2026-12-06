@@ -69,10 +69,13 @@ sequenceDiagram
             I->>S: Rename installer.previous to installer
         else version file names the installer copy
             I->>S: Discard installer.previous
+        else installer copy wrote the state (journal pending, or state.json changed since it took over)
+            I->>S: Discard installer.previous, name the copy in the version file once no journal is pending
         else
             I->>S: Discard installer, rename installer.previous back
         end
     end
+    I->>S: Record state.json's SHA-256 in the verified copy
     I->>S: Rename installer to installer.previous
     I->>S: Rename the verified copy to installer
     I->>I: Configuration transaction (below)
@@ -89,7 +92,8 @@ sequenceDiagram
 
 - A copy is discarded by renaming it to a unique `installer.discard-*` name before deleting it, so a stop never leaves half a copy under a name SSC reads. A later run removes leftover discard folders.
 - After a stop between the two renames only `installer.previous` exists. `ssc restore`, `ssc update` with options and `ssc touch-id` use it until the next installer run puts it back.
-- A stop after the configuration transaction but before the version file is written brings the previous copy back. The configuration can then be newer than the retained copy and its version; the next update applies the release again.
+- The retained copy and the configuration state must agree: the copy that wrote `state.json` is the one that can read and restore it. When it takes over, the verified copy records `state.json`'s SHA-256 (`.ssc-state-before`). A stop after its configuration transaction but before the version file is written therefore keeps the new copy: `state.json` differs from that record. A pending recovery journal also keeps it, because only the copy that wrote the journal is sure to know every path in it. If neither applies, the state is unchanged and the previous copy, which matches it, comes back. This follows the state comparison of chezmoi (last-written versus actual) inside SSC's existing lock and journal, with no new transaction framework.
+- The stop points are exercised in `tests/test_get.py`: between the renames, after them, after the configuration transaction, and after the version file. Also covered are two updates racing in one home and an offline `ssc-restore` after a stop.
 - Copies kept by v1.0.x and v1.1.x carry no `.ssc-version`, so an unfinished swap they left is settled in favor of their previous copy.
 
 ## Recovering an interrupted operation

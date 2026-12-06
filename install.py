@@ -337,6 +337,14 @@ def lock(data, dry_run):
 # copy where it unpacked it, in SSC's data folder, with --keep-installer; the
 # swap happens under the lock. The version file always names the kept copy.
 KEPT, PREVIOUS, VERSION_MARK = "installer", "installer.previous", ".ssc-version"
+# In the new copy: state.json's SHA-256 (or "none") when it took over. A state
+# that differs since was written by that copy, which must then stay.
+STATE_MARK = ".ssc-state-before"
+
+
+def state_fingerprint(data):
+    state = snapshot(data / "state.json")
+    return digest(state[0]) if state else "none"
 
 
 def discard_copy(data, path):
@@ -361,8 +369,12 @@ def copy_version(path):
 def settle_installer(data):
     """Finishes a swap that a stop interrupted. Between its two renames only
     the previous copy is there: it comes back. After them the new copy stays
-    only if the version file already names it (written just before the
-    previous copy goes); otherwise the previous copy comes back."""
+    if the version file already names it (written just before the previous
+    copy goes), or if it already wrote the configuration state: its recovery
+    journal waits, or state.json changed since it took over (stopped after
+    its transaction, before the version file). The state and the copy that
+    can read and restore it then agree, and the version file names it.
+    Otherwise the previous copy, which matches the unchanged state, comes back."""
     kept, previous = data / KEPT, data / PREVIOUS
     for trash in data.glob("installer.discard-*"):
         if trash.is_dir() and not trash.is_symlink():
@@ -373,8 +385,17 @@ def settle_installer(data):
         os.rename(previous, kept)
         return
     version = snapshot(data / "version")
-    if version and copy_version(kept) == version[0].decode("utf-8", "replace").strip():
+    named = bool(version) and copy_version(kept) == version[0].decode("utf-8", "replace").strip()
+    try:
+        before = (kept / STATE_MARK).read_text(encoding="utf-8").strip()
+    except OSError:
+        before = None  # A copy from before this mark: the version file decides.
+    wrote = before is not None and ((data / "write-in-progress").exists() or state_fingerprint(data) != before)
+    if named or wrote:
         discard_copy(data, previous)
+        new = copy_version(kept)
+        if wrote and not named and new and (data / "state.json").exists() and not (data / "write-in-progress").exists():
+            write(data / "version", ((new + "\n").encode(), 0o644))
     else:
         discard_copy(data, kept)
         os.rename(previous, kept)
@@ -398,6 +419,7 @@ def keep_installer(data, args):
         raise ValueError("--keep-installer is for the copy get.sh unpacks in SSC's data folder.")
     settle_installer(data)
     (ROOT / VERSION_MARK).write_text(version + "\n", encoding="utf-8")
+    (ROOT / STATE_MARK).write_text(state_fingerprint(data) + "\n", encoding="utf-8")
     if kept.exists() or kept.is_symlink():
         os.rename(kept, previous)
     try:
