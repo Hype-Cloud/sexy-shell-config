@@ -169,6 +169,8 @@ function Invoke-SscLogo {
 
 # SSC's shortcuts, each defined only where its name is free: no alias,
 # function, cmdlet or program has it, and $SscSkipShortcuts does not list it.
+# What the rest of the profile defines or brings in later keeps its name too
+# (Remove-SscHidingShortcut below).
 # Commands SSC's Zsh has that need the installer (update, restore) come with it.
 $SscShortcuts = [ordered]@{
     ssc = {
@@ -201,11 +203,46 @@ $SscLocal = Join-Path $PSScriptRoot 'profile.local.ps1'
 if (Test-Path -LiteralPath $SscLocal) { . $SscLocal }
 
 $SscSkip = if (Test-Path Variable:SscSkipShortcuts) { @($SscSkipShortcuts) } else { @() }
+$SscDefined = @{}
 foreach ($SscName in $SscShortcuts.Keys) {
     if ($SscSkip -contains $SscName -or (Get-Command -Name $SscName -ErrorAction Ignore)) { continue }
     Set-Item -Path "Function:global:$SscName" -Value $SscShortcuts[$SscName]
+    $SscDefined[$SscName] = $SscShortcuts[$SscName].ToString()
 }
-Remove-Variable -Name SscName, SscSkip, SscShortcuts, SscLocal -ErrorAction Ignore
+
+function Remove-SscHidingShortcut([hashtable]$Defined) {
+    # Aliases, functions and imported modules' functions that the rest of the
+    # profile defines later replace SSC's shortcuts anyway (an alias even
+    # comes first). A function hides cmdlets and programs, though: where the
+    # rest of the profile brought one in (a module, a folder added to PATH),
+    # SSC's shortcut of that name goes, if it is still SSC's.
+    foreach ($name in @($Defined.Keys)) {
+        $function = Get-Item -LiteralPath "Function:$name" -ErrorAction Ignore
+        if (-not $function -or $function.ScriptBlock.ToString() -ne $Defined[$name]) { continue }
+        $hidden = Get-Command -Name $name -All -ErrorAction Ignore |
+            Where-Object { $_.CommandType -in 'Cmdlet', 'Application', 'ExternalScript' }
+        # Not "Function:global:$name": Remove-Item finds a function by a
+        # scope-qualified path but then removes nothing, without an error.
+        # The plain name is the function found above.
+        if ($hidden) { Remove-Item -LiteralPath "Function:$name" }
+    }
+}
+
+# That check runs once, at the first idle moment at the prompt, after the
+# whole profile (PSReadLine raises PowerShell.OnIdle). Without PSReadLine,
+# or if it cannot be registered, the shortcuts simply stay as they are. The
+# names go through a global variable that the check removes: the event's
+# MessageData does not reach the action.
+if ($SscDefined.Count -and (Get-Module -Name PSReadLine)) {
+    $global:SscIdleShortcuts = $SscDefined
+    try {
+        $null = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -MaxTriggerCount 1 -Action {
+            try { Remove-SscHidingShortcut $global:SscIdleShortcuts }
+            finally { Remove-Variable -Name SscIdleShortcuts -Scope Global -ErrorAction Ignore }
+        }
+    } catch { Remove-Variable -Name SscIdleShortcuts -Scope Global -ErrorAction Ignore }
+}
+Remove-Variable -Name SscName, SscSkip, SscShortcuts, SscLocal, SscDefined -ErrorAction Ignore
 
 if ((Test-SscPlainStart) -and -not ([Console]::IsOutputRedirected -or [Console]::IsInputRedirected) -and
     -not (Test-Path -LiteralPath (Join-Path $SscData 'status-off')) -and (Get-SscTool 'fastfetch')) {

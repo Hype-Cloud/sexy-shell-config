@@ -57,7 +57,7 @@ Two questions, answered apart: who manages the version, and who installed it. In
 ## Known-good, supported, latest, installed
 
 - **Known-good** is an exact version tested on a stated system, with evidence. SSC has that only for its pins: every CI installation fetches the checkouts at their commits and, on Ubuntu 24.04, installs the Fastfetch `.deb` for its CPU. Since #74 each CI installation prints `tests/check_dependencies.py`'s observation, so the native package versions a run used are in its log. The manifest records no known-good version for native packages; one CI run is not a claim about other dates or systems.
-- **Supported** is what the documentation says: the systems and CPUs in [Installation](../INSTALLATION.md). No version range is claimed for package-manager tools; capability checks are #75.
+- **Supported** is what the documentation says: the systems and CPUs in [Installation](../INSTALLATION.md). No version range is claimed for package-manager tools; the [capability checks](#capability-checks) test whether SSC's use works with the version found.
 - **Latest available** is not tracked by SSC.
 - **Installed** is what `dependencies.py observe` reports on a computer.
 
@@ -77,9 +77,25 @@ Two questions, answered apart: who manages the version, and who installed it. In
 - **APT:** `dpkg-query` decides what is missing; `apt-get install --no-install-recommends` gets only those names. APT's solver may still upgrade a library they need.
 - **WinGet:** `get.ps1` installs only tools whose command it did not find, with `--no-upgrade`: WinGet otherwise upgrades a package that is installed but not on PATH. The native Windows jobs ask the real WinGet again for a package it installed and expect "already installed".
 
+## Capability checks
+
+After the dependency step of `install` and `update`, also with `--skip-deps`, and before the shell configuration is written, `dependencies.check` looks at what the new shell will find (issue #75). It uses the PATH Zsh starts with (on a Mac Homebrew's folders first, as `~/.zprofile` puts them, then the installer's), runs only fixed commands without a shell, each with a scratch `HOME` and working folder, no input and a 15-second limit, and reads no startup file of the user's. Together they take a fraction of a second.
+
+| Tool | Check | When it fails |
+| --- | --- | --- |
+| Zsh | `zsh -f -c 'print -r -- $ZSH_VERSION'` prints a version | Required: the installer stops and the shell configuration is not written |
+| fzf | `fzf --zsh` prints its integration; else, on Linux, SSC's pinned copy or the distribution's `key-bindings.zsh`, in `config/zshrc`'s order | Ctrl+T and Ctrl+R are named as not working |
+| zoxide | `zoxide init zsh` prints its code | `z` is named as not working |
+| eza | `eza --icons=always -d .` succeeds | Named; `ls` falls back to the plain `ls` as before |
+| Fastfetch | SSC's own setting file (`linux.jsonc`, `compact.jsonc` on a Mac) with `--format json` gives JSON | The overview is named as not working, with `status off` as a way to stop it |
+
+Each tool's version comes from its `--version`, and its CPU from its program header: a build for another CPU is named as running emulated. An exit code 0 without the expected output counts as a failure, and a command that does not finish in time too. Nothing is installed, upgraded or turned off because of a check: optional parts keep the shell's existing fallbacks, and the installer prints one line for each part that will not work, with what to do. The result, without paths, goes to `capabilities.json` in SSC's data folder with its time; `observe` shows it as `last_check`. Restore and recover never run or read it.
+
+Limits: the check sees the PATH the installer and Homebrew give, not folders that `~/.zshrc.local` adds later; it does not cover the PowerShell 7 target, whose prompt note is in `powershell_setup.py`; and it claims no version range, only whether SSC's use works with the version found.
+
 ## Observation
 
-`python3 dependencies.py observe` (in a checkout, or `~/.local/share/ssc/installer/` after an installation) prints JSON: each checkout against its pin (`pinned`, `different`, `absent`, `link` or `unknown`), each package's installed version and whether SSC's inventory records installing it, the Fastfetch `.deb`, and for Zsh, Git, curl, fzf, eza, zoxide, Fastfetch, Python, `pwsh` and Oh My Posh where the command comes from (`homebrew`, `system`, `local`, `home`, `snap`, `other`) and the CPUs its program header names. It reads files and Homebrew's `opt` links, and on Linux asks `dpkg-query`; it runs none of the tools, uses no network, writes nothing, keeps nothing and prints no path. Without a readable inventory, "installed by SSC" is `null` (unknown), not `false`. Observations are not cleanup records and change no removal decision.
+`python3 dependencies.py observe` (in a checkout, or `~/.local/share/ssc/installer/` after an installation) prints JSON: the last capability check, each checkout against its pin (`pinned`, `different`, `absent`, `link` or `unknown`), each package's installed version and whether SSC's inventory records installing it, the Fastfetch `.deb`, and for Zsh, Git, curl, fzf, eza, zoxide, Fastfetch, Python, `pwsh` and Oh My Posh where the command comes from (`homebrew`, `system`, `local`, `home`, `snap`, `other`) and the CPUs its program header names. It reads files and Homebrew's `opt` links, and on Linux asks `dpkg-query`; it runs none of the tools, uses no network, writes nothing, keeps nothing and prints no path. Without a readable inventory, "installed by SSC" is `null` (unknown), not `false`. Observations are not cleanup records and change no removal decision.
 
 ## Changing a value
 
