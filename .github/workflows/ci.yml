@@ -122,7 +122,7 @@ jobs:
         shell: pwsh
         run: |
           foreach ($shell in 'pwsh', 'powershell.exe') {
-            & $shell -NoProfile -Command "Import-Module Pester -MinimumVersion 5.0; `$r = Invoke-Pester -Path tests/windows/get.Tests.ps1 -Output Detailed -PassThru; if (`$r.FailedCount -or `$r.Result -ne 'Passed') { exit 1 }"
+            & $shell -NoProfile -Command "Import-Module Pester -MinimumVersion 5.0; `$r = Invoke-Pester -Path tests/windows/get.Tests.ps1, tests/windows/native.Tests.ps1 -Output Detailed -PassThru; if (`$r.FailedCount -or `$r.Result -ne 'Passed') { exit 1 }"
             if ($LASTEXITCODE -ne 0) { throw "Pester failed in $shell" }
           }
   linux:

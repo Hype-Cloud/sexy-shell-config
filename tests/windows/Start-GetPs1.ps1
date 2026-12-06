@@ -13,6 +13,7 @@ param(
     [Parameter(Mandatory)] [string]$Artifacts,
     [Parameter(Mandatory)] [string]$ExitFile,
     [string]$Distribution,
+    [switch]$PowerShell,
     [switch]$Restore
 )
 $ErrorActionPreference = 'Stop'
@@ -52,6 +53,7 @@ try {
     $options = @{}
     if ($Distribution) { $options.Distribution = $Distribution }
     if ($Restore) { $options.Restore = $true }
+    if ($PowerShell) { $options.PowerShell = $true }
     & $block @options
     $code = $LASTEXITCODE
 } catch {

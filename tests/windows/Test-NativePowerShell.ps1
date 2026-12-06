@@ -1,0 +1,143 @@
+# Test-only: PowerShell 7 on Windows (issue #38) on a GitHub-hosted runner,
+# x64 or ARM64. Runs the CI build of get.ps1 with -PowerShell in a console of
+# its own and answers like a person (ConsoleDriver.psm1):
+#
+#   1. install: WinGet installs the missing native tools, SSC's profile is
+#      put in place and loaded from PowerShell 7's profile, fonts, Terminal;
+#   2. checks: every tool resolves to a native build, a new pwsh loads SSC,
+#      the record lists what was installed;
+#   3. a second run installs and asks nothing new;
+#   4. get.ps1 -Restore removes the profile block and files and lists the
+#      WinGet packages, which stay.
+#
+#   pwsh -File tests/windows/Test-NativePowerShell.ps1 -Artifacts DIR
+param([Parameter(Mandatory)] [string]$Artifacts)
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'ConsoleDriver.psm1') -Force
+$runner = Join-Path $PSScriptRoot 'Start-GetPs1.ps1'
+$getPs1 = Join-Path $Artifacts 'get.ps1'
+$failures = [Collections.Generic.List[string]]::new()
+
+# get.ps1's own functions, for the same architecture checks it makes.
+$errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($getPs1, [ref]$null, [ref]$errors)
+foreach ($function in $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+    . ([scriptblock]::Create($function.Extent.Text))
+}
+$architecture = ConvertTo-PackageArchitecture (Get-NativeArchitecture)
+
+function Check([string]$Name, [scriptblock]$Test) {
+    try {
+        if (& $Test) { Write-Host "PASS $Name" -ForegroundColor Green; return }
+        Write-Host "FAIL $Name" -ForegroundColor Red
+    } catch {
+        Write-Host "FAIL $Name ($_)" -ForegroundColor Red
+    }
+    $failures.Add($Name)
+}
+function Run-GetPs1([string]$Phase, [hashtable[]]$Steps, [switch]$Restore) {
+    Write-Host "`n=== $Phase" -ForegroundColor Magenta
+    $exitFile = Join-Path $env:RUNNER_TEMP "ssc-exit-$([guid]::NewGuid().ToString('N')).txt"
+    $arguments = @('-NoProfile', '-File', "`"$runner`"", '-GetPs1', "`"$getPs1`"", '-Artifacts', "`"$Artifacts`"",
+        '-ExitFile', "`"$exitFile`"")
+    $arguments += $(if ($Restore) { '-Restore' } else { '-PowerShell' })
+    if ($Steps.Count) {
+        $result = Invoke-ConsoleSession -FilePath 'powershell.exe' -ArgumentList $arguments -Steps $Steps
+    } else {
+        $text = (& powershell.exe @($arguments | ForEach-Object { $_.Trim('"') }) 2>&1 | Out-String)
+        $result = [pscustomobject]@{ Text = $text; Missing = 0 }
+    }
+    Write-Host "--- screen of $Phase"
+    ($result.Text -split "`n") | Where-Object { $_.Trim() } | ForEach-Object { Write-Host "  | $_" }
+    Write-Host "--- end of screen"
+    $code = if (Test-Path $exitFile) { [int](Get-Content $exitFile) } else { -1 }
+    Check "$Phase`: get.ps1 exit code 0 (got $code)" { $code -eq 0 }
+    Check "$Phase`: every expected question was asked" { $result.Missing -eq 0 }
+    return $result
+}
+# A new shell: PATH as Windows gives it to a new window, from the registry.
+function Invoke-NewPwsh([string]$Command) {
+    $saved = $env:Path
+    try {
+        $env:Path = Merge-SscPath '' ([Environment]::GetEnvironmentVariable('Path', 'Machine')) ([Environment]::GetEnvironmentVariable('Path', 'User'))
+        $pwsh = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
+        return (& $pwsh -NoLogo -Command $Command 2>&1 | Out-String)
+    } finally { $env:Path = $saved }
+}
+
+$record = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\windows.json'
+$folder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\powershell'
+New-Item -ItemType Directory -Force (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal') | Out-Null
+Write-Host "Native architecture: $architecture"
+foreach ($package in Get-SscPackageList) {
+    $found = Find-SscTool $package
+    Write-Host ("Before: {0,-12} {1}" -f $package.Name, $(if ($found) { "$($found.Path) ($($found.Architecture))" } else { 'missing' }))
+}
+
+# 1. Install.
+$fresh = Run-GetPs1 'Install' @(
+    @{ Expect = 'Register App Installer for your account now\?'; Send = 'y'; Optional = $true },
+    @{ Expect = 'Install them now\?'; Send = 'y'; Optional = $true },
+    @{ Expect = 'Install the MesloLGS NF fonts'; Send = 'y'; Optional = $true },
+    @{ Expect = "Add a Windows Terminal profile 'Sexy Shell Config - PowerShell 7'"; Send = 'y' }
+)
+Check 'the archive came from the CI build' { $fresh.Text -match 'serving ssc-v0\.0\.0\.tar\.gz from the CI build' }
+
+# 2. Checks, with PATH as a new window would have it (kept for the rest).
+$env:Path = Merge-SscPath $env:Path ([Environment]::GetEnvironmentVariable('Path', 'Machine')) ([Environment]::GetEnvironmentVariable('Path', 'User'))
+foreach ($package in Get-SscPackageList) {
+    $found = Find-SscTool $package
+    if ($package.Architectures -notcontains $architecture) {
+        Check "$($package.Name) has no $architecture build, so SSC did not install it" { $fresh.Text -match "$($package.Name): no native $architecture build" }
+        continue
+    }
+    Check "$($package.Name) is on PATH" { [bool]$found }
+    Check "$($package.Name) is a native $architecture build ($($found.Path): $($found.Architecture))" {
+        -not $found.Architecture -or $found.Architecture -eq $architecture -or $found.Architecture -eq 'other'
+    }
+}
+$recorded = Get-Content -Raw $record | ConvertFrom-Json
+$profilePath = $recorded.powershell.profile
+Write-Host "Record: $(Get-Content -Raw $record)"
+Check "the record names PowerShell 7's profile ($profilePath)" { $profilePath -and (Test-Path $profilePath) }
+Check "the profile has SSC's block" { (Get-Content -Raw $profilePath).Contains((Get-SscProfileBlock)[2]) }
+Check "SSC's profile and theme are in its folder" { (Test-Path "$folder\profile.ps1") -and (Test-Path "$folder\ssc.omp.json") }
+Check 'every recorded package is one SSC lists' { @($recorded.packages | Where-Object { (Get-SscPackageList).Id -notcontains $_ }).Count -eq 0 }
+$loaded = Invoke-NewPwsh 'if ((Get-Command Show-SscStatus -ErrorAction Ignore) -and (Get-Command ll -ErrorAction Ignore)) { "ssc-loaded" }; [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture'
+Write-Host $loaded
+Check 'a new pwsh loads SSC (Show-SscStatus and ll)' { $loaded -match 'ssc-loaded' }
+Check "a new pwsh runs as $architecture" { $loaded -match "(?i)\b$architecture\b" }
+$prompt = Invoke-NewPwsh '(Get-Command prompt).ScriptBlock.ToString()'
+Check 'the prompt comes from Oh My Posh' { $prompt -match '(?i)posh' }
+$fragment = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\Sexy Shell Config\powershell-7.json'
+Check 'the Terminal fragment starts pwsh with the font' {
+    $item = @((Get-Content -Raw $fragment | ConvertFrom-Json).profiles)[0]
+    $item.commandline -eq 'pwsh.exe -NoLogo' -and $item.font.face -eq 'MesloLGS NF'
+}
+
+# 3. Again: nothing new to install or ask.
+$again = Run-GetPs1 'Second run' @(
+    @{ Expect = "Add a Windows Terminal profile 'Sexy Shell Config - PowerShell 7'"; Send = 'y' }
+)
+Check 'the second run installed nothing' { $again.Text -notmatch 'Install them now\?' }
+Check 'the second run left one block in the profile' {
+    ([regex]::Matches((Get-Content -Raw $profilePath), [regex]::Escape((Get-SscProfileBlock)[0]))).Count -eq 1
+}
+
+# 4. Restore.
+$restore = Run-GetPs1 'Restore' @() -Restore
+Check "the profile has no SSC block" { -not (Test-Path $profilePath) -or -not (Get-Content -Raw $profilePath).Contains((Get-SscProfileBlock)[0]) }
+Check "SSC's profile files are removed" { -not (Test-Path "$folder\profile.ps1") }
+Check 'the record is removed' { -not (Test-Path $record) }
+if (@($recorded.packages).Count) {
+    Check 'the WinGet packages are listed for removal, not removed' {
+        $restore.Text -match 'winget uninstall --id' -and (Find-SscTool (Get-SscPackageList | Where-Object Id -eq @($recorded.packages)[0]))
+    }
+}
+
+if ($failures.Count) {
+    Write-Host "`n$($failures.Count) check(s) failed:" -ForegroundColor Red
+    $failures | ForEach-Object { Write-Host "  - $_" }
+    throw "$($failures.Count) check(s) failed."
+}
+Write-Host "`nAll checks passed ($architecture)." -ForegroundColor Green
