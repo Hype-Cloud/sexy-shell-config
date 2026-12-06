@@ -128,10 +128,7 @@ function Invoke-ConsoleSession {
             $text = ([SscConsole]::ReadScreen()) -join "`n"
             # Echo new screen lines to the job log as they appear.
             $lines = $text -split "`n"
-            if ($lines.Count -gt $shown + 1) {
-                $lines[$shown..($lines.Count - 2)] | ForEach-Object { Write-Host "  | $_" }
-                $shown = $lines.Count - 1
-            }
+            for (; $shown -lt $lines.Count - 1; $shown++) { Write-Host "  | $($lines[$shown])" }
             $rest = if ($consumed -lt $text.Length) { $text.Substring($consumed) } else { '' }
             # Candidates: Always rules, the current step and optional steps up
             # to the next required one. The earliest match on screen wins.
@@ -168,8 +165,8 @@ function Invoke-ConsoleSession {
         $process.WaitForExit()
         $text = ([SscConsole]::ReadScreen()) -join "`n"
         $lines = $text -split "`n"
-        if ($lines.Count -gt $shown) { $lines[$shown..($lines.Count - 1)] | ForEach-Object { Write-Host "  | $_" } }
-        $missing = @($Steps[$index..($Steps.Count - 1)] | Where-Object { $index -lt $Steps.Count -and -not $_['Optional'] })
+        for ($k = $shown; $k -lt $lines.Count; $k++) { Write-Host "  | $($lines[$k])" }
+        $missing = @(for ($k = $index; $k -lt $Steps.Count; $k++) { if (-not $Steps[$k]['Optional']) { $Steps[$k] } })
         return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = $text; Missing = $missing.Count }
     } finally {
         [void][SscConsole]::FreeConsole()
