@@ -62,19 +62,34 @@ Describe 'ConvertFrom-WslList' {
 
 Describe 'Resume after a restart (RunOnce, simulated)' {
     It 'is a readable command without execution policy or encoded options' {
-        $command = Get-ResumeCommand "$releaseUrl/get.ps1" 'Ubuntu'
+        $command = Get-ResumeCommand "$releaseUrl/get.ps1"
         $command | Should -Match '^powershell\.exe -NoExit -NoProfile -Command '
         $command | Should -Not -Match 'ExecutionPolicy|Bypass|EncodedCommand|-enc\b|-e\b'
         $command | Should -Match ([regex]::Escape("$releaseUrl/get.ps1"))
-        $command | Should -Match '-Resume -Distribution Ubuntu"$'
-    }
-    It 'fits the 260 characters RunOnce allows, leaving out a long distribution name' {
-        $command = Get-ResumeCommand "$releaseUrl/get.ps1" 'Ubuntu-24.04-A-Very-Long.Name'
-        $command.Length | Should -BeLessOrEqual 260
         $command | Should -Match '-Resume"$'
     }
+    It 'fits the 260 characters RunOnce allows with the tag <Tag>' -ForEach @(
+        @{ Tag = 'v1.2.0' }, @{ Tag = 'v1.2.0-beta.1' }, @{ Tag = 'v1.2.0-rc.12' }, @{ Tag = 'v10.10.10-beta.1000' }
+    ) {
+        # A pre-release tag made the command with -Distribution Ubuntu 261 characters long.
+        $command = Get-ResumeCommand "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$Tag/get.ps1"
+        $command.Length | Should -BeLessOrEqual 260
+    }
+    It 'keeps the chosen distribution for -Resume in SSC''s folder, and clears it' {
+        $script:stateFolder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        try {
+            Get-ResumeDistribution | Should -BeExactly ''
+            Set-ResumeAfterReboot (Get-ResumeCommand "$releaseUrl/get.ps1") 'Debian'
+            Get-ResumeDistribution | Should -BeExactly 'Debian'
+            [IO.File]::WriteAllText((Join-Path $stateFolder 'resume-distribution'), 'x; rm -rf /')
+            Get-ResumeDistribution | Should -BeExactly ''  # Not a distribution name.
+            Clear-ResumeAfterReboot
+            Test-Path (Join-Path $stateFolder 'resume-distribution') | Should -BeFalse
+            (Get-ItemProperty $runOnce -ErrorAction SilentlyContinue).$resumeName | Should -BeNullOrEmpty
+        } finally { Remove-Variable -Name stateFolder -Scope Script -ErrorAction Ignore }
+    }
     It 'runs as valid PowerShell' {
-        $command = Get-ResumeCommand "$releaseUrl/get.ps1" 'Debian'
+        $command = Get-ResumeCommand "$releaseUrl/get.ps1"
         $inner = $command -replace '^powershell\.exe -NoExit -NoProfile -Command "', '' -replace '"$', ''
         $errors = $null
         [void][Management.Automation.Language.Parser]::ParseInput($inner, [ref]$null, [ref]$errors)
@@ -125,9 +140,18 @@ Describe 'Install-WslPlatform (simulated: needs administrator rights and a resta
         $script:answers = [Collections.Queue]::new(@($true, $true, $false))
         Mock Read-YesNo { $script:answers.Dequeue() }
         Install-WslPlatform 'wsl.exe' 'Debian'
-        Should -Invoke Set-ResumeAfterReboot -Times 1 -ParameterFilter { $Command -match '-Resume -Distribution Debian' }
+        Should -Invoke Set-ResumeAfterReboot -Times 1 -ParameterFilter { $Command -match '-Resume"$' -and $Name -eq 'Debian' }
         Should -Invoke Restart-Computer -Times 0
         $LASTEXITCODE | Should -Be 0
+    }
+    It 'does not offer the continuation when its command would not fit RunOnce' {
+        Mock Get-ResumeCommand { 'x' * 261 }
+        $script:answers = [Collections.Queue]::new(@($true, $false))
+        Mock Read-YesNo { $script:answers.Dequeue() }
+        Install-WslPlatform 'wsl.exe' 'Debian'
+        Should -Invoke Read-YesNo -Times 2  # Install WSL, restart now: no continuation question.
+        Should -Invoke Set-ResumeAfterReboot -Times 0
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'run the same SSC command again' }
     }
     It 'restarts only after a yes, and without a continuation when declined' {
         $script:answers = [Collections.Queue]::new(@($true, $false, $true))

@@ -157,15 +157,28 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
   with the commands to remove them). With `irm | iex`, pass options like this:
   `& ([scriptblock]::Create((irm URL))) -DryRun`.
 
-To review it first, download it, check it against the release's
-`SHA256SUMS` and run it from the file, without changing the execution policy:
+To review it first, download it and check it against the release's
+`SHA256SUMS`. This block runs nothing it downloads, and it stops with an error
+when the file does not match:
 
 ```powershell
-$base = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download'
-irm "$base/get.ps1" -OutFile ssc-get.ps1
-irm "$base/SHA256SUMS" -OutFile SHA256SUMS
-$expected = ((Get-Content SHA256SUMS | Where-Object { $_ -like '* get.ps1' }) -split ' ')[0]
-(Get-FileHash ssc-get.ps1 -Algorithm SHA256).Hash -eq $expected   # True, or stop here
+& {
+    $base = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download'
+    irm "$base/get.ps1" -OutFile ssc-get.ps1
+    irm "$base/SHA256SUMS" -OutFile SHA256SUMS
+    $line = @(Get-Content SHA256SUMS | Where-Object { $_ -match '^[0-9a-f]{64}  get\.ps1$' })
+    if ($line.Count -ne 1) { throw 'SHA256SUMS has no line for get.ps1. Do not run ssc-get.ps1.' }
+    if ((Get-FileHash ssc-get.ps1 -Algorithm SHA256).Hash -ne $line[0].Substring(0, 64)) {
+        throw 'ssc-get.ps1 does not match SHA256SUMS. Do not run it.'
+    }
+    'ssc-get.ps1 matches SHA256SUMS.'
+}
+```
+
+Only after `ssc-get.ps1 matches SHA256SUMS.`, read it and run it from the
+file, without changing the execution policy (`-DryRun` first, then without):
+
+```powershell
 notepad ssc-get.ps1
 & ([scriptblock]::Create((Get-Content -Raw ssc-get.ps1))) -DryRun
 ```
@@ -275,11 +288,12 @@ bash get.sh            # a first installation
 bash get.sh --update   # an existing installation
 ```
 
-On Windows, use that release's `get.ps1` the same way (see [Windows](#windows)),
-with `releases/download/vX.Y.Z-beta.N` in place of `releases/latest/download`:
+On Windows, use that release's `get.ps1` the same way (see [Windows](#windows)):
+in the checking block, set `$base` to the pre-release's folder, then run the
+file as shown there.
 
 ```powershell
-$base = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/download/vX.Y.Z-beta.N'
+    $base = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/download/vX.Y.Z-beta.N'
 ```
 
 While it is installed, `ssc update check` says it is newer than the latest
