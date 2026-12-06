@@ -505,8 +505,9 @@ param(
         return , @($chosen)
     }
 
-    # Shows the menu and asks until the answer is valid. Returns the chosen
-    # numbers, or an empty list to cancel (X, or the end of input).
+    # Shows the menu and asks until the answer is valid. Writes the chosen
+    # numbers to the pipeline, or nothing to cancel (X, or the end of input):
+    # callers collect them with @(...).
     function Read-SscSelection([string[]]$Labels) {
         Say 'Which environments would you like to configure?'
         for ($i = 0; $i -lt $Labels.Count; $i++) { Say "  $($i + 1)) $($Labels[$i])" }
@@ -516,9 +517,9 @@ param(
         while ($true) {
             Reset-TerminalInputMode
             $answer = Read-Host 'Select environments'
-            if ($null -eq $answer) { return , @() }
+            if ($null -eq $answer) { return }
             $numbers = ConvertFrom-SscSelection $answer $Labels.Count
-            if ($null -ne $numbers) { return , $numbers }
+            if ($null -ne $numbers) { return $numbers }
             Say '  Enter numbers from the list (for example 1,2), A for all, or X to cancel.' Yellow
         }
     }

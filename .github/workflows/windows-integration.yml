@@ -89,12 +89,20 @@ jobs:
         with:
           name: ssc-windows-test
           path: ${{ runner.temp }}/ssc-test
-      - name: WinGet and PowerShell before the test
+      - name: WinGet and PowerShell before the test (runner setup, not SSC)
         shell: pwsh
         run: |
           (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
-          Get-Command winget, pwsh, git -ErrorAction Continue | Format-Table Name, Source -AutoSize
-          winget --version
+          Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller | Format-Table Name, Version, Architecture -AutoSize
+          # The windows-11-arm image has no App Installer at all. SSC only
+          # registers one that Windows already has (tested with mocks), so the
+          # runner gets WinGet from Microsoft's own module first.
+          if (-not (Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller)) {
+            Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser -Repository PSGallery
+            Repair-WinGetPackageManager -AllUsers -Latest -Force
+          }
+          Get-Command winget, pwsh, git -ErrorAction SilentlyContinue | Format-Table Name, Source -AutoSize
+          if (Get-Command winget -ErrorAction SilentlyContinue) { winget --version }
           $global:LASTEXITCODE = 0
       - name: get.ps1 -PowerShell, real WinGet
         shell: pwsh

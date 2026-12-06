@@ -64,8 +64,11 @@ Describe 'The list of environments' {
         Mock Reset-TerminalInputMode { }
         $script:answers = [Collections.Queue]::new(@('$(Set-Variable pwned 1 -Scope Global)', '9', '3,1'))
         Mock Read-Host { $script:answers.Dequeue() }
-        $numbers = Read-SscSelection @('PowerShell 7 (Windows)', 'Zsh (Ubuntu WSL2)', 'Zsh (Debian WSL2)')
-        @($numbers) | Should -Be @(1, 3)
+        # Collected as get.ps1 collects them: a flat list of numbers.
+        $numbers = @(Read-SscSelection @('PowerShell 7 (Windows)', 'Zsh (Ubuntu WSL2)', 'Zsh (Debian WSL2)'))
+        $numbers.Count | Should -Be 2
+        $numbers[0] | Should -Be 1
+        $numbers[1] | Should -Be 3
         Should -Invoke Read-Host -Times 3 -Exactly
         Should -Invoke Write-Host -Times 2 -Exactly -ParameterFilter { "$Object" -match 'Enter numbers from the list' }
         Get-Variable pwned -Scope Global -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
@@ -76,11 +79,27 @@ Describe 'The list of environments' {
         Mock Read-Host { $null }
         @(Read-SscSelection @('a', 'b')).Count | Should -Be 0
     }
+    It 'cancels with X' {
+        Mock Write-Host { }
+        Mock Reset-TerminalInputMode { }
+        Mock Read-Host { 'x' }
+        @(Read-SscSelection @('a', 'b')).Count | Should -Be 0
+    }
+    It 'selects one entry as a list of one number' {
+        Mock Write-Host { }
+        Mock Reset-TerminalInputMode { }
+        Mock Read-Host { '2' }
+        $numbers = @(Read-SscSelection @('a', 'b'))
+        $numbers.Count | Should -Be 1
+        $numbers[0] | Should -Be 2
+    }
     It 'explains the rule for ten or more entries' {
         Mock Write-Host { }
         Mock Reset-TerminalInputMode { }
         Mock Read-Host { '12' }
-        @(Read-SscSelection @(1..12 | ForEach-Object { "entry $_" })) | Should -Be @(12)
+        $numbers = @(Read-SscSelection @(1..12 | ForEach-Object { "entry $_" }))
+        $numbers.Count | Should -Be 1
+        $numbers[0] | Should -Be 12
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '12 means entry 12' }
     }
 }

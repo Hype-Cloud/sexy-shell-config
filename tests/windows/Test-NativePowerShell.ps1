@@ -61,7 +61,7 @@ function Invoke-NewPwsh([string]$Command) {
     try {
         $env:Path = Merge-SscPath '' ([Environment]::GetEnvironmentVariable('Path', 'Machine')) ([Environment]::GetEnvironmentVariable('Path', 'User'))
         $pwsh = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
-        return (& $pwsh -NoLogo -Command $Command 2>&1 | Out-String)
+        return (& $pwsh -NoLogo -Command $Command *>&1 | Out-String)
     } finally { $env:Path = $saved }
 }
 
@@ -107,8 +107,10 @@ $loaded = Invoke-NewPwsh 'if ((Get-Command Show-SscStatus -ErrorAction Ignore) -
 Write-Host $loaded
 Check 'a new pwsh loads SSC (Show-SscStatus and ll)' { $loaded -match 'ssc-loaded' }
 Check "a new pwsh runs as $architecture" { $loaded -match "(?i)\b$architecture\b" }
-$prompt = Invoke-NewPwsh '(Get-Command prompt).ScriptBlock.ToString()'
-Check 'the prompt comes from Oh My Posh' { $prompt -match '(?i)posh' }
+# Oh My Posh's init sets POSH_* variables and replaces the prompt function.
+$prompt = Invoke-NewPwsh '"posh-variables=" + ((Get-ChildItem Env:POSH_*).Name -join ","); "modules=" + ((Get-Module).Name -join ","); "prompt=" + (Get-Command prompt).ScriptBlock.ToString().Trim().Split("`n")[0]'
+Write-Host $prompt
+Check 'the prompt comes from Oh My Posh' { $prompt -match '(?im)^posh-variables=\S*POSH_|^modules=.*posh' }
 $fragment = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\Sexy Shell Config\powershell-7.json'
 Check 'the Terminal fragment starts pwsh with the font' {
     $item = @((Get-Content -Raw $fragment | ConvertFrom-Json).profiles)[0]
