@@ -4,7 +4,7 @@
 
 Source baseline [`dbfe8db`](https://github.com/Hype-Cloud/sexy-shell-config/commit/dbfe8dba0ce8ed4f689c4b43e3476e8c345e3d9a) (PR #36, on top of `main` with Touch ID for sudo, #37).
 
-Sexy Shell Config installs and maintains a Zsh configuration for Apple Silicon macOS and x86-64 Ubuntu and Debian, including WSL. Bash handles bootstrap, Python handles installation and recovery, and Zsh runs the installed configuration. The package managers and terminal apps retain responsibility for their own packages and preferences. On Windows, a draft PowerShell bootstrap (`get.ps1`, issue #6, rendered only into test builds) prepares WSL2 and hands over to the same `get.sh`; it configures no shell itself.
+Sexy Shell Config installs and maintains a Zsh configuration for Apple Silicon macOS and 64-bit Ubuntu and Debian (x86-64 or ARM64), including WSL. Bash handles bootstrap, Python handles installation and recovery, and Zsh runs the installed configuration. The package managers and terminal apps retain responsibility for their own packages and preferences. On Windows, a draft PowerShell bootstrap (`get.ps1`, issue #6, rendered only into test builds) prepares WSL2 and hands over to the same `get.sh`; it configures no shell itself.
 
 ## Components and data flow
 

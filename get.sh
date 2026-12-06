@@ -636,8 +636,8 @@ main() {
   system=$(uname -s)
   case "$system/$(uname -m)" in
     Darwin/*) ensure_native_mac "$@" ;;
-    Linux/x86_64) ;;
-    *) fail 'SSC supports Macs with Apple silicon and x86-64 Ubuntu or Debian, including WSL.' ;;
+    Linux/x86_64 | Linux/aarch64) ;;
+    *) fail 'SSC supports Macs with Apple silicon and 64-bit Ubuntu or Debian (x86-64 or ARM64), including WSL.' ;;
   esac
   data="${XDG_DATA_HOME:-$HOME/.local/share}/ssc"
   [[ $data == /* ]] || fail 'XDG_DATA_HOME must be an absolute path.'

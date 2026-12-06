@@ -52,11 +52,18 @@ P10K_VERSION = "35833ea15f14b71dbcebc7e54c104d8d56ca5268"
 NATIVE_BREW = "/opt/homebrew/bin/brew"
 OMZ_VERSION = "d745fbf3bd49a5038e089d7d343ca89db0cbaaff"
 # Ubuntu 24.04 (the default WSL release) has no Fastfetch package. Use the
-# official .deb from the Fastfetch release, pinned to this version and checksum.
-FASTFETCH_DEB = (
-    "https://github.com/fastfetch-cli/fastfetch/releases/download/2.71.0/fastfetch-linux-amd64.deb",
-    "6dc0b71c03e58f9f981a6b3c62b4fa3fb30b9d5ee9fa783302c91ea4c2a3600e",
-)
+# official .deb for this CPU from the Fastfetch release, pinned to this version
+# and checksum.
+FASTFETCH_DEBS = {
+    "x86_64": (
+        "https://github.com/fastfetch-cli/fastfetch/releases/download/2.71.0/fastfetch-linux-amd64.deb",
+        "6dc0b71c03e58f9f981a6b3c62b4fa3fb30b9d5ee9fa783302c91ea4c2a3600e",
+    ),
+    "aarch64": (
+        "https://github.com/fastfetch-cli/fastfetch/releases/download/2.71.0/fastfetch-linux-aarch64.deb",
+        "ee894a030fb6fecc5151ebe83ce55c9c72966fd1c708ee6be23af448c0a5f149",
+    ),
+}
 
 
 def detect_platform():
@@ -66,12 +73,14 @@ def detect_platform():
     if system == "Darwin" and rosetta():
         raise ValueError("This terminal runs under Rosetta. Run the installer natively: "
                          "arch -arm64 ./install.sh, or turn off \"Open using Rosetta\" for your terminal app.")
-    if (system, machine) == ("Linux", "x86_64"):
+    # 64-bit Linux on x86-64 or ARM64. A 32-bit system on a 64-bit kernel runs a
+    # 32-bit Python, whose packages SSC does not support.
+    if system == "Linux" and machine in ("x86_64", "aarch64") and sys.maxsize > 2**32:
         release = Path("/etc/os-release").read_text().splitlines()
         distro = next((line[3:].strip('"') for line in release if line.startswith("ID=")), "")
         if distro in ("ubuntu", "debian"):
             return distro + (" on WSL" if "microsoft" in platform.release().lower() else "")
-    raise ValueError("Supported platforms are macOS ARM64 and Ubuntu/Debian x86-64.")
+    raise ValueError("Supported platforms are macOS ARM64 and 64-bit Ubuntu/Debian on x86-64 or ARM64.")
 
 
 def rosetta():
@@ -223,14 +232,14 @@ def install_apt_dependencies(with_tools, data=None):
 
 
 def install_fastfetch_deb(prefix):
-    url, checksum = FASTFETCH_DEB
-    if platform.machine() != "x86_64":
+    if platform.machine() not in FASTFETCH_DEBS:
         print("Fastfetch is unavailable in the configured APT repositories. Skipping it.")
         return
+    url, checksum = FASTFETCH_DEBS[platform.machine()]
     print("Fastfetch is not in your APT repositories. Installing the official Fastfetch 2.71.0 "
           "package from GitHub, verified by its SHA-256 checksum.")
     with tempfile.TemporaryDirectory(prefix="ssc-fastfetch-") as temp:
-        package = Path(temp) / "fastfetch-linux-amd64.deb"
+        package = Path(temp) / url.rsplit("/", 1)[1]
         subprocess.run([
             "curl", "--fail", "--silent", "--show-error", "--location",
             "--proto", "=https", "--proto-redir", "=https", "--output", package, url,
