@@ -83,7 +83,10 @@ installations without a terminal are never asked.
 
 Zsh stays your shell. Where PowerShell 7 (`pwsh`) is already installed, a
 first installation at a terminal asks **Set up PowerShell 7 as well? [y/N]**.
-SSC never installs PowerShell itself.
+So does `ssc update` from an earlier release, once, before it downloads
+anything; with yes, the update finishes first and PowerShell 7 is set up
+after it, with its own backup, so a problem there leaves the update in place.
+Without a terminal nothing is asked. SSC never installs PowerShell itself.
 
 - `--powershell` sets it up without asking, `--no-powershell` takes it out
   again. The choice is remembered, so updates keep it; type

@@ -970,6 +970,58 @@ class BootstrapTests(GetScriptBase):
         return self.source(f'{override}{setup}installed="{installed}"; touch_id=; '
                            f'decide_touch_id "{choice}"; echo "touch_id=$touch_id"', answers, env=env)
 
+    def test_an_update_offers_powershell_7_once_and_sets_it_up_in_a_run_of_its_own(self):
+        data = self.root / "data"
+        (data / "installer").mkdir(parents=True)
+        (data / "installer/install.py").write_text("")
+        python = self.root / "python"
+        python.write_text(f'#!/bin/sh\necho "$*" >> "{self.root}/python-calls"\nexit ${{FAKE_EXIT:-0}}\n')
+        python.chmod(0o755)
+        question = "Set up PowerShell 7 as well? [y/N]"
+
+        def offer(answers, interactive=True, passed=""):
+            override = "interactive() { return 0; }; " if interactive else "interactive() { return 1; }; "
+            result = self.source(f'{override}data="{data}"; passed=({passed}); options=(update --yes); '
+                                 'powershell_next=; offer_powershell; echo "options=${options[*]} next=$powershell_next"',
+                                 answers)
+            return result.stdout
+
+        output = offer("y\n")
+        self.assertNotIn(question, output)  # No pwsh on PATH.
+        self.assertIn("options=update --yes next=\n", output)
+        self.tool("pwsh", "exit 0\n")
+        output = offer("y\n")
+        self.assertIn(question, output)
+        self.assertIn("options=update --yes --powershell-next next=yes\n", output)
+        output = offer("\n")  # No is the default, and the update records it.
+        self.assertIn(question, output)
+        self.assertIn("options=update --yes --no-powershell next=\n", output)
+        for name, arguments in (("no terminal", {"interactive": False}),
+                                ("--powershell given", {"passed": "--powershell"}),
+                                ("--no-powershell given", {"passed": "--no-powershell"})):
+            with self.subTest(name):
+                output = offer("y\n", **arguments)
+                self.assertNotIn(question, output)
+                self.assertIn("next=\n", output)
+        (data / "powershell.json").write_text('{"enabled": false}')  # Answered before.
+        output = offer("y\n")
+        self.assertNotIn(question, output)
+        (data / "powershell.json").unlink()
+
+        expand = f'python="{python}"; data="{data}"; powershell_next=%s; expand_powershell; echo "rc=$?"'
+        calls = self.root / "python-calls"
+        result = self.source(expand % "")
+        self.assertFalse(calls.exists())  # Not wanted: nothing runs.
+        result = self.source(expand % "yes")
+        self.assertIn("rc=0", result.stdout)
+        self.assertEqual(calls.read_text().splitlines(),
+                         [f"-B -E -s {data}/installer/install.py update --yes --powershell"])
+        self.assertNotIn("was not set up", result.stdout)
+        result = self.source(expand % "yes", env={"FAKE_EXIT": "1"})
+        self.assertIn("rc=0", result.stdout)  # The update stays done.
+        self.assertIn("PowerShell 7 was not set up. Your SSC update is complete and stays as it is.", result.stdout)
+        self.assertIn("To try again: ssc update --powershell", result.stdout)
+
     def test_touch_id_is_offered_only_on_a_first_interactive_install_where_it_can_be_used(self):
         question = "Enable Touch ID for sudo? [y/N]"
         result = self.decide("y\n")
