@@ -95,6 +95,21 @@ BeforeAll {
     $script:Shortcuts = 'ssc', 'status', 'logo', 'll', 'la', 'l', 'docs', 'o'
     $script:ListShortcuts = '$SscTestResult.Functions = @(Get-Command -CommandType Function -Name ' +
         ($Shortcuts -join ',') + ' -ErrorAction Ignore | ForEach-Object Name)'
+    # Raises PSReadLine's idle event as the prompt would (tests have no
+    # console), waits for SSC's check and records whether it ran without an
+    # error and left no variable behind. An event action's errors reach only
+    # its job, so they are read from there.
+    $script:RaiseIdle = @'
+$null = New-Event -SourceIdentifier PowerShell.OnIdle
+for ($i = 0; $i -lt 10 -and @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdle -ErrorAction Ignore).Count; $i++) {
+    $null = Wait-Event -Timeout 1
+}
+$SscTestResult.Pending = @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdle -ErrorAction Ignore).Count
+$actionErrors = $null
+$null = Get-Job -Name PowerShell.OnIdle -ErrorAction Ignore | Receive-Job -ErrorVariable actionErrors -ErrorAction SilentlyContinue
+$SscTestResult.ActionErrors = @($actionErrors | ForEach-Object { "$_" })
+$SscTestResult.Leftover = $null -ne (Get-Variable -Name SscIdleShortcuts -Scope Global -ErrorAction Ignore)
+'@
 }
 
 AfterAll {
@@ -168,6 +183,62 @@ $SscTestResult.O = (Get-Command o).CommandType.ToString()
         $run.Result.O | Should -Be 'Application'
         @($run.Result.Functions) | Should -Not -Contain 'la'
         @($run.Result.Functions) | Should -Contain 'l'
+    }
+
+    It 'gives way to what the rest of the profile brings in, at the first idle moment (issue #65)' {
+        $setup = New-TestSetup
+        # A program in a folder and a module in a module folder that the
+        # profile adds and imports after SSC's block, so they are not there
+        # at load time.
+        $later = $setup.Clone()
+        $later.Bin = Join-Path $setup.Base 'later'
+        New-Item -ItemType Directory -Path $later.Bin | Out-Null
+        New-FakeTool $later 'l' | Out-Null
+        $modules = Join-Path $setup.Base 'modules'
+        New-Item -ItemType Directory -Path (Join-Path $modules 'SscLater') | Out-Null
+        Set-Content -LiteralPath (Join-Path $modules 'SscLater/SscLater.psm1') -Value "function docs { 'module docs' }"
+        # PSReadLine registers SSC's check; a stand-in, since tests have no console.
+        $run = Invoke-Profile $setup -Before 'New-Module -Name PSReadLine -ScriptBlock { } | Import-Module' `
+            -Environment @{ SSC_TEST_LATER = $later.Bin; SSC_TEST_MODULES = $modules } -After ($ListShortcuts + @'
+
+$env:PATH += [IO.Path]::PathSeparator + $env:SSC_TEST_LATER
+$env:PSModulePath += [IO.Path]::PathSeparator + $env:SSC_TEST_MODULES
+function global:ll { 'mine' }
+Set-Alias -Name o -Value Get-Location -Scope Global
+Import-Module SscLater
+$SscTestResult.Loaded = $SscTestResult.Functions
+'@ + "`n" + $RaiseIdle + "`n" + @'
+$SscTestResult.L = (Get-Command l).CommandType.ToString()
+$SscTestResult.Docs = try { docs } catch { "SSC docs: $_" }
+$SscTestResult.List = ll
+$SscTestResult.O = (Get-Command o).CommandType.ToString()
+$SscTestResult.Left = @(Get-Command -CommandType Function -Name ssc, status, logo, la, o -ErrorAction Ignore | ForEach-Object Name)
+'@)
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Output | Should -BeNullOrEmpty
+        @($run.Result.Loaded | Sort-Object) | Should -Be @($Shortcuts | Sort-Object)
+        $run.Result.Pending | Should -Be 0
+        @($run.Result.ActionErrors) | Should -BeNullOrEmpty
+        $run.Result.Leftover | Should -BeFalse
+        $run.Result.L | Should -Be 'Application'
+        # An imported module's function replaces SSC's by itself.
+        $run.Result.Docs | Should -Be 'module docs'
+        # Later functions and aliases win by themselves; SSC leaves them alone.
+        $run.Result.List | Should -Be 'mine'
+        $run.Result.O | Should -Be 'Alias'
+        @($run.Result.Left | Sort-Object) | Should -Be @('la', 'logo', 'o', 'ssc', 'status')
+    }
+
+    It 'keeps every shortcut when nothing came in later, also when the profile loads twice' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -Before 'New-Module -Name PSReadLine -ScriptBlock { } | Import-Module' `
+            -After ('. $env:SSC_TEST_PROFILE' + "`n" + $RaiseIdle + "`n" + $ListShortcuts)
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Output | Should -BeNullOrEmpty
+        $run.Result.Pending | Should -Be 0
+        @($run.Result.ActionErrors) | Should -BeNullOrEmpty
+        $run.Result.Leftover | Should -BeFalse
+        @($run.Result.Functions | Sort-Object) | Should -Be @($Shortcuts | Sort-Object)
     }
 
     It 'uses Oh My Posh with the theme next to it, zoxide and eza, and shows no overview in a script' {
