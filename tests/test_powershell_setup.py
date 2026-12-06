@@ -324,6 +324,36 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(self.profile.exists())
         self.assertFalse(self.record.exists())
 
+    def test_the_block_leaves_a_profile_pwsh_no_longer_reads(self):
+        self.profile.parent.mkdir(parents=True)
+        self.profile.write_text("Set-Alias ll Get-ChildItem\n")
+        self.execute("install", "--yes", "--powershell")
+        config = self.home / "config"
+        moved = config / "powershell/profile.ps1"
+        self.execute("update", "--yes", XDG_CONFIG_HOME=str(config))
+        self.assertEqual(self.profile.read_text(), "Set-Alias ll Get-ChildItem\n", "the old profile without the block")
+        self.assertEqual(moved.read_text(), BLOCK_LF)
+        record = json.loads(self.record.read_text())
+        self.assertEqual((record["profile"], record["created"], record["previous"]), (str(moved), True, str(self.profile)))
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}):
+            allowed = powershell_setup.allowed_paths(self.home, self.data / "ssc")
+        self.assertLessEqual({self.profile, moved}, allowed, "a recovery journal may name both profiles")
+        self.execute("restore", "--yes", XDG_CONFIG_HOME=str(config))
+        self.assertFalse(moved.exists())
+        self.assertFalse(self.record.exists())
+
+    def test_an_edited_block_keeps_the_old_profile_recorded(self):
+        self.execute("install", "--yes", "--powershell")
+        edited = self.profile.read_text().replace(powershell_setup.BLOCK[1], "# my own note")
+        self.profile.write_text(edited)
+        config = self.home / "config"
+        result = self.execute("update", "--yes", XDG_CONFIG_HOME=str(config))
+        self.assertIn("SSC left its block in", result.stdout)
+        self.assertIn("so SSC did not set it up there yet", result.stdout)
+        self.assertEqual(self.profile.read_text(), edited)
+        self.assertFalse((config / "powershell/profile.ps1").exists())
+        self.assertEqual(json.loads(self.record.read_text())["profile"], str(self.profile))
+
     def test_a_linked_profile_is_not_changed(self):
         self.profile.parent.mkdir(parents=True)
         target = self.root / "dotfiles-profile.ps1"
