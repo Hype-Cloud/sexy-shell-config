@@ -26,7 +26,7 @@ jobs:
       - name: PowerShell installer draft and one-command research (issues #6 and #7)
         shell: bash
         run: |
-          pwsh -NoProfile -File tests/check_powershell.ps1 get.ps1 research/one-command/detect.ps1
+          pwsh -NoProfile -File tests/check_powershell.ps1 get.ps1 research/one-command/detect.ps1 tests/windows/*.ps1 tests/windows/*.psm1
           # The detection proof of concept only prints, in every shell.
           for shell in /bin/bash /bin/zsh /bin/sh; do "$shell" research/one-command/detect.sh; done
           pwsh -NoProfile -File research/one-command/detect.ps1
@@ -118,6 +118,13 @@ jobs:
           }
           if ((Get-ItemProperty $runOnce -ErrorAction Ignore).SexyShellConfigResume) { throw 'a dry run armed RunOnce' }
           if (Test-Path $record) { throw 'a dry run wrote its record' }
+      - name: Simulated Windows cases (Pester, PowerShell 7 and 5.1)
+        shell: pwsh
+        run: |
+          foreach ($shell in 'pwsh', 'powershell.exe') {
+            & $shell -NoProfile -Command "Import-Module Pester -MinimumVersion 5.0; `$r = Invoke-Pester -Path tests/windows/get.Tests.ps1 -Output Detailed -PassThru; if (`$r.FailedCount -or `$r.Result -ne 'Passed') { exit 1 }"
+            if ($LASTEXITCODE -ne 0) { throw "Pester failed in $shell" }
+          }
   linux:
     runs-on: ubuntu-24.04
     strategy:

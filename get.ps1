@@ -391,7 +391,9 @@ param(
     # profiles) and a pending automatic continuation. WSL, its distributions
     # and everything inside Linux stay; inside Linux, ssc restore undoes SSC.
     function Restore-WindowsSetup {
-        Clear-ResumeAfterReboot
+        $pending = (Get-ItemProperty -Path $runOnce -ErrorAction SilentlyContinue).$resumeName
+        if ($pending -and $DryRun) { Say 'Would cancel the automatic continuation after the next sign-in' }
+        elseif ($pending) { Clear-ResumeAfterReboot }
         $record = Read-SscRecord
         $left = @{ fonts = @(); profiles = @() }
         foreach ($path in $record.profiles) {
@@ -435,7 +437,7 @@ param(
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     if ($Restore) { return Restore-WindowsSetup }
     # A continuation after the restart, or one left from before: never twice.
-    Clear-ResumeAfterReboot
+    if (-not $DryRun) { Clear-ResumeAfterReboot }
     if ($Resume) { Say 'Continuing the SSC setup after the restart.' DarkGray }
 
     $native = Get-NativeArchitecture
@@ -538,32 +540,50 @@ param(
         return
     }
 
+    # What this run changed before the Linux installer, for the message if it fails.
+    $done = @()
     if ($chosen.Action -eq 'install') {
         if (-not (Read-YesNo "Install $name in WSL now?" $true)) { return Stop-Ssc 'Nothing was changed.' }
         if (-not (Install-NewDistro $wsl $name)) { $global:LASTEXITCODE = 1; return }
+        $done += "installed $name in WSL"
         $chosen.Action = 'open'
     }
     if ($chosen.Action -eq 'open') {
         if (-not (Initialize-Distro $wsl $name)) {
             return Stop-Ssc "$name has no Linux user yet. Open it from the Start menu, create your user, then run SSC again."
         }
+        $done += "created your Linux user in $name"
         if ((Get-WslDetails $wsl $name).curl -ne 'yes') { $chosen.Action = 'curl' }
     }
     if ($chosen.Action -eq 'curl') {
         Say "$name has no curl, which SSC's installer needs."
         if (-not (Read-YesNo "Install curl in $name with apt (as root inside $name)?" $true)) {
-            return Stop-Ssc "Nothing was changed. Install it yourself: wsl -d $name -- sudo apt install curl"
+            $before = if ($done) { "This run $($done -join ', ')." } else { 'Nothing was changed.' }
+            return Stop-Ssc "$before Install curl yourself (wsl -d $name -- sudo apt install curl), then run SSC again."
         }
         $code = Invoke-NativeConsole $wsl @('--distribution', $name, '--user', 'root', '--exec', 'sh', '-c',
             'apt-get update && apt-get install -y curl ca-certificates')
         if ($code -ne 0) { return Stop-Ssc "curl could not be installed in $name (exit code $code)." }
+        $done += "installed curl in $name"
     }
 
     Say "Installing SSC $version in $name. The Linux installer asks its own questions now." Cyan
     $code = Invoke-NativeConsole $wsl @('--distribution', $name, '--exec', 'bash', '-c', $linux)
     if ($code -ne 0) {
-        Say "The installer in $name ended with code $code. Windows was not changed." Yellow
+        Say "The installer in $name ended with code $code; its messages above say what it changed." Yellow
+        if ($done) { Say "Before it, this run $($done -join ', '). These stay; run SSC again to continue." Yellow }
+        Say 'SSC added no fonts or Terminal profile to Windows.' Yellow
         $global:LASTEXITCODE = $code
+        return
+    }
+
+    # After a restore inside Linux (option 2 of get.sh), SSC's state is gone:
+    # then the Windows parts are not offered.
+    $state = Invoke-WslText $wsl @('--distribution', $name, '--exec', 'sh', '-c',
+        'test -f ${XDG_DATA_HOME:-$HOME/.local/share}/ssc/state.json')
+    if ($state.Code -ne 0) {
+        Say "SSC is not installed in $name now, so no Windows fonts or Terminal profile are offered. To undo them, run this command with -Restore." DarkGray
+        $global:LASTEXITCODE = 0
         return
     }
 
