@@ -1,0 +1,63 @@
+name: Windows integration (WSL2)
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize]
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'windows-integration')
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: WSL facts
+        shell: pwsh
+        run: |
+          $env:WSL_UTF8 = '1'
+          wsl --version; "version exit $LASTEXITCODE"
+          wsl --status; "status exit $LASTEXITCODE"
+          wsl --list --verbose; "list exit $LASTEXITCODE"
+          (Get-CimInstance Win32_ComputerSystem).HypervisorPresent
+          (Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled
+          [Console]::IsInputRedirected; [Console]::IsOutputRedirected
+      - name: Install Ubuntu without launch
+        shell: pwsh
+        run: |
+          $env:WSL_UTF8 = '1'
+          $t = Get-Date
+          wsl --install --distribution Ubuntu --no-launch; "exit $LASTEXITCODE after $((Get-Date) - $t)"
+          wsl --list --verbose
+          Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | ForEach-Object { Get-ItemProperty $_.PSPath } | Format-List DistributionName, DefaultUid, Version, Flags
+          wsl --distribution Ubuntu --exec sh -c 'uname -r; id -u; cat /proc/version; ls /home; getent passwd 1000'
+          Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | ForEach-Object { Get-ItemProperty $_.PSPath } | Format-List DistributionName, DefaultUid
+      - name: Stdin through Read-Host and Start-Process (pwsh)
+        shell: pwsh
+        run: |
+          Set-Content $env:RUNNER_TEMP\s.ps1 -Value @'
+          $a = Read-Host 'first'; "ps got [$a]"
+          $p = Start-Process wsl.exe -ArgumentList '--distribution Ubuntu --exec sh -c "read l; echo wsl got [$l]; [ -t 0 ] && echo tty0; [ -e /dev/tty ] && (: </dev/tty) 2>/dev/null && echo devtty"' -NoNewWindow -Wait -PassThru
+          "code $($p.ExitCode)"
+          $b = Read-Host 'third'; "ps got [$b]"
+          '@
+          "one`ntwo`nthree`n" | pwsh -NoProfile -File $env:RUNNER_TEMP\s.ps1
+          "== 5.1"
+          "one`ntwo`nthree`n" | powershell.exe -NoProfile -File $env:RUNNER_TEMP\s.ps1
+      - name: First launch with piped answers (OOBE)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          "tester`npass1234`npass1234`nid -u`nexit`n" | wsl.exe --distribution Ubuntu
+          "exit $LASTEXITCODE"
+          Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | ForEach-Object { Get-ItemProperty $_.PSPath } | Format-List DistributionName, DefaultUid
+          wsl --manage Ubuntu --help 2>&1 | Select-Object -First 30
+  arm-probe:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'windows-integration')
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - shell: pwsh
+        run: |
+          (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
+          $env:PROCESSOR_ARCHITECTURE; $PSVersionTable.PSVersion
+          Get-Command powershell.exe, pwsh -ErrorAction Continue | Format-Table Name, Source
