@@ -204,6 +204,12 @@ non-interactive shells. CI runs it on macOS and Linux, followed by
 resolved (versions, sources, CPUs; no paths) and fails when a checkout is not
 at its pin.
 
+`tests/test_checkouts.py` replaces a checkout with real Git against a local
+upstream (`file://`, `uploadpack.allowAnySHA1InWant`), laid out as v0.1.0 to
+v1.1.0 left it, and checks bytes and digests after each failure, interruption
+and recovery. A pin bump needs no test change there: the tests bring their own
+commits.
+
 **A test `HOME` on a Mac isolates files, not settings.** macOS keeps app
 preferences per user account, not per `HOME`: `defaults` and AppleScript
 reach the real iTerm2 and Apple Terminal settings whatever `HOME` says.
@@ -280,6 +286,10 @@ Windows.
 `.github/workflows/ci.yml` runs the tests on macOS and in Ubuntu and Debian
 containers for branch pushes and pull requests. `bootstrap-macos.yml`
 installs SSC with `get.sh` on a macOS runner whose Homebrew was moved away.
+`tests/test_upgrade.py` installs v1.0.0 and v1.1.0 with their own installers
+from their tags into a scratch home, updates them with the current one, starts
+the new shell and restores without the network; the macOS job fetches those
+two tags for it, and without them it is skipped.
 
 A `vMAJOR.MINOR.PATCH` tag runs the release workflow, which repeats the checks
 and creates a draft release with the archive, the rendered `get.sh` and

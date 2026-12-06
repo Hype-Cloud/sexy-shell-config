@@ -62,6 +62,13 @@
   One that is installed but broken is left off by the new shell (no `cd`,
   `ls` or startup errors) until it is updated or replaced. The check only
   reads and takes a fraction of a second.
+- SSC can now move its own Oh My Zsh, Powerlevel10k and fzf checkouts to a
+  new pinned commit safely (#76). The new commit is downloaded and checked
+  next to the old one and swapped in together with your configuration; a
+  failure or an interruption puts the old one back, also without the
+  network (`ssc-restore` / `install.sh recover`). A checkout that you changed
+  or that SSC did not make is left exactly as it is. This release changes no
+  pin.
 
 ### Ubuntu and Debian on ARM64 (#38)
 

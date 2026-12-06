@@ -177,9 +177,14 @@ def validate(data):
     checkouts = _object(data["checkouts"], "checkouts", CHECKOUTS)
     for name in CHECKOUTS:
         where = f"checkouts.{name}"
-        entry = _object(checkouts[name], where, ("source", "commit", "systems"))
+        entry = _object(checkouts[name], where, ("source", "commit", "replaces", "systems"))
         _text(entry["source"], f"{where}.source", SOURCE)
         _text(entry["commit"], f"{where}.commit", COMMIT)
+        # Commits SSC shipped earlier for this checkout: only a checkout at one
+        # of these may be replaced by the pin (issue #76).
+        _list(entry["replaces"], f"{where}.replaces", lambda value, at: _text(value, at, COMMIT), empty=True)
+        if entry["commit"] in entry["replaces"]:
+            raise ManifestError(f"{where}.replaces lists the pinned commit")
         _list(entry["systems"], f"{where}.systems", _choice(SYSTEMS))
 
     artifacts = _object(data["artifacts"], "artifacts", ARTIFACTS)
@@ -271,18 +276,29 @@ def _source(path, home):
     return "other"
 
 
-def _checkout(folder, commit):
+def checkout_head(folder):
+    """The commit a checkout is at when its HEAD is detached, as SSC leaves
+    it; None for a link, a branch, or anything else. Reads files only."""
+    git = folder / ".git"
+    try:
+        if folder.is_symlink() or git.is_symlink() or not git.is_dir() or (git / "HEAD").is_symlink():
+            return None
+        head = (git / "HEAD").read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        return None
+    return head if COMMIT.fullmatch(head) else None
+
+
+def _checkout(folder, entry):
     if folder.is_symlink():
         return {"state": "link"}
     if not folder.exists():
         return {"state": "absent"}
-    try:
-        head = (folder / ".git" / "HEAD").read_text(encoding="ascii").strip()
-    except (OSError, ValueError):
-        return {"state": "unknown"}
-    if not COMMIT.fullmatch(head):
-        return {"state": "unknown"}  # On a branch: not how SSC checks it out.
-    return {"state": "pinned" if head == commit else "different", "commit": head}
+    head = checkout_head(folder)
+    if head is None:
+        return {"state": "unknown"}  # On a branch, say: not how SSC checks it out.
+    state = "pinned" if head == entry["commit"] else "earlier" if head in entry["replaces"] else "different"
+    return {"state": state, "commit": head}
 
 
 def _homebrew_versions(names, prefix=Path("/opt/homebrew")):
@@ -335,7 +351,7 @@ def observe(manifest, home=None, environ=None, homebrew=Path("/opt/homebrew")):
               "checkouts": {}, "artifacts": {}, "packages": {}, "commands": {}, "last_check": last_check(data)}
     for name, entry in manifest["checkouts"].items():
         if system in entry["systems"]:
-            report["checkouts"][name] = _checkout(data / name, entry["commit"])
+            report["checkouts"][name] = _checkout(data / name, entry)
 
     packages = manifest["packages"]
     if system == "macos":
@@ -487,6 +503,18 @@ def check(mac, data, root=ROOT, path=None, timeout=TIMEOUT, environ=None,
             tool("oh-my-posh", ["init", "pwsh", "--config", str(root / "config/powershell/ssc.omp.json"), "--print"],
                  lambda run, entry: bool(run[1].strip()), "it does not set up SSC's prompt (oh-my-posh init pwsh)")
     return results
+
+
+def zsh_parses(mac, file, timeout=TIMEOUT):
+    """Whether Zsh reads file without a syntax error (zsh -n runs none of
+    it); None when there is no Zsh to ask."""
+    path = shell_path(mac)
+    zsh = shutil.which("zsh", path=path)
+    if not zsh:
+        return None
+    with tempfile.TemporaryDirectory(prefix="ssc-check-") as temp:
+        run = _run([zsh, "-f", "-n", str(file)], Path(temp).resolve(), path, timeout)
+    return bool(run) and run[0] == 0
 
 
 def _json_list(text):
