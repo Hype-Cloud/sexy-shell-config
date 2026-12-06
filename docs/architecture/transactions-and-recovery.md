@@ -116,7 +116,7 @@ flowchart TD
 ```
 
 - **Touch ID for sudo** is a system setting for every account on the Mac. [`touch_id.sh`](../../touch_id.sh) writes it with `sudo install -S` and reads it back; it is not part of the configuration journal, and `restore` names it instead of removing it. `ssc touch-id off` removes only SSC's marked line.
-- **Windows parts** of the Windows bootstrap live outside WSL. After a restore inside Linux, `get.ps1` sees that SSC's state is gone and offers no Windows parts. `get.ps1 -Restore` removes only what its record lists, and a dry run changes nothing, a pending continuation included.
+- **Windows parts** of the Windows bootstrap live outside WSL. After a restore or a cancel inside Linux, `get.sh` tells `get.ps1` so and no Windows parts are offered. `get.ps1 -Restore` removes only what its record lists, only while each file or registry value is still what SSC wrote (a later edit stays, and is named), and a dry run changes nothing, a pending continuation included.
 
 `restore` returns the recorded managed configuration to its pre-SSC state and can run from the retained installer offline. `recover` instead undoes the interrupted operation. The user's `~/.zshrc.local` stays in place. See [Terminal integration](terminal-integration.md) for profile recovery and [Cleanup](cleanup.md) for post-restore instructions.
 
