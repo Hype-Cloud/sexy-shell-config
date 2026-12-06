@@ -294,6 +294,44 @@ class GetScriptTests(GetScriptBase):
         self.assertEqual((data / "version").read_text().strip(), VERSION)
         self.assertFalse((data / "installer.previous").exists())
 
+    def test_an_update_never_steps_back_from_a_newer_pre_release(self):
+        # #72: a tester's pre-release is newer than the latest release, whose
+        # get.sh (and an older release's get.sh, through ssc update) must not
+        # replace it with an older version.
+        if not shutil.which("zsh"):
+            self.skipTest("zsh is required")
+        data = self.home / ".local/share/ssc"
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        (data / "version").write_text("v9.9.10-beta.1\n")
+        before = {path: path.read_bytes() for path in (self.home / ".zshrc", data / "state.json")}
+        result = self.run_get("", "--update", "--skip-deps")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Sexy Shell Config v9.9.10-beta.1 is installed, newer than {VERSION}. Nothing was changed.",
+                      result.stdout)
+        self.assertNotIn("Updating", result.stdout)
+        # ssc update reads the downloaded get.sh's version and does not run it.
+        env = dict(self.env, PATH=f"{self.bin}:{os.environ['PATH']}", HOMEBREW_PREFIX=str(self.root / "no-brew"))
+        result = subprocess.run(["zsh", "-ic", "ssc-update"], env=env, capture_output=True, text=True,
+                                stdin=subprocess.DEVNULL, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"SSC v9.9.10-beta.1 is newer than the latest release, {VERSION}. Nothing was changed.",
+                      result.stdout)
+        self.assertNotIn("Sexy Shell Config", result.stdout)  # get.sh did not run.
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        self.assertEqual((data / "version").read_text(), "v9.9.10-beta.1\n")
+        # The installer's own menu does not install over it either.
+        result = self.run_get("1\n", "--skip-deps")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"SSC v9.9.10-beta.1 is installed, newer than this installer ({VERSION}). "
+                      f"To go back to {VERSION}, type ssc-restore first", result.stderr)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        # An earlier pre-release of the same version is older: the release replaces it.
+        (data / "version").write_text(f"{VERSION}-rc.2\n")
+        result = self.run_get("", "--update", "--skip-deps")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"Updating Sexy Shell Config from {VERSION}-rc.2 to {VERSION}.", result.stdout)
+        self.assertEqual((data / "version").read_text().strip(), VERSION)
+
     def test_update_mode_needs_an_installation(self):
         result = self.run_get("", "--update")
         self.assertNotEqual(result.returncode, 0)

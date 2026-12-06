@@ -975,12 +975,52 @@ class ShellTests(unittest.TestCase):
         script = "; ".join(f"_ssc_newer {a} {b} && print yes || print no" for a, b in newer + not_newer)
         self.assertEqual(self.zsh(script).stdout.split(), ["yes"] * len(newer) + ["no"] * len(not_newer))
         valid = ["v0.0.0", "v1.2.3", "v123456789.0.1"]
-        invalid = ["v1.0", "1.0.0", "v1.0.0-rc.1", "v01.0.0", "v1.0.0 ", "v1.0.0\033[31m", "v1.0.0;id",
-                   "v1234567890.0.0", "V1.0.0", "", "v1.0.0\nv2.0.0"]
-        for text in valid + invalid:
+        pre_releases = ["v1.2.0-beta.1", "v1.2.0-rc.12", "v0.0.1-rc.9999"]
+        invalid = ["v1.0", "1.0.0", "v01.0.0", "v1.0.0 ", "v1.0.0\033[31m", "v1.0.0;id",
+                   "v1234567890.0.0", "V1.0.0", "", "v1.0.0\nv2.0.0", "v1.0.0-rc", "v1.0.0-rc.0",
+                   "v1.0.0-rc.01", "v1.0.0-alpha.1", "v1.0.0-RC.1", "v1.0.0-rc.1 ", "v1.0.0-rc.10000",
+                   "v1.0.0-beta.1-rc.1", "v1.0.0-rc.1\nv2.0.0"]
+        for text in valid + pre_releases + invalid:
             with self.subTest(text=text):
-                result = self.zsh('_ssc_version "$V" && print valid', env={"V": text})
-                self.assertEqual(result.stdout.strip() == "valid", text in valid)
+                # The latest release GitHub names must be stable; what is
+                # installed may also be a pre-release for testing (#72).
+                result = self.zsh('_ssc_version "$V" && print stable; _ssc_installable "$V" && print installable',
+                                  env={"V": text})
+                self.assertEqual(result.stdout.split(),
+                                 (["stable"] if text in valid else []) +
+                                 (["installable"] if text in valid + pre_releases else []))
+
+    def test_pre_releases_sort_before_their_release(self):
+        self.install()
+        order = ["v1.1.0", "v1.2.0-beta.1", "v1.2.0-beta.2", "v1.2.0-beta.10", "v1.2.0-rc.1", "v1.2.0-rc.2",
+                 "v1.2.0", "v1.2.1-beta.1", "v1.2.1", "v2.0.0-rc.1", "v2.0.0"]
+        pairs = [(a, b) for a in order for b in order]
+        script = "; ".join(f"_ssc_newer {a} {b} && print yes || print no" for a, b in pairs)
+        expected = ["yes" if order.index(a) > order.index(b) else "no" for a, b in pairs]
+        self.assertEqual(self.zsh(script).stdout.split(), expected)
+
+    def test_an_installed_pre_release_gets_a_notice_only_for_a_newer_release(self):
+        self.released("v1.2.0-beta.1")
+        self.updates.mkdir()
+        latest = self.updates / "latest"
+        notice = lambda: self.zsh("COLUMNS=100 _ssc_update_notice").stdout
+        for version, shown in (("v1.1.0", False), ("v1.2.0-rc.1", False), ("v1.2.0", True), ("v1.3.0", True)):
+            with self.subTest(version=version):
+                latest.write_text(version + "\n")
+                self.assertEqual(f"SSC {version} is available" in notice(), shown)
+        self.fake_github()  # GitHub's latest release: v1.1.0, older than the pre-release.
+        result = self.zsh("ssc update check")
+        self.assertEqual((result.returncode, result.stdout.strip()),
+                         (0, "SSC v1.2.0-beta.1 is newer than the latest release, v1.1.0. There is nothing to update."))
+        self.fake_github(f"302 {self.RELEASES}/tag/v1.2.0")
+        result = self.zsh("ssc update check")
+        self.assertEqual(result.stdout.strip(),
+                         "SSC v1.2.0 is available; you have v1.2.0-beta.1. To update, run: ssc update")
+        # GitHub's latest release is never a pre-release: one named there is refused.
+        self.fake_github(f"302 {self.RELEASES}/tag/v1.3.0-rc.1")
+        result = self.zsh("ssc update check")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("did not name a valid", result.stderr)
 
     def test_the_notice_shows_only_a_newer_release_until_dismissed(self):
         self.released("v1.0.0")

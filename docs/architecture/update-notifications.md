@@ -2,7 +2,7 @@
 
 [Architecture overview](../ARCHITECTURE.md)
 
-The notifier in `config/zshrc` reads its local cache at startup and schedules a detached check when due. It never installs an update. A plain `ssc update` is the separate, explicit path that runs the latest release bootstrap.
+The notifier in `config/zshrc` reads its local cache at startup and schedules a detached check when due. It never installs an update. A plain `ssc update` is the separate, explicit path that runs the latest release bootstrap. It never steps back: when the installed version is newer than that release (a pre-release installed for testing), it says so and runs nothing.
 
 ```mermaid
 sequenceDiagram
@@ -39,7 +39,7 @@ sequenceDiagram
 
 | Local state | Role |
 | --- | --- |
-| `version` | `get.sh` records the successful release install or update. The notifier compares validated version components numerically. A fresh checkout install lacks a comparable release version. |
+| `version` | `get.sh` records the successful release install or update. The notifier compares validated version components numerically. The installed version may also be a pre-release (`vX.Y.Z-beta.N` or `-rc.N`), which sorts before its release, beta before rc. A fresh checkout install lacks a comparable release version. |
 | `updates/latest` | Last valid tag saved by either check path. It can be shown at the next eligible startup. |
 | `updates/checked` | The file's modification time tracks the last recorded check. Its contents hold the consecutive automatic failure count. The interval is 24 hours after success, then 48, 96 and 168 hours after failures. A symlink or non-file in its place blocks automatic checks. |
 | `updates/dismissed` | Suppresses one tag. `dismiss` prefers the tag this shell displayed, even if the cache has advanced. |
