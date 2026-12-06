@@ -36,10 +36,14 @@ BeforeAll {
         [BitConverter]::GetBytes([uint16]$Machine).CopyTo($bytes, 132)
         [IO.File]::WriteAllBytes($Path, $bytes)
     }
-    function New-Plan([string[]]$Missing) {
+    # The plan with these commands missing, and these optional tools (-WithTools) missing too.
+    function New-Plan([string[]]$Missing, [string[]]$Extra = @()) {
         foreach ($package in Get-SscPackageList) {
             $state = if ($Missing -contains $package.Command) { 'missing' } else { 'present' }
-            [pscustomobject]@{ Package = $package; State = $state; Path = "C:\tools\$($package.Command).exe"; Architecture = 'arm64' }
+            [pscustomobject]@{ Package = $package; State = $state; Path = "C:\tools\$($package.Command).exe"; Architecture = 'arm64'; Extra = $false }
+        }
+        foreach ($package in @(Get-SscExtraPackageList | Where-Object { $Extra -contains $_.Command })) {
+            [pscustomobject]@{ Package = $package; State = 'missing'; Path = $null; Architecture = $null; Extra = $true }
         }
     }
 }
@@ -161,6 +165,22 @@ Describe 'The packages and their plan' {
         $plan.eza | Should -Be 'unavailable'
         (@(Get-SscToolPlan 'x64') | Where-Object { $_.Package.Command -eq 'eza' }).State | Should -Be 'missing'
     }
+    It 'adds the optional tools only with -WithTools: exact IDs, native x64 and ARM64, no options' {
+        foreach ($package in Get-SscExtraPackageList) {
+            $package.Id | Should -Match '^[A-Za-z0-9-]+\.[A-Za-z0-9.-]+$'
+            ($package.Architectures -join ',') | Should -Be 'x64,arm64'
+            @($package.Options).Count | Should -Be 0
+            (Get-SscPackageList).Command | Should -Not -Contain $package.Command
+        }
+        Mock Find-SscTool { $null }
+        $script:WithTools = $false
+        @(Get-SscToolPlan 'arm64' | Where-Object { $_.Extra }).Count | Should -Be 0
+        $script:WithTools = $true
+        try { $plan = @(Get-SscToolPlan 'arm64') } finally { $script:WithTools = $false }
+        @($plan | Where-Object { $_.Extra } | ForEach-Object { $_.Package.Command }) -join ',' | Should -Be 'jq,rg,fd,bat,lazygit'
+        @($plan | Where-Object { $_.Extra -and $_.State -ne 'missing' }).Count | Should -Be 0
+        @($plan | Where-Object { -not $_.Extra }).Count | Should -Be @(Get-SscPackageList).Count
+    }
     It 'installs one package unattended and never upgrades it: exact ID, winget source, native architecture, its own options' {
         Mock Invoke-NativeConsole { 0 }
         $fzf = Get-SscPackageList | Where-Object Id -eq 'junegunn.fzf'
@@ -269,6 +289,45 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         @($result.Problems).Count | Should -Be 1
         $result.Problems[0] | Should -Match 'fzf could not be installed \(WinGet exit code 1603\)'
         @($record.packages) | Should -Be @('JanDeDobbeleer.OhMyPosh')
+    }
+    It 'reports what goes wrong with an optional tool as a note and still finishes the target' {
+        Mock Get-SscToolPlan { New-Plan @('fzf') @('jq', 'bat') }
+        Mock Install-WinGetPackage { if ($Package.Id -eq 'jqlang.jq') { 1603 } else { 0 } }
+        Mock Find-SscTool {
+            switch ($Package.Command) {
+                'jq' { $null }
+                'bat' { [pscustomobject]@{ Path = 'C:\tools\bat.exe'; Architecture = 'x64' } }
+                default { [pscustomobject]@{ Path = "C:\tools\$($Package.Command).exe"; Architecture = 'arm64' } }
+            }
+        }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeTrue
+        $result.Configured | Should -BeTrue
+        @($result.Problems).Count | Should -Be 0
+        @($result.Notes).Count | Should -Be 2
+        $result.Notes[0] | Should -Match 'jq could not be installed \(WinGet exit code 1603\)'
+        $result.Notes[1] | Should -Match 'bat at .* is built for x64, not arm64'
+        @($record.packages) | Should -Be @('junegunn.fzf', 'sharkdp.bat')
+    }
+    It 'sets up the profile when only optional tools are missing and the list is declined' {
+        Mock Get-SscToolPlan { New-Plan @() @('rg') }
+        Mock Read-YesNo { $false }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeTrue
+        $result.Configured | Should -BeTrue
+        $result.Notes -join ' ' | Should -Match 'declined the installation, so the optional tools were not installed'
+        Should -Invoke Install-WinGetPackage -Times 0
+    }
+    It 'sets up the profile without WinGet when only optional tools are missing' {
+        Mock Get-SscToolPlan { New-Plan @() @('lazygit') }
+        Mock Get-WinGetPath { $null }
+        Mock Read-YesNo { $false }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeTrue
+        $result.Configured | Should -BeTrue
+        $result.Notes -join ' ' | Should -Match 'WinGet is not available, so the optional tools were not installed'
+        Should -Invoke Register-WinGet -Times 0
+        Should -Invoke Install-WinGetPackage -Times 0
     }
     It 'reports an installed tool that is not native' {
         Mock Get-SscToolPlan { New-Plan @('fastfetch') }

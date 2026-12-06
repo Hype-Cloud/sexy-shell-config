@@ -30,6 +30,11 @@ maintainer decides to ship it, so v1.2.0 does not include it.
   settings still win. `get.ps1 -Restore` removes the block and lists the
   packages with the command to remove each. WinGet gets `--no-upgrade`, so a
   tool that is installed but not found on PATH is left as it is (#74).
+- `get.ps1 -WithTools` adds optional tools to PowerShell 7 on Windows, like
+  `--with-tools` on macOS and Linux: jq, ripgrep, fd, bat and lazygit, native
+  x64 and ARM64 builds installed for your account (#67). One that cannot be
+  installed is reported, and the profile is still set up. Python, toilet and
+  Docker are not part of it on Windows.
 - Windows on ARM (ARM64) is supported, for PowerShell 7 and for WSL2 (with
   Ubuntu and Debian on ARM64). eza has no ARM64 build yet; the profile lists
   files without it. Tested automatically on x64 and ARM64 runners; not yet on
@@ -57,6 +62,10 @@ computer is sent.
   `bash -c "$(curl -fsSL …/get.sh || echo exit 1)"`.
 - Checking `get.sh` before running it checks only its own line of
   `SHA256SUMS`, so it works without downloading the release archive too.
+- The first commands the installer shows at the end no longer run your own
+  `~/.zshrc.local` or plugins to find them: only SSC's part of `~/.zshrc`
+  runs, and your file is read as text, as for the startup tip. A startup
+  folder that hangs no longer holds up the installer (20 seconds at most).
 
 ### Zsh startup folder (#58)
 
@@ -73,9 +82,11 @@ computer is sent.
   loaded from a marked block at the top of PowerShell's own profile, so your
   settings still win. Zsh stays your shell. `ssc update --powershell` or
   `--no-powershell` changes the choice later; it is remembered.
-- Updating from an earlier release asks the same question once (#71). Yes
-  sets PowerShell 7 up after the update, as a step of its own: if that step
-  fails, the update stays done and SSC says how to try again.
+- Updating from an earlier release asks the same question once (#71), and
+  so does the installer's "Install or update" over an existing installation,
+  which is how the Windows installer runs it in a chosen WSL distribution
+  (#70). Yes sets PowerShell 7 up afterwards, as a step of its own: if that
+  step fails, the update stays done and SSC says how to try again.
 - The profile change is part of SSC's usual backup and rollback, and
   `ssc restore` takes it out again, also without `pwsh`. SSC changes only
   what is still as it wrote it: an edited block, a changed SSC file or a
@@ -101,7 +112,9 @@ computer is sent.
   new shell will find (#75): Zsh must start, or nothing is changed; fzf's
   keys, zoxide, eza with icons and the system overview are each tried the way
   the shell uses them, and any that will not work is named with what to do.
-  The check only reads and takes a fraction of a second.
+  One that is installed but broken is left off by the new shell (no `cd`,
+  `ls` or startup errors) until it is updated or replaced. The check only
+  reads and takes a fraction of a second.
 - SSC can now move its own Oh My Zsh, Powerlevel10k and fzf checkouts to a
   new pinned commit safely (#76). The new commit is downloaded and checked
   next to the old one and swapped in together with your configuration; a

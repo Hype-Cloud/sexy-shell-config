@@ -14,7 +14,8 @@ param(
     [Parameter(Mandatory)] [string]$ExitFile,
     [string]$Distribution,
     [switch]$PowerShell,
-    [switch]$Restore
+    [switch]$Restore,
+    [switch]$WithTools
 )
 $ErrorActionPreference = 'Stop'
 try { $Host.UI.RawUI.BufferSize = New-Object Management.Automation.Host.Size 220, 32000 } catch { }
@@ -54,6 +55,7 @@ try {
     if ($Distribution) { $options.Distribution = $Distribution }
     if ($Restore) { $options.Restore = $true }
     if ($PowerShell) { $options.PowerShell = $true }
+    if ($WithTools) { $options.WithTools = $true }
     & $block @options
     $code = $LASTEXITCODE
 } catch {

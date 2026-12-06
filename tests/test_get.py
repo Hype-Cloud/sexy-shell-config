@@ -209,6 +209,46 @@ class GetScriptTests(GetScriptBase):
                 self.assertLessEqual(abs(len(version.lstrip()) // 2 + len(version) - len(version.lstrip())
                                          - columns // 2), 1)
 
+    def test_install_or_update_over_an_existing_installation_offers_powershell_7(self):
+        # #70/#71: get.ps1 runs get.sh's menu in each chosen WSL distribution, on
+        # its console. Over an existing installation it offers PowerShell 7 like
+        # ssc update does; a failure in that separate step leaves SSC as it is.
+        import pty, select, time
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        zshrc = (self.home / ".zshrc").read_bytes()
+        self.tool("pwsh", "exit 1\n")  # This system's own PowerShell 7, broken.
+        script = self.root / "get.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum, self.brew))
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve("/bin/bash", ["bash", str(script), "--skip-deps"], self.env)
+        output, answered, status = bytearray(), 0, None
+        deadline = time.time() + 120
+        while time.time() < deadline and status is None:
+            if select.select([fd], [], [], 0.1)[0]:
+                try:
+                    output.extend(os.read(fd, 65536))
+                except OSError:
+                    pass
+            prompts = output.count(b"Your choice") + output.count(b"[y/N]") + output.count(b"[Y/n]")
+            if prompts > answered:
+                tail = bytes(output[-300:])
+                answer = (b"1\n" if answered == 0 else b"y\n" if b"PowerShell 7 as well? [y/N]" in tail
+                          else b"\n" if b"editor? [Y/n]" in tail else b"n\n")
+                os.write(fd, answer)
+                answered += 1
+            done, code = os.waitpid(pid, os.WNOHANG)
+            if done == pid:
+                status = os.waitstatus_to_exitcode(code)
+        os.close(fd)
+        text = output.decode(errors="replace")
+        self.assertEqual(status, 0, text)
+        self.assertIn("Set up PowerShell 7 as well? [y/N]", text)
+        self.assertEqual((self.home / ".zshrc").read_bytes(), zshrc)
+        started = subprocess.run(["zsh", "--no-globalrcs", "-ic", "print -r -- started"], env=self.env,
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(started.stdout.strip(), "started", started.stderr)
+
     def test_banner_uses_the_real_terminal_width(self):
         # macOS tput reports 80 columns when its stdout is a pipe, as in $(tput cols).
         import fcntl, pty, select, signal, struct, termios, time
@@ -352,15 +392,17 @@ class GetScriptTests(GetScriptBase):
     def test_a_stopped_update_leaves_a_working_copy_and_the_next_run_settles_it(self):
         self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
         self.assert_settled(VERSION)
+        # Each update is to a newer release than the last, as real updates are
+        # (an update never steps back): stopped at v9.9.10+2n, settled at v9.9.11+2n.
         stopped = {"between the renames": (None, VERSION, VERSION),
-                   "after the renames": ("v9.9.11", VERSION, VERSION),
-                   "after the version file": ("v9.9.12", VERSION, "v9.9.12"),
-                   "after the configuration": ("v9.9.13", VERSION, VERSION)}
+                   "after the renames": ("v9.9.12", VERSION, VERSION),
+                   "after the version file": ("v9.9.14", VERSION, "v9.9.14"),
+                   "after the configuration": ("v9.9.16", VERSION, VERSION)}
         current = VERSION
         for number, (stop, expected) in enumerate(stopped.items()):
             with self.subTest(stop):
                 expected = tuple(current if value == VERSION else value for value in expected)
-                result = self.update(self.get_script(f"v9.9.1{number}", stop))
+                result = self.update(self.get_script(f"v9.9.{10 + 2 * number}", stop))
                 self.assertEqual(result.returncode, 137, result.stdout + result.stderr)
                 self.assertEqual(self.kept(), expected)
                 if stop == "after the configuration":
@@ -369,8 +411,8 @@ class GetScriptTests(GetScriptBase):
                     subprocess.run([sys.executable, "-B", "-c", "import sys, pathlib; sys.path.insert(0, sys.argv[1]); "
                                     "import install; install.settle_installer(pathlib.Path(sys.argv[2]))",
                                     str(data / "installer"), str(data)], check=True, capture_output=True)
-                    self.assertEqual(self.kept(), ("v9.9.13", None, "v9.9.13"))
-                current = f"v9.9.2{number}"
+                    self.assertEqual(self.kept(), ("v9.9.16", None, "v9.9.16"))
+                current = f"v9.9.{11 + 2 * number}"
                 result = self.update(self.get_script(current))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assert_settled(current)
@@ -1170,7 +1212,7 @@ class BootstrapTests(GetScriptBase):
         self.assertNotIn(question, output)
         (data / "powershell.json").unlink()
 
-        expand = f'python="{python}"; data="{data}"; powershell_next=%s; expand_powershell; echo "rc=$?"'
+        expand = f'python="{python}"; data="{data}"; passed=(); powershell_next=%s; expand_powershell; echo "rc=$?"'
         calls = self.root / "python-calls"
         result = self.source(expand % "")
         self.assertFalse(calls.exists())  # Not wanted: nothing runs.
@@ -1178,6 +1220,12 @@ class BootstrapTests(GetScriptBase):
         self.assertIn("rc=0", result.stdout)
         self.assertEqual(calls.read_text().splitlines(),
                          [f"-B -E -s {data}/installer/install.py update --yes --powershell"])
+        # --skip-deps holds for this run too: it installs no packages either.
+        calls.unlink()
+        self.source(expand.replace("passed=()", "passed=(--skip-deps --with-tools)") % "yes")
+        self.assertEqual(calls.read_text().splitlines(),
+                         [f"-B -E -s {data}/installer/install.py update --yes --powershell --skip-deps"])
+        calls.unlink()
         self.assertNotIn("was not set up", result.stdout)
         result = self.source(expand % "yes", env={"FAKE_EXIT": "1"})
         self.assertIn("rc=0", result.stdout)  # The update stays done.

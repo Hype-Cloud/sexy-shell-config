@@ -280,6 +280,16 @@ class InstallerTests(unittest.TestCase):
                       result.stdout)
         self.assertNotIn("Make yourself at home", result.stdout)
 
+    def test_the_welcome_runs_none_of_your_own_settings(self):
+        # #58: ~/.zshrc.local is read for the names it takes, never run, before the new shell starts.
+        ran = self.root / "local-ran"
+        (self.home / ".zshrc.local").write_text(f"touch {shlex.quote(str(ran))}\ntips() {{ print mine; }}\n")
+        result = self.execute("install", "--yes")
+        self.assertFalse(ran.exists())
+        self.assertIn("Make yourself at home", result.stdout)
+        self.assertRegex(result.stdout, r"(?m)^  ssc tips +Explore your new terminal")
+        self.assertNotRegex(result.stdout, r"(?m)^  tips +Explore")
+
     def test_alias_rows_split_between_main_and_extras_by_platform(self):
         for mac in (True, False):
             main = {name: command for name, _, command in installer.shortcut_rows(mac)}

@@ -662,7 +662,9 @@ native_pwsh() {
   [[ $found != /mnt/* ]]
 }
 
-# ssc update from an earlier release (issue #71): where the system's own
+# ssc update from an earlier release, or the menu's Install or update over an
+# existing installation, which is how get.ps1 runs get.sh in a chosen WSL
+# distribution (issues #71, #70): where the system's own
 # PowerShell 7 is installed and no choice is recorded, ask once, in a
 # terminal, before the download. No is recorded by the update itself. Yes
 # leaves the update as it is and sets PowerShell 7 up afterwards in a run of
@@ -689,8 +691,15 @@ offer_powershell() {
 expand_powershell() {
   [[ $powershell_next == yes ]] || return 0
   section 'PowerShell 7'
+  # The same choice about packages as the update: with --skip-deps, this
+  # run installs none either.
+  local argument
+  local -a same=()
+  for argument in ${passed[@]+"${passed[@]}"}; do
+    [[ $argument != --skip-deps ]] || same=(--skip-deps)
+  done
   if [[ -r $data/installer/install.py ]] &&
-    "$python" -B -E -s "$data/installer/install.py" update --yes --powershell <&3; then
+    "$python" -B -E -s "$data/installer/install.py" update --yes --powershell ${same[@]+"${same[@]}"} <&3; then
     return 0
   fi
   printf '%sPowerShell 7 was not set up.%s Your SSC update is complete and stays as it is.\n' "$S_WARN" "$S_RESET"
@@ -802,6 +811,8 @@ main() {
       *) fail 'Choose Y or N and try again.' ;;
     esac
     options=(install --yes "${options[@]}")
+    # A first installation asks in install.py; an existing one is asked here.
+    [[ ! -f $data/state.json ]] || offer_powershell
     if [[ $system == Darwin ]]; then
       # Changing Apple Terminal profiles needs Terminal's Automation consent,
       # so do it only when the installer actually runs in Apple Terminal.
@@ -889,8 +900,8 @@ main() {
   result "$action"
   if [[ $action == update ]]; then
     update_summary "$installed" "$started"
-    expand_powershell
   fi
+  [[ $action == restore ]] || expand_powershell
   if [[ $action == install ]]; then
     # install.py ends with the next step (exec zsh -l) and the first commands to
     # try; what only get.sh knows follows as reminders.
