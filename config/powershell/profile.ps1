@@ -111,19 +111,38 @@ function Show-SscStatus {
     & $fastfetch.Source @options
 }
 
+function Set-SscMarker([string]$Name, [bool]$Present) {
+    # Creates (Present) or removes the empty file NAME in SSC's settings folder,
+    # then checks the result the way the profile reads it. On failure: an
+    # error, the setting as it was, and $false.
+    $path = Join-Path $SscData $Name
+    $reason = ''
+    try {
+        if ($Present -and -not (Test-Path -LiteralPath $path)) {
+            [void][IO.Directory]::CreateDirectory($SscData)
+            [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write).Dispose()
+        } elseif (-not $Present -and [IO.File]::Exists($path)) {
+            [IO.File]::Delete($path)
+        }
+    } catch {
+        $reason = ' (' + $_.Exception.GetBaseException().Message.TrimEnd('.') + ')'
+    }
+    if ((Test-Path -LiteralPath $path) -eq $Present) { return $true }
+    Write-Error "SSC could not change $path$reason. The setting is as it was."
+    return $false
+}
+
 function Invoke-SscStatus {
     # status shows the overview; status off / on: whether a new shell shows it too.
     param([string]$Choice)
-    $off = Join-Path $SscData 'status-off'
     switch ($Choice) {
         'off' {
-            New-Item -ItemType Directory -Force -Path $SscData | Out-Null
-            New-Item -ItemType File -Force -Path $off | Out-Null
-            'The system overview no longer shows when a shell starts. Type status to see it.'
+            if (Set-SscMarker 'status-off' $true) {
+                'The system overview no longer shows when a shell starts. Type status to see it.'
+            }
         }
         'on' {
-            Remove-Item -LiteralPath $off -Force -ErrorAction Ignore
-            'The system overview shows again when a shell starts.'
+            if (Set-SscMarker 'status-off' $false) { 'The system overview shows again when a shell starts.' }
         }
         '' { Show-SscStatus }
         default { Write-Error 'Usage: status, status off or status on' }
@@ -133,17 +152,11 @@ function Invoke-SscStatus {
 function Invoke-SscLogo {
     # logo color off / on: the prompt's logo in its system's color or monochrome.
     param([string]$What, [string]$Choice)
-    $off = Join-Path $SscData 'logo-color-off'
     if ($What -ne 'color' -or $Choice -notin @('on', 'off')) {
         Write-Error 'Usage: logo color off or logo color on'
         return
     }
-    if ($Choice -eq 'off') {
-        New-Item -ItemType Directory -Force -Path $SscData | Out-Null
-        New-Item -ItemType File -Force -Path $off | Out-Null
-    } else {
-        Remove-Item -LiteralPath $off -Force -ErrorAction Ignore
-    }
+    if (-not (Set-SscMarker 'logo-color-off' ($Choice -eq 'off'))) { return }
     if (Test-SscMonochrome) { $env:SSC_LOGO_MONO = '1' } else { Remove-Item Env:SSC_LOGO_MONO -ErrorAction Ignore }
     if ($Choice -eq 'on' -and (Test-SscNoColor)) {
         'Saved. The prompt''s logo stays monochrome while NO_COLOR is set.'
