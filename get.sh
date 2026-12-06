@@ -607,6 +607,13 @@ update_summary() {
   printf 'Or open a new terminal window that starts Zsh.\n'
 }
 
+# PowerShell 7 of this system (issue #38), not Windows' pwsh.exe through WSL.
+native_pwsh() {
+  local found
+  found=$(command -v pwsh) || return 1
+  [[ $found != /mnt/* ]]
+}
+
 ask() {  # ask PROMPT -> sets $answer; Ctrl+D cancels.
   printf '%s' "$1"
   read -r answer <&3 || { printf '\nCanceled.\n'; result canceled; exit 0; }
@@ -718,6 +725,19 @@ main() {
       esac
       # Asked now with the other questions, installed after SSC (see the end).
       [[ -n $installed ]] || ask_command_line_tools
+    fi
+    # PowerShell 7: offered once where pwsh is installed. install.py records
+    # the answer; ssc update --powershell or --no-powershell changes it.
+    local chosen=''
+    for argument in ${passed[@]+"${passed[@]}"}; do
+      case $argument in --powershell | --no-powershell) chosen=yes ;; esac
+    done
+    if [[ -z $chosen && ! -e $data/powershell.json ]] && native_pwsh; then
+      printf '\n'
+      explain 'PowerShell 7 is installed. SSC can set it up too: the same prompt,'
+      explain 'shortcuts and system overview. Zsh stays your shell.'
+      ask 'Set up PowerShell 7 as well? [y/N] '
+      case "$answer" in y|Y|yes|YES) options+=(--powershell) ;; *) options+=(--no-powershell) ;; esac
     fi
   elif [[ $action == restore ]]; then
     ask $'\nRestore your original shell configuration? [y/N] '

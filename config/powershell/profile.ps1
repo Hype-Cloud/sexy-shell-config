@@ -2,8 +2,9 @@
 #
 # The canonical profile, the same on Windows, macOS and Linux (WSL included).
 # On Windows, get.ps1 puts it in %LOCALAPPDATA%\Sexy Shell Config\powershell
-# with ssc.omp.json and loads it from a marked block at the top of
-# $PROFILE.CurrentUserAllHosts. macOS and Linux do not install it yet.
+# with ssc.omp.json; on macOS and Linux, install.py --powershell puts them in
+# ~/.local/share/ssc/powershell. Both load it from a marked block at the top
+# of $PROFILE.CurrentUserAllHosts.
 #
 # Starting a shell runs nothing from the network and changes nothing outside
 # this session. Each tool is used only when it is installed; without it, that

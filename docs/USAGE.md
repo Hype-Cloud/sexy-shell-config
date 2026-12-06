@@ -155,6 +155,23 @@ once to make the change.
   and shows the command that turns it off,
   `sh ~/.local/share/ssc/installer/touch_id.sh off`.
 
+### PowerShell 7
+
+If you set up PowerShell 7 with SSC (see
+[Installation](INSTALLATION.md#powershell-7-macos-and-linux)), `pwsh` gets
+SSC's prompt, the shortcuts `ll`, `la`, `l`, `o` and `docs`, zoxide's `z`,
+fzf's Ctrl+R (with the PSFzf module) and the system overview on a plain
+start. Each part is used only when its tool is installed, and a shortcut only
+where its name is free; starting PowerShell downloads nothing.
+
+- `status off` and `logo color off` work in PowerShell too, and are shared
+  with SSC's Zsh on the same computer.
+- Your own settings go in `~/.local/share/ssc/powershell/profile.local.ps1`.
+  It loads before SSC's shortcuts, so your definitions win; to skip some of
+  SSC's shortcuts, set `$SscSkipShortcuts = @('ll', 'o')` there.
+- `ssc update --no-powershell` or `ssc restore` takes SSC out of PowerShell
+  again.
+
 ### Everyday shortcuts
 
 - **Ctrl+R** searches your command history (fzf). Type a few letters, then

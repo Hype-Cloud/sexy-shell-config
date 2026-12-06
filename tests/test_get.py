@@ -388,6 +388,31 @@ class GetScriptTests(GetScriptBase):
         self.assertEqual(self.run_get("x\n").returncode, 0)  # Without SSC_RESULT nothing is written.
         self.assertFalse(result_file.exists())
 
+    def test_powershell_7_is_offered_once_where_pwsh_is_installed(self):
+        self.fake_mac()
+        env = {"TERM_PROGRAM": "iTerm.app"}
+        base = "install --yes --force-nano --fonts --iterm2-profile"
+        result = self.run_get("1\n\n", env=env)
+        self.assertNotIn("Set up PowerShell 7", result.stdout)
+        self.assertEqual(self.calls(), [base])
+        self.tool("pwsh", "exit 0\n")
+        for answers, option in (("1\n\ny\n", "--powershell"), ("1\n\n\n", "--no-powershell")):
+            with self.subTest(option):
+                (self.root / "python-calls").unlink()
+                result = self.run_get(answers, env=env)
+                self.assertIn("PowerShell 7 is installed. SSC can set it up too", result.stdout)
+                self.assertEqual(self.calls(), [f"{base} {option}"])
+        # Given on the command line, or answered before (install.py's record): not asked again.
+        (self.root / "python-calls").unlink()
+        result = self.run_get("1\n\n", "--no-powershell", env=env)
+        self.assertNotIn("Set up PowerShell 7", result.stdout)
+        self.assertEqual(self.calls(), [f"{base} --no-powershell"])
+        (self.home / ".local/share/ssc/powershell.json").write_text('{"enabled": false}')
+        (self.root / "python-calls").unlink()
+        result = self.run_get("1\n\n", env=env)
+        self.assertNotIn("Set up PowerShell 7", result.stdout)
+        self.assertEqual(self.calls(), [base])
+
     def test_macos_offers_iterm2_only_when_it_is_missing(self):
         self.fake_mac()
         base = "install --yes {} {}"

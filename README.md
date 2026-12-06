@@ -108,6 +108,7 @@ Intel Macs, 32-bit systems and other Linux distributions are not supported. For 
 | `ssc-update` | Update SSC when you choose to. A short startup notice says when a new release is out; `ssc update notify off` turns it off. |
 | `ssc-restore` | Restore your original shell configuration. |
 | `ssc touch-id on` / `off` | Use Touch ID for sudo on a Mac, or stop using it. Your password keeps working ([details](docs/USAGE.md#touch-id-for-sudo-macos)). |
+| `ssc update --powershell` / `--no-powershell` | Set up SSC's prompt and shortcuts in PowerShell 7 too, where it is installed, or take them out again ([details](docs/INSTALLATION.md#powershell-7-macos-and-linux)). |
 
 Already have aliases in your `~/.zshrc`? The first installation offers to keep them ([details](docs/USAGE.md#your-aliases-from-before-ssc)).
 

@@ -26,7 +26,7 @@ jobs:
       - name: PowerShell installer draft and one-command research (issues #6 and #7)
         shell: bash
         run: |
-          pwsh -NoProfile -File tests/check_powershell.ps1 get.ps1 research/one-command/detect.ps1 tests/windows/*.ps1 tests/windows/*.psm1
+          pwsh -NoProfile -File tests/check_powershell.ps1 get.ps1 powershell_block.ps1 research/one-command/detect.ps1 tests/windows/*.ps1 tests/windows/*.psm1
           # The detection proof of concept only prints, in every shell.
           for shell in /bin/bash /bin/zsh /bin/sh; do "$shell" research/one-command/detect.sh; done
           pwsh -NoProfile -File research/one-command/detect.ps1
@@ -191,3 +191,6 @@ jobs:
           Import-Module Pester -MinimumVersion 5.0
           $result = Invoke-Pester -Path tests/powershell -Output Detailed -PassThru
           if ($result.Result -ne 'Passed') { throw "Pester: $($result.FailedCount) failed" }
+      - name: install.py --powershell with this system's pwsh
+        if: runner.os != 'Windows'
+        run: python3 -m unittest -v tests.test_powershell_setup

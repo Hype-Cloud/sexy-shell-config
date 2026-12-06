@@ -25,6 +25,20 @@
   files without it. Tested automatically on x64 and ARM64 runners; not yet on
   a real computer.
 
+### PowerShell 7 on macOS and Linux (#38, draft)
+
+- Where PowerShell 7 (`pwsh`) is installed, the first installation asks
+  whether to set it up too: the same prompt, shortcuts and system overview,
+  loaded from a marked block at the top of PowerShell's own profile, so your
+  settings still win. Zsh stays your shell. `ssc update --powershell` or
+  `--no-powershell` changes the choice later; it is remembered.
+- The profile change is part of SSC's usual backup and rollback, and
+  `ssc restore` takes it out again, also without `pwsh`. SSC changes only
+  what is still as it wrote it: an edited block, a changed SSC file or a
+  linked profile stays, with a note.
+- On a Mac, Oh My Posh comes from Homebrew. Ubuntu and Debian have no package
+  for it, so PowerShell keeps its own prompt there unless you install it.
+
 ### Ubuntu and Debian on ARM64 (#38)
 
 - SSC installs on 64-bit ARM (aarch64) Ubuntu and Debian as on x86-64. Where

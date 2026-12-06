@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import alias_import  # noqa: E402  (next to this file)
 import cleanup  # noqa: E402
+import powershell_setup  # noqa: E402
 
 FILES = {
     ".zshrc": "zshrc",
@@ -105,7 +106,7 @@ HOMEBREW_MISSING = ("Homebrew is missing. The SSC installer (get.sh) installs it
                     "or install it from brew.sh and run this again.")
 
 
-def install_brew_dependencies(with_tools, data=None):
+def install_brew_dependencies(with_tools, data=None, extra=()):
     brew = find_brew()
     if not brew:
         raise ValueError(HOMEBREW_MISSING)
@@ -123,7 +124,7 @@ def install_brew_dependencies(with_tools, data=None):
         run("update")
 
     installed = list_packages("list", "--formula")
-    selected = (*FORMULAE, *TOOLS) if with_tools else FORMULAE
+    selected = (*FORMULAE, *extra, *TOOLS) if with_tools else (*FORMULAE, *extra)
     missing = [
         formula for formula in selected
         if formula not in installed
@@ -251,9 +252,10 @@ def install_fastfetch_deb(prefix):
         subprocess.run([*prefix, *APT_INSTALL, str(package)], check=True)
 
 
-def install_dependencies(data, with_tools):
+def install_dependencies(data, with_tools, formulae=()):
+    """formulae: more Homebrew formulae on macOS (Oh My Posh for PowerShell 7)."""
     if platform.system() == "Darwin":
-        git = install_brew_dependencies(with_tools, data)
+        git = install_brew_dependencies(with_tools, data, formulae)
     else:
         install_apt_dependencies(with_tools, data)
         git = "git"
@@ -342,7 +344,8 @@ def lock(data, dry_run):
 
 
 BACKUPS = "SSC Backups"
-SETTINGS = ("state.json", "terminal-fonts.json", "iterm2-profile.json", "tips-off", "status-off", "logo-color-off")
+SETTINGS = ("state.json", "terminal-fonts.json", "iterm2-profile.json", "tips-off", "status-off", "logo-color-off",
+            powershell_setup.RECORD)
 
 
 def save_recovery_copy(home, originals, data, reason):
@@ -550,6 +553,46 @@ def choose_nano():
         if answer in ("", "y", "yes", "n", "no"):
             return answer in ("", "y", "yes")
         print("Enter Y or N.")
+
+
+def choose_powershell():
+    print("PowerShell 7 is installed. SSC can set it up too: the same prompt, shortcuts and")
+    print("system overview, loaded from PowerShell's own profile. Zsh stays your shell.")
+    while True:
+        try:
+            answer = input("Set up PowerShell 7 as well? [y/N] (X or Ctrl+C to cancel): ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return None
+        if answer == "x":
+            return None
+        if answer in ("", "y", "yes", "n", "no"):
+            return answer in ("y", "yes")
+        print("Enter Y or N.")
+
+
+def show_powershell(plan, data, command, suggest):
+    """What happened to PowerShell 7, after the shell configuration."""
+    changed = any(path != data / powershell_setup.RECORD for path, _, _ in plan.changes)
+    if plan.enabled:
+        heading("PowerShell 7")
+        local = data / powershell_setup.FOLDER / "profile.local.ps1"
+        if plan.loads:
+            print("SSC loads in new PowerShell 7 (pwsh) windows. Your own PowerShell settings go in\n"
+                  f"  {local}")
+        else:
+            print("SSC's files for PowerShell 7 are in place, but PowerShell 7 does not load them yet:")
+    elif changed or plan.notes:
+        heading("PowerShell 7")
+        if plan.leftover:
+            print("SSC's PowerShell 7 setup is not completely removed; SSC keeps a note of it and tries again "
+                  "next time.")
+        elif changed:
+            print("SSC's PowerShell 7 setup was removed." if command == "uninstall" else
+                  "SSC no longer loads in PowerShell 7. Turn it on again with: ssc update --powershell")
+    elif suggest:
+        print("\nPowerShell 7 is installed too. To set up SSC there as well, type: ssc update --powershell")
+    for note in plan.notes:
+        print(note)
 
 
 def shortcut_rows(mac, source="zshrc"):
@@ -953,6 +996,9 @@ def main():
     parser.add_argument("--iterm2-profile", action="store_true",
                         help="Add an iTerm2 profile with MesloLGS NF and make it the default (macOS).")
     parser.add_argument("--with-iterm2", action="store_true", help="Install or update stable iTerm2 first.")
+    parser.add_argument("--powershell", action=argparse.BooleanOptionalAction,
+                        help="Set up SSC for PowerShell 7 (pwsh) on macOS and Linux as well, or take it out "
+                             "again (asked on a first interactive installation when pwsh is found; remembered).")
     parser.add_argument("--touch-id", action=argparse.BooleanOptionalAction,
                         help="Turn on Touch ID for sudo after installing (macOS 14 and later; asks for the "
                              "password unless sudo is still authorized). Off unless given; never remembered.")
@@ -983,6 +1029,7 @@ def main():
         allowed = {home / target for target in FILES}
         allowed.update(data / "original" / source for source in FILES.values())
         allowed.update((state, font_record, home / IMPORTED))
+        allowed.update(powershell_setup.allowed_paths(home, data))
         interactive = sys.stdin.isatty() and sys.stdout.isatty()
         interrupted = snapshot(pending)
         if interrupted:
@@ -1042,6 +1089,19 @@ def main():
                     print(f"Note: the extras alias {name!r} differs from the main configuration and is skipped.")
             elif args.extras is False:
                 print("Extras are off. Turn them on with: ssc-update --extras")
+        powershell_previous = powershell_setup.read_record(data)
+        powershell = None
+        pwsh_found = bool(powershell_setup.find_pwsh())
+        if args.command != "uninstall":
+            powershell = args.powershell
+            if powershell is None and powershell_previous is not None:
+                powershell = powershell_previous["enabled"]
+            elif powershell is None and pwsh_found and not previous and interactive and not args.yes and not args.dry_run:
+                # Asked on a first installation only, like Nano; an update suggests it instead.
+                powershell = choose_powershell()
+                if powershell is None:
+                    print("Canceled.")
+                    return
         changes, updated, originals = build_plan(
             home, previous, data / "original", args.command, restoring and args.yes, force_nano, bool(extras)
         )
@@ -1057,7 +1117,15 @@ def main():
                 updated[".zshrc"]["aliases"] = alias_state
         if alias_change:
             changes.append(alias_change)
+        if args.command == "uninstall":
+            powershell_plan = powershell_setup.removal(home, data, powershell_previous, snapshot)
+        else:
+            powershell_plan = powershell_setup.plan(home, data, ROOT, powershell_previous, powershell, snapshot)
+        changes.extend(powershell_plan.changes)
+        originals.update(powershell_plan.originals)
         managed_paths = {home / target for target in FILES}
+        # PowerShell 7's own profile is the user's file too: backed up before SSC changes it.
+        managed_paths.update(home / name for name in powershell_plan.originals)
         managed_changes = [(path, before) for path, before, _ in changes if path in managed_paths]
         make_backup = bool(managed_changes) or (not manifest and args.command == "install")
         if args.dry_run and make_backup:
@@ -1076,6 +1144,10 @@ def main():
                     print("Docker Desktop." if mac else "Install available Docker Compose package.")
             if args.with_iterm2 and args.command != "uninstall":
                 print("Would install or update stable iTerm2 through Homebrew first.")
+            if powershell_plan.enabled and mac and not args.skip_deps:
+                print("Would install Oh My Posh through Homebrew for PowerShell 7 if it is missing.")
+            for note in powershell_plan.notes:
+                print(note)
             if args.macos_terminal:
                 print(f"Would {'restore' if restoring else 'configure'} Apple Terminal profile fonts.")
             elif (args.fonts or args.iterm2_profile) and args.command != "uninstall":
@@ -1110,7 +1182,7 @@ def main():
                         raise KeyboardInterrupt from error
                     print(f"iTerm2 setup failed. Continuing with the shell configuration. {error}", file=sys.stderr)
             cancel_hint("Setting up required tools")
-            install_dependencies(data, args.with_tools)
+            install_dependencies(data, args.with_tools, ("oh-my-posh",) if powershell_plan.enabled and mac else ())
         profiles = []
         if (args.fonts or args.iterm2_profile) and not args.macos_terminal and args.command != "uninstall":
             from terminal_setup import install_fonts
@@ -1177,6 +1249,14 @@ def main():
         print(alias_note)
     if iterm2_status:
         show_iterm2_status(iterm2_status)
+    if powershell_plan.enabled:
+        search = os.pathsep.join(filter(None, (os.environ.get("PATH"), str(Path(NATIVE_BREW).parent) if mac else "")))
+        note = powershell_setup.prompt_note(mac, search)
+        if note:
+            powershell_plan.notes.append(note)
+    # pwsh is there, but no choice was made or recorded (ssc update asks nothing).
+    suggest = pwsh_found and powershell is None and args.command in ("install", "update")
+    show_powershell(powershell_plan, data, args.command, suggest)
     if args.command == "uninstall" and manifest:
         # Only text to copy: nothing is removed, and nothing is asked.
         try:
