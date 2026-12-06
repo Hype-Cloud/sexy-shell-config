@@ -1212,7 +1212,7 @@ class BootstrapTests(GetScriptBase):
         self.assertNotIn(question, output)
         (data / "powershell.json").unlink()
 
-        expand = f'python="{python}"; data="{data}"; powershell_next=%s; expand_powershell; echo "rc=$?"'
+        expand = f'python="{python}"; data="{data}"; passed=(); powershell_next=%s; expand_powershell; echo "rc=$?"'
         calls = self.root / "python-calls"
         result = self.source(expand % "")
         self.assertFalse(calls.exists())  # Not wanted: nothing runs.
@@ -1220,6 +1220,12 @@ class BootstrapTests(GetScriptBase):
         self.assertIn("rc=0", result.stdout)
         self.assertEqual(calls.read_text().splitlines(),
                          [f"-B -E -s {data}/installer/install.py update --yes --powershell"])
+        # --skip-deps holds for this run too: it installs no packages either.
+        calls.unlink()
+        self.source(expand.replace("passed=()", "passed=(--skip-deps --with-tools)") % "yes")
+        self.assertEqual(calls.read_text().splitlines(),
+                         [f"-B -E -s {data}/installer/install.py update --yes --powershell --skip-deps"])
+        calls.unlink()
         self.assertNotIn("was not set up", result.stdout)
         result = self.source(expand % "yes", env={"FAKE_EXIT": "1"})
         self.assertIn("rc=0", result.stdout)  # The update stays done.

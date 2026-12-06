@@ -691,8 +691,15 @@ offer_powershell() {
 expand_powershell() {
   [[ $powershell_next == yes ]] || return 0
   section 'PowerShell 7'
+  # The same choice about packages as the update: with --skip-deps, this
+  # run installs none either.
+  local argument
+  local -a same=()
+  for argument in ${passed[@]+"${passed[@]}"}; do
+    [[ $argument != --skip-deps ]] || same=(--skip-deps)
+  done
   if [[ -r $data/installer/install.py ]] &&
-    "$python" -B -E -s "$data/installer/install.py" update --yes --powershell <&3; then
+    "$python" -B -E -s "$data/installer/install.py" update --yes --powershell ${same[@]+"${same[@]}"} <&3; then
     return 0
   fi
   printf '%sPowerShell 7 was not set up.%s Your SSC update is complete and stays as it is.\n' "$S_WARN" "$S_RESET"
