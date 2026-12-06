@@ -322,7 +322,7 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         Mock Get-SscToolPlan { New-Plan @() @('lazygit') }
         Mock Get-WinGetPath { $null }
         Mock Read-YesNo { $false }
-        $result = Install-PowerShellTarget $record 'x64'
+        $result = Install-PowerShellTarget $record 'arm64'
         $result.Ok | Should -BeTrue
         $result.Configured | Should -BeTrue
         $result.Notes -join ' ' | Should -Match 'WinGet is not available, so the optional tools were not installed'
