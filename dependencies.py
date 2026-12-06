@@ -374,6 +374,7 @@ def observe(manifest, home=None, environ=None, homebrew=Path("/opt/homebrew")):
 # ---- Capability checks before the configuration is written (issue #75) ----
 
 CHECK_RECORD = "capabilities.json"
+OFF_RECORD = "integrations-off"  # Read by config/zshrc.
 TIMEOUT = 15
 VERSION_TEXT = re.compile(r"[0-9]+(?:\.[0-9]+){1,3}")
 # What each optional tool gives the new shell, and what to do when it does not work.
@@ -506,11 +507,28 @@ def notes(results, mac):
             version = f" {entry['version']}" if entry.get("version") else ""
             lines.append(f"Not working in the new shell: {part}. {name}{version}: {entry.get('detail', 'unknown')}; "
                          f"{remedy}.")
+            if entry["status"] == "failed":
+                lines.append(f"The new shell leaves {name} off until it is updated or replaced.")
     for name, entry in results.items():
         if entry.get("native") is False:
             lines.append(f"{name} is not built for this {'Mac' if mac else 'computer'}'s CPU, so it runs emulated "
                          "and slower; install the native build.")
     return lines
+
+
+def _save(data, name, text):
+    """Replace data/NAME with TEXT as a whole; a failed write changes nothing."""
+    try:
+        data.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, temporary = tempfile.mkstemp(dir=data, prefix=f".{name}.")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as output:
+                output.write(text)
+            os.replace(temporary, data / name)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def save_check(data, results):
@@ -519,17 +537,35 @@ def save_check(data, results):
     record = {"check": 1, "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               "system": "macos" if platform.system() == "Darwin" else "linux", "machine": platform.machine(),
               "tools": results}
-    try:
-        data.mkdir(parents=True, exist_ok=True, mode=0o700)
-        fd, temporary = tempfile.mkstemp(dir=data, prefix=".capabilities.")
+    _save(data, CHECK_RECORD, json.dumps(record, indent=1))
+
+
+def save_off(data, results, mac, environ=None):
+    """The optional integrations the check found installed but not working,
+    for config/zshrc to leave off: one line each, with the program's real path
+    and modification time, so that the shell tries it again once it is
+    updated or replaced. No file when nothing is off. Local only: never shown,
+    and not part of capabilities.json."""
+    path = shell_path(mac, environ)
+    lines = []
+    for name in OPTIONAL:
+        found = shutil.which(name, path=path) if results.get(name, {}).get("status") == "failed" else None
+        if not found:
+            continue
+        real = os.path.realpath(found)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as output:
-                json.dump(record, output, indent=1)
-            os.replace(temporary, data / CHECK_RECORD)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
-    except OSError:
-        pass
+            changed = int(os.stat(real).st_mtime)
+        except OSError:
+            continue
+        if not any(character in real for character in "\t\n"):
+            lines.append(f"{name}\t{real}\t{changed}\n")
+    if lines:
+        _save(data, OFF_RECORD, "".join(lines))
+    else:
+        try:
+            (data / OFF_RECORD).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def last_check(data):

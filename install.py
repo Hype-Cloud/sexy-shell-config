@@ -1190,6 +1190,7 @@ def main():
             # that will not work are named. Read-only, a fraction of a second.
             checked = dependencies.check(mac, data)
             dependencies.save_check(data, checked)
+            dependencies.save_off(data, checked, mac)
             problem = dependencies.zsh_problem(checked)
             if problem:
                 raise ValueError(f"{problem}, so SSC did not change your shell configuration. "

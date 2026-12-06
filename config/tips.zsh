@@ -60,9 +60,9 @@ _ssc_tip_requirement() {
     '') return 0 ;;
     cmd:*) _ssc_available "${1#cmd:}" ;;
     linux) [[ $_ssc_platform == Linux ]] ;;
-    zoxide|eza|fastfetch) (( $+commands[$1] )) ;;
+    zoxide|eza|fastfetch) (( $+commands[$1] && ! ${_ssc_off[(Ie)$1]} )) ;;
     fzf) _ssc_fzf_keys ;;
-    zoxide-fzf) (( $+commands[zoxide] )) && _ssc_fzf_keys ;;
+    zoxide-fzf) (( $+commands[zoxide] && ! ${_ssc_off[(Ie)zoxide]} )) && _ssc_fzf_keys ;;
     linux-fzf) [[ $_ssc_platform == Linux ]] && _ssc_fzf_keys ;;
     suggest) [[ -r ${HOMEBREW_PREFIX:-/nonexistent}/share/zsh-autosuggestions/zsh-autosuggestions.zsh ||
                 -r /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]] ;;
@@ -77,7 +77,7 @@ _ssc_tip_requirement() {
 # fzf's key bindings load later in ~/.zshrc, from `fzf --zsh` or, for older
 # fzf on Linux, from its example scripts. Check the same sources here.
 _ssc_fzf_keys() {
-  (( $+commands[fzf] )) || return 1
+  (( $+commands[fzf] && ! ${_ssc_off[(Ie)fzf]} )) || return 1
   [[ $_ssc_platform == Darwin ]] && return 0
   [[ -r $_ssc_data/fzf-legacy/shell/key-bindings.zsh ||
      -r /usr/share/doc/fzf/examples/key-bindings.zsh ]] || command fzf --zsh >/dev/null 2>&1
