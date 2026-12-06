@@ -210,6 +210,37 @@ to date, it says so. It never runs in the background and does not upgrade
 other software. Afterwards it shows the old and new version and where the
 backup is, or that none was needed.
 
+## Pre-releases for testing
+
+Before some releases, the maintainer may publish a pre-release for testers,
+tagged `vX.Y.Z-beta.N` or `vX.Y.Z-rc.N` and marked as a pre-release on GitHub.
+Neither `ssc-update` nor the update notice offers one, and the `latest` links
+never lead to one: you install it only with its own tag. Use a computer whose
+configuration you can lose, or one with a backup of your own, and read the
+pre-release's notes for what it is meant to test.
+
+Install it, or update an installation to it, with that release's `get.sh`:
+
+```sh
+version=vX.Y.Z-beta.N   # the pre-release's tag
+curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/get.sh"
+curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/SHA256SUMS"
+grep ' get.sh$' SHA256SUMS | shasum -a 256 -c
+bash get.sh            # a first installation
+bash get.sh --update   # an existing installation
+```
+
+While it is installed, `ssc update check` says it is newer than the latest
+release, and `ssc-update` changes nothing. Once a release newer than the
+pre-release is out (`vX.Y.Z` itself is newer than its betas and release
+candidates), the notice offers it and `ssc-update` installs it as usual.
+
+To go back to the latest release before then, type `ssc-restore` first: the
+pre-release's own installer brings back your shell from before SSC. Then
+install the latest release as usual. Always restore first: v1.1.0 and earlier
+installers do not check what is installed, and later ones refuse to install
+over a newer version.
+
 ## Cancel
 
 Press **Ctrl+C**, or type **X** at a question. Once configuration changes have
