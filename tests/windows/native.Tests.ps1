@@ -304,6 +304,72 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
     }
 }
 
+Describe 'WSL distributions in the list (simulated WSL and registry)' {
+    BeforeAll {
+        $script:lxssRoot = 'HKCU:\Software\SSC-Pester-Native\Lxss'
+        $script:supportedIds = @('ubuntu', 'debian')
+        $script:newDistributions = @('Ubuntu', 'Debian')
+        function Add-Registration([string]$Name, [hashtable]$Values = @{}) {
+            $key = Join-Path $lxssRoot ([guid]::NewGuid().ToString('B'))
+            New-Item -Path $key -Force | Out-Null
+            New-ItemProperty -LiteralPath $key -Name DistributionName -Value $Name -PropertyType String | Out-Null
+            foreach ($value in $Values.Keys) {
+                $type = if ($Values[$value] -is [int]) { 'DWord' } else { 'String' }
+                New-ItemProperty -LiteralPath $key -Name $value -Value $Values[$value] -PropertyType $type | Out-Null
+            }
+        }
+    }
+    BeforeEach {
+        Remove-Item $lxssRoot -Recurse -Force -ErrorAction SilentlyContinue
+        Mock Write-Host { }
+        # Starting a distribution is what the list must not do.
+        Mock Get-WslDetails { throw 'a distribution was started' }
+        Mock Invoke-NativeConsole { throw 'a distribution was started' }
+    }
+    AfterAll { Remove-Item $lxssRoot -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'lists them from wsl --list and the registry without starting one' {
+        Mock Get-WslDistributions {
+            foreach ($item in @(@('Ubuntu', $true, 2), @('Fedora', $false, 2), @('mydev', $false, 2),
+                    @('Debian', $false, 2), @('rootonly', $false, 2), @('oldone', $false, 1))) {
+                [pscustomobject]@{ Name = $item[0]; Default = $item[1]; Version = $item[2] }
+            }
+        }
+        Add-Registration 'Ubuntu' @{ DefaultUid = 1000; PackageFamilyName = 'CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc' }
+        Add-Registration 'Fedora' @{ DefaultUid = 1000; Flavor = 'fedora' }
+        Add-Registration 'mydev' @{ DefaultUid = 1000 }
+        Add-Registration 'Debian' @{ PackageFamilyName = 'TheDebianProject.DebianGNULinux_76v4gfsz19hv4' }
+        Add-Registration 'rootonly' @{ DefaultUid = 0; Flavor = 'ubuntu' }
+        Add-Registration 'oldone' @{ DefaultUid = 1000 }
+        $choices = @(Get-WslChoices 'wsl.exe' '')
+        @($choices | ForEach-Object Name) | Should -Be @('Ubuntu', 'mydev', 'Debian')
+        @($choices | ForEach-Object Action) | Should -Be @('check', 'check', 'open')
+        @($choices | ForEach-Object Note) | Should -Be @('', 'system checked when chosen', 'not set up yet')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'Fedora: fedora is not supported' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'rootonly: its default user is root' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'oldone: WSL1' }
+        Should -Invoke Get-WslDetails -Times 0 -Exactly
+    }
+
+    It 'checks a chosen distribution and stops when it is not Ubuntu or Debian' {
+        Mock Get-WslDetails { @{ id = 'alpine'; curl = 'yes' } }
+        $result = Install-WslTarget 'wsl.exe' ([pscustomobject]@{ Name = 'mydev'; Action = 'check' })
+        $result.Ok | Should -BeFalse
+        $result.Status | Should -Be 'unsupported'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'mydev runs alpine; SSC supports Ubuntu and Debian in WSL\. Nothing was changed\.' }
+        Should -Invoke Invoke-NativeConsole -Times 0 -Exactly
+    }
+
+    It 'asks about curl only after the check, for a chosen distribution without it' {
+        Mock Get-WslDetails { @{ id = 'debian'; curl = 'no' } }
+        Mock Read-YesNo { $false }
+        $result = Install-WslTarget 'wsl.exe' ([pscustomobject]@{ Name = 'mydev'; Action = 'check' })
+        $result.Ok | Should -BeFalse
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter { $Prompt -match 'Install curl in mydev' }
+        Should -Invoke Invoke-NativeConsole -Times 0 -Exactly
+    }
+}
+
 Describe "SSC's block in PowerShell's profile" {
     BeforeEach {
         $script:file = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '\profile.ps1')
@@ -324,6 +390,8 @@ Describe "SSC's block in PowerShell's profile" {
         @{ Name = 'a profile without a final newline'; Text = 'Set-Alias ll Get-ChildItem'; Prefix = '' }
         @{ Name = 'using statements'; Text = "using namespace System.Text`r`nusing namespace System.IO`r`n[StringBuilder]::new() | Out-Null`r`n"; Prefix = "using namespace System.Text`r`nusing namespace System.IO`r`n" }
         @{ Name = 'a param block'; Text = "param([switch]`$Quiet)`nWrite-Output 1`n"; Prefix = "param([switch]`$Quiet)`n" }
+        @{ Name = 'code after a param block on the same line'; Text = "param([switch]`$Quiet) Write-Output 1`r`n"; Prefix = "param([switch]`$Quiet)" }
+        @{ Name = 'a param block without a final newline'; Text = "param([switch]`$Quiet)"; Prefix = "param([switch]`$Quiet)" }
     ) {
         New-Item -ItemType Directory (Split-Path $file) -Force | Out-Null
         [IO.File]::WriteAllText($file, $Text)

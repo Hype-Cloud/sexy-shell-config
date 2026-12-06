@@ -65,6 +65,7 @@ param(
     $resumeName = 'SexyShellConfigResume'
     $runOnce = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
     $fontRegistry = 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
+    $lxssRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
 
     function Say([string]$Text, [string]$Color) {
         if ($Color -and -not $env:NO_COLOR) { Write-Host $Text -ForegroundColor $Color } else { Write-Host $Text }
@@ -179,19 +180,39 @@ param(
     # first-run setup). -1 when WSL does not list it; 0 is root, as in a
     # distribution that was installed but never opened.
     function Get-WslDefaultUid([string]$Name) {
-        $root = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
-        foreach ($entry in @(Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
+        $properties = Get-WslRegistration $Name
+        if (-not $properties) { return -1 }
+        if ($null -ne $properties.PSObject.Properties['DefaultUid']) { return [int]$properties.DefaultUid }
+        return 0
+    }
+
+    # A distribution's entry in WSL's registry, read without starting it.
+    function Get-WslRegistration([string]$Name) {
+        foreach ($entry in @(Get-ChildItem -LiteralPath $lxssRoot -ErrorAction SilentlyContinue)) {
             $properties = Get-ItemProperty -LiteralPath $entry.PSPath -ErrorAction SilentlyContinue
-            if ($properties -and $properties.DistributionName -eq $Name) {
-                if ($null -ne $properties.PSObject.Properties['DefaultUid']) { return [int]$properties.DefaultUid }
-                return 0
-            }
+            if ($properties -and $properties.DistributionName -eq $Name) { return $properties }
         }
-        return -1
+        return $null
+    }
+
+    # Which system a distribution is, as far as the registry tells without
+    # starting it: a Flavor value where WSL records one, else the Store
+    # package (Canonical's Ubuntu, Debian's Debian). '' when it does not say,
+    # as for an imported distribution: that one is checked once chosen.
+    function Get-WslFlavor([string]$Name) {
+        $properties = Get-WslRegistration $Name
+        if (-not $properties) { return '' }
+        $flavor = $properties.PSObject.Properties['Flavor']
+        if ($flavor -and $flavor.Value) { return ([string]$flavor.Value).ToLowerInvariant() }
+        $package = $properties.PSObject.Properties['PackageFamilyName']
+        if ($package -and ([string]$package.Value) -like 'CanonicalGroupLimited.*') { return 'ubuntu' }
+        if ($package -and ([string]$package.Value) -like 'TheDebianProject.*') { return 'debian' }
+        return ''
     }
 
     # One read-only look inside a set-up WSL2 distribution: its ID and
-    # whether curl is there. No quotes: Windows PowerShell 5.1 does not escape
+    # whether curl is there. It starts the distribution, so it runs only for
+    # one the user chose. No quotes: Windows PowerShell 5.1 does not escape
     # double quotes for native programs.
     function Get-WslDetails([string]$Wsl, [string]$Name) {
         $probe = '. /etc/os-release 2>/dev/null; echo id=${ID:-unknown}; command -v curl >/dev/null && echo curl=yes || echo curl=no'
@@ -809,9 +830,18 @@ param(
         $at = 0
         if ($last -gt 0) {
             $end = $text.IndexOf("`n", $last)
-            if ($end -lt 0) { $text += $newline; $at = $text.Length } else { $at = $end + 1 }
+            $rest = if ($end -lt 0) { $text.Substring($last) } else { $text.Substring($last, $end - $last) }
+            # Code on the same line after the param block or a using statement,
+            # or no line break after it: the block starts right there (its
+            # first line is a comment), so that code still comes after the
+            # block and -Restore gives back the exact bytes.
+            if ($end -lt 0 -or $rest.Trim()) { $at = $last } else { $at = $end + 1 }
         }
-        Write-ProfileText $Path ($text.Insert($at, ($block -join $newline) + $newline)) $encoding
+        $new = $text.Insert($at, ($block -join $newline) + $newline)
+        $errors = $null
+        [void][Management.Automation.Language.Parser]::ParseInput($new, [ref]$null, [ref]$errors)
+        if ($errors) { throw "$Path would not parse with SSC's block ($($errors[0].Message)), so SSC did not change it." }
+        Write-ProfileText $Path $new $encoding
         return @{ Created = $created; Backup = $backup }
     }
 
@@ -968,8 +998,11 @@ param(
     # ---- Zsh in WSL ----
 
     # The WSL2 Ubuntu and Debian distributions SSC can use, set up or never
-    # opened, and new ones it can install (ONLY: just that name). WSL1 and
-    # other systems are listed and left alone. Set-up distributions come
+    # opened, and new ones it can install (ONLY: just that name). Read from
+    # wsl --list and the registry only: no distribution is started before the
+    # user chooses it (#58). One whose system the registry does not tell is
+    # offered and checked once chosen. WSL1, other systems and root-only
+    # distributions are listed and left alone. Set-up distributions come
     # first, the WSL default before others.
     function Get-WslChoices([string]$Wsl, [string]$Only) {
         $installed = @(Get-WslDistributions $Wsl)
@@ -981,18 +1014,16 @@ param(
                 continue
             }
             $uid = Get-WslDefaultUid $item.Name
-            if ($uid -eq 0 -and $newDistributions -contains $item.Name) {
+            $flavor = Get-WslFlavor $item.Name
+            if ($flavor -and $supportedIds -notcontains $flavor) {
+                Say "  $($item.Name): $flavor is not supported (Ubuntu or Debian)" DarkGray
+            } elseif ($uid -eq 0 -and $newDistributions -contains $item.Name) {
                 $choices += [pscustomobject]@{ Name = $item.Name; Default = $item.Default; Action = 'open'; Note = 'not set up yet' }
-                continue
-            }
-            $details = Get-WslDetails $Wsl $item.Name
-            if ($supportedIds -notcontains $details.id) {
-                Say "  $($item.Name): $($details.id) is not supported (Ubuntu or Debian)" DarkGray
             } elseif ($uid -eq 0) {
                 Say "  $($item.Name): its default user is root; open it once and create your Linux user" DarkGray
             } else {
-                $action = if ($details.curl -eq 'yes') { 'ready' } else { 'curl' }
-                $choices += [pscustomobject]@{ Name = $item.Name; Default = $item.Default; Action = $action; Note = '' }
+                $note = if ($flavor) { '' } else { 'system checked when chosen' }
+                $choices += [pscustomobject]@{ Name = $item.Name; Default = $item.Default; Action = 'check'; Note = $note }
             }
         }
         foreach ($name in $newDistributions) {
@@ -1027,6 +1058,7 @@ param(
             'install' { Say "  ask to install $name (wsl --install --distribution $name --no-launch), then open it to create your Linux user" }
             'open' { Say "  open $name once to create your Linux user" }
             'curl' { Say "  ask to install curl in $name with apt" }
+            'check' { Say "  check that $name is Ubuntu or Debian with curl (it starts $name; asks before installing curl with apt)" }
         }
         Say "  run SSC $version in $name, with the release's get.sh (SHA-256 $getSha256):"
         Say "    wsl --distribution $name --exec bash -c '$(Get-LinuxCommand "$releaseUrl/get.sh" $getSha256)'" Cyan
@@ -1052,7 +1084,18 @@ param(
                 return $result
             }
             $done += "created your Linux user in $name"
-            if ((Get-WslDetails $Wsl $name).curl -ne 'yes') { $Chosen.Action = 'curl' }
+            $Chosen.Action = 'check'
+        }
+        if ($Chosen.Action -eq 'check') {
+            $details = Get-WslDetails $Wsl $name
+            if ($supportedIds -notcontains $details.id) {
+                $what = if ($details.id -eq 'unknown') { "SSC could not read which system $name runs" } else { "$name runs $($details.id)" }
+                $before = if ($done) { " This run $(Join-Done $done)." } else { ' Nothing was changed.' }
+                Say "Error: $what; SSC supports Ubuntu and Debian in WSL.$before" Red
+                $result.Status = 'unsupported'
+                return $result
+            }
+            $Chosen.Action = if ($details.curl -eq 'yes') { 'ready' } else { 'curl' }
         }
         if ($Chosen.Action -eq 'curl') {
             Say "$name has no curl, which SSC's installer needs."
