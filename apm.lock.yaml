@@ -1,0 +1,41 @@
+lockfile_version: '4'
+apm_version: 0.39.4
+manifest_targets:
+- claude
+dependencies: []
+deployments:
+- kind: project-relative
+  target: claude
+  value: .claude/rules/powershell.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:01a9c13c0e6bf6d10d51e530e81bee5e079c9d069b5e3f6baf1a2424d70eec28
+- kind: project-relative
+  target: claude
+  value: .claude/rules/project.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:28a9980bb734aa3b9f4aee9a18f61995d1b65ef66a0934810cf000f171ff9487
+- kind: project-relative
+  target: claude
+  value: .claude/rules/shell.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:a367919a8ea56ff8004f41be38cad05393771558e383174936e8f22a8f273e3a
+local_deployed_files:
+- .claude/rules/powershell.md
+- .claude/rules/project.md
+- .claude/rules/shell.md
+local_deployed_file_hashes:
+  .claude/rules/powershell.md: sha256:01a9c13c0e6bf6d10d51e530e81bee5e079c9d069b5e3f6baf1a2424d70eec28
+  .claude/rules/project.md: sha256:28a9980bb734aa3b9f4aee9a18f61995d1b65ef66a0934810cf000f171ff9487
+  .claude/rules/shell.md: sha256:a367919a8ea56ff8004f41be38cad05393771558e383174936e8f22a8f273e3a

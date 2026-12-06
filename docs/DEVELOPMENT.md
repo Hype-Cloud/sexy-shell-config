@@ -25,6 +25,9 @@ and shell configuration.
   `extras.zsh`, `p10k.zsh`, Fastfetch layouts).
 - `fonts/meslo/`: the MesloLGS NF fonts. `macos/`: the Apple Terminal font
   script.
+- `.apm/`, `apm.yml`, `apm.lock.yaml` and `.claude/rules/`: instructions for
+  coding agents that work on SSC (see [Agent configuration](#agent-configuration)).
+  SSC itself does not use them.
 - `tests/`: the regression tests.
 
 ## Commands and shortcuts
@@ -220,6 +223,40 @@ workflow artifact. A draft is published only by hand.
 To release: update `CHANGELOG.md`, merge to `main` and wait for CI, tag that
 commit (`git tag -a vX.Y.Z -m "Sexy Shell Config vX.Y.Z"`), push the tag,
 check the draft release, its `SHA256SUMS` and `get.sh`, then publish it.
+
+## Agent configuration
+
+The instructions for coding agents that work on SSC are managed with
+[APM](https://github.com/microsoft/apm), Microsoft's Agent Package Manager
+(Apache-2.0). It is a development tool only: SSC neither installs nor runs it.
+`apm.yml` declares no packages; all rules are SSC's own.
+
+- `.apm/instructions/` holds the sources. `project.instructions.md` applies to
+  every change and points to `DESIGN_PRINCIPLES.md`, the
+  [diagram guide](#maintaining-architecture-diagrams) and the
+  [tests](#tests). The others apply to the files their `applyTo` glob matches,
+  such as `**/*.sh`.
+- `apm install` writes them to `.claude/rules/`, which Claude Code reads
+  directly, and records their hashes in `apm.lock.yaml`. Commit the sources,
+  the rules and the lockfile together; never edit `.claude/rules/` by hand.
+- `apm.yml` names Claude Code as the only target. Another target, such as
+  `copilot` or `codex`, would also generate `AGENTS.md` and a `CLAUDE.md` that
+  imports it, so Claude Code would read every rule twice (APM 0.39.4).
+- A contributor skill goes in `.apm/skills/NAME/SKILL.md`.
+
+After a change, with APM v0.39.4 (the version CI pins,
+[installed](https://microsoft.github.io/apm/getting-started/installation/)):
+
+```sh
+apm install
+apm audit --ci
+```
+
+The agent configuration workflow (`.github/workflows/agent-config.yml`) runs
+when these files change. It installs APM v0.39.4 with a pinned SHA-256 and
+fails when the sources, the rules and the lockfile disagree. It is not part
+of the release checks. Update the pinned version and checksum there before
+anyone commits a lockfile from a newer APM.
 
 ## Branches
 
