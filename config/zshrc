@@ -220,11 +220,13 @@ _ssc_command() {
     update) _ssc_update "$@" ;;
     restore) _ssc_restore "$@" ;;
     touch-id) _ssc_touch_id "$@" ;;
+    shell) _ssc_shell "$@" ;;
+    default-shell) _ssc_default_shell "$@" ;;
     help|-h|--help)
       if (( $+functions[_ssc_help] )); then
         _ssc_help
       else
-        print -r -- 'Commands: tips, status, aliases, edit, reload, update, restore, help'
+        print -r -- 'Commands: tips, status, aliases, edit, reload, shell, default-shell, update, restore, help'
       fi ;;
     install)
       # Reserved: Stata users know `ssc install` for something else.
@@ -894,6 +896,51 @@ _ssc_touch_id() {
     status|on|off) sh "$script" "${1-status}" ;;
     *) print -u2 'Usage: ssc touch-id [status|on|off]'; return 2 ;;
   esac
+}
+
+# ssc shell pwsh|zsh (#88): this tab in PowerShell 7 or back in Zsh, without
+# stacking shells. ssc shell pwsh starts PowerShell 7 from this Zsh, and its
+# ssc shell zsh ends it, back in this same Zsh. A Zsh that PowerShell started
+# with ssc shell zsh goes back to that PowerShell the same way. SSC returns
+# only to a parent it started this shell from (SSC_SHELL_PARENT names it).
+_ssc_shell() {
+  if (( $# != 1 )) || [[ $1 != (pwsh|zsh) ]]; then
+    print -u2 -- 'Usage: ssc shell pwsh or ssc shell zsh'
+    return 2
+  fi
+  if [[ $1 == zsh ]]; then
+    print -r -- 'This tab is already in Zsh.'
+    return 0
+  fi
+  # The parent's program name (a login shell's starts with -). Not ${(f)...}[1]:
+  # with one line that is a scalar, and [1] its first character.
+  local parent
+  parent=$(command ps -o comm= -p $PPID 2>/dev/null)
+  parent=${${${parent%%$'\n'*}:t}#-}
+  if [[ $parent == pwsh && ${SSC_SHELL_PARENT-} == $PPID ]]; then
+    exit 0
+  fi
+  if [[ $parent == pwsh ]]; then
+    print -r -- 'This Zsh was started from PowerShell 7 without SSC. Type exit to go back to it.'
+    return 1
+  fi
+  if (( ! $+commands[pwsh] )); then
+    print -u2 -- 'PowerShell 7 (pwsh) is not installed.'
+    return 1
+  fi
+  SSC_SHELL_PARENT=$$ command pwsh -NoLogo
+}
+
+# ssc default-shell [pwsh|zsh|restore] [--login] (#88): the shell new terminal
+# tabs start in. The same script serves PowerShell 7.
+_ssc_default_shell() {
+  local script=$HOME/.ssc-default-shell.sh
+  if [[ ! -r $script ]]; then
+    _ssc_name update ssc-update
+    print -u2 -- "SSC default-shell: $script is missing. Run $REPLY to repair it."
+    return 1
+  fi
+  /bin/sh "$script" "$@"
 }
 
 # ssc restore: brings back the shell from before SSC with the installer's own

@@ -109,6 +109,8 @@ Intel Macs, 32-bit systems and other Linux distributions are not supported. For 
 | `ssc-restore` | Restore your original shell configuration. |
 | `ssc touch-id on` / `off` | Use Touch ID for sudo on a Mac, or stop using it. Your password keeps working ([details](docs/USAGE.md#touch-id-for-sudo-macos)). |
 | `ssc update --powershell` / `--no-powershell` | Set up SSC's prompt and shortcuts in PowerShell 7 too, where it is installed, or take them out again ([details](docs/INSTALLATION.md#powershell-7-macos-and-linux)). |
+| `ssc shell pwsh` / `ssc shell zsh` | Switch this tab between Zsh and PowerShell 7 and back, without stacking shells ([details](docs/USAGE.md#switching-between-zsh-and-powershell-7-macos-linux)). |
+| `ssc default-shell pwsh` / `zsh` / `restore` | Choose the shell new Apple Terminal tabs open ([details](docs/USAGE.md#choosing-the-shell-for-new-tabs-apple-terminal)). |
 
 Already have aliases in your `~/.zshrc`? The first installation offers to keep them ([details](docs/USAGE.md#your-aliases-from-before-ssc)).
 

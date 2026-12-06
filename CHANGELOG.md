@@ -95,6 +95,20 @@ computer is sent.
   for it, so PowerShell keeps its own prompt there unless you install it.
 - If Homebrew cannot install Oh My Posh, the Zsh setup still goes on: SSC
   installs it on its own after Zsh's packages and says so.
+- PowerShell 7 is ready for everyday work (#88): `ssc help`, `ssc tips` and
+  `ssc reload` (also as `tips` and `reload` where the names are free), with
+  help and tips listing only what works in that PowerShell; `ssc aliases`,
+  `edit`, `update`, `restore` and `touch-id` as in Zsh. `ssc reload` reloads
+  SSC in the same PowerShell process and keeps your commands and prompt.
+- The PowerShell prompt starts with a `PS` label, readable without colors.
+- `ssc shell pwsh` and `ssc shell zsh` switch the current tab between Zsh and
+  PowerShell 7 and back to the same shell, without stacking shells.
+- `ssc default-shell [pwsh|zsh|restore]` chooses the shell new Apple Terminal
+  tabs open, only when you ask, and restores your earlier setting unless you
+  changed it yourself since. `--login` changes the account's login shell.
+- PowerShell starts faster: SSC's profile loads in about 240 ms instead of
+  about 380 ms on an Apple Silicon Mac (shortcut names are checked without
+  PowerShell's slow command search).
 
 ### Dependencies (#74)
 

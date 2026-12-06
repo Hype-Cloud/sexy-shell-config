@@ -92,7 +92,7 @@ BeforeAll {
         }
     }
 
-    $script:Shortcuts = 'ssc', 'status', 'logo', 'll', 'la', 'l', 'docs', 'o'
+    $script:Shortcuts = 'ssc', 'tips', 'reload', 'status', 'logo', 'll', 'la', 'l', 'docs', 'o'
     $script:ListShortcuts = '$SscTestResult.Functions = @(Get-Command -CommandType Function -Name ' +
         ($Shortcuts -join ',') + ' -ErrorAction Ignore | ForEach-Object Name)'
     # Raises PSReadLine's idle event as the prompt would (tests have no
@@ -133,7 +133,10 @@ Describe 'Files' {
         $theme.version | Should -Be 4
         $theme.upgrade.auto | Should -BeFalse
         $theme.upgrade.notice | Should -BeFalse
-        @($theme.blocks[0].segments.type) | Should -Be @('os', 'path', 'git')
+        @($theme.blocks[0].segments.type) | Should -Be @('os', 'text', 'path', 'git')
+        # PS marks a PowerShell prompt, in letters, so also without colors (#88).
+        $theme.blocks[0].segments[1].template | Should -Be ' PS '
+        $theme.blocks[0].segments[1].foreground_templates[0] | Should -Match 'SSC_LOGO_MONO'
         @($theme.blocks[1].segments.type) | Should -Be @('status', 'executiontime')
         # The logo in its system's color, monochrome with NO_COLOR or logo color off.
         $os = $theme.blocks[0].segments[0]
@@ -283,6 +286,110 @@ $SscTestResult.MonoOn = [bool]$env:SSC_LOGO_MONO
         $run.Result.On | Should -Match 'in color'
         $run.Result.MonoOn | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $setup.Data 'logo-color-off') | Should -BeFalse
+    }
+}
+
+Describe 'ssc commands (#88)' {
+    It 'lists in help and tips only what works here' {
+        $setup = New-TestSetup
+        Set-Content -LiteralPath (Join-Path $setup.Profile 'profile.local.ps1') -Value @(
+            'function ll { ''mine'' }'
+            '$SscSkipShortcuts = @(''la'', ''reload'')'
+        )
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Help = @(ssc help)
+$SscTestResult.Bare = @(ssc)
+$SscTestResult.Tips = @(ssc tips)
+$SscTestResult.Aliases = @(ssc aliases)
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $help = $run.Result.Help -join "`n"
+        $help | Should -Match 'ssc reload +Load SSC'
+        $help | Should -Match 'ssc tips .*Shortcut: tips\.'
+        $help | Should -Not -Match 'Shortcut: reload'
+        $help | Should -Not -Match '(?m)^  ll '
+        $help | Should -Not -Match '(?m)^  la '
+        $help | Should -Match '(?m)^  docs +Go to Documents'
+        ($run.Result.Bare -join "`n") | Should -Be $help
+        if ($IsWindows) {
+            $help | Should -Not -Match 'ssc shell|ssc update|ssc restore|ssc default-shell|touch-id'
+        } else {
+            $help | Should -Match 'ssc default-shell'
+            $help | Should -Match 'ssc update'
+        }
+        $tips = $run.Result.Tips -join "`n"
+        # No PSReadLine in a test: none of its keys.
+        $tips | Should -Not -Match 'Up / Down|Ctrl\+R|Right arrow'
+        $tips | Should -Match 'Ctrl\+L'
+        $tips | Should -Not -Match '(?m)^  reload '
+        @($run.Result.Aliases | ForEach-Object { ($_.Trim() -split ' ')[0] }) | Should -Not -Contain 'll'
+    }
+
+    It 'names unknown and reserved commands' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Unknown = try { ssc frobnicate; 'no error' } catch { "$_" }
+$SscTestResult.Install = try { ssc install; 'no error' } catch { "$_" }
+$SscTestResult.Shell = try { @(ssc shell pwsh) -join ' ' } catch { "$_" }
+$SscTestResult.Usage = try { ssc shell fish; 'no error' } catch { "$_" }
+'@
+        $run.Result.Unknown | Should -Match 'Unknown SSC command: frobnicate'
+        $run.Result.Install | Should -Match 'not an SSC command'
+        $run.Result.Shell | Should -Match 'already in PowerShell 7'
+        $run.Result.Usage | Should -Match 'Usage: ssc shell'
+    }
+
+    It 'reloads in the same process, keeps your commands and prompt, and adds no second check' {
+        $setup = New-TestSetup
+        $local = Join-Path $setup.Profile 'profile.local.ps1'
+        Set-Content -LiteralPath $local -Value 'function mine { ''one'' }'
+        $run = Invoke-Profile $setup -Before 'New-Module -Name PSReadLine -ScriptBlock { } | Import-Module' `
+            -Environment @{ SSC_TEST_LOCAL = $local } -After ($ListShortcuts + @'
+
+$before = $PID
+function global:typed { 'typed' }
+Set-Alias -Name tt -Value Get-Date -Scope Global
+function global:prompt { 'MY> ' }
+Set-Content -LiteralPath $env:SSC_TEST_LOCAL -Value @('function mine { ''two'' }', '$SscSkipShortcuts = @(''docs'')')
+$SscTestResult.Reload = @(ssc reload) + @(ssc reload) + @(reload)
+$SscTestResult.SamePid = $PID -eq $before
+$SscTestResult.Typed = typed
+$SscTestResult.Alias = [bool](Get-Alias -Name tt -ErrorAction Ignore)
+$SscTestResult.Prompt = prompt
+$SscTestResult.Mine = mine
+$SscTestResult.Docs = [bool](Get-Command -Name docs -CommandType Function -ErrorAction Ignore)
+$SscTestResult.Checks = @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdle -ErrorAction Ignore).Count
+'@)
+        $run.Errors | Should -BeNullOrEmpty
+        @($run.Result.Reload) | Should -Be (@('SSC reloaded in this PowerShell.') * 3)
+        $run.Result.SamePid | Should -BeTrue
+        $run.Result.Typed | Should -Be 'typed'
+        $run.Result.Alias | Should -BeTrue
+        $run.Result.Prompt | Should -Be 'MY> '
+        # profile.local.ps1 runs again, and its functions reach the session.
+        $run.Result.Mine | Should -Be 'two'
+        # A shortcut skipped since the last load goes.
+        $run.Result.Docs | Should -BeFalse
+        $run.Result.Checks | Should -Be 1
+    }
+
+    It 'starts no program for help, tips or the prompt label at startup' {
+        $setup = New-TestSetup
+        $logs = foreach ($name in 'zsh', 'ps', 'sh', 'curl', 'python3') { New-FakeTool $setup $name }
+        $run = Invoke-Profile $setup -After '$SscTestResult.Done = $true'
+        $run.Errors | Should -BeNullOrEmpty
+        foreach ($log in $logs) { Test-Path -LiteralPath $log | Should -BeFalse -Because $log }
+    }
+
+    It 'compares release versions as config/zshrc does' -Skip:$IsWindows {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Cases = @(
+    (Test-SscNewer 'v1.2.0' 'v1.2.0-rc.3'), (Test-SscNewer 'v1.2.0-rc.1' 'v1.2.0-beta.9'),
+    (Test-SscNewer 'v1.2.0-beta.10' 'v1.2.0-beta.9'), (Test-SscNewer 'v1.10.0' 'v1.9.9'),
+    (Test-SscNewer 'v1.1.0' 'v1.2.0-beta.1'), (Test-SscNewer 'v1.2.0' 'v1.2.0'), (Test-SscNewer 'v1.2' 'v1.1.0'))
+'@
+        @($run.Result.Cases) | Should -Be @($true, $true, $true, $true, $false, $false, $false)
     }
 }
 
