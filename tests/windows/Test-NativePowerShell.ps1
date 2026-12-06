@@ -122,6 +122,14 @@ $again = Run-GetPs1 'Second run' @(
     @{ Expect = "Add a Windows Terminal profile 'Sexy Shell Config - PowerShell 7'"; Send = 'y' }
 )
 Check 'the second run installed nothing' { $again.Text -notmatch 'Install them now\?' }
+# Missing-only also inside WinGet: asked again for a package it installed in
+# step 1, it reports it as installed instead of upgrading it (#74).
+$installed = Get-SscPackageList | Where-Object { @($recorded.packages) -contains $_.Id } | Select-Object -First 1
+if ($installed) {
+    $code = Install-WinGetPackage (Get-WinGetPath) $installed $architecture
+    Write-Host "WinGet for the installed $($installed.Id): exit code $code"
+    Check "WinGet leaves the installed $($installed.Id) as it is (PACKAGE_ALREADY_INSTALLED)" { $code -eq -1978335135 }
+}
 Check 'the second run left one block in the profile' {
     ([regex]::Matches((Get-Content -Raw $profilePath), [regex]::Escape((Get-SscProfileBlock)[0]))).Count -eq 1
 }
