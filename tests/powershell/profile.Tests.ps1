@@ -215,7 +215,7 @@ $SscTestResult.Left = @(Get-Command -CommandType Function -Name ssc, status, log
 
     It 'keeps every shortcut when nothing came in later, also when the profile loads twice' {
         $setup = New-TestSetup
-        $run = Invoke-Profile $setup -Before 'New-Module -Name PSReadLine -ScriptBlock { } | Import-Module' -After @'
+        $run = Invoke-Profile $setup -Before 'New-Module -Name PSReadLine -ScriptBlock { } | Import-Module' -After (@'
 . $env:SSC_TEST_PROFILE
 $null = New-Event -SourceIdentifier PowerShell.OnIdle
 for ($i = 0; $i -lt 10 -and @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdle -ErrorAction Ignore).Count; $i++) {
