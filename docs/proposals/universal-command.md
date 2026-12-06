@@ -1,7 +1,8 @@
 # Research note: one install command for every shell (issue #7)
 
-Status: **proof of concept run on Linux; Windows and macOS not verified yet.**
-Not part of v1.1.0. Written in December 2026. The current installation command
+Status: **proof of concept run on GitHub-hosted Linux, macOS and Windows
+(x64 and ARM64) runners; not yet on a person's own machines.** Not part of
+v1.1.0 or v1.2.0. Written in December 2026. The current installation command
 stays unchanged.
 
 ## The real problem
@@ -82,7 +83,17 @@ The PoC is in [`poc/universal-command/`](../../poc/universal-command/):
   - PowerShell 7.7 with PSReadLine.
 
   [`results-linux.txt`](../../poc/universal-command/results-linux.txt) holds
-  the full transcript.
+  the full transcript of the first container run.
+- `run-windows.ps1` sends the same line to Windows PowerShell 5.1 (also with
+  `Set-StrictMode -Version Latest`), PowerShell 7 and `cmd.exe` as typed lines
+  on standard input.
+- [`universal-command.yml`](../../.github/workflows/universal-command.yml) runs
+  both on `ubuntu-24.04`, `macos-15` (stock `/bin/bash` 3.2 and `/bin/zsh`),
+  `windows-2025` and `windows-11-arm`. Their transcripts are in
+  [`results/`](../../poc/universal-command/results/) (run 47611036575).
+- New cases since the first run: a download cut off 4 bytes before its end
+  (the server announces the full length), the answer stream ending at the
+  question (EOF), and Bash and Zsh with `$1` set.
 
 PowerShell 7.7 was installed in a disposable Ubuntu 24.04 container from
 Microsoft's signed APT repository (key `BC52 8686 B50D 79E3 39D3 721C EB3E
@@ -129,16 +140,38 @@ Edge cases:
   HTTPS from the GitHub release and pins the SHA-256 of what it downloads
   next.
 
+### Results on GitHub-hosted runners (December 2026)
+
+**macOS 15 (Apple silicon), `/bin/bash` 3.2, `/bin/zsh`, `/bin/sh`, PowerShell 7.6.**
+Same as Linux in every case:
+- Bash, Zsh and sh run `get.sh`; yes 0, no 3, Ctrl+C 130, EOF at the question 3.
+- A cut-off download ends with curl error 18, then a Bash parse error (status 2). Nothing runs, because `get.sh` calls `main` only on its last line.
+- With `$1` set, Bash and Zsh first print a harmless "No such file or directory", then run the Bash half.
+- PowerShell 7 refuses on macOS with the clear "run the same command in Bash or Zsh" error.
+
+One PowerShell case under `Set-StrictMode` ended in a harness timeout right after the EOF case. Ubuntu passed the same case, so this is the test harness, not the command.
+
+**Windows Server 2025 (x64) and Windows 11 (ARM64).** Results are identical on both:
+
+| Shell | Detect | Yes | No | Download fails (404) | Cut-off download | Window stays open |
+|---|---|---|---|---|---|---|
+| Windows PowerShell 5.1 | ✅ get.ps1, native architecture | ✅ True | ✅ False | ✅ red error, False | ✅ "connection was closed", nothing ran | ✅ |
+| Windows PowerShell 5.1, StrictMode | ✅ after the cosmetic red `$1+'` error | ✅ | ✅ | ✅ | ✅ | ✅ |
+| PowerShell 7.6 | ✅ | ✅ True | ✅ False | ✅ red error, False | ✅ "response ended prematurely", nothing ran | ✅ |
+| `cmd.exe` | ✅ `'${1+'}' is not recognized`, nothing ran | | | | | ✅ |
+
+- On both runners Git Bash is on `PATH` (`C:\Program Files\Git\bin\bash.exe`), and the Bash half never started.
+- An answer stream that ends at the question (EOF) reads as "no" in Windows PowerShell 5.1 and PowerShell 7.
+
 ## Not verified yet
 
-These need real systems and cannot be emulated here:
+These need a person's own systems:
 
-- Windows PowerShell 5.1 on stock Windows 11, without WSL, Git or Python;
-- PowerShell 7 on Windows, also with WSL and Git Bash installed;
-- Windows on ARM64;
-- macOS: Zsh, `/bin/bash` 3.2, Apple Silicon and Rosetta;
-- Bash and Zsh in WSL;
-- `cmd.exe`, where the line is expected to fail harmlessly.
+- Windows PowerShell 5.1 on stock Windows 11, without WSL, Git or Python, with
+  PSReadLine pasting and Ctrl+C in a real console;
+- Windows Terminal and conhost pasting of the whole line (quotes, `#`);
+- Bash and Zsh inside WSL;
+- macOS under Rosetta.
 
 To test, paste this line, which runs only the printing scripts from this
 branch:
@@ -149,14 +182,18 @@ ${1+'}; irm https://raw.githubusercontent.com/Hype-Cloud/sexy-shell-config/resea
 
 ## Recommendation
 
-- **Technically, a single command looks feasible.** On Linux, the same line
-  dispatches correctly in every tested shell. Prompts, exit statuses and
-  Ctrl+C work, and the wrong installer cannot start.
-- **Do not replace the documented command yet.**
-  - It still has to pass the Windows and macOS rows above.
-  - `get.ps1` (#6) does not exist yet.
+- **Technically, a single command works.** On Linux, macOS and Windows
+  (x64 and ARM64), the same line dispatches correctly in every tested shell.
+  Prompts, exit statuses, Ctrl+C, failed and cut-off downloads behave
+  safely, and the wrong installer never starts, even with Git Bash on
+  `PATH`. `cmd.exe` runs nothing.
+- **Still, do not replace the documented command yet.** It is not a v1.2.0
+  blocker.
+  - `get.ps1` (#6, draft #36) has to be released first.
+  - A real Windows 11 console paste (PSReadLine, Windows Terminal) has to be
+    checked once by a person.
   - The maintainer has to accept the `${1+'` … `#'}` frame as readable
-    enough.
+    enough. Under StrictMode it prints one cosmetic red error first.
 - **Until then, keep two simple entry points:**
   - today's `bash -c "$(curl -fsSL …/get.sh)"`;
   - `irm …/get.ps1 | iex` once #6 exists.

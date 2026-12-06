@@ -1,0 +1,273 @@
+Command under test:
+
+    ${1+'}; irm <BASE>/<NAME>.ps1 | iex #'}; bash -c "$(curl -fsSL <BASE>/<NAME>.sh)"
+
+## bash / detect: status=0 shell-alive=True
+    SSC universal command PoC (nothing is installed)
+      shell:        bash
+      system:       Linux (ubuntu)
+      architecture: x86_64
+      installer:    https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh
+
+## bash / ask-yes: status=0 shell-alive=True
+    Continue? [y/N] y
+    answered yes
+
+## bash / ask-no: status=3 shell-alive=True
+    Continue? [y/N] n
+    answered no
+
+## bash / ask-ctrl-c: status=130 shell-alive=True
+    Continue? [y/N] ^C
+
+## bash / ask-eof: status=3 shell-alive=True
+    Continue? [y/N] answered no
+
+## bash / missing: status=0 shell-alive=True
+    curl: (22) The requested URL returned error: 404
+
+## bash / cut: status=2 shell-alive=True
+    curl: (18) transfer closed with 4 bytes remaining to read
+    bash: -c: line 15: unexpected EOF while looking for matching `"'
+
+## zsh / detect: status=0 shell-alive=True
+    SSC universal command PoC (nothing is installed)
+      shell:        zsh
+      system:       Linux (ubuntu)
+      architecture: x86_64
+      installer:    https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh
+
+## zsh / ask-yes: status=0 shell-alive=True
+    Continue? [y/N] y
+    answered yes
+
+## zsh / ask-no: status=3 shell-alive=True
+    Continue? [y/N] n
+    answered no
+
+## zsh / ask-ctrl-c: status=130 shell-alive=True
+    Continue? [y/N] ^C
+
+## zsh / ask-eof: status=3 shell-alive=True
+    Continue? [y/N] answered no
+
+## zsh / missing: status=0 shell-alive=True
+    curl: (22) The requested URL returned error: 404
+
+## zsh / cut: status=2 shell-alive=True
+    curl: (18) transfer closed with 4 bytes remaining to read
+    bash: -c: line 15: unexpected EOF while looking for matching `"'
+
+## sh / detect: status=0 shell-alive=True
+    SSC universal command PoC (nothing is installed)
+      shell:        sh
+      system:       Linux (ubuntu)
+      architecture: x86_64
+      installer:    https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh
+
+## sh / ask-yes: status=0 shell-alive=True
+    Continue? [y/N] y
+    answered yes
+
+## sh / ask-no: status=3 shell-alive=True
+    Continue? [y/N] n
+    answered no
+
+## sh / ask-ctrl-c: status=130 shell-alive=True
+    Continue? [y/N] ^C
+
+## sh / ask-eof: status=3 shell-alive=True
+    Continue? [y/N] answered no
+
+## sh / missing: status=0 shell-alive=True
+    curl: (22) The requested URL returned error: 404
+
+## sh / cut: status=2 shell-alive=True
+    curl: (18) transfer closed with 4 bytes remaining to read
+    bash: -c: line 15: unexpected EOF while looking for matching `"'
+
+## pwsh / detect: status=False shell-alive=True
+    SSC universal command PoC (nothing is installed)
+      shell:        PowerShell 7.6.10 (Core)
+      system:       Ubuntu 24.04.5 LTS
+      architecture: X64
+    Exception:
+    Line |
+      35 |      if ($problem) { throw "SSC installer: none: $problem" }
+         | ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+         | SSC installer: none: this is PowerShell on macOS or Linux: run the same command in Bash or Zsh
+
+## pwsh / ask-yes: status=True shell-alive=True
+    Continue? [y/N]: y
+    answered yes
+
+## pwsh / ask-no: status=False shell-alive=True
+    Continue? [y/N]: n
+    Exception:
+    Line |
+       8 |  … r -eq 'y') { Write-Host 'answered yes' } else { throw 'answered no' }
+         | ~~~~~~~~~~~~~~~~~~~
+         | answered no
+
+## pwsh / ask-ctrl-c: status=False shell-alive=True
+    Continue? [y/N]:
+
+## pwsh / ask-eof: status=? shell-alive=False
+    harness error: TIMEOUT
+
+## pwsh / missing: status=False shell-alive=True
+     Invoke-RestMethod:
+            Error response
+            Error response
+            Error code: 404
+            Message: File not found.
+            Error code explanation: 404 - Nothing matches the given URI.
+
+## pwsh / cut: status=False shell-alive=True
+    Invoke-RestMethod: The response ended prematurely, with at least 4 additional bytes expected. (ResponseEnded)
+
+## pwsh-strict / detect: status=False shell-alive=True
+    InvalidOperation: The variable '$1+'' cannot be retrieved because it has not been set.
+    SSC universal command PoC (nothing is installed)
+      shell:        PowerShell 7.6.10 (Core)
+      system:       Ubuntu 24.04.5 LTS
+      architecture: X64
+    Exception:
+    Line |
+      35 |      if ($problem) { throw "SSC installer: none: $problem" }
+         | ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+         | SSC installer: none: this is PowerShell on macOS or Linux: run the same command in Bash or Zsh
+
+## pwsh-strict / ask-yes: status=True shell-alive=True
+    Continue? [y/N]: y
+    answered yes
+
+## pwsh-strict / ask-no: status=False shell-alive=True
+    Continue? [y/N]: n
+    Exception:
+    Line |
+       8 |  … r -eq 'y') { Write-Host 'answered yes' } else { throw 'answered no' }
+         | ~~~~~~~~~~~~~~~~~~~
+         | answered no
+
+## pwsh-strict / ask-ctrl-c: status=False shell-alive=True
+    Continue? [y/N]:
+
+## pwsh-strict / ask-eof: status=? shell-alive=False
+    harness error: TIMEOUT
+
+## pwsh-strict / missing: status=False shell-alive=True
+    InvalidOperation: The variable '$1+'' cannot be retrieved because it has not been set.
+     Invoke-RestMethod:
+            Error response
+            Error response
+            Error code: 404
+            Message: File not found.
+            Error code explanation: 404 - Nothing matches the given URI.
+
+## pwsh-strict / cut: status=False shell-alive=True
+    InvalidOperation: The variable '$1+'' cannot be retrieved because it has not been set.
+    Invoke-RestMethod: The response ended prematurely, with at least 4 additional bytes expected. (ResponseEnded)
+
+## pwsh-curl-alias / detect: status=False shell-alive=True
+    SSC universal command PoC (nothing is installed)
+      shell:        PowerShell 7.6.10 (Core)
+      system:       Ubuntu 24.04.5 LTS
+      architecture: X64
+    Exception:
+    Line |
+      35 |      if ($problem) { throw "SSC installer: none: $problem" }
+         | ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+         | SSC installer: none: this is PowerShell on macOS or Linux: run the same command in Bash or Zsh
+
+## pwsh-curl-alias / ask-yes: status=True shell-alive=True
+    Continue? [y/N]: y
+    answered yes
+
+## pwsh-curl-alias / ask-no: status=False shell-alive=True
+    Continue? [y/N]: n
+    Exception:
+    Line |
+       8 |  … r -eq 'y') { Write-Host 'answered yes' } else { throw 'answered no' }
+         | ~~~~~~~~~~~~~~~~~~~
+         | answered no
+
+## pwsh-curl-alias / ask-ctrl-c: status=False shell-alive=True
+    Continue? [y/N]:
+
+## pwsh-curl-alias / ask-eof: status=? shell-alive=False
+    harness error: TIMEOUT
+
+## pwsh-curl-alias / missing: status=False shell-alive=True
+     Invoke-RestMethod:
+            Error response
+            Error response
+            Error code: 404
+            Message: File not found.
+            Error code explanation: 404 - Nothing matches the given URI.
+
+## pwsh-curl-alias / cut: status=False shell-alive=True
+    Invoke-RestMethod: The response ended prematurely, with at least 4 additional bytes expected. (ResponseEnded)
+
+## bash-with-args / detect: status=0 shell-alive=True
+    bash: }; irm http://127.0.0.1:8765/detect.ps1 | iex #: No such file or directory
+    SSC universal command PoC (nothing is installed)
+      shell:        bash
+      system:       Linux (ubuntu)
+      architecture: x86_64
+      installer:    https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh
+
+## bash-with-args / ask-yes: status=0 shell-alive=True
+    Continue? [y/N] y
+    answered yes
+
+## bash-with-args / ask-no: status=3 shell-alive=True
+    Continue? [y/N] n
+    answered no
+
+## bash-with-args / ask-ctrl-c: status=130 shell-alive=True
+    Continue? [y/N] ^C
+
+## bash-with-args / ask-eof: status=3 shell-alive=True
+    Continue? [y/N] answered no
+
+## bash-with-args / missing: status=0 shell-alive=True
+    bash: }; irm http://127.0.0.1:8765/missing.ps1 | iex #: No such file or directory
+    curl: (22) The requested URL returned error: 404
+
+## bash-with-args / cut: status=2 shell-alive=True
+    bash: }; irm http://127.0.0.1:8765/cut/ask.ps1 | iex #: No such file or directory
+    curl: (18) transfer closed with 4 bytes remaining to read
+    bash: -c: line 15: unexpected EOF while looking for matching `"'
+
+## zsh-with-args / detect: status=0 shell-alive=True
+    zsh: no such file or directory: }; irm http://127.0.0.1:8765/detect.ps1 | iex #
+    SSC universal command PoC (nothing is installed)
+      shell:        zsh
+      system:       Linux (ubuntu)
+      architecture: x86_64
+      installer:    https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh
+
+## zsh-with-args / ask-yes: status=0 shell-alive=True
+    Continue? [y/N] y
+    answered yes
+
+## zsh-with-args / ask-no: status=3 shell-alive=True
+    Continue? [y/N] n
+    answered no
+
+## zsh-with-args / ask-ctrl-c: status=130 shell-alive=True
+    Continue? [y/N] ^C
+
+## zsh-with-args / ask-eof: status=3 shell-alive=True
+    Continue? [y/N] answered no
+
+## zsh-with-args / missing: status=0 shell-alive=True
+    zsh: no such file or directory: }; irm http://127.0.0.1:8765/missing.ps1 | iex #
+    curl: (22) The requested URL returned error: 404
+
+## zsh-with-args / cut: status=2 shell-alive=True
+    zsh: no such file or directory: }; irm http://127.0.0.1:8765/cut/ask.ps1 | iex #
+    curl: (18) transfer closed with 4 bytes remaining to read
+    bash: -c: line 15: unexpected EOF while looking for matching `"'
+
