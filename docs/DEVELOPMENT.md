@@ -28,7 +28,8 @@ and shell configuration.
 - `.apm/`, `apm.yml`, `apm.lock.yaml`, `AGENTS.md`, `CLAUDE.md`,
   `.agents/skills/` and `.claude/skills/`: instructions and skills for coding
   agents that work on SSC (see [Agent configuration](#agent-configuration)).
-  SSC itself does not use them.
+  SSC itself does not use them, and `.gitattributes` keeps them out of the
+  release archive.
 - `tests/`: the regression tests.
 
 ## Commands and shortcuts
@@ -263,7 +264,8 @@ apm audit --ci
 The agent configuration workflow (`.github/workflows/agent-config.yml`) runs
 when these files change. It installs APM v0.39.4 with a pinned SHA-256 and
 fails when the sources, the generated files and the lockfile disagree, or
-when `.claude/rules/` exists. It is not part of the release checks. Update the
+when `.claude/rules/` exists, or when the release archive (`git archive`)
+would contain any of these files. It is not part of the release checks. Update the
 pinned version and checksum there before anyone commits a lockfile from a
 newer APM.
 
