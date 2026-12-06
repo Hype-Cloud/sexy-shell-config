@@ -2,6 +2,7 @@
 checks, the copies in get.sh and get.ps1, and the read-only observation."""
 import contextlib
 import copy
+import io
 import json
 import os
 from pathlib import Path
@@ -345,6 +346,154 @@ class ObservationTests(unittest.TestCase):
         self.assertNotIn(str(self.home), result.stdout)
         wrong = subprocess.run([sys.executable, ROOT / "dependencies.py"], capture_output=True, text=True)
         self.assertEqual(wrong.returncode, 2)
+
+
+
+class CapabilityTests(unittest.TestCase):
+    """The check before the configuration is written (issue #75), with
+    stand-in tools: what works, what is missing, what only seems to work."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.data = self.root / "data"
+        self.data.mkdir()
+        self.distribution = self.root / "fzf-examples"
+        self.tool("zsh", 'echo 5.9')
+        self.tool("fzf", 'case $1 in --version) echo "0.60.0 (brew)";; --zsh) echo "# fzf keys";; esac')
+        self.tool("zoxide", 'case $1 in --version) echo "zoxide 0.9.4";; init) echo "function z {}";; esac')
+        self.tool("eza", 'case $1 in --version) printf "eza - a modern ls\\nv0.20.0 [+git]\\n";; *) echo .;; esac')
+        self.tool("fastfetch", 'case $1 in --version) echo "fastfetch 2.71.0 (aarch64)";; '
+                               '--config) echo \'[{"type": "OS", "result": {}}]\';; esac')
+
+    def tool(self, name, script):
+        path = self.bin / name
+        path.write_text(f"#!/bin/sh\n{script}\n")
+        path.chmod(0o755)
+
+    def check(self, mac=False, timeout=5, powershell=False):
+        results = dependencies.check(mac, self.data, path=str(self.bin) + os.pathsep + "/bin" + os.pathsep + "/usr/bin",
+                                     timeout=timeout, distribution=self.distribution, powershell=powershell)
+        self.assertNotIn(str(self.root), json.dumps(results))  # No local path.
+        return results
+
+    def test_everything_works(self):
+        results = self.check()
+        self.assertEqual(results["zsh"], {"status": "ok", "native": None, "version": "5.9"})
+        self.assertEqual(results["fzf"], {"status": "ok", "native": None, "version": "0.60.0", "zsh": "fzf --zsh"})
+        self.assertEqual({name: (entry["status"], entry["version"]) for name, entry in results.items()}, {
+            "zsh": ("ok", "5.9"), "fzf": ("ok", "0.60.0"), "zoxide": ("ok", "0.9.4"), "eza": ("ok", "0.20.0"),
+            "fastfetch": ("ok", "2.71.0")})
+        self.assertIsNone(dependencies.zsh_problem(results))
+        self.assertEqual(dependencies.notes(results, mac=False), [])
+
+    def test_missing_tools_are_named_and_zsh_is_required(self):
+        for name in ("fzf", "zoxide", "eza", "fastfetch"):
+            (self.bin / name).unlink()
+        results = dependencies.check(False, self.data, path=str(self.bin), timeout=5, distribution=self.distribution)
+        self.assertEqual([results[name]["status"] for name in ("fzf", "zoxide", "eza", "fastfetch")], ["missing"] * 4)
+        self.assertEqual(len(dependencies.notes(results, mac=False)), 4)
+        self.assertIn("Not available in the new shell: the system overview (Fastfetch). fastfetch is not installed.",
+                      dependencies.notes(results, mac=False))
+        self.assertIsNone(dependencies.zsh_problem(results))
+        (self.bin / "zsh").unlink()
+        results = dependencies.check(False, self.data, path=str(self.bin), timeout=5, distribution=self.distribution)
+        self.assertEqual(dependencies.zsh_problem(results), "Zsh is not installed (it is not on PATH)")
+        self.tool("zsh", "echo 'zsh: cannot load /usr/lib/zsh/5.9/zsh/zle.so' >&2; exit 1")
+        problem = dependencies.zsh_problem(self.check())
+        self.assertEqual(problem, "Zsh does not start (exit code 1: zsh: cannot load <path>)")
+        self.tool("zsh", "echo")  # Exit code 0, but no version: not a working Zsh.
+        self.assertTrue(dependencies.zsh_problem(self.check()).startswith("Zsh does not start"))
+
+    def test_powershell_7_and_its_prompt_are_checked_only_with_the_powershell_target(self):
+        self.assertNotIn("pwsh", self.check())
+        self.tool("pwsh", 'case $1 in --version) echo "PowerShell 7.5.2";; *) echo "7.5.2";; esac')
+        self.tool("oh-my-posh", 'case $1 in --version) echo "19.8.0";; '
+                                'init) echo "unknown flag: --print" >&2; exit 1;; esac')
+        results = self.check(powershell=True)
+        self.assertEqual((results["pwsh"]["status"], results["pwsh"]["version"]), ("ok", "7.5.2"))
+        self.assertEqual(results["oh-my-posh"]["status"], "failed")
+        self.assertIn("Not working in PowerShell 7: SSC's prompt; PowerShell keeps its own. oh-my-posh 19.8.0: it does "
+                      "not set up SSC's prompt (oh-my-posh init pwsh) (exit code 1: unknown flag: --print).",
+                      dependencies.notes(results, mac=False))
+        self.tool("oh-my-posh", 'case $1 in --version) echo "26.1.0";; init) echo "& oh-my-posh.ps1";; esac')
+        self.tool("pwsh", "exit 1")
+        results = self.check(powershell=True)
+        self.assertEqual((results["pwsh"]["status"], results["oh-my-posh"]["status"]), ("failed", "ok"))
+        self.assertTrue(any(line.startswith("Not working in PowerShell 7: SSC's profile. pwsh")
+                            for line in dependencies.notes(results, mac=False)))
+
+    def test_an_fzf_without_zsh_integration_uses_the_same_fallbacks_as_the_shell(self):
+        self.tool("fzf", 'case $1 in --version) echo "0.44.1 (debian)";; '
+                         '--zsh) echo "unknown option: --zsh" >&2; exit 2;; esac')
+        results = self.check()
+        self.assertEqual(results["fzf"]["status"], "failed")
+        self.assertIn("Not working in the new shell: Ctrl+T and Ctrl+R (fzf). fzf 0.44.1: it has no Zsh integration "
+                      "(fzf --zsh) (exit code 2: unknown option: --zsh); install fzf 0.48 or later, which has "
+                      "fzf --zsh.", dependencies.notes(results, mac=False))
+        self.distribution.mkdir()
+        (self.distribution / "key-bindings.zsh").write_text("# keys\n")
+        self.assertEqual(self.check()["fzf"], {"status": "ok", "native": None, "version": "0.44.1",
+                                               "zsh": "the distribution's files"})
+        (self.data / "fzf-legacy/shell").mkdir(parents=True)
+        (self.data / "fzf-legacy/shell/key-bindings.zsh").write_text("# keys\n")
+        self.assertEqual(self.check()["fzf"]["zsh"], "SSC's copy")
+        self.assertEqual(self.check(mac=True)["fzf"]["status"], "failed")  # The Mac's zshrc has no fallback.
+
+    def test_what_only_seems_to_work_or_never_ends_fails(self):
+        self.tool("zoxide", 'case $1 in --version) echo "zoxide 0.9.4";; esac')  # init prints nothing.
+        self.tool("fastfetch", 'case $1 in --version) echo "fastfetch 1.12.2";; '
+                               '--config) echo "Error: unknown module type Disk";; esac')  # Exit 0, not JSON.
+        self.tool("eza", 'case $1 in --version) echo "v0.10.0";; '
+                         '*) echo "Flag --icons cannot take a value" >&2; exit 3;; esac')
+        results = self.check()
+        self.assertEqual({name: results[name]["status"] for name in ("zoxide", "fastfetch", "eza")},
+                         {"zoxide": "failed", "fastfetch": "failed", "eza": "failed"})
+        self.assertEqual(results["fastfetch"]["detail"],
+                         "Fastfetch does not accept SSC's settings (exit code 0: Error: unknown module type Disk)")
+        self.assertIn("plain ls is used", " ".join(dependencies.notes(results, mac=False)))
+        self.tool("fastfetch", 'case $1 in --version) echo "fastfetch 2.71.0";; *) sleep 5;; esac')
+        results = self.check(timeout=1)
+        self.assertEqual(results["fastfetch"]["detail"], "Fastfetch does not accept SSC's settings (it did not finish)")
+
+    def test_a_tool_built_for_another_cpu_is_named(self):
+        with mock.patch.object(dependencies.platform, "machine", return_value="aarch64"), \
+                mock.patch.object(dependencies, "architecture",
+                                  side_effect=lambda path: ["x86_64"] if path.endswith("eza") else ["aarch64"]):
+            results = self.check()
+        self.assertFalse(results["eza"]["native"])
+        self.assertTrue(results["zsh"]["native"])
+        self.assertEqual(dependencies.notes(results, mac=False),
+                         ["eza is not built for this computer's CPU, so it runs emulated and slower; "
+                          "install the native build."])
+
+    def test_the_result_is_kept_for_observe_and_a_damaged_record_is_unknown(self):
+        dependencies.save_check(self.data, self.check())
+        self.assertEqual(dependencies.last_check(self.data)["tools"]["zsh"]["version"], "5.9")
+        (self.data / dependencies.CHECK_RECORD).write_text("{")
+        self.assertIsNone(dependencies.last_check(self.data))
+        dependencies.save_check(self.root / "missing" / "folder", {})  # A failed write changes nothing.
+
+    def test_the_installer_stops_before_any_change_when_zsh_is_missing(self):
+        home = self.root / "home"
+        home.mkdir()
+        (home / ".zshrc").write_text("# mine\n")
+        argv = ["install.py", "--skip-deps", "--yes", "install"]
+        missing = {"zsh": {"status": "missing"}}
+        with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_DATA_HOME": str(home / "data")}), \
+                mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(installer.powershell_setup, "find_pwsh", return_value=None), \
+                mock.patch.object(installer.dependencies, "check", return_value=missing), \
+                contextlib.redirect_stdout(io.StringIO()):
+            os.environ.pop("ZDOTDIR", None)
+            with self.assertRaisesRegex(ValueError, "^Zsh is not installed .*, so SSC did not change your shell "
+                                                    "configuration"):
+                installer.main()
+        self.assertEqual((home / ".zshrc").read_text(), "# mine\n")
+        self.assertFalse((home / ".zprofile").exists())
 
 
 if __name__ == "__main__":

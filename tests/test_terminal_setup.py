@@ -146,7 +146,9 @@ class TerminalSetupTests(unittest.TestCase):
         with patch.dict(os.environ, {"HOME": str(home), "XDG_DATA_HOME": str(home / "data"), "ZDOTDIR": ""}), \
                 patch.object(install, "detect_platform", return_value="macOS Apple Silicon"), \
                 patch.object(install.platform, "system", return_value="Darwin"), \
+                patch.object(install.dependencies, "check", return_value={"zsh": {"status": "ok"}}), \
                 patch.object(sys, "argv", ["install.py", "--skip-deps", "--yes", *args]):
+            # fake_iterm2 answers every command, so the real capability check would see no Zsh.
             install.main()
 
     def test_install_reinstall_and_restore_only_managed_profile_fonts(self):

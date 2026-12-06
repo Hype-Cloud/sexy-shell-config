@@ -1187,6 +1187,19 @@ def main():
                     print(f"iTerm2 setup failed. Continuing with the shell configuration. {error}", file=sys.stderr)
             cancel_hint("Setting up required tools")
             install_dependencies(data, args.with_tools, POWERSHELL_FORMULAE if powershell_plan.enabled and mac else ())
+        if args.command != "uninstall":
+            # What the new shell will find, also with --skip-deps (#75): Zsh
+            # must start, or the configuration is not written; optional parts
+            # that will not work are named. Read-only, a fraction of a second.
+            checked = dependencies.check(mac, data, powershell=powershell_plan.enabled)
+            dependencies.save_check(data, checked)
+            dependencies.save_off(data, checked, mac)
+            problem = dependencies.zsh_problem(checked)
+            if problem:
+                raise ValueError(f"{problem}, so SSC did not change your shell configuration. "
+                                 "Install Zsh with your package manager and run the installer again.")
+            for note in dependencies.notes(checked, mac):
+                print(note)
         profiles = []
         if (args.fonts or args.iterm2_profile) and not args.macos_terminal and args.command != "uninstall":
             from terminal_setup import install_fonts

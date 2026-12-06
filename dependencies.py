@@ -27,6 +27,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
@@ -330,7 +332,7 @@ def observe(manifest, home=None, environ=None, homebrew=Path("/opt/homebrew")):
     report = {"observation": 1, "system": system, "machine": platform.machine(),
               "inventory": "missing or unreadable" if inventory is None
               else "complete" if inventory["complete"] else "partial",
-              "checkouts": {}, "artifacts": {}, "packages": {}, "commands": {}}
+              "checkouts": {}, "artifacts": {}, "packages": {}, "commands": {}, "last_check": last_check(data)}
     for name, entry in manifest["checkouts"].items():
         if system in entry["systems"]:
             report["checkouts"][name] = _checkout(data / name, entry["commit"])
@@ -368,6 +370,229 @@ def observe(manifest, home=None, environ=None, homebrew=Path("/opt/homebrew")):
         else:
             report["commands"][name] = None
     return report
+
+
+# ---- Capability checks before the configuration is written (issue #75) ----
+
+CHECK_RECORD = "capabilities.json"
+OFF_RECORD = "integrations-off"  # Read by config/zshrc.
+TIMEOUT = 15
+VERSION_TEXT = re.compile(r"[0-9]+(?:\.[0-9]+){1,3}")
+# What each optional tool gives the new shell, and what to do when it does not work.
+OPTIONAL = {
+    "fzf": ("Ctrl+T and Ctrl+R (fzf)", "install fzf 0.48 or later, which has fzf --zsh"),
+    "zoxide": ("z and cd by folder name (zoxide)", "update zoxide"),
+    "eza": ("ls with icons (eza); plain ls is used", "update eza"),
+    "fastfetch": ("the system overview (Fastfetch)", "update Fastfetch, or type status off to stop it at startup"),
+}
+
+
+def shell_path(mac, environ=None):
+    """The PATH the Zsh SSC sets up starts with: on a Mac, Homebrew's folders
+    first (as ~/.zprofile puts them), then this one."""
+    current = (os.environ if environ is None else environ).get("PATH", "")
+    return os.pathsep.join(["/opt/homebrew/bin", "/opt/homebrew/sbin", current]) if mac else current
+
+
+def _run(argv, folder, path, timeout):
+    """One fixed command, no shell: a scratch HOME and folder, no input, a
+    time limit. (code, output, errors), or None when it did not finish."""
+    env = {"PATH": path, "HOME": str(folder), "TERM": "dumb", "NO_COLOR": "1", "LC_ALL": "C"}
+    try:
+        result = subprocess.run(argv, cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                                timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (result.returncode, result.stdout.decode("utf-8", "replace"),
+            result.stderr.decode("utf-8", "replace"))
+
+
+def _why(run, hide):
+    """Why a check failed, in one line without local paths."""
+    if run is None:
+        return "it did not finish"
+    line = next((line.strip() for line in (run[2] + "\n" + run[1]).splitlines() if line.strip()), "")
+    for path, name in hide:
+        line = line.replace(path, name)
+    line = re.sub(r"(?<![\w~.])/[^\s'\"]*", "<path>", line)  # No other local path either.
+    return f"exit code {run[0]}" + (f": {line[:160]}" if line else "")
+
+
+def check(mac, data, root=ROOT, path=None, timeout=TIMEOUT, environ=None,
+          distribution=Path("/usr/share/doc/fzf/examples"), powershell=False):
+    """What the shell SSC sets up will find, before SSC writes it: for Zsh and
+    each optional tool, whether it is there, its version, whether it is built
+    for this CPU, and whether SSC's use of it works. Only fixed, read-only
+    commands run, each with a scratch HOME and a time limit; nothing of the
+    user's startup files is read. With powershell, also PowerShell 7 and
+    Oh My Posh with SSC's theme, as the PowerShell profile uses them."""
+    path = shell_path(mac, environ) if path is None else path
+    native = "arm64" if mac else platform.machine()
+    results = {}
+    with tempfile.TemporaryDirectory(prefix="ssc-check-") as temp:
+        folder = Path(temp).resolve()
+        hide = ((str(folder), "~"), (str(root), "SSC"), (str(Path.home()), "~"))
+
+        def tool(name, probe, works, failure):
+            found = shutil.which(name, path=path)
+            if not found:
+                results[name] = {"status": "missing"}
+                return
+            cpus = architecture(os.path.realpath(found))
+            entry = {"status": "ok", "native": None if not cpus or cpus == ["script"]
+                     else any(cpu == native or (native, cpu) == ("arm64", "arm64e") for cpu in cpus)}
+            if name != "zsh":
+                version = _run([found, "--version"], folder, path, timeout)
+                match = VERSION_TEXT.search(version[1]) if version and version[0] == 0 else None
+                entry["version"] = match.group(0) if match else None
+            run = _run([found, *probe], folder, path, timeout)
+            result = works(run, entry) if run and run[0] == 0 else None
+            if not result:
+                entry.update(status="failed", detail=f"{failure} ({_why(run, hide)})")
+            results[name] = entry
+
+        def zsh_version(run, entry):
+            version = run[1].strip()
+            entry["version"] = version if VERSION_TEXT.fullmatch(version) else None
+            return bool(entry["version"])
+
+        def fzf_integration(run, entry):
+            entry["zsh"] = "fzf --zsh" if run[1].strip() else None
+            return bool(entry["zsh"])
+
+        tool("zsh", ["-f", "-c", "print -r -- $ZSH_VERSION"], zsh_version, "Zsh does not start")
+        tool("fzf", ["--zsh"], fzf_integration, "it has no Zsh integration (fzf --zsh)")
+        fzf = results["fzf"]
+        if fzf["status"] == "failed":
+            # The same fallbacks, in the same order, as config/zshrc (Linux only).
+            fallback = None if mac else "SSC's copy" if (data / "fzf-legacy/shell/key-bindings.zsh").is_file() \
+                else "the distribution's files" if (distribution / "key-bindings.zsh").is_file() else None
+            if fallback:
+                fzf.update(status="ok", zsh=fallback)
+                del fzf["detail"]
+            else:
+                fzf["zsh"] = None
+        tool("zoxide", ["init", "zsh"], lambda run, entry: bool(run[1].strip()), "zoxide init zsh does not work")
+        tool("eza", ["--icons=always", "-d", "."], lambda run, entry: True, "eza --icons=always does not work")
+        config = root / "config/fastfetch" / ("compact.jsonc" if mac else "linux.jsonc")
+        tool("fastfetch", ["--config", str(config), "--format", "json"],
+             lambda run, entry: _json_list(run[1]), "Fastfetch does not accept SSC's settings")
+        if powershell:
+            # PowerShell 7 must start (the profile step also runs it), and Oh
+            # My Posh must turn SSC's theme into a prompt script, as the
+            # profile's oh-my-posh init pwsh does at each start.
+            tool("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                          "$PSVersionTable.PSVersion.ToString()"],
+                 lambda run, entry: bool(VERSION_TEXT.match(run[1].strip())), "PowerShell 7 does not start")
+            tool("oh-my-posh", ["init", "pwsh", "--config", str(root / "config/powershell/ssc.omp.json"), "--print"],
+                 lambda run, entry: bool(run[1].strip()), "it does not set up SSC's prompt (oh-my-posh init pwsh)")
+    return results
+
+
+def _json_list(text):
+    try:
+        return isinstance(json.loads(text), list)
+    except ValueError:
+        return False
+
+
+def zsh_problem(results):
+    """Why the shell cannot be set up, or None: Zsh must start."""
+    zsh = results["zsh"]
+    if zsh["status"] == "missing":
+        return "Zsh is not installed (it is not on PATH)"
+    if zsh["status"] != "ok":
+        return zsh.get("detail", "Zsh does not start")
+    return None
+
+
+def notes(results, mac):
+    """One line for each optional part of the new shell that will not work,
+    and for a tool built for another CPU."""
+    lines = []
+    for name, (part, remedy) in OPTIONAL.items():
+        entry = results.get(name, {"status": "missing"})
+        if entry["status"] == "missing":
+            lines.append(f"Not available in the new shell: {part}. {name} is not installed.")
+        elif entry["status"] != "ok":
+            version = f" {entry['version']}" if entry.get("version") else ""
+            lines.append(f"Not working in the new shell: {part}. {name}{version}: {entry.get('detail', 'unknown')}; "
+                         f"{remedy}.")
+            if entry["status"] == "failed":
+                lines.append(f"The new shell leaves {name} off until it is updated or replaced.")
+    for name, part in (("pwsh", "SSC's profile"), ("oh-my-posh", "SSC's prompt; PowerShell keeps its own")):
+        entry = results.get(name, {})
+        if entry.get("status") == "failed":
+            version = f" {entry['version']}" if entry.get("version") else ""
+            lines.append(f"Not working in PowerShell 7: {part}. {name}{version}: {entry.get('detail', 'unknown')}.")
+    for name, entry in results.items():
+        if entry.get("native") is False:
+            lines.append(f"{name} is not built for this {'Mac' if mac else 'computer'}'s CPU, so it runs emulated "
+                         "and slower; install the native build.")
+    return lines
+
+
+def _save(data, name, text):
+    """Replace data/NAME with TEXT as a whole; a failed write changes nothing."""
+    try:
+        data.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, temporary = tempfile.mkstemp(dir=data, prefix=f".{name}.")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as output:
+                output.write(text)
+            os.replace(temporary, data / name)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def save_check(data, results):
+    """Keep the result with its time for dependencies.py observe. Not a
+    setting and not needed by restore: a failed write changes nothing."""
+    record = {"check": 1, "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+              "system": "macos" if platform.system() == "Darwin" else "linux", "machine": platform.machine(),
+              "tools": results}
+    _save(data, CHECK_RECORD, json.dumps(record, indent=1))
+
+
+def save_off(data, results, mac, environ=None):
+    """The optional integrations the check found installed but not working,
+    for config/zshrc to leave off: one line each, with the program's real path
+    and modification time, so that the shell tries it again once it is
+    updated or replaced. No file when nothing is off. Local only: never shown,
+    and not part of capabilities.json."""
+    path = shell_path(mac, environ)
+    lines = []
+    for name in OPTIONAL:
+        found = shutil.which(name, path=path) if results.get(name, {}).get("status") == "failed" else None
+        if not found:
+            continue
+        real = os.path.realpath(found)
+        try:
+            changed = int(os.stat(real).st_mtime)
+        except OSError:
+            continue
+        if not any(character in real for character in "\t\n"):
+            lines.append(f"{name}\t{real}\t{changed}\n")
+    if lines:
+        _save(data, OFF_RECORD, "".join(lines))
+    else:
+        try:
+            (data / OFF_RECORD).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def last_check(data):
+    """The last recorded check, or None when there is none or it cannot be read."""
+    try:
+        record = json.loads((data / CHECK_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("check") != 1 or not isinstance(record.get("tools"), dict):
+        return None
+    return {"time": record.get("time"), "tools": record["tools"]}
 
 
 def main(arguments):

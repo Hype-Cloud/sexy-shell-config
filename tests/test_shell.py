@@ -968,6 +968,41 @@ class ShellTests(unittest.TestCase):
         moment = time.time() - hours * 3600
         os.utime(path, (moment, moment))
 
+    def test_an_optional_tool_that_failed_its_check_stays_off_until_it_changes(self):
+        # #75: a zoxide or eza that is installed but broken would break cd or
+        # ls in every shell. The check names it, and the shell leaves it off
+        # while the program is the one that failed.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("dependencies", self.repo / "dependencies.py")
+        dependencies = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dependencies)
+        self.install()
+        self.tool("zoxide", 'case $1 in --version) echo "zoxide 0.9.4";; *) echo "zoxide: broken" >&2; exit 1;; esac')
+        self.tool("eza", 'case $1 in --version) echo "eza v0.18.0";; *) exit 1;; esac')
+        data = self.home / "data/ssc"
+        before = self.zsh("alias cd; alias ls")
+        self.assertIn("cd=z", before.stdout)  # Without the list: the broken tools are set up.
+        self.assertIn("zoxide: broken", before.stderr)
+        checked = dependencies.check(False, data, root=self.repo, path=self.env["PATH"])
+        self.assertEqual((checked["zoxide"]["status"], checked["eza"]["status"]), ("failed", "failed"))
+        dependencies.save_off(data, checked, mac=False, environ={"PATH": self.env["PATH"]})
+        self.assertEqual([line.split("\t")[0] for line in (data / "integrations-off").read_text().splitlines()],
+                         ["zoxide", "eza"])
+        script = "alias cd; alias ls; print -r -- off=${(j:,:)_ssc_off}; _ssc_tip_available zoxide && print tip"
+        result = self.zsh(script)
+        self.assertEqual(result.stdout.split(), ["off=zoxide,eza"])  # No cd=z, no ls alias, no tip.
+        self.assertNotIn("broken", result.stderr)
+        # Updated (a new program file): tried again.
+        self.tool("zoxide", 'case $1 in init) echo "z() { :; }";; esac')
+        moment = time.time() + 5
+        os.utime(self.bin / "zoxide", (moment, moment))
+        result = self.zsh(script)
+        self.assertEqual(result.stdout.split(), ["cd=z", "off=eza", "tip"])
+        # A check that finds them all working removes the list.
+        dependencies.save_off(data, {name: {"status": "ok"} for name in dependencies.OPTIONAL}, mac=False,
+                              environ={"PATH": self.env["PATH"]})
+        self.assertFalse((data / "integrations-off").exists())
+
     def test_versions_are_validated_and_compared_by_number(self):
         self.install()
         newer = [("v1.10.0", "v1.9.0"), ("v2.0.0", "v1.99.99"), ("v1.0.1", "v1.0.0"), ("v10.0.0", "v9.0.0")]

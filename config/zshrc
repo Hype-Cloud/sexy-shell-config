@@ -8,6 +8,22 @@ _ssc_extras=no
 _ssc_platform=$(uname -s)
 _ssc_data="${XDG_DATA_HOME:-$HOME/.local/share}/ssc"  # Oh My Zsh, the installer copy and settings.
 
+# Optional tools the last install or update found installed but not working
+# (#75): their setup below is skipped while the program is unchanged, so an
+# updated or replaced one is tried again. Read only when there is such a list.
+typeset -ga _ssc_off=()
+if [[ -r $_ssc_data/integrations-off ]] && zmodload -F zsh/stat b:zstat 2>/dev/null; then
+  () {
+    local line
+    local -a field changed
+    for line in "${(@f)$(<$_ssc_data/integrations-off)}"; do
+      field=("${(@ps:\t:)line}")
+      (( $#field == 3 )) && [[ -n ${commands[$field[1]]} && ${commands[$field[1]]:A} == "$field[2]" ]] || continue
+      zstat -A changed +mtime -- "$field[2]" 2>/dev/null && [[ $changed[1] == "$field[3]" ]] && _ssc_off+=("$field[1]")
+    done
+  }
+fi
+
 # SSC commands and shortcuts
 #
 # Every SSC command runs through one dispatcher, `sexy-shell-config COMMAND`, with
@@ -596,7 +612,7 @@ _ssc_update_command() {
 
 if [[ -o interactive && -t 1 ]]; then
   _ssc_greeted=0 _ssc_tip_shown=0
-  if [[ ! -e $_ssc_status_off ]] && (( $+commands[fastfetch] )); then
+  if [[ ! -e $_ssc_status_off ]] && (( $+commands[fastfetch] && ! ${_ssc_off[(Ie)fastfetch]} )); then
     if [[ $_ssc_platform == Linux ]]; then
       _ssc_fastfetch --pipe false
     elif (( COLUMNS < 100 )); then
@@ -745,7 +761,7 @@ _ssc_alias myip='_ssc_myip' # Show your local and public IP address
 (( ! $+commands[python3] )) || _ssc_alias python=python3 # Run Python 3
 # ls and cd are SSC's two deliberate replacements of existing commands, defined
 # directly; keep this list short. ~/.zshrc.local can still change or remove them.
-(( ! $+commands[eza] )) || alias ls='_ssc_ls' # List files with icons (eza)
+(( ! $+commands[eza] || ${_ssc_off[(Ie)eza]} )) || alias ls='_ssc_ls' # List files with icons (eza)
 
 # Optional extras come after the main shortcuts, so a main shortcut wins a name
 # both use (the first record wins).
@@ -753,7 +769,7 @@ if [[ $_ssc_extras == yes && -r ${ZDOTDIR:-$HOME}/.ssc-extras.zsh ]]; then
   source "${ZDOTDIR:-$HOME}/.ssc-extras.zsh"
 fi
 
-if (( $+commands[zoxide] )); then
+if (( $+commands[zoxide] && ! ${_ssc_off[(Ie)zoxide]} )); then
   eval "$(zoxide init zsh)"
   alias cd=z # Jump by folder name (zoxide)
 fi
@@ -859,7 +875,7 @@ _ssc_restore() {
 }
 
 # fzf — fuzzy history search, files and directories
-if command -v fzf >/dev/null 2>&1; then
+if (( ! ${_ssc_off[(Ie)fzf]} )) && command -v fzf >/dev/null 2>&1; then
   if _ssc_fzf=$(fzf --zsh 2>/dev/null) && [[ -n $_ssc_fzf ]]; then
     source /dev/stdin <<< "$_ssc_fzf"
   elif [[ $_ssc_platform == Linux ]]; then
