@@ -786,8 +786,9 @@ class InstallerTests(unittest.TestCase):
             "sys.argv = [sys.argv[1], 'install', '--yes']\n"
             "runpy.run_path(sys.argv[0], run_name='__main__')\n"
         )
+        # The harness fakes apt-get, the first package command, so the sandbox's stop is off here.
         result = subprocess.run([sys.executable, "-c", harness, str(self.repo / "install.py")],
-                                env=self.env, capture_output=True, text=True)
+                                env=dict(self.env, SSC_TEST_SANDBOX=""), capture_output=True, text=True)
         self.assertEqual(result.returncode, 130, result.stdout + result.stderr)
         self.assertIn("Canceled. Installed or updated packages may remain.", result.stderr)
         self.assertNotIn("SIGINT", result.stderr)
