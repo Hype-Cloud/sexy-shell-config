@@ -25,8 +25,9 @@ and shell configuration.
   `extras.zsh`, `p10k.zsh`, Fastfetch layouts).
 - `fonts/meslo/`: the MesloLGS NF fonts. `macos/`: the Apple Terminal font
   script.
-- `.apm/`, `apm.yml`, `apm.lock.yaml` and `.claude/rules/`: instructions for
-  coding agents that work on SSC (see [Agent configuration](#agent-configuration)).
+- `.apm/`, `apm.yml`, `apm.lock.yaml`, `AGENTS.md`, `CLAUDE.md`,
+  `.agents/skills/` and `.claude/skills/`: instructions and skills for coding
+  agents that work on SSC (see [Agent configuration](#agent-configuration)).
   SSC itself does not use them.
 - `tests/`: the regression tests.
 
@@ -226,37 +227,45 @@ check the draft release, its `SHA256SUMS` and `get.sh`, then publish it.
 
 ## Agent configuration
 
-The instructions for coding agents that work on SSC are managed with
-[APM](https://github.com/microsoft/apm), Microsoft's Agent Package Manager
-(Apache-2.0). It is a development tool only: SSC neither installs nor runs it.
-`apm.yml` declares no packages; all rules are SSC's own.
+The instructions and skills for coding agents that work on SSC are managed
+with [APM](https://github.com/microsoft/apm), Microsoft's Agent Package
+Manager (Apache-2.0), for Claude Code and Codex. It is a development tool
+only: SSC neither installs nor runs it. `apm.yml` declares no packages;
+everything is SSC's own.
 
-- `.apm/instructions/` holds the sources. `project.instructions.md` applies to
-  every change and points to `DESIGN_PRINCIPLES.md`, the
-  [diagram guide](#maintaining-architecture-diagrams) and the
-  [tests](#tests). The others apply to the files their `applyTo` glob matches,
-  such as `**/*.sh`.
-- `apm install` writes them to `.claude/rules/`, which Claude Code reads
-  directly, and records their hashes in `apm.lock.yaml`. Commit the sources,
-  the rules and the lockfile together; never edit `.claude/rules/` by hand.
-- `apm.yml` names Claude Code as the only target. Another target, such as
-  `copilot` or `codex`, would also generate `AGENTS.md` and a `CLAUDE.md` that
-  imports it, so Claude Code would read every rule twice (APM 0.39.4).
-- A contributor skill goes in `.apm/skills/NAME/SKILL.md`.
+- `.apm/instructions/project.instructions.md` holds the instructions: design
+  principles, architecture documentation, tests, and the rules for shell and
+  PowerShell scripts. `apm compile` writes them to `AGENTS.md`, which Codex
+  reads, and a `CLAUDE.md` that imports it for Claude Code, so each agent
+  reads every rule once. They have no `applyTo` glob: APM would also write a
+  scoped rule to `.claude/rules/`, where Claude Code would read it a second
+  time (APM 0.39.4).
+- `.apm/skills/NAME/SKILL.md` holds the skills: `ssc-checks` (run the checks
+  and report them), `ssc-platform-change` (what must agree when SSC supports
+  a new platform or package manager) and `ssc-release-prep` (prepare a release
+  up to the maintainer's approval). `apm install` copies them to
+  `.claude/skills/` for Claude Code and `.agents/skills/` for Codex, and
+  records their hashes in `apm.lock.yaml`.
+- Commit the sources, the generated files and the lockfile together; never
+  edit the generated files by hand.
 
 After a change, with APM v0.39.4 (the version CI pins,
-[installed](https://microsoft.github.io/apm/getting-started/installation/)):
+[installed](https://microsoft.github.io/apm/getting-started/installation/)),
+compile first, so that `apm install` finds the instructions in `AGENTS.md`
+and writes no copy to `.claude/rules/`:
 
 ```sh
+apm compile
 apm install
 apm audit --ci
 ```
 
 The agent configuration workflow (`.github/workflows/agent-config.yml`) runs
 when these files change. It installs APM v0.39.4 with a pinned SHA-256 and
-fails when the sources, the rules and the lockfile disagree. It is not part
-of the release checks. Update the pinned version and checksum there before
-anyone commits a lockfile from a newer APM.
+fails when the sources, the generated files and the lockfile disagree, or
+when `.claude/rules/` exists. It is not part of the release checks. Update the
+pinned version and checksum there before anyone commits a lockfile from a
+newer APM.
 
 ## Branches
 
