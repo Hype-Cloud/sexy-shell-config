@@ -1081,3 +1081,36 @@ class BootstrapTests(GetScriptBase):
         self.assertEqual(log.count("apt frontend=noninteractive"), 1)
         self.assertEqual(log.count("apt frontend=unset"), 1)
         self.assertIn(f"python={self.bin / 'python3'}", result.stdout)
+
+
+class StartupFolderTests(GetScriptBase):
+    """Zsh that reads its startup files from another folder than HOME is
+    refused before any question or download (issue #58); restore is not."""
+
+    def test_zdotdir_from_zshenv_or_the_environment_is_refused_first(self):
+        cases = (
+            ("~/.zshenv", 'export ZDOTDIR="$HOME/.config/zsh"\n', {}),
+            ("~/.zshenv", "[[ -d ~/.zsh ]] && typeset -gx ZDOTDIR=~/.zsh\n", {}),
+            ("the environment", "", {"ZDOTDIR": str(self.root / "zsh")}),
+        )
+        for source, zshenv, env in cases:
+            with self.subTest(source=source, zshenv=zshenv):
+                (self.home / ".zshenv").write_text(zshenv)
+                result = self.run_get("1\n", env=env)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"(ZDOTDIR, set in {source}), not from your home folder", result.stderr)
+                self.assertNotIn("Nano", result.stdout, "refused before the first question")
+                self.assertFalse((self.root / "urls").exists(), "nothing was downloaded")
+
+    def test_home_vscode_and_comments_are_not_another_folder(self):
+        (self.home / ".zshenv").write_text('# export ZDOTDIR="$HOME/.config/zsh"\nexport ZDOTDIR="$HOME"\n')
+        # VS Code's terminal exports a temporary ZDOTDIR of its own.
+        env = {"ZDOTDIR": str(self.root / "vscode-zsh"), "VSCODE_INJECTION": "1"}
+        result = self.run_get("1\nx\n", env=env)
+        self.assertIn("Use Nano as your default terminal editor?", result.stdout, result.stderr)
+        self.assertNotIn("ZDOTDIR", result.stderr)
+
+    def test_restore_is_not_refused(self):
+        (self.home / ".zshenv").write_text('export ZDOTDIR="$HOME/.config/zsh"\n')
+        result = self.run_get("2\nn\n")
+        self.assertNotIn("ZDOTDIR", result.stderr)

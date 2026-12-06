@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Zsh startup folder (#58)
+
+- When Zsh reads its startup files from another folder than your home
+  (`ZDOTDIR`, exported or set in `~/.zshenv`), the installer says so and stops
+  before its first question, instead of installing a configuration Zsh never
+  loads. SSC reads `~/.zshenv` and runs nothing of it. VS Code's terminal,
+  which exports a temporary `ZDOTDIR`, is no longer refused.
+
 ### Touch ID for sudo (#34)
 
 - `ssc touch-id on` (macOS 14 and later) lets `sudo` accept Touch ID, with
