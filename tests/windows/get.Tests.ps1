@@ -287,6 +287,22 @@ Describe 'Ownership of the Windows changes (audit SSC-A02, simulated folders)' {
         $record.profiles.Count | Should -Be 0
         Test-Path $recordPath | Should -BeFalse
     }
+    It 'leaves a fragment with SSC''s content that was there before SSC' {
+        New-Item -ItemType Directory -Force (Get-TerminalFolder) | Out-Null
+        [IO.File]::WriteAllBytes($fragment, (New-Object Text.UTF8Encoding $false).GetBytes((Get-TerminalFragment 'Ubuntu')))
+        $record = @{ fonts = @(); profiles = @() }
+        Install-TerminalProfile 'Ubuntu' $record | Should -BeNullOrEmpty
+        $record.profiles.Count | Should -Be 0
+        Restore-WindowsSetup
+        Test-Path $fragment | Should -BeTrue
+    }
+    It 'writes a fragment in one step and leaves no temporary file' {
+        $record = @{ fonts = @(); profiles = @() }
+        Install-TerminalProfile 'Ubuntu' $record | Should -Be $fragment
+        Install-TerminalProfile 'Ubuntu' $record | Should -Be $fragment  # Its own file: replaced.
+        @(Get-ChildItem (Get-TerminalFolder) -Filter '*.ssc-new').Count | Should -Be 0
+        Get-Sha256 $fragment | Should -Be $record.profiles[0].sha256
+    }
     It 'keeps a fragment the user changed after SSC wrote it, and says so' {
         $record = @{ fonts = @(); profiles = @() }
         Install-TerminalProfile 'Ubuntu' $record | Should -Be $fragment
