@@ -1022,6 +1022,16 @@ param(
         }
         $folder = Join-Path $stateFolder 'powershell'
         $source = Join-Path (Get-SscArchive) 'config\powershell'
+        # PowerShell may now read another profile than the one recorded (say,
+        # Documents moved to OneDrive). SSC's block leaves the old one first,
+        # so the record never loses a block; an edited one stays recorded.
+        if ($Record.powershell -and $Record.powershell.profile -and $Record.powershell.profile -ne $details.Profile) {
+            try { Remove-SscProfileBlock $Record.powershell.profile ([bool]$Record.powershell.created) }
+            catch {
+                $result.Problems += "PowerShell 7 now reads its profile from $($details.Profile), so SSC did not set it up there: $($_.Exception.Message)"
+                return $result
+            }
+        }
         # Recorded before anything changes, so -Restore finds the block and
         # the files even after an interruption (it removes only SSC's own).
         if (-not $Record.powershell -or $Record.powershell.profile -ne $details.Profile) {
