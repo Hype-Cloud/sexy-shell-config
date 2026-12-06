@@ -20,11 +20,13 @@ flowchart TD
     Local["Run local install.sh with Python"] --> Detect
     Detect -->|"Unsupported OS, CPU or distribution"| Stop
     Detect -->|"Restore or recover"| LocalOnly["Run the selected local operation"]
-    Detect -->|"Install or update with skip-deps"| Config
+    Detect -->|"Install or update with skip-deps"| Check
     Detect -->|"macOS install or update"| MacDeps["Use native Homebrew formulae and pinned Oh My Zsh"]
     Detect -->|"Ubuntu or Debian install or update"| AptDeps["Use APT, pinned checkouts and Fastfetch fallback"]
-    MacDeps --> Config["Apply the planned shell configuration"]
-    AptDeps --> Config
+    MacDeps --> Check{"Check what the new shell finds: does Zsh start?"}
+    AptDeps --> Check
+    Check -->|"Yes; optional parts that will not work are named"| Config["Apply the planned shell configuration"]
+    Check -->|"No"| Unchanged["Stop; the shell configuration is not changed"]
 ```
 
 The diagram follows operations that reach the installer. Canceling the bootstrap or requesting an update to the already installed release can end the run before Python setup. The shell dependency steps shown here run after installer planning and any required initial backup. Archive verification precedes the bootstrap dependencies, and nothing from the archive runs before it. Touch ID for sudo runs the archive's `touch_id.sh` with the password the Homebrew or Command Line Tools step asked for, before anything else from the internet runs; without such a step, `install.py` asks for it at its end. Download, trust-check or prerequisite failures stop the corresponding path before the next stage. See [Transactions and recovery](transactions-and-recovery.md) for what a failed run can leave behind.
@@ -36,7 +38,7 @@ The diagram follows operations that reach the installer. Canceling the bootstrap
 | Sources outside the package manager | The pins and checksums come from `dependencies.json` ([Dependency manifest](dependencies.md)). Both platforms use a pinned Oh My Zsh checkout. Linux also uses pinned Powerlevel10k and, when needed, legacy fzf integration. `install_checkout` rejects an existing checkout at a different revision. Linux uses Fastfetch from APT when available, with the pinned official `.deb` for the CPU (amd64 or aarch64) and SHA-256 verification as the fallback when Fastfetch is missing and unavailable in APT. |
 | PowerShell 7 (macOS and Linux) | Opt-in with `--powershell`, remembered in `powershell.json`; `get.sh` asks once on a first installation where a native `pwsh` is on PATH (never Windows' `pwsh.exe` through WSL). SSC never installs PowerShell. `profile.ps1` and `ssc.omp.json` go to the SSC data directory's `powershell` folder, recorded with their SHA-256: a file that changed since, or one that was there before SSC, stays the user's. The block goes into `$PROFILE.CurrentUserAllHosts` (`${XDG_CONFIG_HOME:-~/.config}/powershell/profile.ps1`), placed by `get.ps1`'s own functions so every system puts it after `using` and `param` alike; a linked profile, one outside the home directory or one `pwsh` reports at another path is left with the lines to add by hand. When `pwsh` reads another profile than the recorded one (`XDG_CONFIG_HOME` changed, say), SSC's block leaves the old one first, in the same transaction; an edited block keeps the old profile recorded and the new one is not set up. Oh My Posh comes from Homebrew on macOS; Ubuntu and Debian have no package, so the prompt falls back to PowerShell's own. |
 
-The default path installs required tools that are missing and upgrades nothing (`HOMEBREW_NO_INSTALL_UPGRADE` on macOS). `--with-tools` expands the dependency set and allows selected upgrades on macOS. `--skip-deps` uses an environment provisioned separately. Restore and recovery skip shell dependency installation.
+After the dependency step, and also with `--skip-deps`, `dependencies.check` runs fixed read-only commands to see what the new shell will find ([Capability checks](dependencies.md#capability-checks)). The default path installs required tools that are missing and upgrades nothing (`HOMEBREW_NO_INSTALL_UPGRADE` on macOS). `--with-tools` expands the dependency set and allows selected upgrades on macOS. `--skip-deps` uses an environment provisioned separately. Restore and recovery skip shell dependency installation.
 
 ## Windows installer (draft, issues #6 and #38)
 

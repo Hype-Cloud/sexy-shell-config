@@ -50,6 +50,11 @@
 - `python3 ~/.local/share/ssc/installer/dependencies.py observe` shows,
   without changing anything, which versions are installed, whether SSC
   installed them and where each command comes from. It prints no paths.
+- Before it writes your shell configuration, the installer checks what the
+  new shell will find (#75): Zsh must start, or nothing is changed; fzf's
+  keys, zoxide, eza with icons and the system overview are each tried the way
+  the shell uses them, and any that will not work is named with what to do.
+  The check only reads and takes a fraction of a second.
 
 ### Ubuntu and Debian on ARM64 (#38)
 
