@@ -59,7 +59,7 @@ flowchart TD
 ```
 
 - **Fonts.** Per user, no administrator rights. Faces that already exist are skipped and not recorded, so `-Restore` never removes fonts SSC did not add. A face in use stays until Windows Terminal closes; `-Restore` then keeps it in the record and asks to run again.
-- **Fragment.** One JSON file per distribution in `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\Sexy Shell Config`. It sets only the font, keeps the Terminal's colors and is not made the default profile. Running SSC again rewrites the same file with the same GUID.
+- **Fragment.** One JSON file per distribution in `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\Sexy Shell Config`. It sets only the font, keeps the Terminal's colors and is not made the default profile. Running SSC again rewrites the same file with the same GUID, through a temporary file that then takes its place. A fragment is SSC's only while `windows.json` lists it and it still has the content SSC wrote: a file that was there before SSC, even with the same content, or one changed since stays as it is.
 - Adapted from Microsoft's WSL Comfort setup (see [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)). The Windows integration workflow checks files, registry values, the record and `-Restore`; whether Windows Terminal loads the fragment is not tested in CI.
 
 The font is selected on the machine that runs the terminal app. With WSL or SSH that can be a different machine or OS from the shell. See [Fonts and terminals](../USAGE.md#fonts-and-terminals) for user setup.
