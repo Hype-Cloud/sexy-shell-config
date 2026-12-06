@@ -21,8 +21,8 @@
     $problem = $null
     if ($onWindows) {
         $os = "Windows $([Environment]::OSVersion.Version)"
-        if ($arch -eq 'Arm64') { $problem = 'SSC does not support Windows on ARM64 yet (#6)' }
-        elseif ($arch -ne 'X64' -and $arch -ne 'AMD64') { $problem = "SSC does not support $arch Windows" }
+        # x64 and ARM64, as get.ps1 in the v1.2.0 drafts (#49).
+        if (@('X64', 'AMD64', 'Arm64') -notcontains $arch) { $problem = "SSC does not support $arch Windows" }
     } else {
         $os = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
         $problem = 'this is PowerShell on macOS or Linux: run the same command in Bash or Zsh'

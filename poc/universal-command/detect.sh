@@ -24,7 +24,8 @@ case $system in
     os="Linux ($id)"
     grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null && os="$os in WSL"
     case $id in ubuntu|debian) ;; *) problem="SSC supports Ubuntu and Debian only" ;; esac
-    [ "$arch" = x86_64 ] || problem="SSC supports x86-64 Linux only"
+    # x86-64 and ARM64, as in the v1.2.0 drafts (#44).
+    case $arch in x86_64|aarch64) ;; *) problem="SSC supports x86-64 and ARM64 Linux only" ;; esac
     ;;
   *)
     os=$system
