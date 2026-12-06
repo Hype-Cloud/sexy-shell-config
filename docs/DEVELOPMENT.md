@@ -218,7 +218,9 @@ the top of PowerShell 7's own profile. On macOS and Linux, `install.py
 `powershell.json`) copies them to `$data/powershell` and adds the same kind of
 block, placed by `get.ps1`'s own functions run through `powershell_block.ps1`
 inside install.py's transaction. Restore removes the block in Python, without
-pwsh. Oh My Posh comes from Homebrew on macOS; Linux has no APT package, so
+pwsh, and only while it is exactly as SSC wrote it. As on Windows, the record
+keeps the SHA-256 of SSC's two files: they are replaced or removed only while
+they still match, and what cannot be taken out stays recorded for the next run. Oh My Posh comes from Homebrew on macOS; Linux has no APT package, so
 PowerShell keeps its own prompt there unless the user installs it.
 
 - Starting a shell runs nothing from the network (the theme turns Oh My

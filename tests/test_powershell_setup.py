@@ -87,6 +87,12 @@ class WithoutBlockTests(unittest.TestCase):
             content = bom + (BLOCK_LF + text).encode(codec)
             self.assertEqual(powershell_setup.without_block(content), (bom + text.encode(codec), False))
 
+    def test_refuses_a_block_changed_inside(self):
+        lines = list(powershell_setup.BLOCK)
+        lines[1] = "# my own note"
+        with self.assertRaisesRegex(ValueError, "changed after SSC added it"):
+            powershell_setup.without_block(("\n".join(lines) + "\nWrite-Output 1\n").encode())
+
     def test_no_block_is_none(self):
         self.assertIsNone(powershell_setup.without_block(b"Write-Output 1\n"))
 
@@ -205,16 +211,22 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.profile.stat().st_mode & 0o777, 0o600, "the profile keeps its permissions")
         for name in powershell_setup.FILES:
             self.assertEqual((self.folder / name).read_bytes(), (ROOT / "config/powershell" / name).read_bytes())
+        files = {name: powershell_setup.digest((ROOT / "config/powershell" / name).read_bytes())
+                 for name in powershell_setup.FILES}
         self.assertEqual(json.loads(self.record.read_text()),
-                         {"enabled": True, "profile": str(self.profile), "created": False})
+                         {"enabled": True, "profile": str(self.profile), "created": False, "files": files})
         backup = next((self.home / "SSC Backups").glob("*_pre-install"))
         self.assertEqual((backup / "home/.config/powershell/profile.ps1").read_text(), "Set-Alias ll Get-ChildItem\n")
 
         (self.folder / "profile.local.ps1").write_text("# mine\n")
         (self.folder / "ssc.omp.json").write_text("{}")
         result = self.execute("update", "--yes")
+        self.assertIn("ssc.omp.json is not what SSC wrote, so SSC left it.", result.stdout)
+        self.assertEqual((self.folder / "ssc.omp.json").read_text(), "{}", "an update keeps a file changed since")
+        (self.folder / "ssc.omp.json").unlink()
+        self.execute("update", "--yes")
         self.assertEqual((self.folder / "ssc.omp.json").read_bytes(), (ROOT / "config/powershell/ssc.omp.json").read_bytes(),
-                         "an update brings SSC's files back")
+                         "an update brings a missing file back")
         self.assertEqual(self.profile.read_text().count(powershell_setup.START), 1)
 
         result = self.execute("restore", "--yes")
@@ -262,6 +274,35 @@ class InstallTests(unittest.TestCase):
         result = self.execute("update", "--yes", FAKE_PWSH_PROFILE=str(elsewhere))
         self.assertIn(f"pwsh reads its profile from {elsewhere}", result.stdout)
         self.assertFalse(elsewhere.exists())
+
+    def test_files_ssc_did_not_write_or_that_changed_stay(self):
+        self.folder.mkdir(parents=True)
+        (self.folder / "ssc.omp.json").write_text('{"mine": true}')
+        result = self.execute("install", "--yes", "--powershell")
+        self.assertIn(f"{self.folder / 'ssc.omp.json'} is not what SSC wrote, so SSC left it.", result.stdout)
+        self.assertEqual((self.folder / "ssc.omp.json").read_text(), '{"mine": true}')
+        self.assertEqual(set(json.loads(self.record.read_text())["files"]), {"profile.ps1"})
+        (self.folder / "profile.ps1").write_text("# changed by me\n")
+        result = self.execute("restore", "--yes")
+        self.assertIn(f"{self.folder / 'profile.ps1'} changed after SSC wrote it, so it is yours now", result.stdout)
+        self.assertEqual((self.folder / "profile.ps1").read_text(), "# changed by me\n")
+        self.assertEqual((self.folder / "ssc.omp.json").read_text(), '{"mine": true}')
+        self.assertFalse(self.profile.exists(), "the block (and the profile SSC created) is gone")
+
+    def test_a_block_changed_inside_stays_and_restore_tries_again(self):
+        self.execute("install", "--yes", "--powershell")
+        edited = self.profile.read_text().replace(powershell_setup.BLOCK[1], "# my own note")
+        self.profile.write_text(edited)
+        result = self.execute("restore", "--yes")
+        self.assertIn("SSC left its block in", result.stdout)
+        self.assertIn("not completely removed", result.stdout)
+        self.assertEqual(self.profile.read_text(), edited)
+        self.assertTrue(json.loads(self.record.read_text())["leftover"])
+        self.assertFalse((self.folder / "profile.ps1").exists(), "SSC's own unchanged files still go")
+        self.profile.write_text(BLOCK_LF)
+        self.execute("restore", "--yes")
+        self.assertFalse(self.profile.exists())
+        self.assertFalse(self.record.exists())
 
     def test_a_linked_profile_is_not_changed(self):
         self.profile.parent.mkdir(parents=True)

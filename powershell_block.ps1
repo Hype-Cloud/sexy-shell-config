@@ -17,7 +17,8 @@ try {
     $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'get.ps1'), [ref]$null, [ref]$errors)
     if ($errors) { throw "get.ps1 does not parse ($($errors[0].Message))." }
-    foreach ($name in 'Read-ProfileText', 'Write-ProfileText', 'Add-SscProfileBlock') {
+    foreach ($name in 'Get-Sha256', 'Get-Sha256Bytes', 'Write-SscFile', 'Assert-ProfileNotLink', 'Read-ProfileText',
+            'Write-ProfileText', 'Add-SscProfileBlock') {
         $function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
         if (-not $function) { throw "get.ps1 has no function $name." }
         . ([scriptblock]::Create($function.Extent.Text))

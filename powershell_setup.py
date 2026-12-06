@@ -14,6 +14,7 @@ pwsh itself adds the block with get.ps1's own functions
 (powershell_block.ps1), so that every system places it alike. Removing it
 needs no parser and happens here, so that restore works without pwsh.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -63,7 +64,9 @@ def read_record(data):
         return None
     except ValueError:
         raise ValueError(f"{data / RECORD} is not valid JSON. Move it away and run the installer again.")
-    if not isinstance(record, dict) or type(record.get("enabled")) is not bool:
+    files = record.get("files", {}) if isinstance(record, dict) else None
+    if (not isinstance(record, dict) or type(record.get("enabled")) is not bool or not isinstance(files, dict)
+            or not all(isinstance(value, str) for value in files.values())):
         raise ValueError(f"{data / RECORD} does not match this installer. Move it away and run the installer again.")
     return record
 
@@ -97,8 +100,9 @@ def decode(content):
 
 def without_block(content):
     """The profile without SSC's block (through its line break), and whether
-    only blank space is left; None if the block is not there. Mirrors
-    Remove-SscProfileBlock in get.ps1."""
+    only blank space is left; None if the block is not there. Only the block
+    exactly as SSC wrote it is taken out: one with lines changed inside is
+    refused. Mirrors Remove-SscProfileBlock in get.ps1."""
     text, bom, codec = decode(content)
     start = text.find(START)
     if start < 0:
@@ -107,6 +111,8 @@ def without_block(content):
     if end < 0:
         raise ValueError("SSC's block has no end line")
     end += len(END)
+    if text[start:end].replace("\r\n", "\n").split("\n") != list(BLOCK):
+        raise ValueError("SSC's block was changed after SSC added it")
     if text.startswith("\r\n", end):
         end += 2
     elif text.startswith("\n", end):
@@ -158,29 +164,51 @@ class Plan:
         self.originals = {}  # home-relative name -> snapshot, for the backup
         self.notes = []
         self.enabled = False
+        self.leftover = False  # Something of SSC's could not be taken out: the record keeps it.
+
+
+def digest(content):
+    return hashlib.sha256(content).hexdigest()
 
 
 def plan(home, data, root, previous, enabled, snapshot):
     """Changes for PowerShell 7: set up (enabled True), take out (False), or
     nothing for None (no choice made and none recorded). snapshot is
-    install.py's, which refuses links and other non-regular files."""
+    install.py's, which refuses links and other non-regular files.
+
+    SSC's two files are SSC's only while the record has their SHA-256 and
+    they still match it; a file changed since, or one there before SSC, is
+    left. The block is taken out only as SSC wrote it. What cannot be taken
+    out stays in the record (leftover), so a later run tries again."""
     result = Plan()
     result.enabled = bool(enabled)
     folder = data / FOLDER
     record_path = data / RECORD
     profile = profile_path(home)
     recorded_profile = Path(previous["profile"]) if previous and isinstance(previous.get("profile"), str) else None
+    owned = dict(previous.get("files") or {}) if previous else {}
     if enabled is None:
         return result
     if profile.is_relative_to(home) and not has_link(profile, home) and profile.is_file():
         result.originals[str(profile.relative_to(home))] = snapshot(profile)
     if enabled:
+        files = {}
         for name in FILES:
             path = folder / name
             before = snapshot(path)
-            after = ((root / "config" / "powershell" / name).read_bytes(), 0o644)
-            if before != after:
-                result.changes.append((path, before, after))
+            content = (root / "config" / "powershell" / name).read_bytes()
+            new = digest(content)
+            current = digest(before[0]) if before else None
+            if current and current != new and current != owned.get(name):
+                result.notes.append(f"{path} is not what SSC wrote, so SSC left it. Your own settings go in "
+                                    f"profile.local.ps1 next to it; for SSC's version, delete {path} and type: "
+                                    "ssc update --powershell")
+                continue
+            if current == new and not owned.get(name):
+                continue  # There before SSC: it stays yours.
+            files[name] = new
+            if current != new:
+                result.changes.append((path, before, (content, 0o644)))
         created = bool(previous and previous.get("created") and recorded_profile == profile)
         pwsh = find_pwsh()
         if not profile.is_relative_to(home) or has_link(profile, home) or (profile.exists() and not profile.is_file()):
@@ -200,41 +228,53 @@ def plan(home, data, root, previous, enabled, snapshot):
             elif content is not None:
                 result.changes.append((profile, before, (content, before[1] if before else 0o644)))
                 created = created or before is None
-        record = {"enabled": True, "profile": str(profile), "created": created}
+        record = {"enabled": True, "profile": str(profile), "created": created, "files": files}
     else:
-        if previous and previous.get("enabled"):
+        record = {"enabled": False}
+        if previous and (previous.get("enabled") or previous.get("leftover")):
             for name in FILES:
                 path = folder / name
                 before = snapshot(path)
-                if before is not None:
-                    result.changes.append((path, before, None))
+                if before is None or not owned.get(name):
+                    continue
+                if digest(before[0]) != owned[name]:
+                    result.notes.append(f"{path} changed after SSC wrote it, so it is yours now and stays.")
+                    continue
+                result.changes.append((path, before, None))
             target = recorded_profile or profile
+            again = f"(the lines from {START} to {END}), or move your own lines out of it and run this again."
             if not target.is_relative_to(home) or has_link(target, home):
                 result.notes.append(f"{target} is outside your home folder or a link, so SSC did not change it. "
-                                    f"Remove SSC's block from it yourself (the lines from {START} to {END}).")
+                                    f"Remove SSC's block from it yourself {again}")
+                result.leftover = True
             elif target.is_file():
                 before = snapshot(target)
                 try:
                     removed = without_block(before[0])
                 except ValueError as error:
                     removed = None
-                    result.notes.append(f"SSC did not change {target}: {error}. Remove SSC's block from it "
-                                        f"yourself (the lines from {START} to {END}).")
+                    result.notes.append(f"SSC left its block in {target}: {error}. Remove it yourself {again}")
+                    result.leftover = True
                 if removed is not None:
                     content, blank = removed
                     after = None if blank and previous.get("created") else (content, before[1])
                     result.changes.append((target, before, after))
-        record = {"enabled": False}
+            if result.leftover:
+                record = {"enabled": False, "profile": str(target), "created": bool(previous.get("created")),
+                          "leftover": True}
     before = snapshot(record_path)
-    after = (json.dumps(record).encode(), 0o600) if record is not None else None
+    after = (json.dumps(record).encode(), 0o600)
     if before != after:
         result.changes.append((record_path, before, after))
     return result
 
 
 def removal(home, data, previous, snapshot):
-    """Changes that take SSC's PowerShell setup out for restore, record included."""
+    """Changes that take SSC's PowerShell setup out for restore. The record
+    goes too, unless something could not be taken out."""
     result = plan(home, data, None, previous, False, snapshot)
+    if result.leftover:
+        return result
     record_path = data / RECORD
     result.changes = [change for change in result.changes if change[0] != record_path]
     before = snapshot(record_path)

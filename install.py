@@ -580,7 +580,10 @@ def show_powershell(plan, data, command, suggest):
               f"  {local}")
     elif changed or plan.notes:
         heading("PowerShell 7")
-        if changed:
+        if plan.leftover:
+            print("SSC's PowerShell 7 setup is not completely removed; SSC keeps a note of it and tries again "
+                  "next time.")
+        elif changed:
             print("SSC's PowerShell 7 setup was removed." if command == "uninstall" else
                   "SSC no longer loads in PowerShell 7. Turn it on again with: ssc update --powershell")
     elif suggest:
