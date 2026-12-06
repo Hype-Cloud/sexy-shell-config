@@ -76,5 +76,5 @@ CPU they are built for and SSC's last check of them. It changes nothing and
 uses no network. Read it before you paste it.
 
 If you find what looks like a security problem, do not post the details in
-an issue: open one that says only that you have found one, and the maintainer
-will arrange a private way to send it.
+an issue or this form. [SECURITY.md](../SECURITY.md) says how to report it
+privately.

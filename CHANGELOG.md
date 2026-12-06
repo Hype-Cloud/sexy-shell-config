@@ -136,6 +136,8 @@ computer is sent.
   eleven scenarios with what should happen, what never to share, and a
   **Pre-release feedback** issue form that asks for the version, scenario,
   system and CPU.
+- [SECURITY.md](SECURITY.md) says how to report a security problem privately,
+  what to report here and what belongs to the tools SSC installs.
 
 ### Touch ID for sudo (#34)
 

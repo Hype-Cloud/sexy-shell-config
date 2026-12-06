@@ -8,7 +8,7 @@ body:
         Thank you for testing. The checklist is in [docs/BETA_TESTING.md](https://github.com/Hype-Cloud/sexy-shell-config/blob/main/docs/BETA_TESTING.md).
         **Do not paste** passwords, tokens, the contents of your own profiles, personal paths or unredacted logs.
         Replace your user name and host name with `USER` and `HOST`.
-        For what looks like a security problem, post only that you found one; the maintainer will arrange a private way to send it.
+        For what looks like a security problem, do not use this form: [SECURITY.md](https://github.com/Hype-Cloud/sexy-shell-config/blob/main/SECURITY.md) says how to report it privately.
   - type: input
     id: version
     attributes:
