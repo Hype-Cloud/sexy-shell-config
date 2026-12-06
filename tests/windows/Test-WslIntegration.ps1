@@ -24,7 +24,8 @@ $runner = Join-Path $PSScriptRoot 'Start-GetPs1.ps1'
 $getPs1 = Join-Path $Artifacts 'get.ps1'
 $user = 'tester'
 $password = 'Ssc-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
-$sudo = @{ Expect = "\[sudo\] password for ${user}:"; Send = $password; Secret = $true }
+# sudo, and sudo-rs (Ubuntu 26.04), ask in different words.
+$sudo = @{ Expect = "\[sudo\] password for ${user}:|\[sudo: authenticate\] Password:"; Send = $password; Secret = $true }
 $env:WSL_UTF8 = '1'
 $failures = [Collections.Generic.List[string]]::new()
 

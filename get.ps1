@@ -550,6 +550,10 @@ param(
 
     # What this run changed before the Linux installer, for the message if it fails.
     $done = @()
+    function Join-Done([string[]]$Items) {
+        if ($Items.Count -le 1) { return "$Items" }
+        return ($Items[0..($Items.Count - 2)] -join ', ') + ' and ' + $Items[-1]
+    }
     if ($chosen.Action -eq 'install') {
         if (-not (Read-YesNo "Install $name in WSL now?" $true)) { return Stop-Ssc 'Nothing was changed.' }
         if (-not (Install-NewDistro $wsl $name)) { $global:LASTEXITCODE = 1; return }
@@ -566,7 +570,7 @@ param(
     if ($chosen.Action -eq 'curl') {
         Say "$name has no curl, which SSC's installer needs."
         if (-not (Read-YesNo "Install curl in $name with apt (as root inside $name)?" $true)) {
-            $before = if ($done) { "This run $($done -join ', ')." } else { 'Nothing was changed.' }
+            $before = if ($done) { "This run $(Join-Done $done)." } else { 'Nothing was changed.' }
             return Stop-Ssc "$before Install curl yourself (wsl -d $name -- sudo apt install curl), then run SSC again."
         }
         $code = Invoke-NativeConsole $wsl @('--distribution', $name, '--user', 'root', '--exec', 'sh', '-c',
@@ -579,7 +583,7 @@ param(
     $code = Invoke-NativeConsole $wsl @('--distribution', $name, '--exec', 'bash', '-c', $linux)
     if ($code -ne 0) {
         Say "The installer in $name ended with code $code; its messages above say what it changed." Yellow
-        if ($done) { Say "Before it, this run $($done -join ', '). These stay; run SSC again to continue." Yellow }
+        if ($done) { Say "Before it, this run $(Join-Done $done). These stay; run SSC again to continue." Yellow }
         Say 'SSC added no fonts or Terminal profile to Windows.' Yellow
         $global:LASTEXITCODE = $code
         return
