@@ -51,7 +51,7 @@ sequenceDiagram
 ```
 
 - `build_plan` stops on local edits to managed files. `restore --yes` can back up those edits and proceed with restoring originals. The plan rejects symlinked managed targets and their parent directories under the home directory. Normal file writes use a temporary file and atomic replacement for each target.
-- The journal covers the planned managed-file writes, including the manifest and original copies when affected, and optional Apple Terminal profile fonts. Packages, upstream checkouts, installed font files, the inventory and iTerm2 integration have their own lifecycles and can remain after a failed run. The installer skips the journal when there are no planned file or profile changes.
+- The journal covers the planned managed-file writes, including the manifest and original copies when affected, optional Apple Terminal profile fonts and, with the PowerShell 7 target on macOS and Linux, SSC's PowerShell files, the block in PowerShell's profile and `powershell.json`. Packages, upstream checkouts, installed font files, the inventory and iTerm2 integration have their own lifecycles and can remain after a failed run. The installer skips the journal when there are no planned file or profile changes.
 ## Release bootstrap handoff
 
 The retained installer and release version belong to [`get.sh`](../../get.sh) outside the Python configuration transaction. The bootstrap stages a verified archive before touching the retained copy. The failure path below applies when the Python installer returns a nonzero status.
@@ -106,6 +106,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     Restore["ssc restore or get.sh option 2"] --> Config["Managed files and originals, via the journal"]
+    Restore -->|"Only as SSC wrote them; otherwise left and kept in powershell.json"| UnixPwsh["PowerShell 7 block and SSC's files (macOS and Linux)"]
     Restore --> Note{"Touch ID line added by SSC?"}
     Note -->|"Yes (macOS)"| Keep["Leave it on and print the touch_id.sh off command"]
     Note -->|"No"| Done["Report the restore"]
