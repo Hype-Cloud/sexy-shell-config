@@ -23,6 +23,129 @@ installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 
 
+
+class KeptInstallerTests(unittest.TestCase):
+    """The installer copy get.sh hands over and install.py keeps (#48, SSC-A03)."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.data = Path(temp.name).resolve() / "ssc"
+        self.data.mkdir()
+        saved_root, saved_path = installer.ROOT, list(sys.path)
+
+        def put_back():
+            installer.ROOT = saved_root
+            sys.path[:] = saved_path
+        self.addCleanup(put_back)
+
+    def copy(self, name, version=None, content="x"):
+        """An installer copy: install.py with CONTENT, marked with VERSION."""
+        path = self.data / name
+        path.mkdir(parents=True)
+        (path / "install.py").write_text(content)
+        if version:
+            (path / ".ssc-version").write_text(version + "\n")
+        return path
+
+    def state(self):
+        names = sorted(path.name for path in self.data.iterdir())
+        content = {name: (self.data / name / "install.py").read_text() for name in names
+                   if (self.data / name / "install.py").is_file()}
+        version = (self.data / "version").read_text().strip() if (self.data / "version").exists() else None
+        return names, content, version
+
+    def test_settle_finishes_each_interrupted_swap(self):
+        cases = {
+            # Stopped between the two renames: only the previous copy is there.
+            "between renames": ([("installer.previous", "v1.1.0", "old")], "v1.1.0",
+                                (["installer", "version"], {"installer": "old"}, "v1.1.0")),
+            # Stopped before the version file named the new copy: the previous one comes back.
+            "before the version": ([("installer", "v1.2.0", "new"), ("installer.previous", "v1.1.0", "old")], "v1.1.0",
+                                   (["installer", "version"], {"installer": "old"}, "v1.1.0")),
+            # Stopped after it: the new copy stays.
+            "after the version": ([("installer", "v1.2.0", "new"), ("installer.previous", "v1.1.0", "old")], "v1.2.0",
+                                  (["installer", "version"], {"installer": "new"}, "v1.2.0")),
+            # v1.1.0's get.sh stopped while its installer ran: no mark, so the previous copy.
+            "v1.1.0 layout": ([("installer", None, "new"), ("installer.previous", None, "old")], "v1.1.0",
+                              (["installer", "version"], {"installer": "old"}, "v1.1.0")),
+            # Nothing to finish: left as it is.
+            "settled": ([("installer", None, "kept")], "v1.0.3",
+                        (["installer", "version"], {"installer": "kept"}, "v1.0.3")),
+        }
+        for name, (copies, version, expected) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.data)
+                self.data.mkdir()
+                for folder, mark, content in copies:
+                    self.copy(folder, mark, content)
+                (self.data / "version").write_text(version + "\n")
+                (self.data / "installer.discard-abc").mkdir()  # A removal that was stopped.
+                installer.settle_installer(self.data)
+                self.assertEqual(self.state(), expected)
+
+    def keep(self, command="update", error=None):
+        """Runs keep_installer for a copy unpacked like get.sh does; ERROR ends the run."""
+        staged = self.copy("download.abc/ssc-v1.2.0", content="new")
+        installer.ROOT = staged
+        sys.path.insert(0, str(staged))  # As install.py adds its own folder.
+        args = mock.Mock(keep_installer="v1.2.0", command=command)
+        with installer.keep_installer(self.data, args):
+            self.assertEqual(installer.ROOT, (self.data / "installer").resolve())
+            self.assertEqual(sys.path[0], str(installer.ROOT))
+            self.assertEqual((self.data / "installer.previous/install.py").read_text(), "old")
+            if error:
+                raise error
+
+    def test_a_finished_run_keeps_the_new_copy_and_names_it(self):
+        for command, version in (("update", "v1.2.0"), ("restore", None)):
+            with self.subTest(command):
+                shutil.rmtree(self.data)
+                self.data.mkdir()
+                self.copy("installer", None, "old")
+                (self.data / "version").write_text("v1.1.0\n")
+                if command == "restore":  # install.py's restore removes it.
+                    (self.data / "version").unlink()
+                self.keep(command)
+                names, content, kept = self.state()
+                self.assertEqual(content, {"installer": "new"})
+                self.assertEqual(kept, version)
+                self.assertEqual((self.data / "installer/.ssc-version").read_text(), "v1.2.0\n")
+                self.assertNotIn("installer.previous", names)
+                self.assertEqual([name for name in names if name.startswith("installer.discard")], [])
+
+    def test_a_failed_or_stopped_run_brings_the_previous_copy_back(self):
+        for error in (ValueError("refused"), KeyboardInterrupt(), SystemExit(1), SystemExit("Canceled.")):
+            with self.subTest(repr(error)):
+                shutil.rmtree(self.data)
+                self.data.mkdir()
+                self.copy("installer", None, "old")
+                (self.data / "version").write_text("v1.1.0\n")
+                with self.assertRaises(type(error)):
+                    self.keep(error=error)
+                names, content, version = self.state()
+                self.assertEqual(content, {"installer": "old"})
+                self.assertEqual(version, "v1.1.0")
+                self.assertEqual([name for name in names if name.startswith("installer")], ["installer"])
+
+    def test_exit_zero_counts_as_finished(self):
+        self.copy("installer", None, "old")
+        with self.assertRaises(SystemExit):
+            self.keep(error=SystemExit(0))
+        self.assertEqual(self.state()[1:], ({"installer": "new"}, "v1.2.0"))
+
+    def test_only_a_copy_in_the_data_folder_is_kept(self):
+        self.copy("installer", None, "old")
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside)
+        for root in (outside, self.data / "installer"):
+            with self.subTest(str(root)):
+                installer.ROOT = root
+                with self.assertRaisesRegex(ValueError, "--keep-installer"):
+                    with installer.keep_installer(self.data, mock.Mock(keep_installer="v1.2.0", command="update")):
+                        pass
+                self.assertEqual(self.state(), (["installer"], {"installer": "old"}, None))
+
+
 class InstallerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

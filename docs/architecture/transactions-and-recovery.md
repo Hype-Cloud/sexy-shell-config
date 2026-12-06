@@ -54,31 +54,43 @@ sequenceDiagram
 - The journal covers the planned managed-file writes, including the manifest and original copies when affected, and optional Apple Terminal profile fonts. Packages, upstream checkouts, installed font files, the inventory and iTerm2 integration have their own lifecycles and can remain after a failed run. The installer skips the journal when there are no planned file or profile changes.
 ## Release bootstrap handoff
 
-The retained installer and release version belong to [`get.sh`](../../get.sh) outside the Python configuration transaction. The bootstrap stages a verified archive before touching the retained copy. The failure path below applies when the Python installer returns a nonzero status.
+[`get.sh`](../../get.sh) downloads, verifies and extracts the release in a unique folder inside the SSC data directory and runs that copy's `install.py` with `--keep-installer`. Under the same lock as the configuration transaction, `install.py` first settles a swap that an earlier run left unfinished, then makes the verified copy the retained installer. Concurrent runs in one home therefore take turns, and no second lock is involved. The version file always names the retained copy (each copy carries its version in `.ssc-version`).
 
 ```mermaid
 sequenceDiagram
     participant B as get.sh
+    participant I as install.py (verified copy)
     participant S as SSC data directory
-    participant I as install.py
-    B->>B: Download, verify and extract the archive
-    opt Retained installer exists
-        B->>S: Move it to installer.previous
+    B->>B: Download, verify and extract into download.XXXXXX
+    B->>I: Run with --keep-installer VERSION
+    I->>S: Acquire the write lock
+    opt installer.previous was left by a stopped run
+        alt installer is missing
+            I->>S: Rename installer.previous to installer
+        else version file names the installer copy
+            I->>S: Discard installer.previous
+        else
+            I->>S: Discard installer, rename installer.previous back
+        end
     end
-    B->>S: Move the extracted release into installer
-    B->>I: Run the retained installer
-    alt Installer succeeds
-        B->>S: Discard any previous installer copy
+    I->>S: Rename installer to installer.previous
+    I->>S: Rename the verified copy to installer
+    I->>I: Configuration transaction (below)
+    alt Run succeeds
         opt Install or update
-            B->>S: Write the release version
+            I->>S: Write the version file
         end
-    else Installer returns a failure
-        opt Previous installer copy exists
-            B->>S: Replace the staged installer with the previous copy
-        end
-        Note over B,S: Return the failure with no new release version recorded
+        I->>S: Discard installer.previous
+    else Run fails, is canceled or stops with an error
+        I->>S: Discard the new copy, rename installer.previous back
     end
+    I->>S: Release the lock
 ```
+
+- A copy is discarded by renaming it to a unique `installer.discard-*` name before deleting it, so a stop never leaves half a copy under a name SSC reads. A later run removes leftover discard folders.
+- After a stop between the two renames only `installer.previous` exists. `ssc restore`, `ssc update` with options and `ssc touch-id` use it until the next installer run puts it back.
+- A stop after the configuration transaction but before the version file is written brings the previous copy back. The configuration can then be newer than the retained copy and its version; the next update applies the release again.
+- Copies kept by v1.0.x and v1.1.x carry no `.ssc-version`, so an unfinished swap they left is settled in favor of their previous copy.
 
 ## Recovering an interrupted operation
 

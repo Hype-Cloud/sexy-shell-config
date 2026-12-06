@@ -108,8 +108,12 @@ class GetScriptBase(unittest.TestCase):
                               env=dict(self.env, **(env or {})), start_new_session=True, timeout=120)
 
     def calls(self):
+        """install.py's arguments, without --keep-installer, which every run gets."""
         path = self.root / "python-calls"
-        return path.read_text().splitlines() if path.exists() else []
+        lines = path.read_text().splitlines() if path.exists() else []
+        for line in lines:
+            self.assertRegex(line, r" --keep-installer=v\S+")
+        return [re.sub(r" --keep-installer=v\S+", "", line) for line in lines]
 
 
 class GetScriptTests(GetScriptBase):
@@ -293,6 +297,109 @@ class GetScriptTests(GetScriptBase):
         self.assertEqual((data / "installer/config/zshrc").read_bytes(), installer)
         self.assertEqual((data / "version").read_text().strip(), VERSION)
         self.assertFalse((data / "installer.previous").exists())
+
+    # Where a stop (SIGKILL: nothing runs after it) leaves the installer copy
+    # that install.py keeps under its lock (#48, SSC-A03).
+    STOPS = {
+        "between the renames": "        os.rename(kept, previous)\n",
+        "after the renames": "    move_root(kept)\n",
+        "after the version file": '                    write(data / "version", ((version + "\\n").encode(), 0o644))\n',
+    }
+
+    def get_script(self, version, stop=None):
+        """get.sh for a new release VERSION; its installer is killed at STOP."""
+        def change(source):
+            if stop:
+                code = (source / "install.py").read_text()
+                line = self.STOPS[stop]
+                indent = line[:len(line) - len(line.lstrip())]
+                self.assertEqual(code.count(line), 1)
+                (source / "install.py").write_text(
+                    code.replace(line, line + indent + "os.kill(os.getpid(), signal.SIGKILL)\n"))
+        checksum = self.build_release(version, change)
+        script = self.root / f"get-{version}.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), version, checksum))
+        return script
+
+    def update(self, script):
+        return subprocess.run(["bash", script, "--update", "--skip-deps"], input="", text=True,
+                              capture_output=True, env=self.env, start_new_session=True, timeout=120)
+
+    def kept(self):
+        """The kept copy's version, the previous copy's and the version file."""
+        data = self.home / ".local/share/ssc"
+
+        def mark(name):
+            path = data / name
+            if not path.exists():
+                return None
+            return (path / ".ssc-version").read_text().strip() if (path / ".ssc-version").exists() else "unmarked"
+        version = (data / "version").read_text().strip() if (data / "version").exists() else None
+        return mark("installer"), mark("installer.previous"), version
+
+    def assert_settled(self, version):
+        data = self.home / ".local/share/ssc"
+        self.assertEqual(self.kept(), (version, None, version))
+        self.assertEqual([path.name for path in data.glob("installer.discard-*")], [])
+        self.assertEqual([path.name for path in data.glob("download.*")], [])
+
+    def test_a_stopped_update_leaves_a_working_copy_and_the_next_run_settles_it(self):
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        self.assert_settled(VERSION)
+        stopped = {"between the renames": (None, VERSION, VERSION),
+                   "after the renames": ("v9.9.11", VERSION, VERSION),
+                   "after the version file": ("v9.9.12", VERSION, "v9.9.12")}
+        current = VERSION
+        for number, (stop, expected) in enumerate(stopped.items()):
+            with self.subTest(stop):
+                expected = tuple(current if value == VERSION else value for value in expected)
+                result = self.update(self.get_script(f"v9.9.1{number}", stop))
+                self.assertEqual(result.returncode, 137, result.stdout + result.stderr)
+                self.assertEqual(self.kept(), expected)
+                current = f"v9.9.2{number}"
+                result = self.update(self.get_script(current))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assert_settled(current)
+
+    def test_restore_works_offline_after_an_update_stopped_between_the_renames(self):
+        if not shutil.which("zsh"):
+            self.skipTest("zsh is required")
+        (self.home / ".zshrc").write_text("# original\n")
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        self.assertEqual(self.update(self.get_script("v9.9.10", "between the renames")).returncode, 137)
+        self.assertEqual(self.kept(), (None, VERSION, VERSION))
+        # No network: curl fails. ssc-restore uses the previous copy.
+        self.tool("curl", "exit 7\n")
+        env = dict(self.env, PATH=f"{self.bin}:{os.environ['PATH']}", HOMEBREW_PREFIX=str(self.root / "no-brew"))
+        result = subprocess.run(["zsh", "-ic", "ssc-restore"], input="y\n", text=True, env=env,
+                                capture_output=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.home / ".zshrc").read_text(), "# original\n")
+
+    def test_two_updates_at_once_end_with_one_named_copy(self):
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        scripts = [self.get_script(version) for version in ("v9.9.30", "v9.9.31")]
+        runs = [subprocess.Popen(["bash", script, "--update", "--skip-deps"], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=self.env,
+                                 start_new_session=True) for script in scripts]
+        for run in runs:
+            output = run.communicate(timeout=120)[0]
+            self.assertEqual(run.returncode, 0, output)
+        kept = self.kept()[0]
+        self.assertIn(kept, ("v9.9.30", "v9.9.31"))
+        self.assert_settled(kept)
+
+    def test_update_from_the_layout_of_v1_1_settles_a_stopped_run(self):
+        # v1.1.x kept no mark in its copy; a stopped run left both copies.
+        data = self.home / ".local/share/ssc"
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        (data / "installer/.ssc-version").unlink()
+        shutil.copytree(data / "installer", data / "installer.previous")
+        (data / "version").write_text("v1.1.0\n")
+        result = self.update(self.get_script("v9.9.40"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Updated Sexy Shell Config from v1.1.0 to v9.9.40.", result.stdout)
+        self.assert_settled("v9.9.40")
 
     def test_update_mode_needs_an_installation(self):
         result = self.run_get("", "--update")
