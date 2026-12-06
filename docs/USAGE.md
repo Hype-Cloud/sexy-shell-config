@@ -90,7 +90,7 @@ When a newer SSC release is out, the startup screen shows one more line below
 the tip, with the commands that act on it:
 
 ```text
-↑ SSC v1.1.0 is available
+↑ SSC v1.3.0 is available
    Update: ssc update · Skip this version: ssc update dismiss · Turn off: ssc update notify off
 ```
 
@@ -130,7 +130,7 @@ the tip, with the commands that act on it:
 
 ### Touch ID for sudo (macOS)
 
-Comes with the next release; v1.1.0 has no `ssc touch-id`.
+New in v1.2.0; v1.1.0 has no `ssc touch-id`.
 
 `ssc touch-id on` lets `sudo` accept your fingerprint instead of your
 password. It is off unless you turn it on (the installer offers it once, see

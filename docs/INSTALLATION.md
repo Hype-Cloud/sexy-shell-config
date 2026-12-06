@@ -65,7 +65,7 @@ SSC does not require changes to macOS security settings.
 
 ### Touch ID for sudo (Mac)
 
-Comes with the next release; v1.1.0 does not ask about it.
+New in v1.2.0; v1.1.0 does not ask about it.
 
 On a first installation at a terminal, SSC asks **Enable Touch ID for sudo?
 [y/N]**, but only when Apple's LocalAuthentication says this Mac can use
@@ -130,7 +130,7 @@ What the checks mean:
 
 - `get.sh` contains the SHA-256 of the release archive it was built for. It
   checks the downloaded SSC archive before running anything from it, and stops
-  if it does not match. From the next release, this happens before Homebrew,
+  if it does not match. From v1.2.0, this happens before Homebrew,
   Apple's Command Line Tools and Python are installed; in v1.1.0 those steps
   run first. They come from Homebrew, Apple and your distribution, and
   Homebrew's package has its own signature check.
@@ -149,7 +149,7 @@ Needs Bash and Python 3.9 or later. On a Mac, Homebrew must already be
 installed (`get.sh` installs it for you).
 
 ```sh
-version=v1.1.0
+version=v1.2.0
 curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/ssc-$version.tar.gz"
 curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/SHA256SUMS"
 grep "ssc-$version.tar.gz" SHA256SUMS | shasum -a 256 -c

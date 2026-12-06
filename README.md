@@ -18,7 +18,7 @@ bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/l
 
 Choose **1) Install or update**, answer the setup questions, then run `exec zsh -l` when prompted. SSC handles Homebrew or APT, missing Python and shell dependencies. The bootstrap needs Bash, curl, internet access and administrator permissions when required.
 
-You can choose Nano as your default terminal editor. On macOS, SSC can configure Apple Terminal's font and optionally set up iTerm2 and Apple's Command Line Tools ([Touch ID for sudo](docs/USAGE.md#touch-id-for-sudo-macos) comes with the next release; v1.1.0, which the command above installs, does not have it yet). Your existing shell configuration is backed up before it is replaced.
+You can choose Nano as your default terminal editor. On macOS, SSC can configure Apple Terminal's font and optionally set up iTerm2, Apple's Command Line Tools and [Touch ID for sudo](docs/USAGE.md#touch-id-for-sudo-macos). Where PowerShell 7 is installed, SSC can [set it up too](docs/INSTALLATION.md#powershell-7-macos-and-linux); Zsh stays your shell. Your existing shell configuration is backed up before it is replaced.
 
 [Review the installer first](docs/INSTALLATION.md#review-the-installer-before-running-it) · [Installation and recovery details](docs/INSTALLATION.md)
 

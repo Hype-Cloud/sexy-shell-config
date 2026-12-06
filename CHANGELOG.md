@@ -2,8 +2,22 @@
 
 ## Unreleased
 
-### PowerShell 7 on Windows, and Windows on ARM (#38, draft)
+### Windows installer (#6, #38; not in a release yet)
 
+`get.ps1` is in the source and in test builds only. The release workflow does
+not publish it until it has been tested on a real Windows computer and a
+maintainer decides to ship it, so v1.2.0 does not include it.
+
+- `get.ps1` prepares Windows for SSC and hands over to `get.sh` inside WSL2,
+  which stays the only code that configures Zsh. It asks before each change:
+  WSL itself (`wsl.exe` asks for administrator rights), a Ubuntu or Debian
+  distribution, one automatic continuation after a restart, the MesloLGS NF
+  fonts and a Windows Terminal profile. A new distribution is opened once so
+  you create your Linux user; `get.sh` is checked by its SHA-256 before it
+  runs. `get.ps1 -DryRun` changes nothing.
+- `get.ps1 -Restore` undoes only these Windows parts, and only what SSC
+  recorded as its own: a font or Terminal profile that was there before SSC,
+  or that changed since, stays. Inside Linux, `ssc restore` applies as usual.
 - The Windows installer (`get.ps1`) lists what it can configure: PowerShell 7
   on Windows, and Zsh in each WSL2 Ubuntu or Debian distribution. Pick one or
   more by number (`1,2`, `1 2`, `12`), `A` for all or `X` to cancel.
@@ -19,8 +33,22 @@
   Ubuntu and Debian on ARM64). eza has no ARM64 build yet; the profile lists
   files without it. Tested automatically on x64 and ARM64 runners; not yet on
   a real computer.
+- SSC's PowerShell files and profile block are written atomically and only
+  when the profile is still what SSC read, so an edit made meanwhile is never
+  overwritten and an interrupted write leaves the old profile. Restore takes
+  out only the block and files exactly as SSC wrote them; anything else stays,
+  restore says so and ends with an error, and a later `-Restore` tries again.
 
-### PowerShell 7 on macOS and Linux (#38, draft)
+## v1.2.0
+
+SSC can now set up PowerShell 7 next to Zsh on macOS and Linux, installs on
+64-bit ARM Ubuntu and Debian, and can let `sudo` accept Touch ID on a Mac.
+The installer checks the release archive before it installs anything else,
+and an update stopped at any point keeps a working configuration. As before,
+nothing is downloaded, installed or removed without being asked, and nothing
+about you or your computer is sent.
+
+### PowerShell 7 on macOS and Linux (#38)
 
 - Where PowerShell 7 (`pwsh`) is installed, the first installation asks
   whether to set it up too: the same prompt, shortcuts and system overview,
@@ -63,6 +91,14 @@
   removes the file only when it is exactly the one SSC created. If the
   result cannot be confirmed, SSC says what the file holds now and where the
   copy is.
+
+### Safer updates (audit SSC-A03, #48)
+
+- The installer copy that SSC keeps for `ssc restore` is now swapped under
+  the same lock as the configuration, so two updates at once take turns. If
+  an update stops at any point, even between writing the configuration and
+  recording the new version, the next run keeps the copy that wrote the
+  configuration, so `ssc restore` and later updates can read it.
 
 ## v1.1.0
 
