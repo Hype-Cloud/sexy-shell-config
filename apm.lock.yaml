@@ -12,7 +12,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:01a9c13c0e6bf6d10d51e530e81bee5e079c9d069b5e3f6baf1a2424d70eec28
+  content_hash: sha256:badbd47d4c9f3041bcc7e5fe97fc0f343607e64a1ccea1e727621c5433561d7e
 - kind: project-relative
   target: claude
   value: .claude/rules/project.md
@@ -36,6 +36,6 @@ local_deployed_files:
 - .claude/rules/project.md
 - .claude/rules/shell.md
 local_deployed_file_hashes:
-  .claude/rules/powershell.md: sha256:01a9c13c0e6bf6d10d51e530e81bee5e079c9d069b5e3f6baf1a2424d70eec28
+  .claude/rules/powershell.md: sha256:badbd47d4c9f3041bcc7e5fe97fc0f343607e64a1ccea1e727621c5433561d7e
   .claude/rules/project.md: sha256:28a9980bb734aa3b9f4aee9a18f61995d1b65ef66a0934810cf000f171ff9487
   .claude/rules/shell.md: sha256:a367919a8ea56ff8004f41be38cad05393771558e383174936e8f22a8f273e3a
