@@ -8,7 +8,7 @@ The installer uses three kinds of recovery data. [`install.py`](../../install.py
 | --- | --- |
 | `state.json` and `original/` | The manifest records managed digests and whether a pre-SSC file existed. The originals retain its bytes and permissions for a later `restore`. |
 | `~/SSC Backups/` | Timestamped copies for returning manually to a point before a particular operation. Each contains the managed files that existed, selected SSC settings and a permissions manifest. |
-| `write-in-progress` | A pending transaction journal. It holds each path's before image and intended after fingerprint, plus Apple Terminal profile font changes and a reference to the timestamped backup. It is the input to automatic rollback and explicit `recover`. |
+| `write-in-progress` | A pending transaction journal. It holds each path's before image and intended after fingerprint, Apple Terminal profile font changes, checkout replacements (name, the three folders, the commit before and after) and a reference to the timestamped backup. It is the input to automatic rollback and explicit `recover`. |
 
 ## Applying configuration
 
@@ -24,17 +24,21 @@ sequenceDiagram
     I->>I: Back up configuration when required
     opt Install or update with dependencies enabled
         I->>D: Prepare tools and optional iTerm2
+        I->>D: Stage and check a pinned checkout that replaces an earlier one
     end
     opt Apple Terminal management requested
         I->>H: Prepare font plan before journaled writes
     end
     opt Plan has configuration changes
         I->>I: Ensure backup exists and write journal
+        opt A staged checkout
+            I->>D: Recheck the old checkout, keep it aside and move the staged one in
+        end
         loop Planned files and Apple Terminal profiles
             I->>H: Recheck before value and apply change
         end
         alt All planned writes succeed
-            I->>I: Remove journal to commit
+            I->>I: Remove journal to commit, then the old checkout
         else Write fails or cancellation is caught
             break Abort this operation
                 opt Journal exists
@@ -51,7 +55,38 @@ sequenceDiagram
 ```
 
 - `build_plan` stops on local edits to managed files. `restore --yes` can back up those edits and proceed with restoring originals. The plan rejects symlinked managed targets and their parent directories under the home directory. Normal file writes use a temporary file and atomic replacement for each target.
-- The journal covers the planned managed-file writes, including the manifest and original copies when affected, optional Apple Terminal profile fonts and, with the PowerShell 7 target on macOS and Linux, SSC's PowerShell files, the block in PowerShell's profile and `powershell.json`. Packages, upstream checkouts, installed font files, the inventory and iTerm2 integration have their own lifecycles and can remain after a failed run. The installer skips the journal when there are no planned file or profile changes.
+- The journal covers the planned managed-file writes, including the manifest and original copies when affected, optional Apple Terminal profile fonts and, with the PowerShell 7 target on macOS and Linux, SSC's PowerShell files, the block in PowerShell's profile and `powershell.json`. Replacing a pinned checkout is in the journal too (below). Packages, a checkout fetched where none was, installed font files, the inventory and iTerm2 integration have their own lifecycles and can remain after a failed run. The installer skips the journal when there are no planned file or profile changes.
+## Replacing a pinned checkout
+
+SSC's own checkouts (Oh My Zsh; Powerlevel10k and the legacy fzf integration on Linux) are pinned by commit in `dependencies.json`. When a release pins another commit, `install_pinned` replaces a checkout only when all of these hold (issue #76):
+
+- it is a real folder at `oh-my-zsh`, `powerlevel10k` or `fzf-legacy` in SSC's data folder, with HEAD detached at a commit the manifest lists in `replaces`;
+- `.git/FETCH_HEAD` names that commit and the manifest's source, as SSC's single-commit fetch leaves it;
+- it has no branch, tag, stash or remote;
+- `git status` shows no change, no untracked file and no ignored file, except what the project writes itself (Oh My Zsh's `cache/` and `log/`).
+
+Anything else is the user's, also files Git ignores, such as Oh My Zsh's `custom/`. The installer stops before the configuration transaction, names the reason and leaves the folder byte for byte. It never resets, cleans or adopts a folder. A checkout already at the pin stays as it is, as before.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Staged: fetch the pin into .ssc-staged-NAME, check HEAD, the file zshrc reads and zsh -n
+    Staged --> Journaled: journal names the three folders and both commits
+    Journaled --> Swapped: recheck the old one, rename it to .ssc-previous-NAME, rename staged into place
+    Swapped --> Committed: configuration files written, journal removed
+    Committed --> [*]: .ssc-previous-NAME removed
+    Staged --> [*]: download or check fails, staged copy removed, old one untouched
+    Journaled --> RolledBack: failure or recover
+    Swapped --> RolledBack: failure or recover
+    RolledBack --> [*]: old checkout back in place, staged and new copies removed
+```
+
+- **Same file system.** The staged and kept copies sit next to the checkout, so the swap is two renames. The old copy stays until the journal is gone.
+- **Rollback and `recover`** use only the renamed folders and `.git/HEAD`. They need no network, no Git, and no readable manifest. A step that was not reached is skipped. A folder that is at neither commit any more is listed for manual review, and the journal stays.
+- **Leftovers.** Under the lock with no pending journal, a staged copy left by a stopped run is removed. A kept copy is removed, or moved back where the checkout is missing.
+- **Restore** still waits for `recover` while a journal is pending. Apart from settling leftovers as above, it leaves the checkouts as they are.
+- **Native packages** (Homebrew, APT, WinGet) are not part of this: SSC does not roll them back.
+- **Older installers.** v1.1.0's `recover` would ignore the checkout part of a journal. The release's own installer is the one `ssc-restore` runs, and the next run settles the folders as above.
+
 ## Release bootstrap handoff
 
 [`get.sh`](../../get.sh) downloads, verifies and extracts the release in a unique folder inside the SSC data directory and runs that copy's `install.py` with `--keep-installer`. Under the same lock as the configuration transaction, `install.py` first settles a swap that an earlier run left unfinished, then makes the verified copy the retained installer. Concurrent runs in one home therefore take turns, and no second lock is involved. The version file always names the retained copy (each copy carries its version in `.ssc-version`).

@@ -282,22 +282,168 @@ def install_fastfetch_deb(prefix):
 
 
 def install_dependencies(data, with_tools, formulae=()):
-    """formulae: more Homebrew formulae on macOS (Oh My Posh for PowerShell 7)."""
+    """formulae: more Homebrew formulae on macOS (Oh My Posh for PowerShell 7).
+    Returns the checkout replacements staged for the configuration
+    transaction (see install_pinned)."""
     if platform.system() == "Darwin":
         git = install_brew_dependencies(with_tools, data, formulae)
+        names = ["oh-my-zsh"]
     else:
         install_apt_dependencies(with_tools, data)
         git = "git"
         fzf = subprocess.run(["/usr/bin/fzf", "--zsh"], capture_output=True)
-        if fzf.returncode or not fzf.stdout:
-            install_pinned(data, git, "fzf-legacy")
-        install_pinned(data, git, "powerlevel10k")
-    install_pinned(data, git, "oh-my-zsh")
+        names = (["fzf-legacy"] if fzf.returncode or not fzf.stdout else []) + ["powerlevel10k", "oh-my-zsh"]
+    staged = []
+    try:
+        for name in names:
+            replacement = install_pinned(data, git, name)
+            if replacement:
+                staged.append(replacement)
+    except BaseException:
+        for replacement in staged:
+            discard(Path(replacement["staged"]))
+        raise
+    return staged
+
+
+# What config/zshrc reads from each of SSC's checkouts: a replacement must have it.
+CHECKOUT_ENTRY = {"oh-my-zsh": "oh-my-zsh.sh", "powerlevel10k": "powerlevel10k.zsh-theme",
+                  "fzf-legacy": "shell/key-bindings.zsh"}
+# What an upstream project writes into its own checkout and nothing of the
+# user's: Oh My Zsh's cache and log, both ignored by its .gitignore.
+REGENERATED = {"oh-my-zsh": ("cache/", "log/")}
+
+
+def checkout_paths(data, name):
+    """The checkout, the staged replacement and the copy kept until the
+    transaction commits. Fixed names, so a journal can be checked."""
+    return data / name, data / f".ssc-staged-{name}", data / f".ssc-previous-{name}"
+
+
+def discard(path):
+    """Remove one of SSC's own staged or kept copies (never a link's target)."""
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
 
 
 def install_pinned(data, git, name):
-    """One of SSC's own checkouts, at the commit dependencies.json pins."""
-    install_checkout(data / name, git, CHECKOUTS[name]["source"], CHECKOUTS[name]["commit"])
+    """One of SSC's own checkouts at the commit dependencies.json pins.
+
+    A missing one is fetched and put in place. One at the pin stays. One at a
+    commit SSC shipped earlier (the manifest's "replaces") that SSC made and
+    nobody changed is replaced: the pinned commit is fetched next to it and
+    checked, and the replacement is returned for the configuration
+    transaction to swap in, so a failed run or an interruption puts the old
+    one back without the network (issue #76). Anything else is the user's:
+    it is refused and left exactly as it is.
+    """
+    pin = CHECKOUTS[name]
+    destination, staged, previous = checkout_paths(data, name)
+    if not os.path.lexists(destination):
+        stage_checkout(git, name, pin["source"], pin["commit"], staged)
+        staged.rename(destination)
+        return None
+    if not destination.is_symlink() and destination.is_dir():
+        head = subprocess.run([git, "-C", destination, "rev-parse", "HEAD"], capture_output=True, text=True)
+        if head.returncode == 0 and head.stdout.strip() == pin["commit"]:
+            return None
+    before = dependencies.checkout_head(destination)
+    problem = "it is not at a commit SSC shipped" if before not in pin["replaces"] else \
+        checkout_problem(destination, git, name, pin["source"], before)
+    if problem:
+        raise ValueError(f"SSC cannot update its copy of {name} in {destination}: {problem}. Your shell "
+                         "configuration was not changed and that folder was left as it is. To let SSC download "
+                         "the version it needs, move the folder somewhere else, then run the installer again.")
+    stage_checkout(git, name, pin["source"], pin["commit"], staged)
+    return {"name": name, "path": str(destination), "staged": str(staged), "previous": str(previous),
+            "before": before, "after": pin["commit"], "source": pin["source"], "git": git}
+
+
+def settle_checkouts(data):
+    """Under the lock, with no pending journal: copies left by a run that
+    stopped before or after its transaction. A staged copy was never
+    swapped in, so it goes. A kept copy is from a committed replacement
+    (or an older installer's recover cleared the journal): it goes, or goes
+    back where the checkout is missing."""
+    for name in CHECKOUT_ENTRY:
+        destination, staged, previous = checkout_paths(data, name)
+        discard(staged)
+        if os.path.lexists(previous):
+            if os.path.lexists(destination):
+                discard(previous)
+            else:
+                previous.rename(destination)
+
+
+def checkout_problem(folder, git, name, source, commit):
+    """Why folder is not SSC's own, unchanged checkout of source at commit, or
+    None. SSC fetches a single commit into an empty repository and detaches
+    HEAD at it: no branch, tag, stash or remote, and FETCH_HEAD names that
+    commit and source. Files the project regenerates (REGENERATED) may be
+    there; any other change, also an ignored or untracked file, is the user's."""
+    if folder.is_symlink() or not folder.is_dir() or dependencies.checkout_head(folder) != commit:
+        return "it is not at a commit SSC shipped"
+    try:
+        fetched = (folder / ".git" / "FETCH_HEAD").read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        fetched = []
+    prefix = f"{commit}\t\t'{commit}' of "
+    if not fetched or not fetched[0].startswith(prefix) or \
+            fetched[0][len(prefix):].rstrip("/") not in (source, source.removesuffix(".git")):
+        return "SSC did not download it"
+    base = [git, "-c", "core.fsmonitor=false", "--no-optional-locks", "-C", str(folder)]
+    refs = subprocess.run([*base, "for-each-ref", "--format=%(refname)"], capture_output=True, text=True)
+    remotes = subprocess.run([*base, "config", "--get-regexp", r"^remote\."], capture_output=True, text=True)
+    if refs.returncode or refs.stdout.strip() or remotes.stdout.strip():
+        return "it has branches, tags or remotes of its own"
+    status = subprocess.run([*base, "status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all"],
+                            capture_output=True)
+    if status.returncode:
+        return "Git cannot read it"
+    entries = [entry.decode("utf-8", "replace") for entry in status.stdout.split(b"\0") if entry]
+    changed = [entry[3:] for entry in entries
+               if not (entry.startswith("!! ") and entry[3:].startswith(REGENERATED.get(name, ())))]
+    if changed:
+        return f"it has changes ({', '.join(changed[:3])}{', ...' if len(changed) > 3 else ''})"
+    return None
+
+
+def stage_checkout(git, name, source, commit, staged):
+    """Fetch commit into staged (next to the checkout, on the same file
+    system) and check it: HEAD at commit, and the file config/zshrc reads is
+    there and Zsh reads it without a syntax error. Removes staged on failure."""
+    discard(staged)  # Left by an earlier run that stopped while staging.
+    try:
+        subprocess.run([git, "init", "-q", staged], check=True)
+        # Quiet: a few MB in seconds; Git's own errors still show.
+        print(f"Downloading {name}...", flush=True)
+        subprocess.run([git, "-C", staged, "fetch", "--quiet", "--depth=1", source, commit], check=True)
+        subprocess.run([git, "-C", staged, "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
+        if dependencies.checkout_head(staged) != commit:
+            raise ValueError(f"The download of {name} is not at commit {commit}.")
+        entry = staged / CHECKOUT_ENTRY[name]
+        if entry.is_symlink() or not entry.is_file():
+            raise ValueError(f"The download of {name} has no {CHECKOUT_ENTRY[name]}.")
+        if dependencies.zsh_parses(platform.system() == "Darwin", entry) is False:
+            raise ValueError(f"Zsh cannot read {CHECKOUT_ENTRY[name]} from the download of {name}.")
+    except BaseException:
+        discard(staged)
+        raise
+
+
+def swap_checkout(replacement):
+    """In the transaction, after the journal names it: check again that the
+    checkout is still SSC's and unchanged, keep it as previous and move the
+    staged replacement into its place. Two renames on one file system."""
+    destination, staged, previous = (Path(replacement[key]) for key in ("path", "staged", "previous"))
+    problem = checkout_problem(destination, replacement["git"], replacement["name"], replacement["source"],
+                               replacement["before"])
+    if problem or dependencies.checkout_head(staged) != replacement["after"] or os.path.lexists(previous):
+        raise ValueError(f"{replacement['name']} changed during installation ({problem or 'staged copy'}).")
+    destination.rename(previous)
+    staged.rename(destination)
 
 
 def record_get_installs(data, installed, mac):
@@ -317,23 +463,6 @@ def record_get_installs(data, installed, mac):
         except (AttributeError, ValueError, KeyError, IndexError, TypeError):
             return
         cleanup.record(data, "brew-formula", [name])
-
-
-def install_checkout(destination, git, upstream, revision):
-    if os.path.lexists(destination):
-        version = subprocess.check_output([git, "-C", destination, "rev-parse", "HEAD"], text=True).strip()
-        if version != revision:
-            raise ValueError(f"Existing managed checkout differs from the pinned revision: {destination.name}")
-        return
-    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
-        checkout = Path(temp) / "checkout"
-        subprocess.run([git, "init", "-q", checkout], check=True)
-        # Quiet: a few MB in seconds; Git's own errors still show.
-        print(f"Downloading {destination.name}...", flush=True)
-        subprocess.run([git, "-C", checkout, "fetch", "--quiet", "--depth=1",
-                        upstream, revision], check=True)
-        subprocess.run([git, "-C", checkout, "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
-        checkout.rename(destination)
 
 
 def digest(content):
@@ -582,7 +711,7 @@ def fingerprint(value):
     return None if value is None else [digest(value[0]), value[1]]
 
 
-def transaction_record(backup, changes, profiles):
+def transaction_record(backup, changes, profiles, checkouts=()):
     entries = []
     for path, before, after in changes:
         entries.append({
@@ -590,7 +719,41 @@ def transaction_record(backup, changes, profiles):
             "before": None if before is None else [base64.b64encode(before[0]).decode("ascii"), before[1]],
             "after": fingerprint(after),
         })
-    return json.dumps({"backup": str(backup), "entries": entries, "profiles": profiles}).encode()
+    keys = ("name", "path", "staged", "previous", "before", "after")
+    return json.dumps({"backup": str(backup), "entries": entries, "profiles": profiles,
+                       "checkouts": [{key: replacement[key] for key in keys} for replacement in checkouts]}).encode()
+
+
+def recover_checkouts(entries, allowed_paths, dry_run):
+    """Put back each checkout the journal says was being replaced, using only
+    the renamed folders: no network and no Git. Returns what needs review."""
+    conflicts = []
+    for entry in reversed(entries):
+        path, staged, previous = (Path(entry[key]) for key in ("path", "staged", "previous"))
+        if entry["name"] not in CHECKOUT_ENTRY or (path, staged, previous) != checkout_paths(
+                path.parent, entry["name"]) or not {path, staged, previous} <= allowed_paths or \
+                not all(dependencies.COMMIT.fullmatch(str(entry[key])) for key in ("before", "after")):
+            raise ValueError("The recovery journal contains an unexpected path.")
+        head = dependencies.checkout_head
+        if not os.path.lexists(previous) and head(path) == entry["before"]:
+            action = None  # Not swapped yet: only the staged copy goes.
+        elif os.path.lexists(previous) and head(previous) == entry["before"] and (
+                not os.path.lexists(path) or head(path) == entry["after"]):
+            action = "swap"
+        else:
+            conflicts.append(str(path))
+            continue
+        if dry_run:
+            if action:
+                print(f"Would put back {entry['name']} at {entry['before'][:12]}")
+            continue
+        discard(staged)
+        if action:
+            if os.path.lexists(path):
+                path.rename(staged)  # The copy this run downloaded.
+            previous.rename(path)
+            discard(staged)
+    return conflicts
 
 
 def recover_transaction(record, pending, allowed_paths, dry_run):
@@ -614,6 +777,7 @@ def recover_transaction(record, pending, allowed_paths, dry_run):
             print(f"Would {'restore' if original else 'remove'} {path}")
         for profile, _, _ in record.get("profiles", []):
             print(f"Would check and restore the Terminal font in {profile!r}.")
+        conflicts += recover_checkouts(record.get("checkouts", []), allowed_paths, True)
         if conflicts:
             print("Needs manual review:", ", ".join(conflicts))
         return
@@ -628,6 +792,7 @@ def recover_transaction(record, pending, allowed_paths, dry_run):
                 set_profile_font(profile, before)
             elif current != before:
                 conflicts.append(f"Terminal profile {profile!r}")
+    conflicts += recover_checkouts(record.get("checkouts", []), allowed_paths, False)
     if conflicts:
         raise ValueError(f"Changed after interruption: {', '.join(conflicts)}. Review {record['backup']}.")
     write(pending, None)
@@ -1190,6 +1355,7 @@ def main():
         allowed.update(data / "original" / source for source in FILES.values())
         allowed.update((state, font_record, home / IMPORTED))
         allowed.update(powershell_setup.allowed_paths(home, data))
+        allowed.update(path for name in CHECKOUT_ENTRY for path in checkout_paths(data, name))
         interactive = sys.stdin.isatty() and sys.stdout.isatty()
         interrupted = snapshot(pending)
         if interrupted:
@@ -1211,6 +1377,8 @@ def main():
         if args.command == "recover":
             print("No interrupted configuration write to recover.")
             return
+        if not args.dry_run:
+            settle_checkouts(data)
         manifest = snapshot(state)
         previous = read_manifest(manifest)
         if args.command is None and previous and not args.dry_run and not args.yes and sys.stdin.isatty() and sys.stdout.isatty():
@@ -1327,6 +1495,7 @@ def main():
             shortcut_rows(mac, "extras.zsh")
         reason = "pre-restore" if args.command == "uninstall" else "pre-update" if manifest else "pre-install"
         backup = save_recovery_copy(home, originals, data, reason) if make_backup else None
+        replacements = []
         if args.command != "uninstall":
             cleanup.start(data, first_install=not manifest)
             record_get_installs(data, args.installed_by_get, mac)
@@ -1342,7 +1511,8 @@ def main():
                         raise KeyboardInterrupt from error
                     print(f"iTerm2 setup failed. Continuing with the shell configuration. {error}", file=sys.stderr)
             cancel_hint("Setting up required tools")
-            install_dependencies(data, args.with_tools, POWERSHELL_FORMULAE if powershell_plan.enabled and mac else ())
+            replacements = install_dependencies(data, args.with_tools,
+                                                POWERSHELL_FORMULAE if powershell_plan.enabled and mac else ())
         if args.command != "uninstall":
             # What the new shell will find, also with --skip-deps (#75): Zsh
             # must start, or the configuration is not written; optional parts
@@ -1372,12 +1542,14 @@ def main():
         after_state = (json.dumps(updated).encode(), 0o600) if updated else None
         if manifest != after_state:
             changes.append((state, manifest, after_state))
-        if changes or profiles:
+        if changes or profiles or replacements:
             cancel_hint("Restoring your shell configuration" if args.command == "uninstall" else "Setting up your shell")
             backup = backup or save_recovery_copy(home, originals, data, reason)
-            journal = transaction_record(backup, changes, profiles)
+            journal = transaction_record(backup, changes, profiles, replacements)
             try:
                 write(pending, (journal, 0o600))
+                for replacement in replacements:
+                    swap_checkout(replacement)
                 for path, before, after in changes:
                     if snapshot(path) != before:
                         raise ValueError(f"File changed during installation: {path}")
@@ -1392,6 +1564,12 @@ def main():
                     with finish_rollback():
                         recover_transaction(json.loads(journal), pending, allowed, False)
                 raise
+            for replacement in replacements:
+                print(f"Updated {replacement['name']} to {replacement['after'][:12]}.")
+                try:
+                    discard(Path(replacement["previous"]))  # The transaction committed.
+                except OSError:
+                    pass  # settle_checkouts removes it next time.
         if args.command == "uninstall":
             (data / "version").unlink(missing_ok=True)  # SSC is no longer installed.
         iterm2_status = None

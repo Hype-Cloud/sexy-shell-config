@@ -4,16 +4,19 @@
     "oh-my-zsh": {
       "source": "https://github.com/ohmyzsh/ohmyzsh.git",
       "commit": "d745fbf3bd49a5038e089d7d343ca89db0cbaaff",
+      "replaces": [],
       "systems": ["macos", "linux"]
     },
     "powerlevel10k": {
       "source": "https://github.com/romkatv/powerlevel10k.git",
       "commit": "35833ea15f14b71dbcebc7e54c104d8d56ca5268",
+      "replaces": [],
       "systems": ["linux"]
     },
     "fzf-legacy": {
       "source": "https://github.com/junegunn/fzf.git",
       "commit": "d7d2ac39513f2068f70fbe717d212c9bce8750ed",
+      "replaces": [],
       "systems": ["linux"]
     }
   },

@@ -19,7 +19,7 @@ flowchart LR
 
 | Key | Holds | Used by |
 | --- | --- | --- |
-| `checkouts` | `oh-my-zsh`, `powerlevel10k`, `fzf-legacy`: GitHub source, full commit, systems | `install.py` `install_pinned`, into SSC's data folder |
+| `checkouts` | `oh-my-zsh`, `powerlevel10k`, `fzf-legacy`: GitHub source, full commit, the commits SSC shipped earlier that it may replace (`replaces`), systems | `install.py` `install_pinned`, into SSC's data folder |
 | `artifacts.fastfetch-deb` | Version, and per CPU (`x86_64`, `aarch64`) the release URL and SHA-256 | `install.py` `install_fastfetch_deb` |
 | `packages.homebrew` | `required`, `tools` (`--with-tools`), `powershell` (`--powershell`) | `install.py` `install_brew_dependencies` |
 | `packages.apt` | `required`, `tools` (`--with-tools`) | `install.py` `install_apt_dependencies` |
@@ -34,7 +34,7 @@ Two questions, answered apart: who manages the version, and who installed it. In
 
 | Kind | Examples | Version | Installed by | Removal |
 | --- | --- | --- | --- | --- |
-| SSC's own pins | Oh My Zsh; Powerlevel10k and the legacy fzf integration on Linux | The manifest's commit; `install_checkout` refuses a checkout at another commit | SSC, in its data folder | Restore leaves them and names the folder |
+| SSC's own pins | Oh My Zsh; Powerlevel10k and the legacy fzf integration on Linux | The manifest's commit. A checkout at a commit in `replaces` that SSC made and nobody changed is replaced in the configuration transaction ([Replacing a pinned checkout](transactions-and-recovery.md#replacing-a-pinned-checkout)); any other is refused and left as it is | SSC, in its data folder | Restore leaves them and names the folder |
 | Direct download, then a system package | The Fastfetch `.deb` where APT has no Fastfetch (Ubuntu 24.04) | Pinned version and SHA-256 until installed; then dpkg and the user | SSC, recorded as APT with `source: official .deb` | Listed like an APT package ([Cleanup](cleanup.md)) |
 | Native packages | Homebrew formulae, APT packages, WinGet packages | The package manager and the user; SSC names no version | SSC only where its inventory records it | Listed, never removed by SSC |
 | System prerequisites | Homebrew, Apple's Command Line Tools, Python for the installer, curl, CA certificates, WSL, App Installer | The system and the user | `get.sh` records Homebrew, the Command Line Tools and Python when it installed them | Listed; the installer's Python and Zsh are protected |
@@ -95,8 +95,10 @@ Limits: the check sees the PATH the installer and Homebrew give, not folders tha
 
 ## Observation
 
-`python3 dependencies.py observe` (in a checkout, or `~/.local/share/ssc/installer/` after an installation) prints JSON: the last capability check, each checkout against its pin (`pinned`, `different`, `absent`, `link` or `unknown`), each package's installed version and whether SSC's inventory records installing it, the Fastfetch `.deb`, and for Zsh, Git, curl, fzf, eza, zoxide, Fastfetch, Python, `pwsh` and Oh My Posh where the command comes from (`homebrew`, `system`, `local`, `home`, `snap`, `other`) and the CPUs its program header names. It reads files and Homebrew's `opt` links, and on Linux asks `dpkg-query`; it runs none of the tools, uses no network, writes nothing, keeps nothing and prints no path. Without a readable inventory, "installed by SSC" is `null` (unknown), not `false`. Observations are not cleanup records and change no removal decision.
+`python3 dependencies.py observe` (in a checkout, or `~/.local/share/ssc/installer/` after an installation) prints JSON: the last capability check, each checkout against its pin (`pinned`, `earlier` for a commit in `replaces`, `different`, `absent`, `link` or `unknown`), each package's installed version and whether SSC's inventory records installing it, the Fastfetch `.deb`, and for Zsh, Git, curl, fzf, eza, zoxide, Fastfetch, Python, `pwsh` and Oh My Posh where the command comes from (`homebrew`, `system`, `local`, `home`, `snap`, `other`) and the CPUs its program header names. It reads files and Homebrew's `opt` links, and on Linux asks `dpkg-query`; it runs none of the tools, uses no network, writes nothing, keeps nothing and prints no path. Without a readable inventory, "installed by SSC" is `null` (unknown), not `false`. Observations are not cleanup records and change no removal decision.
 
 ## Changing a value
 
-Change it in `dependencies.json` only, in a reviewed PR of its own with the upstream release, the new commit or checksum and CI evidence, and change `test_the_values_are_the_ones_ssc_used_before_the_manifest` on purpose. A new pin for a checkout needs the migration of existing checkouts first (#76): `install_checkout` refuses one at another commit. Tests fail when `get.sh` or `get.ps1` no longer match.
+Change it in `dependencies.json` only, in a reviewed PR of its own with the upstream release, the new commit or checksum and CI evidence, and change `test_the_values_are_the_ones_ssc_used_before_the_manifest` on purpose. Tests fail when `get.sh` or `get.ps1` no longer match.
+
+For a new checkout pin, put the commit SSC shipped until then into that checkout's `replaces` and the new one into `commit`. Keep every earlier commit a release shipped in `replaces`, so a computer that skipped a release is replaced too. A checkout at a commit that is not listed is refused, never reset. v0.1.0 to v1.1.0 shipped the same three commits as today, so `replaces` is empty until the first bump.
