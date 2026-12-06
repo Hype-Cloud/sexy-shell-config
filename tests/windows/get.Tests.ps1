@@ -40,6 +40,14 @@ Describe 'Invoke-NativeConsole argument quoting (PowerShell 5.1 bug)' {
     }
 }
 
+Describe 'Get-Sha256' {
+    It 'matches Get-FileHash' {
+        $file = Join-Path $TestDrive 'sample.bin'
+        [IO.File]::WriteAllBytes($file, [byte[]](0..255))
+        Get-Sha256 $file | Should -BeExactly (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+}
+
 Describe 'ConvertFrom-WslList' {
     It 'reads rows by shape, whatever the header language' {
         $rows = @(ConvertFrom-WslList @('  NAME      ZUSTAND      VERSION', '* Ubuntu    Running      2', '  Debian    Stopped      1'))

@@ -345,6 +345,13 @@ param(
         [IO.File]::WriteAllText($recordPath, (ConvertTo-Json -InputObject $Record -Depth 4), (New-Object Text.UTF8Encoding $false))
     }
 
+    # .NET directly: Get-FileHash comes from a script module that Windows
+    # PowerShell 5.1 cannot load when started from PowerShell 7 (inherited PSModulePath).
+    function Get-Sha256([string]$Path) {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $stream = [IO.File]::OpenRead($Path)
+        try { return (($sha.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') }) -join '') } finally { $stream.Dispose(); $sha.Dispose() }
+    }
     function Get-FontFolder { return Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts' }
     function Test-FontsPresent {
         foreach ($font in $fonts) {
@@ -366,7 +373,7 @@ param(
             $archive = Join-Path $temp 'ssc.tar.gz'
             $ProgressPreference = 'SilentlyContinue'
             Invoke-WebRequest -Uri "$releaseUrl/ssc-$version.tar.gz" -OutFile $archive -UseBasicParsing -TimeoutSec 120
-            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $archiveSha256.ToUpperInvariant()) {
+            if ((Get-Sha256 $archive) -ne $archiveSha256.ToLowerInvariant()) {
                 throw 'The SSC archive does not match its checksum; no font was installed.'
             }
             $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
