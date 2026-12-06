@@ -1,4 +1,4 @@
-# Sexy Shell Config (SSC) installer bootstrap for Windows (draft, issue #6).
+# Sexy Shell Config (SSC) installer bootstrap for Windows (issues #6 and #38).
 #
 #   irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.ps1 | iex
 #
@@ -243,27 +243,41 @@ param(
     }
 
     # The command Windows runs once at the next sign-in (RunOnce: at most 260
-    # characters). Readable on purpose: no encoded command and no execution
-    # policy option. It downloads the same pinned release get.ps1 again, like
-    # the command the user ran, and continues with -Resume.
-    function Get-ResumeCommand([string]$Url, [string]$Name) {
-        $start = 'powershell.exe -NoExit -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol=3072; ' +
-            "& ([scriptblock]::Create((irm $Url -UseBasicParsing))) -Resume"
-        # Without a name that does not fit, get.ps1 asks for the distribution again.
-        if ($Name -and ("$start -Distribution $Name`"").Length -le 260) { return "$start -Distribution $Name`"" }
-        return "$start`""
+    # characters, so the chosen distribution waits in a file instead; see
+    # Set-ResumeAfterReboot). Readable on purpose: no encoded command and no
+    # execution policy option. It downloads the same pinned release get.ps1
+    # again, like the command the user ran, and continues with -Resume.
+    function Get-ResumeCommand([string]$Url) {
+        return 'powershell.exe -NoExit -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol=3072; ' +
+            "& ([scriptblock]::Create((irm $Url -UseBasicParsing))) -Resume`""
     }
 
     # Adapted from Microsoft's Set-ResumeAfterReboot and Clear-ResumeAfterReboot:
     # the same per-user RunOnce value (no administrator rights; Windows removes
     # it when it runs it), but only with consent, without Windows Terminal as a
     # requirement, and without -ExecutionPolicy Bypass or -EncodedCommand.
-    function Set-ResumeAfterReboot([string]$Command) {
+    # The distribution chosen before the restart is kept in SSC's folder
+    # (resume-distribution) and read back by -Resume.
+    function Set-ResumeAfterReboot([string]$Command, [string]$Name) {
         if (-not (Test-Path -LiteralPath $runOnce)) { New-Item -Path $runOnce -Force | Out-Null }
+        if ($Name) {
+            New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
+            [IO.File]::WriteAllText((Join-Path $stateFolder 'resume-distribution'), $Name)
+        }
         Set-ItemProperty -Path $runOnce -Name $resumeName -Value $Command -Force
     }
     function Clear-ResumeAfterReboot {
         Remove-ItemProperty -Path $runOnce -Name $resumeName -ErrorAction SilentlyContinue
+        if ($stateFolder) {
+            Remove-Item -LiteralPath (Join-Path $stateFolder 'resume-distribution') -Force -ErrorAction SilentlyContinue
+        }
+    }
+    # The distribution Set-ResumeAfterReboot kept; empty when there is none or
+    # it is not a valid name.
+    function Get-ResumeDistribution {
+        try { $name = [IO.File]::ReadAllText((Join-Path $stateFolder 'resume-distribution')).Trim() } catch { return '' }
+        if ($name -match '^[A-Za-z0-9._-]+$') { return $name }
+        return ''
     }
 
     # Adapted from Microsoft's Install-WslPlatform: asks first, installs only
@@ -291,8 +305,10 @@ param(
             return Stop-Ssc "WSL could not be installed (exit code $code). Read the messages above, then run SSC again."
         }
         Say 'WSL is installed. Windows needs a restart to finish.' Green
-        if (Read-YesNo 'Continue the SSC setup automatically after the restart, when you sign in?' $true) {
-            Set-ResumeAfterReboot (Get-ResumeCommand "$releaseUrl/get.ps1" $Name)
+        # Offered only when the command fits RunOnce's 260 characters.
+        $command = Get-ResumeCommand "$releaseUrl/get.ps1"
+        if ($command.Length -le 260 -and (Read-YesNo 'Continue the SSC setup automatically after the restart, when you sign in?' $true)) {
+            Set-ResumeAfterReboot $command $Name
             Say 'SSC starts again once after you sign in. To cancel that, run this command with -Restore.' DarkGray
         } else {
             Say 'After the restart, run the same SSC command again.'
@@ -1292,6 +1308,8 @@ param(
     }
     $stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
     $recordPath = Join-Path $stateFolder 'windows.json'
+    # The distribution chosen before the restart (RunOnce has no room for it).
+    if ($Resume -and -not $Distribution) { $Distribution = Get-ResumeDistribution }
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     if ($Restore) { return Restore-WindowsSetup }
     # A continuation after the restart, or one left from before: never twice.
