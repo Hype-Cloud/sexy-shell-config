@@ -24,9 +24,10 @@ for your administrator password.
 1. **Asks its questions first:** Nano as your default terminal editor, iTerm2
    (Mac, only if it is missing, default No), Apple's Command Line Tools (Mac,
    first installation, only if they are missing), Touch ID for sudo (see
-   below) and Homebrew (Mac, only if it is missing). Before the Touch ID
-   question SSC downloads the release archive and checks its SHA-256; nothing
-   from it runs before that check.
+   below, from the next release) and Homebrew (Mac, only if it is missing).
+   Then SSC downloads the release archive and checks its SHA-256, before any
+   of the following steps; nothing from the archive runs before that check.
+   (v1.1.0 does steps 2 to 4 before the download.)
 2. **Homebrew (Mac):** downloads Homebrew's official package and installs it
    only after macOS accepts it as notarized and Homebrew's Developer ID
    (927JGANW46) signed it. macOS may ask for your administrator password;
@@ -49,8 +50,7 @@ for your administrator password.
    password once, at the end.
 4. **Python:** if no Python 3.9+ works, SSC installs it with Homebrew on macOS
    or offers to install it with APT on Ubuntu and Debian.
-5. **SSC itself:** downloads the release archive the installer was built for,
-   checks its SHA-256, asks whether to keep your aliases (only if your
+5. **SSC itself,** from the archive checked in step 1: asks whether to keep your aliases (only if your
    `~/.zshrc` has some, see [Your aliases from before SSC](USAGE.md#your-aliases-from-before-ssc)),
    backs up your existing shell configuration, installs the shell tools, and
    writes the configuration.
@@ -63,6 +63,8 @@ and not used. iTerm2 ships one Universal app.
 SSC does not require changes to macOS security settings.
 
 ### Touch ID for sudo (Mac)
+
+Comes with the next release; v1.1.0 does not ask about it.
 
 On a first installation at a terminal, SSC asks **Enable Touch ID for sudo?
 [y/N]**, but only when Apple's LocalAuthentication says this Mac can use
@@ -103,10 +105,10 @@ What the checks mean:
 
 - `get.sh` contains the SHA-256 of the release archive it was built for. It
   checks the downloaded SSC archive before running anything from it, and stops
-  if it does not match. The steps before that download (Homebrew, Apple's
-  Command Line Tools and Python on a Mac, Python on Linux) have run already;
-  they come from Homebrew, Apple and your distribution, and Homebrew's package
-  has its own signature check.
+  if it does not match. From the next release, this happens before Homebrew,
+  Apple's Command Line Tools and Python are installed; in v1.1.0 those steps
+  run first. They come from Homebrew, Apple and your distribution, and
+  Homebrew's package has its own signature check.
 - A checksum shows that a file is intact and matches the expected hash. When
   the checksums come from the same release as the file, they are not an
   independent proof of who published it.
@@ -185,8 +187,10 @@ Each folder holds the managed files (`home/`, with
 them (`ssc-data/`), `backup.json` with the original permissions, and a
 `README.txt` that explains how to go back to that configuration by hand.
 Backups stay on your computer, are private to your user and never include your
-shell history or `~/.zshrc.local`. If a backup cannot be written, nothing is
-changed.
+shell history or `~/.zshrc.local`. If a backup cannot be written, SSC changes
+none of your shell configuration. What the installer did before that backup
+(Homebrew, Apple's Command Line Tools, Python, Touch ID for sudo) is not part
+of it and stays; see [What the installer does](#what-the-installer-does).
 
 ## Restore
 
