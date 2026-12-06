@@ -9,6 +9,8 @@ candidates of v1.0.0; later changes before the release were covered by the
 automated tests. The detailed record is in
 [issue #3](https://github.com/Hype-Cloud/sexy-shell-config/issues/3).
 
+To help test a later pre-release, see [Testing a pre-release](BETA_TESTING.md).
+
 ## macOS on Apple Silicon (primary platform)
 
 **Tested by hand on real Macs**

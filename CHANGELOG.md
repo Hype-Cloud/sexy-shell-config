@@ -147,6 +147,12 @@ computer is sent.
   version, pointing to `ssc-restore` first.
 - [Installation](docs/INSTALLATION.md#pre-releases-for-testing) has the
   versioned commands for testers and the way back to the latest release.
+- [Testing a pre-release](docs/BETA_TESTING.md) is the testers' checklist:
+  eleven scenarios with what should happen, what never to share, and a
+  **Pre-release feedback** issue form that asks for the version, scenario,
+  system and CPU.
+- [SECURITY.md](SECURITY.md) says how to report a security problem privately,
+  what to report here and what belongs to the tools SSC installs.
 
 ### Touch ID for sudo (#34)
 
