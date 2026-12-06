@@ -207,19 +207,13 @@ function global:ll { 'mine' }
 Set-Alias -Name o -Value Get-Location -Scope Global
 Import-Module SscLater
 $SscTestResult.Loaded = $SscTestResult.Functions
-$SscTestResult.Subscribed = @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdle -ErrorAction Ignore).Count
-$SscTestResult.VarBefore = [bool](Get-Variable -Name SscIdleShortcuts -Scope Global -ErrorAction Ignore)
-$SscTestResult.TextSame = if ($SscTestResult.VarBefore) { (Get-Item -LiteralPath Function:l).ScriptBlock.ToString() -ceq $global:SscIdleShortcuts['l'] } else { 'no variable' }
-$SscTestResult.Filter = @(Get-Command -Name l -All -ErrorAction Ignore | Where-Object { $_.CommandType -in 'Cmdlet', 'Application', 'ExternalScript' }).Count
 '@ + "`n" + $RaiseIdle + "`n" + @'
-$SscTestResult.JobState = @(Get-Job -Name PowerShell.OnIdle -ErrorAction Ignore | ForEach-Object { "$($_.State) $($_.HasMoreData)" })
 $SscTestResult.L = (Get-Command l).CommandType.ToString()
 $SscTestResult.Docs = try { docs } catch { "SSC docs: $_" }
 $SscTestResult.List = ll
 $SscTestResult.O = (Get-Command o).CommandType.ToString()
 $SscTestResult.Left = @(Get-Command -CommandType Function -Name ssc, status, logo, la, o -ErrorAction Ignore | ForEach-Object Name)
 '@)
-        Write-Host ($run.Result | ConvertTo-Json -Depth 4)
         $run.Errors | Should -BeNullOrEmpty
         $run.Output | Should -BeNullOrEmpty
         @($run.Result.Loaded | Sort-Object) | Should -Be @($Shortcuts | Sort-Object)

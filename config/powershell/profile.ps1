@@ -219,7 +219,10 @@ function Remove-SscHidingShortcut([hashtable]$Defined) {
         if (-not $function -or $function.ScriptBlock.ToString() -ne $Defined[$name]) { continue }
         $hidden = Get-Command -Name $name -All -ErrorAction Ignore |
             Where-Object { $_.CommandType -in 'Cmdlet', 'Application', 'ExternalScript' }
-        if ($hidden) { Remove-Item -Path "Function:global:$name" }
+        # Not "Function:global:$name": Remove-Item finds a function by a
+        # scope-qualified path but then removes nothing, without an error.
+        # The plain name is the function found above.
+        if ($hidden) { Remove-Item -LiteralPath "Function:$name" }
     }
 }
 
