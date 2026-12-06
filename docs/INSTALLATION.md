@@ -7,13 +7,19 @@
 | System | Notes |
 | --- | --- |
 | **macOS on Apple Silicon** (M1 or later) | Primary platform. An administrator account, if Homebrew or the optional Command Line Tools are installed. |
-| **Ubuntu or Debian** (x86-64) | Uses the distribution's APT packages. `sudo` is used for APT when packages are missing. |
+| **Ubuntu or Debian** (64-bit, x86-64 or ARM64) | Uses the distribution's APT packages. `sudo` is used for APT when packages are missing. ARM64 is covered by automated tests only. |
 | **Windows with WSL2** (Ubuntu or Debian, x86-64) | As above, inside WSL. For icons, set the font in Windows Terminal ([how](USAGE.md#fonts-and-terminals)). |
 
-Intel Macs and ARM64 Linux are not supported. The one-line installer needs
+Intel Macs and 32-bit systems are not supported. The one-line installer needs
 `bash` and `curl`. macOS includes `curl`; if Ubuntu or Debian (also in
 WSL) does not have it, install it first with `sudo apt-get install curl`. Zsh does not need to be installed: SSC
 installs it with APT and never changes your login shell.
+
+SSC sets up Zsh's startup files in your home folder (`~/.zshrc` and
+`~/.zprofile`). If Zsh reads them from another folder (`ZDOTDIR`, exported or
+set in `~/.zshenv`), SSC would not load there, so the installer says so and
+stops before it asks or changes anything. VS Code's terminal, which sets a
+temporary `ZDOTDIR` of its own, is fine. Restore works either way.
 
 *Zero prerequisites* means there are no tools to install by hand first. It
 does not mean zero dependencies: SSC installs what it needs, and macOS may ask
@@ -23,10 +29,12 @@ for your administrator password.
 
 1. **Asks its questions first:** Nano as your default terminal editor, iTerm2
    (Mac, only if it is missing, default No), Apple's Command Line Tools (Mac,
-   first installation, only if they are missing), Touch ID for sudo (see
-   below) and Homebrew (Mac, only if it is missing). Before the Touch ID
-   question SSC downloads the release archive and checks its SHA-256; nothing
-   from it runs before that check.
+   first installation, only if they are missing) and PowerShell 7 (first
+   installation, only where `pwsh` is installed, see below). Then SSC
+   downloads the release archive and checks its SHA-256; nothing from the
+   archive runs before that check, and steps 2 to 4 come only after it. Touch
+   ID for sudo (see below) and Homebrew (Mac, only if it is missing) are asked
+   after the check. (v1.1.0 does steps 2 to 4 before the download.)
 2. **Homebrew (Mac):** downloads Homebrew's official package and installs it
    only after macOS accepts it as notarized and Homebrew's Developer ID
    (927JGANW46) signed it. macOS may ask for your administrator password;
@@ -49,8 +57,7 @@ for your administrator password.
    password once, at the end.
 4. **Python:** if no Python 3.9+ works, SSC installs it with Homebrew on macOS
    or offers to install it with APT on Ubuntu and Debian.
-5. **SSC itself:** downloads the release archive the installer was built for,
-   checks its SHA-256, asks whether to keep your aliases (only if your
+5. **SSC itself,** from the archive checked in step 1: asks whether to keep your aliases (only if your
    `~/.zshrc` has some, see [Your aliases from before SSC](USAGE.md#your-aliases-from-before-ssc)),
    backs up your existing shell configuration, installs the shell tools, and
    writes the configuration.
@@ -63,6 +70,8 @@ and not used. iTerm2 ships one Universal app.
 SSC does not require changes to macOS security settings.
 
 ### Touch ID for sudo (Mac)
+
+New in v1.2.0; v1.1.0 does not ask about it.
 
 On a first installation at a terminal, SSC asks **Enable Touch ID for sudo?
 [y/N]**, but only when Apple's LocalAuthentication says this Mac can use
@@ -78,6 +87,41 @@ installations without a terminal are never asked.
   and says how to try again: `ssc touch-id on`.
 - What it changes, and how to undo it: [Touch ID for sudo](USAGE.md#touch-id-for-sudo-macos).
 
+### PowerShell 7 (macOS and Linux)
+
+Zsh stays your shell. Where PowerShell 7 (`pwsh`) is already installed, a
+first installation at a terminal asks **Set up PowerShell 7 as well? [y/N]**.
+So does `ssc update` from an earlier release, once, before it downloads
+anything, and the installer's **Install or update** over an existing
+installation (as the Windows installer runs it in a WSL distribution you
+chose; SSC starts no other distribution to look for PowerShell). With yes,
+the update finishes first and PowerShell 7 is set up
+after it, with its own backup, so a problem there leaves the update in place.
+Without a terminal nothing is asked. SSC never installs PowerShell itself: see
+Microsoft's
+[installation instructions](https://learn.microsoft.com/powershell/scripting/install/installing-powershell).
+On Ubuntu on ARM64, Microsoft's APT repository has no PowerShell package
+(checked for 24.04 and 26.04); its release `.deb` or `.tar.gz` works there, and
+you update it yourself.
+
+- `--powershell` sets it up without asking, `--no-powershell` takes it out
+  again. The choice is remembered, so updates keep it; type
+  `ssc update --powershell` or `ssc update --no-powershell` to change it.
+- SSC copies its PowerShell profile and prompt theme to
+  `~/.local/share/ssc/powershell` and adds a marked block at the top of
+  PowerShell's own profile (`~/.config/powershell/profile.ps1`), after any
+  `using` lines, that loads them. Your lines after the block still win; your
+  own settings go in `profile.local.ps1` next to SSC's profile.
+- The change is part of SSC's backup and rollback like the Zsh files, and
+  `ssc restore` takes the block out again (also without `pwsh`). SSC only
+  changes what is still as it wrote it: an edited block, a changed SSC file or
+  a profile that is a link stays, with a note saying what to do.
+- The prompt comes from Oh My Posh. On a Mac SSC installs it with Homebrew
+  (not with `--skip-deps`). Ubuntu and Debian have no package for it, so
+  PowerShell keeps its own prompt there unless you
+  [install it yourself](https://ohmyposh.dev/docs/installation/linux);
+  everything else works without it.
+
 ### How dependencies are installed
 
 - **macOS:** Homebrew formulae and casks.
@@ -91,22 +135,28 @@ installations without a terminal are never asked.
 
 ## Review the installer before running it
 
-Download `get.sh` from the release, read it, and run `bash get.sh`. You can
-compare it with `SHA256SUMS` from the same release:
+Download `get.sh` and `SHA256SUMS` from the release, check `get.sh` against
+its line in `SHA256SUMS`, read it, and run it:
 
 ```sh
-shasum -a 256 -c SHA256SUMS      # macOS
-sha256sum -c SHA256SUMS          # Linux
+curl -fLO https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh
+curl -fLO https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/SHA256SUMS
+grep ' get.sh$' SHA256SUMS | shasum -a 256 -c    # macOS
+grep ' get.sh$' SHA256SUMS | sha256sum -c        # Linux
+bash get.sh
 ```
+
+`SHA256SUMS` also lists the release archive, so checking the whole file needs
+the archive next to it ([manual installation](#manual-installation-from-a-release-or-checkout)).
 
 What the checks mean:
 
 - `get.sh` contains the SHA-256 of the release archive it was built for. It
   checks the downloaded SSC archive before running anything from it, and stops
-  if it does not match. The steps before that download (Homebrew, Apple's
-  Command Line Tools and Python on a Mac, Python on Linux) have run already;
-  they come from Homebrew, Apple and your distribution, and Homebrew's package
-  has its own signature check.
+  if it does not match. From v1.2.0, this happens before Homebrew,
+  Apple's Command Line Tools and Python are installed; in v1.1.0 those steps
+  run first. They come from Homebrew, Apple and your distribution, and
+  Homebrew's package has its own signature check.
 - A checksum shows that a file is intact and matches the expected hash. When
   the checksums come from the same release as the file, they are not an
   independent proof of who published it.
@@ -122,7 +172,7 @@ Needs Bash and Python 3.9 or later. On a Mac, Homebrew must already be
 installed (`get.sh` installs it for you).
 
 ```sh
-version=v1.1.0
+version=v1.2.0
 curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/ssc-$version.tar.gz"
 curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/SHA256SUMS"
 grep "ssc-$version.tar.gz" SHA256SUMS | shasum -a 256 -c
@@ -163,6 +213,37 @@ to date, it says so. It never runs in the background and does not upgrade
 other software. Afterwards it shows the old and new version and where the
 backup is, or that none was needed.
 
+## Pre-releases for testing
+
+Before some releases, the maintainer may publish a pre-release for testers,
+tagged `vX.Y.Z-beta.N` or `vX.Y.Z-rc.N` and marked as a pre-release on GitHub.
+Neither `ssc-update` nor the update notice offers one, and the `latest` links
+never lead to one: you install it only with its own tag. Use a computer whose
+configuration you can lose, or one with a backup of your own, and read the
+pre-release's notes for what it is meant to test.
+
+Install it, or update an installation to it, with that release's `get.sh`:
+
+```sh
+version=vX.Y.Z-beta.N   # the pre-release's tag
+curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/get.sh"
+curl -fLO "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/SHA256SUMS"
+grep ' get.sh$' SHA256SUMS | shasum -a 256 -c
+bash get.sh            # a first installation
+bash get.sh --update   # an existing installation
+```
+
+While it is installed, `ssc update check` says it is newer than the latest
+release, and `ssc-update` changes nothing. Once a release newer than the
+pre-release is out (`vX.Y.Z` itself is newer than its betas and release
+candidates), the notice offers it and `ssc-update` installs it as usual.
+
+To go back to the latest release before then, type `ssc-restore` first: the
+pre-release's own installer brings back your shell from before SSC. Then
+install the latest release as usual. Always restore first: v1.1.0 and earlier
+installers do not check what is installed, and later ones refuse to install
+over a newer version.
+
 ## Cancel
 
 Press **Ctrl+C**, or type **X** at a question. Once configuration changes have
@@ -185,8 +266,10 @@ Each folder holds the managed files (`home/`, with
 them (`ssc-data/`), `backup.json` with the original permissions, and a
 `README.txt` that explains how to go back to that configuration by hand.
 Backups stay on your computer, are private to your user and never include your
-shell history or `~/.zshrc.local`. If a backup cannot be written, nothing is
-changed.
+shell history or `~/.zshrc.local`. If a backup cannot be written, SSC changes
+none of your shell configuration. What the installer did before that backup
+(Homebrew, Apple's Command Line Tools, Python, Touch ID for sudo) is not part
+of it and stays; see [What the installer does](#what-the-installer-does).
 
 ## Restore
 

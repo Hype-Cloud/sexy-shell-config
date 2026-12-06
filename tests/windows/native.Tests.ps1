@@ -1,0 +1,640 @@
+# Simulated tests (Pester 5) for get.ps1's PowerShell 7 target on Windows and
+# its list of environments (issue #38): the answers the list accepts, WinGet's
+# commands, native architectures, PATH, the block in PowerShell's profile and
+# -Restore. Nothing is installed: WinGet, pwsh and the release archive are
+# mocks. The real installation on x64 and ARM64 runners is in
+# Test-NativePowerShell.ps1.
+#
+#   Invoke-Pester -Path tests/windows/native.Tests.ps1 -Output Detailed
+
+BeforeDiscovery {
+    $cases = @((Get-Content -Raw (Join-Path $PSScriptRoot '..\selection_cases.json') | ConvertFrom-Json).cases | ForEach-Object {
+        @{ Count = [int]$_.count; Answer = [string]$_.answer; Expected = $_.expected }
+    })
+}
+
+BeforeAll {
+    # get.ps1's Invoke-NativeConsole stops when a test reaches it without a mock (no WinGet or WSL changes).
+    $env:SSC_TEST_SANDBOX = '1'
+    $path = Join-Path $PSScriptRoot '..\..\get.ps1'
+    $tokens = $null; $errors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path), [ref]$tokens, [ref]$errors)
+    if ($errors) { throw "get.ps1 does not parse: $($errors[0].Message)" }
+    $functions = $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)
+    foreach ($function in $functions) { . ([scriptblock]::Create($function.Extent.Text)) }
+
+    # The values get.ps1 sets before its functions run.
+    $script:version = 'v9.9.9'
+    $script:releaseUrl = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/download/v9.9.9'
+    $script:resumeName = 'SexyShellConfigResume'
+    $script:runOnce = 'HKCU:\Software\SSC-Pester-Native\RunOnce'
+    $script:DryRun = $false
+
+    function New-FakeProgram([string]$Path, [int]$Machine) {
+        $bytes = New-Object byte[] 256
+        $bytes[0] = 0x4D; $bytes[1] = 0x5A
+        [BitConverter]::GetBytes([int]128).CopyTo($bytes, 0x3C)
+        $bytes[128] = 0x50; $bytes[129] = 0x45
+        [BitConverter]::GetBytes([uint16]$Machine).CopyTo($bytes, 132)
+        [IO.File]::WriteAllBytes($Path, $bytes)
+    }
+    # The plan with these commands missing, and these optional tools (-WithTools) missing too.
+    function New-Plan([string[]]$Missing, [string[]]$Extra = @()) {
+        foreach ($package in Get-SscPackageList) {
+            $state = if ($Missing -contains $package.Command) { 'missing' } else { 'present' }
+            [pscustomobject]@{ Package = $package; State = $state; Path = "C:\tools\$($package.Command).exe"; Architecture = 'arm64'; Extra = $false }
+        }
+        foreach ($package in @(Get-SscExtraPackageList | Where-Object { $Extra -contains $_.Command })) {
+            [pscustomobject]@{ Package = $package; State = 'missing'; Path = $null; Architecture = $null; Extra = $true }
+        }
+    }
+}
+
+AfterAll { Remove-Item 'HKCU:\Software\SSC-Pester-Native' -Recurse -Force -ErrorAction SilentlyContinue }
+
+Describe 'The list of environments' {
+    It '<Answer> with <Count> entries selects <Expected>' -ForEach $cases {
+        $result = ConvertFrom-SscSelection $Answer $Count
+        if ($Expected -is [string] -and $Expected -eq 'invalid') {
+            $null -eq $result | Should -BeTrue
+        } elseif ($Expected -is [string] -and $Expected -eq 'cancel') {
+            $null -eq $result | Should -BeFalse
+            @($result).Count | Should -Be 0
+        } else {
+            $null -eq $result | Should -BeFalse
+            @($result) | Should -Be @($Expected | ForEach-Object { [int]$_ })
+        }
+    }
+    It 'asks again after an invalid answer and runs nothing typed' {
+        Mock Write-Host { }
+        Mock Reset-TerminalInputMode { }
+        $script:answers = [Collections.Queue]::new(@('$(Set-Variable pwned 1 -Scope Global)', '9', '3,1'))
+        Mock Read-Host { $script:answers.Dequeue() }
+        # Collected as get.ps1 collects them: a flat list of numbers.
+        $numbers = @(Read-SscSelection @('PowerShell 7 (Windows)', 'Zsh (Ubuntu WSL2)', 'Zsh (Debian WSL2)'))
+        $numbers.Count | Should -Be 2
+        $numbers[0] | Should -Be 1
+        $numbers[1] | Should -Be 3
+        Should -Invoke Read-Host -Times 3 -Exactly
+        Should -Invoke Write-Host -Times 2 -Exactly -ParameterFilter { "$Object" -match 'Enter numbers from the list' }
+        Get-Variable pwned -Scope Global -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+    }
+    It 'cancels at the end of input' {
+        Mock Write-Host { }
+        Mock Reset-TerminalInputMode { }
+        Mock Read-Host { $null }
+        @(Read-SscSelection @('a', 'b')).Count | Should -Be 0
+    }
+    It 'cancels with X' {
+        Mock Write-Host { }
+        Mock Reset-TerminalInputMode { }
+        Mock Read-Host { 'x' }
+        @(Read-SscSelection @('a', 'b')).Count | Should -Be 0
+    }
+    It 'selects one entry as a list of one number' {
+        Mock Write-Host { }
+        Mock Reset-TerminalInputMode { }
+        Mock Read-Host { '2' }
+        $numbers = @(Read-SscSelection @('a', 'b'))
+        $numbers.Count | Should -Be 1
+        $numbers[0] | Should -Be 2
+    }
+    It 'explains the rule for ten or more entries' {
+        Mock Write-Host { }
+        Mock Reset-TerminalInputMode { }
+        Mock Read-Host { '12' }
+        $numbers = @(Read-SscSelection @(1..12 | ForEach-Object { "entry $_" }))
+        $numbers.Count | Should -Be 1
+        $numbers[0] | Should -Be 12
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '12 means entry 12' }
+    }
+}
+
+Describe 'Native architecture' {
+    It 'maps <Native> to <Expected>' -ForEach @(
+        @{ Native = 'AMD64'; Expected = 'x64' }, @{ Native = 'ARM64'; Expected = 'arm64' },
+        @{ Native = 'x86'; Expected = $null }, @{ Native = 'IA64'; Expected = $null }
+    ) {
+        ConvertTo-PackageArchitecture $Native | Should -Be $Expected
+    }
+    It 'reads <Expected> from a program header' -ForEach @(
+        @{ Machine = 0x8664; Expected = 'x64' }, @{ Machine = 0xAA64; Expected = 'arm64' },
+        @{ Machine = 0x014C; Expected = 'x86' }, @{ Machine = 0x01C4; Expected = 'arm' }, @{ Machine = 0x0200; Expected = 'other' }
+    ) {
+        $file = Join-Path $TestDrive "program-$Machine.exe"
+        New-FakeProgram $file $Machine
+        Get-PeArchitecture $file | Should -Be $Expected
+    }
+    It 'reads no architecture from a file that is not a program' {
+        $text = Join-Path $TestDrive 'text.exe'
+        Set-Content $text 'MZ but not really a program'
+        $short = Join-Path $TestDrive 'short.exe'
+        [IO.File]::WriteAllBytes($short, [byte[]](0x4D, 0x5A, 0))
+        Get-PeArchitecture $text | Should -BeNullOrEmpty
+        Get-PeArchitecture $short | Should -BeNullOrEmpty
+        Get-PeArchitecture (Join-Path $TestDrive 'missing.exe') | Should -BeNullOrEmpty
+    }
+    It "finds this Windows's own PowerShell native" {
+        $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        Get-PeArchitecture $windowsPowerShell | Should -Be (ConvertTo-PackageArchitecture (Get-NativeArchitecture))
+    }
+}
+
+Describe 'The packages and their plan' {
+    It 'names exact WinGet IDs with native x64 builds, and ARM64 except for eza' {
+        foreach ($package in Get-SscPackageList) {
+            $package.Id | Should -Match '^[A-Za-z0-9-]+\.[A-Za-z0-9.-]+$'
+            $package.Architectures | Should -Contain 'x64'
+            if ($package.Id -ne 'eza-community.eza') { $package.Architectures | Should -Contain 'arm64' }
+        }
+        (Get-SscPackageList | Where-Object Id -eq 'eza-community.eza').Architectures | Should -Not -Contain 'arm64'
+    }
+    It 'sorts tools into present, foreign, missing and unavailable on ARM64' {
+        Mock Find-SscTool {
+            switch ($Package.Command) {
+                'git' { [pscustomobject]@{ Path = 'C:\git.exe'; Architecture = 'arm64' } }
+                'fzf' { [pscustomobject]@{ Path = 'C:\fzf.exe'; Architecture = 'x64' } }
+                'zoxide' { [pscustomobject]@{ Path = 'C:\zoxide.cmd'; Architecture = $null } }
+                default { $null }
+            }
+        }
+        $plan = @{}
+        foreach ($item in Get-SscToolPlan 'arm64') { $plan[$item.Package.Command] = $item.State }
+        $plan.git | Should -Be 'present'
+        $plan.fzf | Should -Be 'foreign'
+        $plan.zoxide | Should -Be 'present'
+        $plan.pwsh | Should -Be 'missing'
+        $plan.eza | Should -Be 'unavailable'
+        (@(Get-SscToolPlan 'x64') | Where-Object { $_.Package.Command -eq 'eza' }).State | Should -Be 'missing'
+    }
+    It 'adds the optional tools only with -WithTools: exact IDs, native x64 and ARM64, no options' {
+        foreach ($package in Get-SscExtraPackageList) {
+            $package.Id | Should -Match '^[A-Za-z0-9-]+\.[A-Za-z0-9.-]+$'
+            ($package.Architectures -join ',') | Should -Be 'x64,arm64'
+            @($package.Options).Count | Should -Be 0
+            (Get-SscPackageList).Command | Should -Not -Contain $package.Command
+        }
+        Mock Find-SscTool { $null }
+        $script:WithTools = $false
+        @(Get-SscToolPlan 'arm64' | Where-Object { $_.Extra }).Count | Should -Be 0
+        $script:WithTools = $true
+        try { $plan = @(Get-SscToolPlan 'arm64') } finally { $script:WithTools = $false }
+        @($plan | Where-Object { $_.Extra } | ForEach-Object { $_.Package.Command }) -join ',' | Should -Be 'jq,rg,fd,bat,lazygit'
+        @($plan | Where-Object { $_.Extra -and $_.State -ne 'missing' }).Count | Should -Be 0
+        @($plan | Where-Object { -not $_.Extra }).Count | Should -Be @(Get-SscPackageList).Count
+    }
+    It 'installs one package unattended and never upgrades it: exact ID, winget source, native architecture, its own options' {
+        Mock Invoke-NativeConsole { 0 }
+        $fzf = Get-SscPackageList | Where-Object Id -eq 'junegunn.fzf'
+        Install-WinGetPackage 'winget.exe' $fzf 'arm64' | Should -Be 0
+        Should -Invoke Invoke-NativeConsole -Times 1 -ParameterFilter {
+            $FilePath -eq 'winget.exe' -and ($ArgumentList -join ' ') -eq
+                'install --id junegunn.fzf --exact --source winget --architecture arm64 --installer-type portable --no-upgrade --silent --disable-interactivity --accept-package-agreements --accept-source-agreements'
+        }
+        $git = Get-SscPackageList | Where-Object Id -eq 'Git.Git'
+        Install-WinGetPackage 'winget.exe' $git 'x64' | Out-Null
+        Should -Invoke Invoke-NativeConsole -Times 1 -ParameterFilter { ($ArgumentList -join ' ') -match '--architecture x64 --scope user --no-upgrade --silent' }
+    }
+}
+
+Describe 'PATH after installations' {
+    It 'keeps the session entries and their order and adds only new saved ones' {
+        $accented = "C:\Users\Zo$([char]0xEB) N$([char]0x161)\bin"
+        $result = Merge-SscPath 'C:\session;C:\Program Files\Git\cmd;C:\a' 'C:\a\;C:\machine new' "%SystemRoot%\x;$accented;;C:\SESSION"
+        $result | Should -Be ("C:\session;C:\Program Files\Git\cmd;C:\a;C:\machine new;$($env:SystemRoot)\x;$accented")
+    }
+}
+
+Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:archive = Join-Path $env:LOCALAPPDATA 'archive'
+        New-Item -ItemType Directory (Join-Path $archive 'config\powershell') -Force | Out-Null
+        Set-Content (Join-Path $archive 'config\powershell\profile.ps1') '# SSC profile'
+        Set-Content (Join-Path $archive 'config\powershell\ssc.omp.json') '{}'
+        $script:profilePath = Join-Path $env:LOCALAPPDATA 'Documents\PowerShell\profile.ps1'
+        $script:record = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null }
+        $script:DryRun = $false
+        Mock Write-Host { }
+        Mock Get-SscArchive { $script:archive }
+        Mock Update-SscPath { }
+        Mock Get-WinGetPath { 'C:\winget.exe' }
+        Mock Register-WinGet { $null }
+        Mock Read-YesNo { $true }
+        Mock Install-WinGetPackage { 0 }
+        Mock Find-SscTool { [pscustomobject]@{ Path = "C:\tools\$($Package.Command).exe"; Architecture = 'arm64' } }
+        Mock Get-PwshDetails { @{ Architecture = 'arm64'; Profile = $script:profilePath; Policy = 'RemoteSigned' } }
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It 'installs only what is missing, records it and loads SSC from the profile' {
+        Mock Get-SscToolPlan { New-Plan @('oh-my-posh', 'fzf') }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeTrue
+        $result.Configured | Should -BeTrue
+        Should -Invoke Install-WinGetPackage -Times 2 -Exactly
+        Should -Invoke Install-WinGetPackage -Times 1 -ParameterFilter { $Package.Id -eq 'junegunn.fzf' -and $Architecture -eq 'arm64' }
+        Should -Invoke Update-SscPath -Times 1 -Exactly
+        @($record.packages) | Should -Be @('JanDeDobbeleer.OhMyPosh', 'junegunn.fzf')
+        $record.powershell.profile | Should -Be $profilePath
+        $record.powershell.created | Should -BeTrue
+        Get-Content -Raw $profilePath | Should -Match ([regex]::Escape((Get-SscProfileBlock)[2]))
+        Test-Path (Join-Path $stateFolder 'powershell\profile.ps1') | Should -BeTrue
+        Test-Path (Join-Path $stateFolder 'powershell\ssc.omp.json') | Should -BeTrue
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).packages | Should -Be @('JanDeDobbeleer.OhMyPosh', 'junegunn.fzf')
+    }
+    It 'asks nothing and installs nothing when every tool is there' {
+        Mock Get-SscToolPlan { New-Plan @() }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeTrue
+        Should -Invoke Get-WinGetPath -Times 0
+        Should -Invoke Read-YesNo -Times 0
+        Should -Invoke Install-WinGetPackage -Times 0
+    }
+    It 'installs nothing when the list is declined' {
+        Mock Get-SscToolPlan { New-Plan @('pwsh') }
+        Mock Read-YesNo { $false }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeFalse
+        $result.Configured | Should -BeFalse
+        $result.Problems -join ' ' | Should -Match 'declined'
+        Should -Invoke Install-WinGetPackage -Times 0
+        Test-Path $profilePath | Should -BeFalse
+    }
+    It 'offers to register WinGet and stops with guidance when it stays unavailable' {
+        Mock Get-SscToolPlan { New-Plan @('pwsh') }
+        Mock Get-WinGetPath { $null }
+        $result = Install-PowerShellTarget $record 'x64'
+        Should -Invoke Register-WinGet -Times 1 -Exactly
+        $result.Problems -join ' ' | Should -Match 'learn\.microsoft\.com/windows/package-manager/winget'
+        Should -Invoke Install-WinGetPackage -Times 0
+        $result.Ok | Should -BeFalse
+    }
+    It 'does not register WinGet without a yes' {
+        Mock Get-SscToolPlan { New-Plan @('pwsh') }
+        Mock Get-WinGetPath { $null }
+        Mock Read-YesNo { $false }
+        Install-PowerShellTarget $record 'x64' | Out-Null
+        Should -Invoke Register-WinGet -Times 0
+    }
+    It 'reports a failed package, records the others and still sets up the profile' {
+        Mock Get-SscToolPlan { New-Plan @('oh-my-posh', 'fzf', 'zoxide') }
+        Mock Install-WinGetPackage { if ($Package.Id -eq 'junegunn.fzf') { 1603 } elseif ($Package.Id -eq 'ajeetdsouza.zoxide') { -1978335135 } else { 0 } }
+        Mock Find-SscTool { if ($Package.Command -eq 'fzf') { $null } else { [pscustomobject]@{ Path = "C:\tools\$($Package.Command).exe"; Architecture = 'arm64' } } }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeFalse
+        $result.Configured | Should -BeTrue
+        @($result.Problems).Count | Should -Be 1
+        $result.Problems[0] | Should -Match 'fzf could not be installed \(WinGet exit code 1603\)'
+        @($record.packages) | Should -Be @('JanDeDobbeleer.OhMyPosh')
+    }
+    It 'reports what goes wrong with an optional tool as a note and still finishes the target' {
+        Mock Get-SscToolPlan { New-Plan @('fzf') @('jq', 'bat') }
+        Mock Install-WinGetPackage { if ($Package.Id -eq 'jqlang.jq') { 1603 } else { 0 } }
+        Mock Find-SscTool {
+            switch ($Package.Command) {
+                'jq' { $null }
+                'bat' { [pscustomobject]@{ Path = 'C:\tools\bat.exe'; Architecture = 'x64' } }
+                default { [pscustomobject]@{ Path = "C:\tools\$($Package.Command).exe"; Architecture = 'arm64' } }
+            }
+        }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeTrue
+        $result.Configured | Should -BeTrue
+        @($result.Problems).Count | Should -Be 0
+        @($result.Notes).Count | Should -Be 2
+        $result.Notes[0] | Should -Match 'jq could not be installed \(WinGet exit code 1603\)'
+        $result.Notes[1] | Should -Match 'bat at .* is built for x64, not arm64'
+        @($record.packages) | Should -Be @('junegunn.fzf', 'sharkdp.bat')
+    }
+    It 'sets up the profile when only optional tools are missing and the list is declined' {
+        Mock Get-SscToolPlan { New-Plan @() @('rg') }
+        Mock Read-YesNo { $false }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeTrue
+        $result.Configured | Should -BeTrue
+        $result.Notes -join ' ' | Should -Match 'declined the installation, so the optional tools were not installed'
+        Should -Invoke Install-WinGetPackage -Times 0
+    }
+    It 'sets up the profile without WinGet when only optional tools are missing' {
+        Mock Get-SscToolPlan { New-Plan @() @('lazygit') }
+        Mock Get-WinGetPath { $null }
+        Mock Read-YesNo { $false }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeTrue
+        $result.Configured | Should -BeTrue
+        $result.Notes -join ' ' | Should -Match 'WinGet is not available, so the optional tools were not installed'
+        Should -Invoke Register-WinGet -Times 0
+        Should -Invoke Install-WinGetPackage -Times 0
+    }
+    It 'reports an installed tool that is not native' {
+        Mock Get-SscToolPlan { New-Plan @('fastfetch') }
+        Mock Find-SscTool { [pscustomobject]@{ Path = "C:\tools\$($Package.Command).exe"; Architecture = $(if ($Package.Command -eq 'fastfetch') { 'x64' } else { 'arm64' }) } }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeFalse
+        $result.Problems -join ' ' | Should -Match 'Fastfetch at .* is built for x64, not arm64'
+    }
+    It 'does not touch the profile when PowerShell 7 does not start' {
+        Mock Get-SscToolPlan { New-Plan @() }
+        Mock Get-PwshDetails { $null }
+        $result = Install-PowerShellTarget $record 'x64'
+        $result.Configured | Should -BeFalse
+        Test-Path $profilePath | Should -BeFalse
+    }
+    It 'reports an execution policy that blocks the profile, without changing it' {
+        Mock Get-SscToolPlan { New-Plan @() }
+        Mock Get-PwshDetails { @{ Architecture = 'x64'; Profile = $script:profilePath; Policy = 'AllSigned' } }
+        $result = Install-PowerShellTarget $record 'x64'
+        $result.Configured | Should -BeTrue
+        $result.Ok | Should -BeFalse
+        $result.Problems -join ' ' | Should -Match 'execution policy is AllSigned'
+    }
+    It 'records its profile files and leaves one that is not what it wrote' {
+        Mock Get-SscToolPlan { New-Plan @() }
+        $folder = Join-Path $stateFolder 'powershell'
+        New-Item -ItemType Directory $folder -Force | Out-Null
+        Set-Content (Join-Path $folder 'ssc.omp.json') '{"mine": true}'
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Problems -join ' ' | Should -Match 'ssc\.omp\.json is not what SSC wrote'
+        Get-Content -Raw (Join-Path $folder 'ssc.omp.json') | Should -Match 'mine'
+        $saved = Get-Content -Raw $recordPath | ConvertFrom-Json
+        $saved.powershell.files.'profile.ps1' | Should -Be (Get-Sha256 (Join-Path $folder 'profile.ps1'))
+        $saved.powershell.files.'ssc.omp.json' | Should -BeNullOrEmpty
+        # A later version replaces SSC's own file, and only that one.
+        Set-Content (Join-Path $archive 'config\powershell\profile.ps1') '# SSC profile, newer'
+        Install-PowerShellTarget $record 'arm64' | Out-Null
+        Get-Content -Raw (Join-Path $folder 'profile.ps1') | Should -Match 'newer'
+        Get-Content -Raw (Join-Path $folder 'ssc.omp.json') | Should -Match 'mine'
+        @(Get-ChildItem $folder -Filter '*.ssc-new').Count | Should -Be 0
+    }
+    It 'takes its block out of the old profile when PowerShell reads another one now' {
+        Mock Get-SscToolPlan { New-Plan @() }
+        Install-PowerShellTarget $record 'arm64' | Out-Null
+        $old = $profilePath
+        Add-Content -LiteralPath $old 'Set-Alias mine Get-Date'
+        $script:profilePath = Join-Path $env:LOCALAPPDATA 'OneDrive\Documents\PowerShell\profile.ps1'
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeTrue
+        Get-Content -Raw $old | Should -Not -Match ([regex]::Escape((Get-SscProfileBlock)[0]))
+        Get-Content -Raw $old | Should -Match 'Set-Alias mine'
+        Get-Content -Raw $profilePath | Should -Match ([regex]::Escape((Get-SscProfileBlock)[2]))
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).powershell.profile | Should -Be $profilePath
+    }
+    It 'keeps the old profile recorded when its block was changed' {
+        Mock Get-SscToolPlan { New-Plan @() }
+        Install-PowerShellTarget $record 'arm64' | Out-Null
+        $old = $profilePath
+        (Get-Content -Raw $old).Replace('Test-Path', 'Test-Path -PathType Leaf') | Set-Content -LiteralPath $old -NoNewline
+        $script:profilePath = Join-Path $env:LOCALAPPDATA 'OneDrive\Documents\PowerShell\profile.ps1'
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeFalse
+        $result.Problems -join ' ' | Should -Match 'was changed after SSC added it'
+        Test-Path $profilePath | Should -BeFalse
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).powershell.profile | Should -Be $old
+    }
+    It 'changes nothing in a dry run' {
+        Mock Get-SscToolPlan { New-Plan @('pwsh') }
+        $script:DryRun = $true
+        $result = Install-PowerShellTarget $null 'arm64'
+        $script:DryRun = $false
+        Should -Invoke Get-WinGetPath -Times 0
+        Should -Invoke Install-WinGetPackage -Times 0
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'would run: winget install --id Microsoft.PowerShell --exact --source winget --architecture arm64' }
+        Test-Path $stateFolder | Should -BeFalse
+    }
+}
+
+Describe 'WSL distributions in the list (simulated WSL and registry)' {
+    BeforeAll {
+        $script:lxssRoot = 'HKCU:\Software\SSC-Pester-Native\Lxss'
+        $script:supportedIds = @('ubuntu', 'debian')
+        $script:newDistributions = @('Ubuntu', 'Debian')
+        function Add-Registration([string]$Name, [hashtable]$Values = @{}) {
+            $key = Join-Path $lxssRoot ([guid]::NewGuid().ToString('B'))
+            New-Item -Path $key -Force | Out-Null
+            New-ItemProperty -LiteralPath $key -Name DistributionName -Value $Name -PropertyType String | Out-Null
+            foreach ($value in $Values.Keys) {
+                $type = if ($Values[$value] -is [int]) { 'DWord' } else { 'String' }
+                New-ItemProperty -LiteralPath $key -Name $value -Value $Values[$value] -PropertyType $type | Out-Null
+            }
+        }
+    }
+    BeforeEach {
+        Remove-Item $lxssRoot -Recurse -Force -ErrorAction SilentlyContinue
+        Mock Write-Host { }
+        # Starting a distribution is what the list must not do.
+        Mock Get-WslDetails { throw 'a distribution was started' }
+        Mock Invoke-NativeConsole { throw 'a distribution was started' }
+    }
+    AfterAll { Remove-Item $lxssRoot -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'lists them from wsl --list and the registry without starting one' {
+        Mock Get-WslDistributions {
+            foreach ($item in @(@('Ubuntu', $true, 2), @('Fedora', $false, 2), @('mydev', $false, 2),
+                    @('Debian', $false, 2), @('rootonly', $false, 2), @('oldone', $false, 1))) {
+                [pscustomobject]@{ Name = $item[0]; Default = $item[1]; Version = $item[2] }
+            }
+        }
+        Add-Registration 'Ubuntu' @{ DefaultUid = 1000; PackageFamilyName = 'CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc' }
+        Add-Registration 'Fedora' @{ DefaultUid = 1000; Flavor = 'fedora' }
+        Add-Registration 'mydev' @{ DefaultUid = 1000 }
+        Add-Registration 'Debian' @{ PackageFamilyName = 'TheDebianProject.DebianGNULinux_76v4gfsz19hv4' }
+        Add-Registration 'rootonly' @{ DefaultUid = 0; Flavor = 'ubuntu' }
+        Add-Registration 'oldone' @{ DefaultUid = 1000 }
+        $choices = @(Get-WslChoices 'wsl.exe' '')
+        @($choices | ForEach-Object Name) | Should -Be @('Ubuntu', 'mydev', 'Debian')
+        @($choices | ForEach-Object Action) | Should -Be @('check', 'check', 'open')
+        @($choices | ForEach-Object Note) | Should -Be @('', 'system checked when chosen', 'not set up yet')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'Fedora: fedora is not supported' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'rootonly: its default user is root' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'oldone: WSL1' }
+        Should -Invoke Get-WslDetails -Times 0 -Exactly
+    }
+
+    It 'checks a chosen distribution and stops when it is not Ubuntu or Debian' {
+        Mock Get-WslDetails { @{ id = 'alpine'; curl = 'yes' } }
+        $result = Install-WslTarget 'wsl.exe' ([pscustomobject]@{ Name = 'mydev'; Action = 'check' })
+        $result.Ok | Should -BeFalse
+        $result.Status | Should -Be 'unsupported'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'mydev runs alpine; SSC supports Ubuntu and Debian in WSL\. Nothing was changed\.' }
+        Should -Invoke Invoke-NativeConsole -Times 0 -Exactly
+    }
+
+    It 'asks about curl only after the check, for a chosen distribution without it' {
+        Mock Get-WslDetails { @{ id = 'debian'; curl = 'no' } }
+        Mock Read-YesNo { $false }
+        $result = Install-WslTarget 'wsl.exe' ([pscustomobject]@{ Name = 'mydev'; Action = 'check' })
+        $result.Ok | Should -BeFalse
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter { $Prompt -match 'Install curl in mydev' }
+        Should -Invoke Invoke-NativeConsole -Times 0 -Exactly
+    }
+}
+
+Describe "SSC's block in PowerShell's profile" {
+    BeforeEach {
+        $script:file = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '\profile.ps1')
+        $script:backups = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $script:line = (Get-SscProfileBlock)[2]
+    }
+    It 'creates a missing profile and removes it again' {
+        $added = Add-SscProfileBlock $file $backups
+        $added.Created | Should -BeTrue
+        $added.Backup | Should -BeNullOrEmpty
+        [IO.File]::ReadAllText($file) | Should -Be (((Get-SscProfileBlock) -join "`r`n") + "`r`n")
+        Remove-SscProfileBlock $file $true
+        Test-Path $file | Should -BeFalse
+    }
+    It 'goes on top of <Name>, keeps it after the block and restores the exact bytes' -ForEach @(
+        @{ Name = 'a profile with LF lines'; Text = "Set-Alias ll Get-ChildItem`n`$x = 1`n"; Prefix = '' }
+        @{ Name = 'a profile with CRLF lines'; Text = "Set-Alias ll Get-ChildItem`r`n"; Prefix = '' }
+        @{ Name = 'a profile without a final newline'; Text = 'Set-Alias ll Get-ChildItem'; Prefix = '' }
+        @{ Name = 'using statements'; Text = "using namespace System.Text`r`nusing namespace System.IO`r`n[StringBuilder]::new() | Out-Null`r`n"; Prefix = "using namespace System.Text`r`nusing namespace System.IO`r`n" }
+        @{ Name = 'a param block'; Text = "param([switch]`$Quiet)`nWrite-Output 1`n"; Prefix = "param([switch]`$Quiet)`n" }
+        @{ Name = 'code after a param block on the same line'; Text = "param([switch]`$Quiet) Write-Output 1`r`n"; Prefix = "param([switch]`$Quiet)" }
+        @{ Name = 'a param block without a final newline'; Text = "param([switch]`$Quiet)"; Prefix = "param([switch]`$Quiet)" }
+    ) {
+        New-Item -ItemType Directory (Split-Path $file) -Force | Out-Null
+        [IO.File]::WriteAllText($file, $Text)
+        $original = [IO.File]::ReadAllBytes($file)
+        $added = Add-SscProfileBlock $file $backups
+        $added.Created | Should -BeFalse
+        [IO.File]::ReadAllBytes($added.Backup) | Should -Be $original
+        $now = [IO.File]::ReadAllText($file)
+        $now.StartsWith($Prefix + (Get-SscProfileBlock)[0]) | Should -BeTrue
+        $now.EndsWith($Text.Substring($Prefix.Length)) | Should -BeTrue -Because 'the existing settings come after the block'
+        $errors = $null
+        [void][Management.Automation.Language.Parser]::ParseInput($now, [ref]$null, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        Add-SscProfileBlock $file $backups | Should -BeNullOrEmpty
+        Remove-SscProfileBlock $file $false
+        [IO.File]::ReadAllBytes($file) | Should -Be $original
+    }
+    It 'keeps the encoding of <Name>' -ForEach @(
+        @{ Name = 'UTF-16 with a BOM'; Encoding = (New-Object Text.UnicodeEncoding $false, $true) }
+        @{ Name = 'UTF-8 with a BOM'; Encoding = (New-Object Text.UTF8Encoding $true) }
+    ) {
+        New-Item -ItemType Directory (Split-Path $file) -Force | Out-Null
+        $text = "Write-Output 'Gr$([char]0xFC)$([char]0xDF)e'`r`n"
+        [IO.File]::WriteAllBytes($file, [byte[]](@($Encoding.GetPreamble()) + @($Encoding.GetBytes($text))))
+        $original = [IO.File]::ReadAllBytes($file)
+        Add-SscProfileBlock $file $backups | Out-Null
+        $bytes = [IO.File]::ReadAllBytes($file)
+        $preamble = $Encoding.GetPreamble()
+        $bytes[0..($preamble.Length - 1)] | Should -Be $preamble
+        $Encoding.GetString($bytes, $preamble.Length, $bytes.Length - $preamble.Length) | Should -Match ([regex]::Escape($text))
+        Remove-SscProfileBlock $file $false
+        [IO.File]::ReadAllBytes($file) | Should -Be $original
+    }
+    It 'does not change <Name>' -ForEach @(
+        @{ Name = 'a profile in a legacy code page'; Bytes = [byte[]](0x23, 0x20, 0xE9, 0x0D, 0x0A) }
+        @{ Name = 'a profile with a syntax error'; Bytes = [Text.Encoding]::ASCII.GetBytes("function {`r`n") }
+    ) {
+        New-Item -ItemType Directory (Split-Path $file) -Force | Out-Null
+        [IO.File]::WriteAllBytes($file, $Bytes)
+        { Add-SscProfileBlock $file $backups } | Should -Throw
+        [IO.File]::ReadAllBytes($file) | Should -Be $Bytes
+    }
+    It 'never overwrites a profile that changed meanwhile, and leaves no temporary file' {
+        New-Item -ItemType Directory (Split-Path $file) -Force | Out-Null
+        [IO.File]::WriteAllText($file, "Write-Output 1`n")
+        { Write-ProfileText $file 'x' (New-Object Text.UTF8Encoding $false) 'not-its-sha' } | Should -Throw '*changed while SSC was working*'
+        [IO.File]::ReadAllText($file) | Should -Be "Write-Output 1`n"
+        Add-SscProfileBlock $file $backups | Out-Null
+        @(Get-ChildItem (Split-Path $file) -Filter '*.ssc-new').Count | Should -Be 0
+    }
+    It 'does not replace a profile that is a symbolic link' {
+        New-Item -ItemType Directory (Split-Path $file) -Force | Out-Null
+        $target = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.ps1')
+        [IO.File]::WriteAllText($target, "Write-Output 1`n")
+        try { New-Item -ItemType SymbolicLink -Path $file -Target $target -ErrorAction Stop | Out-Null }
+        catch { Set-ItResult -Skipped -Because "symbolic links need Developer Mode or administrator rights: $_"; return }
+        { Add-SscProfileBlock $file $backups } | Should -Throw '*symbolic link*'
+        (Get-Item $file).LinkType | Should -Be 'SymbolicLink'
+        [IO.File]::ReadAllText($target) | Should -Be "Write-Output 1`n"
+    }
+    It 'leaves a profile without the block alone' {
+        New-Item -ItemType Directory (Split-Path $file) -Force | Out-Null
+        [IO.File]::WriteAllText($file, "Write-Output 1`n")
+        Remove-SscProfileBlock $file $false
+        [IO.File]::ReadAllText($file) | Should -Be "Write-Output 1`n"
+    }
+}
+
+Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:DryRun = $false
+        Mock Write-Host { }
+        Mock Invoke-NativeConsole { 0 }
+        $folder = Join-Path $stateFolder 'powershell'
+        New-Item -ItemType Directory $folder -Force | Out-Null
+        foreach ($name in 'profile.ps1', 'ssc.omp.json', 'profile.local.ps1') { Set-Content (Join-Path $folder $name) '#' }
+        $script:profilePath = Join-Path $env:LOCALAPPDATA 'Documents\PowerShell\profile.ps1'
+        New-Item -ItemType Directory (Split-Path $profilePath) -Force | Out-Null
+        [IO.File]::WriteAllText($profilePath, "Set-Alias ll Get-ChildItem`r`n")
+        $added = Add-SscProfileBlock $profilePath (Join-Path $stateFolder 'Backups')
+        $files = @{ 'profile.ps1' = (Get-Sha256 (Join-Path $folder 'profile.ps1')); 'ssc.omp.json' = (Get-Sha256 (Join-Path $folder 'ssc.omp.json')) }
+        Save-SscRecord @{ fonts = @(); profiles = @(); packages = @('JanDeDobbeleer.OhMyPosh', 'junegunn.fzf'); powershell = @{ profile = $profilePath; created = $false; backup = $added.Backup; files = $files } }
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It "removes SSC's block and files, keeps profile.local.ps1 and lists the WinGet packages without removing them" {
+        Restore-WindowsSetup
+        [IO.File]::ReadAllText($profilePath) | Should -Be "Set-Alias ll Get-ChildItem`r`n"
+        Test-Path (Join-Path $stateFolder 'powershell\profile.ps1') | Should -BeFalse
+        Test-Path (Join-Path $stateFolder 'powershell\ssc.omp.json') | Should -BeFalse
+        Test-Path (Join-Path $stateFolder 'powershell\profile.local.ps1') | Should -BeTrue
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  winget uninstall --id junegunn.fzf --exact' }
+        Should -Invoke Invoke-NativeConsole -Times 0
+        Test-Path $recordPath | Should -BeFalse
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'leaves a block changed inside, keeps it in the record and removes it on a later -Restore' {
+        $text = [IO.File]::ReadAllText($profilePath)
+        [IO.File]::WriteAllText($profilePath, $text.Replace((Get-SscProfileBlock)[1], '# my own note'))
+        Restore-WindowsSetup
+        $LASTEXITCODE | Should -Be 1
+        [IO.File]::ReadAllText($profilePath) | Should -Match '# my own note'
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).powershell.profile | Should -Be $profilePath
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'was changed after SSC added it' }
+        [IO.File]::WriteAllText($profilePath, $text)
+        Restore-WindowsSetup
+        $LASTEXITCODE | Should -Be 0
+        [IO.File]::ReadAllText($profilePath) | Should -Be "Set-Alias ll Get-ChildItem`r`n"
+        Test-Path $recordPath | Should -BeFalse
+    }
+    It 'keeps a profile file changed since SSC wrote it, and one SSC did not write' {
+        Set-Content (Join-Path $stateFolder 'powershell\ssc.omp.json') '{"mine": true}'
+        $record = Read-SscRecord
+        $record.powershell.files.Remove('profile.ps1')
+        Save-SscRecord $record
+        Restore-WindowsSetup
+        Test-Path (Join-Path $stateFolder 'powershell\ssc.omp.json') | Should -BeTrue
+        Test-Path (Join-Path $stateFolder 'powershell\profile.ps1') | Should -BeTrue
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'ssc\.omp\.json changed after SSC added it' }
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'keeps what it could not remove in the record and says so' {
+        Mock Remove-Item { throw 'in use' } -ParameterFilter { $LiteralPath -like '*ssc.omp.json' }
+        Restore-WindowsSetup
+        $LASTEXITCODE | Should -Be 1
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).powershell.files.'ssc.omp.json' | Should -Not -BeNullOrEmpty
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'could not remove .*ssc\.omp\.json' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'PowerShell 7 changes are still there' }
+    }
+    It 'changes nothing in a dry run' {
+        $script:DryRun = $true
+        Restore-WindowsSetup
+        $script:DryRun = $false
+        [IO.File]::ReadAllText($profilePath) | Should -Match ([regex]::Escape((Get-SscProfileBlock)[0]))
+        Test-Path (Join-Path $stateFolder 'powershell\profile.ps1') | Should -BeTrue
+        Test-Path $recordPath | Should -BeTrue
+    }
+}

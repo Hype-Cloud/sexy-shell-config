@@ -2,6 +2,152 @@
 
 ## Unreleased
 
+### Windows installer (#6, #38; not in a release yet)
+
+`get.ps1` is in the source and in test builds only. The release workflow does
+not publish it until it has been tested on a real Windows computer and a
+maintainer decides to ship it, so v1.2.0 does not include it.
+
+- `get.ps1` prepares Windows for SSC and hands over to `get.sh` inside WSL2,
+  which stays the only code that configures Zsh. It asks before each change:
+  WSL itself (`wsl.exe` asks for administrator rights), a Ubuntu or Debian
+  distribution, one automatic continuation after a restart, the MesloLGS NF
+  fonts and a Windows Terminal profile. A new distribution is opened once so
+  you create your Linux user; `get.sh` is checked by its SHA-256 before it
+  runs. `get.ps1 -DryRun` changes nothing.
+- `get.ps1 -Restore` undoes only these Windows parts, and only what SSC
+  recorded as its own: a font or Terminal profile that was there before SSC,
+  or that changed since, stays. Inside Linux, `ssc restore` applies as usual.
+- The Windows installer (`get.ps1`) lists what it can configure: PowerShell 7
+  on Windows, and Zsh in each WSL2 Ubuntu or Debian distribution. Pick one or
+  more by number (`1,2`, `1 2`, `12`), `A` for all or `X` to cancel.
+  `-PowerShell` and `-Distribution NAME` choose without the list.
+- PowerShell 7 on Windows needs no WSL. SSC lists the missing tools, and after
+  one yes installs them with WinGet as native builds for the computer's CPU
+  (PowerShell 7, Oh My Posh, Git, Fastfetch, zoxide, fzf, and eza where it has
+  one), for your account where the package allows. It then loads SSC's profile
+  from a marked block at the top of your PowerShell profile, so your own
+  settings still win. `get.ps1 -Restore` removes the block and lists the
+  packages with the command to remove each. WinGet gets `--no-upgrade`, so a
+  tool that is installed but not found on PATH is left as it is (#74).
+- `get.ps1 -WithTools` adds optional tools to PowerShell 7 on Windows, like
+  `--with-tools` on macOS and Linux: jq, ripgrep, fd, bat and lazygit, native
+  x64 and ARM64 builds installed for your account (#67). One that cannot be
+  installed is reported, and the profile is still set up. Python, toilet and
+  Docker are not part of it on Windows.
+- Windows on ARM (ARM64) is supported, for PowerShell 7 and for WSL2 (with
+  Ubuntu and Debian on ARM64). eza has no ARM64 build yet; the profile lists
+  files without it. Tested automatically on x64 and ARM64 runners; not yet on
+  a real computer.
+- SSC's PowerShell files and profile block are written atomically and only
+  when the profile is still what SSC read, so an edit made meanwhile is never
+  overwritten and an interrupted write leaves the old profile. Restore takes
+  out only the block and files exactly as SSC wrote them; anything else stays,
+  restore says so and ends with an error, and a later `-Restore` tries again.
+
+## v1.2.0
+
+SSC can now set up PowerShell 7 next to Zsh on macOS and Linux, installs on
+64-bit ARM Ubuntu and Debian, and can let `sudo` accept Touch ID on a Mac.
+The install command reports a failed download, the installer checks the
+release archive before it installs anything else, and an update stopped at
+any point keeps a working configuration. As before, nothing is downloaded,
+installed or removed without being asked, and nothing about you or your
+computer is sent.
+
+### Installation (#58)
+
+- The install command ends with an error when the download fails, instead of
+  ending without one and running nothing. Same command otherwise:
+  `bash -c "$(curl -fsSL …/get.sh || echo exit 1)"`.
+- Checking `get.sh` before running it checks only its own line of
+  `SHA256SUMS`, so it works without downloading the release archive too.
+- The first commands the installer shows at the end no longer run your own
+  `~/.zshrc.local` or plugins to find them: only SSC's part of `~/.zshrc`
+  runs, and your file is read as text, as for the startup tip. A startup
+  folder that hangs no longer holds up the installer (20 seconds at most).
+
+### Zsh startup folder (#58)
+
+- When Zsh reads its startup files from another folder than your home
+  (`ZDOTDIR`, exported or set in `~/.zshenv`), the installer says so and stops
+  before its first question, instead of installing a configuration Zsh never
+  loads. SSC reads `~/.zshenv` and runs nothing of it. VS Code's terminal,
+  which exports a temporary `ZDOTDIR`, is no longer refused.
+
+### PowerShell 7 on macOS and Linux (#38)
+
+- Where PowerShell 7 (`pwsh`) is installed, the first installation asks
+  whether to set it up too: the same prompt, shortcuts and system overview,
+  loaded from a marked block at the top of PowerShell's own profile, so your
+  settings still win. Zsh stays your shell. `ssc update --powershell` or
+  `--no-powershell` changes the choice later; it is remembered.
+- Updating from an earlier release asks the same question once (#71), and
+  so does the installer's "Install or update" over an existing installation,
+  which is how the Windows installer runs it in a chosen WSL distribution
+  (#70). Yes sets PowerShell 7 up afterwards, as a step of its own: if that
+  step fails, the update stays done and SSC says how to try again.
+- The profile change is part of SSC's usual backup and rollback, and
+  `ssc restore` takes it out again, also without `pwsh`. SSC changes only
+  what is still as it wrote it: an edited block, a changed SSC file or a
+  linked profile stays, with a note.
+- On a Mac, Oh My Posh comes from Homebrew. Ubuntu and Debian have no package
+  for it, so PowerShell keeps its own prompt there unless you install it.
+- If Homebrew cannot install Oh My Posh, the Zsh setup still goes on: SSC
+  installs it on its own after Zsh's packages and says so.
+
+### Dependencies (#74)
+
+- Every pin and package name the installer uses (the Oh My Zsh,
+  Powerlevel10k and fzf commits, the Fastfetch package and its checksums, the
+  Homebrew, APT and WinGet package names) is in one reviewed file,
+  `dependencies.json`, in the release archive. Their values did not change.
+  A damaged file stops install and update before anything changes; restore
+  does not need it.
+- Installing without `--with-tools` upgrades nothing: the setting SSC gave
+  Homebrew for that was not one Homebrew knows, so it now uses Homebrew's
+  documented `HOMEBREW_NO_INSTALL_UPGRADE`.
+- `python3 ~/.local/share/ssc/installer/dependencies.py observe` shows,
+  without changing anything, which versions are installed, whether SSC
+  installed them and where each command comes from. It prints no paths.
+- Before it writes your shell configuration, the installer checks what the
+  new shell will find (#75): Zsh must start, or nothing is changed; fzf's
+  keys, zoxide, eza with icons and the system overview are each tried the way
+  the shell uses them, and any that will not work is named with what to do.
+  One that is installed but broken is left off by the new shell (no `cd`,
+  `ls` or startup errors) until it is updated or replaced. The check only
+  reads and takes a fraction of a second.
+- SSC can now move its own Oh My Zsh, Powerlevel10k and fzf checkouts to a
+  new pinned commit safely (#76). The new commit is downloaded and checked
+  next to the old one and swapped in together with your configuration; a
+  failure or an interruption puts the old one back, also without the
+  network (`ssc-restore` / `install.sh recover`). A checkout that you changed
+  or that SSC did not make is left exactly as it is. This release changes no
+  pin.
+
+### Ubuntu and Debian on ARM64 (#38)
+
+- SSC installs on 64-bit ARM (aarch64) Ubuntu and Debian as on x86-64. Where
+  APT has no Fastfetch (Ubuntu 24.04), it uses the official ARM64 package,
+  verified by its checksum. Tested automatically in Ubuntu 24.04 and 26.04 and
+  Debian 13 containers on native ARM64; not yet by hand or under WSL2.
+- 32-bit systems are refused before anything is installed, also on a 64-bit
+  kernel.
+
+### Pre-releases for testing (#72)
+
+- The release workflow accepts `vX.Y.Z-beta.N` and `vX.Y.Z-rc.N` tags and
+  marks their draft releases as pre-releases, so GitHub's latest release, and
+  with it `ssc update` and the update notice, stays on the last stable version.
+- An installed pre-release is recognized: the update notice and
+  `ssc update check` order versions as beta, then rc, then the release.
+- `ssc update` never steps back to an older release: with a pre-release newer
+  than the latest release it says so and changes nothing. A release's own
+  `get.sh` does the same, and its menu refuses to install over a newer
+  version, pointing to `ssc-restore` first.
+- [Installation](docs/INSTALLATION.md#pre-releases-for-testing) has the
+  versioned commands for testers and the way back to the latest release.
+
 ### Touch ID for sudo (#34)
 
 - `ssc touch-id on` (macOS 14 and later) lets `sudo` accept Touch ID, with
@@ -15,6 +161,21 @@
   `--touch-id` and `--no-touch-id` decide without asking.
 - The installer downloads and verifies the release archive before installing
   Homebrew, so that step can use the archive's `touch_id.sh`.
+- Turning it on or off fails closed (audit SSC-A01, #48): SSC first saves
+  `sudo_local` in `~/SSC Backups` (also when turning it off), checks every
+  read and write of the new file, and writes it as root only if `sudo_local`
+  is still what SSC read, so an edit made meanwhile is never overwritten. Off
+  removes the file only when it is exactly the one SSC created. If the
+  result cannot be confirmed, SSC says what the file holds now and where the
+  copy is.
+
+### Safer updates (audit SSC-A03, #48)
+
+- The installer copy that SSC keeps for `ssc restore` is now swapped under
+  the same lock as the configuration, so two updates at once take turns. If
+  an update stops at any point, even between writing the configuration and
+  recording the new version, the next run keeps the copy that wrote the
+  configuration, so `ssc restore` and later updates can read it.
 
 ## v1.1.0
 

@@ -8,6 +8,22 @@ _ssc_extras=no
 _ssc_platform=$(uname -s)
 _ssc_data="${XDG_DATA_HOME:-$HOME/.local/share}/ssc"  # Oh My Zsh, the installer copy and settings.
 
+# Optional tools the last install or update found installed but not working
+# (#75): their setup below is skipped while the program is unchanged, so an
+# updated or replaced one is tried again. Read only when there is such a list.
+typeset -ga _ssc_off=()
+if [[ -r $_ssc_data/integrations-off ]] && zmodload -F zsh/stat b:zstat 2>/dev/null; then
+  () {
+    local line
+    local -a field changed
+    for line in "${(@f)$(<$_ssc_data/integrations-off)}"; do
+      field=("${(@ps:\t:)line}")
+      (( $#field == 3 )) && [[ -n ${commands[$field[1]]} && ${commands[$field[1]]:A} == "$field[2]" ]] || continue
+      zstat -A changed +mtime -- "$field[2]" 2>/dev/null && [[ $changed[1] == "$field[3]" ]] && _ssc_off+=("$field[1]")
+    done
+  }
+fi
+
 # SSC commands and shortcuts
 #
 # Every SSC command runs through one dispatcher, `sexy-shell-config COMMAND`, with
@@ -371,12 +387,30 @@ _ssc_version() {
   [[ $1 == v(0|[1-9][0-9](#c0,8)).(0|[1-9][0-9](#c0,8)).(0|[1-9][0-9](#c0,8)) ]]
 }
 
-# Whether release $1 is newer than release $2 (both valid): number by number.
+# Whether $1 is a version this computer may have installed: a stable tag, or
+# a pre-release the maintainer published for testing (vX.Y.Z-beta.N or
+# vX.Y.Z-rc.N, like the release workflow). The latest-release check itself
+# only ever accepts stable tags (_ssc_version).
+_ssc_installable() {
+  setopt localoptions extendedglob
+  [[ $1 == v(0|[1-9][0-9](#c0,8)).(0|[1-9][0-9](#c0,8)).(0|[1-9][0-9](#c0,8))(|-(beta|rc).[1-9][0-9](#c0,3)) ]]
+}
+
+# Whether release $1 is newer than release $2 (both valid): number by number,
+# then a pre-release before its release, beta before rc, and by its number.
 _ssc_newer() {
-  local -a a=(${(s:.:)${1#v}}) b=(${(s:.:)${2#v}})
+  local -a a=(${(s:.:)${${1#v}%%-*}}) b=(${(s:.:)${${2#v}%%-*}})
   local i
   for i in 1 2 3; do
     (( a[i] == b[i] )) || return $(( a[i] < b[i] ))
+  done
+  # Same version: none, rc.N, beta.N rank as 3, 2, 1 (then N).
+  local pa=${1#*-} pb=${2#*-}
+  [[ $pa == "$1" ]] && pa=3.0 || pa=${${pa/rc./2.}/beta./1.}
+  [[ $pb == "$2" ]] && pb=3.0 || pb=${${pb/rc./2.}/beta./1.}
+  local -a x=(${(s:.:)pa}) y=(${(s:.:)pb})
+  for i in 1 2; do
+    (( x[i] == y[i] )) || return $(( x[i] < y[i] ))
   done
   return 1
 }
@@ -405,7 +439,7 @@ _ssc_update_available() {
   local installed
   _ssc_line "$_ssc_data/version"; installed=$REPLY
   _ssc_line "$_ssc_updates/latest"
-  _ssc_version "$installed" && _ssc_version "$REPLY" && _ssc_newer "$REPLY" "$installed"
+  _ssc_installable "$installed" && _ssc_version "$REPLY" && _ssc_newer "$REPLY" "$installed"
 }
 
 # The startup notice, below the tip: one line, the commands on a second.
@@ -542,10 +576,12 @@ _ssc_update_command() {
       local saved=0
       { _ssc_update_folder create && _ssc_update_write "$_ssc_updates/latest" "$latest" &&
         _ssc_update_write "$_ssc_updates/checked" 0; } 2>/dev/null && saved=1
-      if ! _ssc_version "$installed"; then
+      if ! _ssc_installable "$installed"; then
         print -r -- "The latest SSC release is $latest. This installation's version is unknown (installed from a folder, not a release)."
       elif _ssc_newer "$latest" "$installed"; then
         print -r -- "SSC $latest is available; you have $installed. To update, run: $update"
+      elif _ssc_newer "$installed" "$latest"; then
+        print -r -- "SSC $installed is newer than the latest release, $latest. There is nothing to update."
       else
         print -r -- "SSC $installed is up to date."
       fi
@@ -596,7 +632,7 @@ _ssc_update_command() {
 
 if [[ -o interactive && -t 1 ]]; then
   _ssc_greeted=0 _ssc_tip_shown=0
-  if [[ ! -e $_ssc_status_off ]] && (( $+commands[fastfetch] )); then
+  if [[ ! -e $_ssc_status_off ]] && (( $+commands[fastfetch] && ! ${_ssc_off[(Ie)fastfetch]} )); then
     if [[ $_ssc_platform == Linux ]]; then
       _ssc_fastfetch --pipe false
     elif (( COLUMNS < 100 )); then
@@ -615,6 +651,10 @@ if [[ -o interactive && -t 1 ]]; then
     ! _ssc_update_due || _ssc_update_check_auto </dev/null >/dev/null 2>&1 &!
   fi
 fi
+# The installer's welcome (_ssc_welcome_only, set in its own zsh -c) needs only
+# what is defined so far, like the startup tip: plugins and your own files
+# (~/.zshrc.local, the imported aliases) do not run for it (#58).
+(( ! ${+_ssc_welcome_only} )) || return 0
 # Show the greeting first. The instant prompt temporarily redirects stdout away
 # from the terminal, which would prevent the TTY check above from passing.
 if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
@@ -745,7 +785,7 @@ _ssc_alias myip='_ssc_myip' # Show your local and public IP address
 (( ! $+commands[python3] )) || _ssc_alias python=python3 # Run Python 3
 # ls and cd are SSC's two deliberate replacements of existing commands, defined
 # directly; keep this list short. ~/.zshrc.local can still change or remove them.
-(( ! $+commands[eza] )) || alias ls='_ssc_ls' # List files with icons (eza)
+(( ! $+commands[eza] || ${_ssc_off[(Ie)eza]} )) || alias ls='_ssc_ls' # List files with icons (eza)
 
 # Optional extras come after the main shortcuts, so a main shortcut wins a name
 # both use (the first record wins).
@@ -753,7 +793,7 @@ if [[ $_ssc_extras == yes && -r ${ZDOTDIR:-$HOME}/.ssc-extras.zsh ]]; then
   source "${ZDOTDIR:-$HOME}/.ssc-extras.zsh"
 fi
 
-if (( $+commands[zoxide] )); then
+if (( $+commands[zoxide] && ! ${_ssc_off[(Ie)zoxide]} )); then
   eval "$(zoxide init zsh)"
   alias cd=z # Jump by folder name (zoxide)
 fi
@@ -790,10 +830,18 @@ _ssc_myip() {
   printf 'Public IPv4    %s\n\n' "${public_ip:-Unavailable}"
 }
 
-# ssc update: updates SSC itself, not the system. With --extras or --no-extras
-# it only changes that setting using the installed version.
+# The installer copy SSC keeps, in REPLY. An update stopped halfway can leave
+# only the previous copy; the next installer run puts it back in place.
+_ssc_installer() {
+  REPLY=$_ssc_data/installer
+  [[ -r $REPLY/install.py || ! -r $_ssc_data/installer.previous/install.py ]] || REPLY=$_ssc_data/installer.previous
+}
+
+# ssc update: updates SSC itself, not the system. With options such as
+# --extras or --powershell it only changes those settings, with the installed version.
 _ssc_update() {
-  local installer="$_ssc_data/installer" script
+  local installer script
+  _ssc_installer; installer=$REPLY
   if [[ ${1-} == (check|dismiss|notify) ]]; then
     _ssc_update_command "$@"
     return
@@ -805,7 +853,7 @@ _ssc_update() {
     fi
     local update
     _ssc_name update; update=$REPLY
-    SSC_USAGE="Usage: $update [--extras|--no-extras] [--import-aliases|--no-import-aliases] [--force-nano|--no-force-nano], $update check, $update dismiss, or $update notify [on|off]" \
+    SSC_USAGE="Usage: $update [--extras|--no-extras] [--import-aliases|--no-import-aliases] [--force-nano|--no-force-nano] [--powershell|--no-powershell], $update check, $update dismiss, or $update notify [on|off]" \
       python3 -B -E -s "$installer/install.py" update --yes "$@" || return
     _ssc_name reload reload
     print -r -- "Type $REPLY to load the change."
@@ -816,6 +864,15 @@ _ssc_update() {
     print -u2 'SSC update: Could not download the SSC installer. Check your internet connection and try again.'
     return 1
   }
+  # A pre-release for testing is newer than the latest release, and an older
+  # release's installer would take it back without asking, so it does not run.
+  local installed target=${${(M)${(f)script}:#SSC_VERSION=*}[1]}
+  target=${${target#SSC_VERSION=\'}%\'}
+  _ssc_line "$_ssc_data/version"; installed=$REPLY
+  if _ssc_installable "$installed" && _ssc_version "$target" && _ssc_newer "$installed" "$target"; then
+    print -r -- "SSC $installed is newer than the latest release, $target. Nothing was changed."
+    return 0
+  fi
   bash -c "$script" ssc-update --update
 }
 
@@ -823,7 +880,8 @@ _ssc_update() {
 # The installer copy's touch_id.sh does the work; it changes only its own line
 # in /etc/pam.d/sudo_local, through sudo.
 _ssc_touch_id() {
-  local script=$_ssc_data/installer/touch_id.sh
+  local script
+  _ssc_installer; script=$REPLY/touch_id.sh
   if [[ ! -r $script ]]; then
     print -u2 "SSC touch-id: The SSC installer copy is missing. Run SSC's update to repair it."
     return 1
@@ -843,7 +901,9 @@ _ssc_touch_id() {
 #   ~/.local/share/ssc/installer/install.sh restore
 _ssc_restore() {
   local -a options=(restore --yes)
-  if [[ ! -r $_ssc_data/installer/install.sh ]]; then
+  local installer
+  _ssc_installer; installer=$REPLY
+  if [[ ! -r $installer/install.sh ]]; then
     print -u2 'SSC restore: The SSC installer copy is missing. Run ./install.sh restore in your SSC folder.'
     return 1
   fi
@@ -855,11 +915,11 @@ _ssc_restore() {
     *) print -r -- 'Canceled.'; return 1 ;;
   esac
   [[ $_ssc_platform != Darwin ]] || options+=(--macos-terminal)
-  /bin/bash "$_ssc_data/installer/install.sh" "${options[@]}" "$@"
+  /bin/bash "$installer/install.sh" "${options[@]}" "$@"
 }
 
 # fzf — fuzzy history search, files and directories
-if command -v fzf >/dev/null 2>&1; then
+if (( ! ${_ssc_off[(Ie)fzf]} )) && command -v fzf >/dev/null 2>&1; then
   if _ssc_fzf=$(fzf --zsh 2>/dev/null) && [[ -n $_ssc_fzf ]]; then
     source /dev/stdin <<< "$_ssc_fzf"
   elif [[ $_ssc_platform == Linux ]]; then

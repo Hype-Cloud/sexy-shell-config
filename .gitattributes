@@ -1,0 +1,10 @@
+# Contributor tooling stays out of the release archive (git archive): the
+# coding-agent instructions and skills, their APM sources and lockfile. SSC
+# itself does not use them (docs/DEVELOPMENT.md, Agent configuration).
+apm.yml export-ignore
+apm.lock.yaml export-ignore
+.apm export-ignore
+.agents export-ignore
+.claude export-ignore
+AGENTS.md export-ignore
+CLAUDE.md export-ignore

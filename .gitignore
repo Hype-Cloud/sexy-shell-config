@@ -3,3 +3,5 @@
 .env.*
 __pycache__/
 dist/
+# APM dependencies (agent configuration)
+apm_modules/

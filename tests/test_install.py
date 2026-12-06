@@ -15,12 +15,172 @@ import tempfile
 import unittest
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sandbox  # noqa: E402,F401  What tests may change: see tests/sandbox.py.
+
 ROOT = Path(__file__).resolve().parents[1]
 # Restore asks touch_id.sh about Touch ID for sudo: never the host's /etc/pam.d.
 os.environ["SSC_PAM_DIR"] = "/nonexistent/ssc-test-pam.d"
 spec = importlib.util.spec_from_file_location("ssc_installer", ROOT / "install.py")
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
+
+
+
+class KeptInstallerTests(unittest.TestCase):
+    """The installer copy get.sh hands over and install.py keeps (#48, SSC-A03)."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.data = Path(temp.name).resolve() / "ssc"
+        self.data.mkdir()
+        saved_root, saved_path = installer.ROOT, list(sys.path)
+
+        def put_back():
+            installer.ROOT = saved_root
+            sys.path[:] = saved_path
+        self.addCleanup(put_back)
+
+    def copy(self, name, version=None, content="x"):
+        """An installer copy: install.py with CONTENT, marked with VERSION."""
+        path = self.data / name
+        path.mkdir(parents=True)
+        (path / "install.py").write_text(content)
+        if version:
+            (path / ".ssc-version").write_text(version + "\n")
+        return path
+
+    def state(self):
+        names = sorted(path.name for path in self.data.iterdir())
+        content = {name: (self.data / name / "install.py").read_text() for name in names
+                   if (self.data / name / "install.py").is_file()}
+        version = (self.data / "version").read_text().strip() if (self.data / "version").exists() else None
+        return names, content, version
+
+    def test_settle_finishes_each_interrupted_swap(self):
+        cases = {
+            # Stopped between the two renames: only the previous copy is there.
+            "between renames": ([("installer.previous", "v1.1.0", "old")], "v1.1.0",
+                                (["installer", "version"], {"installer": "old"}, "v1.1.0")),
+            # Stopped before the version file named the new copy: the previous one comes back.
+            "before the version": ([("installer", "v1.2.0", "new"), ("installer.previous", "v1.1.0", "old")], "v1.1.0",
+                                   (["installer", "version"], {"installer": "old"}, "v1.1.0")),
+            # Stopped after it: the new copy stays.
+            "after the version": ([("installer", "v1.2.0", "new"), ("installer.previous", "v1.1.0", "old")], "v1.2.0",
+                                  (["installer", "version"], {"installer": "new"}, "v1.2.0")),
+            # v1.1.0's get.sh stopped while its installer ran: no mark, so the previous copy.
+            "v1.1.0 layout": ([("installer", None, "new"), ("installer.previous", None, "old")], "v1.1.0",
+                              (["installer", "version"], {"installer": "old"}, "v1.1.0")),
+            # Nothing to finish: left as it is.
+            "settled": ([("installer", None, "kept")], "v1.0.3",
+                        (["installer", "version"], {"installer": "kept"}, "v1.0.3")),
+        }
+        for name, (copies, version, expected) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.data)
+                self.data.mkdir()
+                for folder, mark, content in copies:
+                    self.copy(folder, mark, content)
+                (self.data / "version").write_text(version + "\n")
+                (self.data / "installer.discard-abc").mkdir()  # A removal that was stopped.
+                installer.settle_installer(self.data)
+                self.assertEqual(self.state(), expected)
+
+    def test_settle_keeps_the_copy_that_wrote_the_state(self):
+        state = self.data / "state.json"
+        cases = {
+            # Stopped after the new copy's transaction, before the version file.
+            "state written": (b'{"new": true}', False, ("new", "v1.2.0")),
+            # Stopped during it: its journal waits, and only it knows every path in it.
+            "journal waits": (b'{"old": true}', True, ("new", "v1.1.0")),
+            # Nothing written: the previous copy matches the state.
+            "state unchanged": (b'{"old": true}', False, ("old", "v1.1.0")),
+            # A restore removed the state: no version to name.
+            "state removed": (None, False, ("new", None)),
+        }
+        for name, (content, journal, (kept, version)) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.data)
+                self.data.mkdir()
+                state.write_bytes(b'{"old": true}')
+                self.copy("installer.previous", "v1.1.0", "old")
+                new = self.copy("installer", "v1.2.0", "new")
+                (new / installer.STATE_MARK).write_text(installer.state_fingerprint(self.data) + "\n")
+                (self.data / "version").write_text("v1.1.0\n")
+                if content is None:
+                    state.unlink()
+                    (self.data / "version").unlink()
+                else:
+                    state.write_bytes(content)
+                if journal:
+                    (self.data / "write-in-progress").write_text("{}")
+                installer.settle_installer(self.data)
+                names, copies, named = self.state()
+                self.assertEqual(copies, {"installer": kept})
+                self.assertNotIn("installer.previous", names)
+                self.assertEqual(named, version)
+
+    def keep(self, command="update", error=None):
+        """Runs keep_installer for a copy unpacked like get.sh does; ERROR ends the run."""
+        staged = self.copy("download.abc/ssc-v1.2.0", content="new")
+        installer.ROOT = staged
+        sys.path.insert(0, str(staged))  # As install.py adds its own folder.
+        args = mock.Mock(keep_installer="v1.2.0", command=command)
+        with installer.keep_installer(self.data, args):
+            self.assertEqual(installer.ROOT, (self.data / "installer").resolve())
+            self.assertEqual(sys.path[0], str(installer.ROOT))
+            self.assertEqual((self.data / "installer.previous/install.py").read_text(), "old")
+            if error:
+                raise error
+
+    def test_a_finished_run_keeps_the_new_copy_and_names_it(self):
+        for command, version in (("update", "v1.2.0"), ("restore", None)):
+            with self.subTest(command):
+                shutil.rmtree(self.data)
+                self.data.mkdir()
+                self.copy("installer", None, "old")
+                (self.data / "version").write_text("v1.1.0\n")
+                if command == "restore":  # install.py's restore removes it.
+                    (self.data / "version").unlink()
+                self.keep(command)
+                names, content, kept = self.state()
+                self.assertEqual(content, {"installer": "new"})
+                self.assertEqual(kept, version)
+                self.assertEqual((self.data / "installer/.ssc-version").read_text(), "v1.2.0\n")
+                self.assertNotIn("installer.previous", names)
+                self.assertEqual([name for name in names if name.startswith("installer.discard")], [])
+
+    def test_a_failed_or_stopped_run_brings_the_previous_copy_back(self):
+        for error in (ValueError("refused"), KeyboardInterrupt(), SystemExit(1), SystemExit("Canceled.")):
+            with self.subTest(repr(error)):
+                shutil.rmtree(self.data)
+                self.data.mkdir()
+                self.copy("installer", None, "old")
+                (self.data / "version").write_text("v1.1.0\n")
+                with self.assertRaises(type(error)):
+                    self.keep(error=error)
+                names, content, version = self.state()
+                self.assertEqual(content, {"installer": "old"})
+                self.assertEqual(version, "v1.1.0")
+                self.assertEqual([name for name in names if name.startswith("installer")], ["installer"])
+
+    def test_exit_zero_counts_as_finished(self):
+        self.copy("installer", None, "old")
+        with self.assertRaises(SystemExit):
+            self.keep(error=SystemExit(0))
+        self.assertEqual(self.state()[1:], ({"installer": "new"}, "v1.2.0"))
+
+    def test_only_a_copy_in_the_data_folder_is_kept(self):
+        self.copy("installer", None, "old")
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside)
+        for root in (outside, self.data / "installer"):
+            with self.subTest(str(root)):
+                installer.ROOT = root
+                with self.assertRaisesRegex(ValueError, "--keep-installer"):
+                    with installer.keep_installer(self.data, mock.Mock(keep_installer="v1.2.0", command="update")):
+                        pass
+                self.assertEqual(self.state(), (["installer"], {"installer": "old"}, None))
 
 
 class InstallerTests(unittest.TestCase):
@@ -34,12 +194,84 @@ class InstallerTests(unittest.TestCase):
         shutil.copytree(ROOT, self.repo, ignore=shutil.ignore_patterns(".git", "dist", "__pycache__"))
         self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.home / "data"))
         self.env.pop("ZDOTDIR", None)
+        # The prompts these tests answer do not depend on PowerShell 7 being
+        # installed here (tests/test_powershell_setup.py covers that).
+        patcher = mock.patch.object(installer.powershell_setup, "find_pwsh", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def execute(self, *args, success=True):
         result = subprocess.run([self.repo / "install.sh", "--skip-deps", *args],
                                 env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result
+
+    def test_the_test_sandbox_stops_package_managers_and_terminal_settings(self):
+        # 2026-12-06: a script dropped --skip-deps on its way to install.py, and
+        # a test installed a real Homebrew formula. SSC_TEST_SANDBOX reaches
+        # every child process, whatever its arguments (tests/sandbox.py).
+        self.assertEqual(self.env.get("SSC_TEST_SANDBOX"), "1")
+
+        def without_skip_deps(*args):
+            result = subprocess.run([self.repo / "install.sh", *args], env=self.env, capture_output=True,
+                                    text=True, stdin=subprocess.DEVNULL)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("tests never run Homebrew or APT", result.stderr)
+
+        without_skip_deps("install", "--yes")
+        self.assertFalse((self.home / ".zshrc").exists())
+        self.execute("install", "--yes")
+        zshrc = (self.home / ".zshrc").read_bytes()
+        for args in (("update", "--yes"), ("update", "--yes", "--powershell")):
+            with self.subTest(args=args):
+                without_skip_deps(*args)
+                self.assertEqual((self.home / ".zshrc").read_bytes(), zshrc)
+        self.execute("restore", "--yes")
+        if platform.system() == "Darwin":
+            for option in ("--macos-terminal", "--iterm2-profile"):
+                with self.subTest(option=option):
+                    result = self.execute("install", "--yes", option, success=False)
+                    self.assertIn("would change terminal settings", result.stderr)
+                    self.assertFalse((self.home / ".zshrc").exists())
+        # Touch ID for sudo: never the real /etc/pam.d.
+        env = {key: value for key, value in self.env.items() if key != "SSC_PAM_DIR"}
+        result = subprocess.run(["sh", self.repo / "touch_id.sh", "state"], env=env, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("never use the real /etc/pam.d", result.stderr)
+
+    def test_every_test_module_runs_in_the_sandbox(self):
+        for module in sorted(Path(__file__).parent.glob("test_*.py")):
+            with self.subTest(module.name):
+                self.assertRegex(module.read_text(), r"\nimport sandbox\b")
+
+    def test_zsh_startup_files_from_another_folder_are_refused(self):
+        self.env.pop("VSCODE_INJECTION", None)  # The cases set it themselves.
+        (self.home / ".zshrc").write_text("# original\n")
+        cases = (({}, 'export ZDOTDIR="${XDG_CONFIG_HOME:-$HOME/.config}/zsh"\n', "~/.zshenv"),
+                 ({"ZDOTDIR": str(self.root / "zsh")}, "", "the environment"),
+                 # In VS Code's terminal ~/.zshenv still counts.
+                 ({"ZDOTDIR": str(self.root / "vscode"), "VSCODE_INJECTION": "1"}, "ZDOTDIR=~/.zsh\n", "~/.zshenv"))
+        for env, zshenv, source in cases:
+            with self.subTest(source=source, env=env):
+                (self.home / ".zshenv").write_text(zshenv)
+                self.env.update(env)
+                result = self.execute("install", "--yes", success=False)
+                for name in env:
+                    del self.env[name]
+                self.assertIn(f"(ZDOTDIR, set in {source}), not from your home folder", result.stderr)
+                self.assertEqual(sorted(path.name for path in self.home.iterdir()), [".zshenv", ".zshrc"])
+
+    def test_zdotdir_that_is_home_is_not_another_folder(self):
+        (self.home / ".zshenv").write_text("# ZDOTDIR=~/.zsh\nZDOTDIR=$HOME; export ZDOTDIR\n")
+        self.env.update(ZDOTDIR=str(self.root / "vscode"), VSCODE_INJECTION="1")
+        self.execute("install", "--yes")
+        self.assertTrue((self.home / ".zshrc").exists())
+
+    def test_restore_is_not_refused_for_zdotdir_in_zshenv(self):
+        self.execute("install", "--yes")
+        (self.home / ".zshenv").write_text('export ZDOTDIR="$HOME/.config/zsh"\n')
+        self.execute("restore", "--yes")
+        self.assertFalse((self.home / ".zshrc").exists())
 
     def test_dry_run_writes_nothing(self):
         result = self.execute("--dry-run")
@@ -88,6 +320,16 @@ class InstallerTests(unittest.TestCase):
                       "Next step\nRun this command to load it:\n  exec zsh -l\nOr open a new terminal window.\n",
                       result.stdout)
         self.assertNotIn("Make yourself at home", result.stdout)
+
+    def test_the_welcome_runs_none_of_your_own_settings(self):
+        # #58: ~/.zshrc.local is read for the names it takes, never run, before the new shell starts.
+        ran = self.root / "local-ran"
+        (self.home / ".zshrc.local").write_text(f"touch {shlex.quote(str(ran))}\ntips() {{ print mine; }}\n")
+        result = self.execute("install", "--yes")
+        self.assertFalse(ran.exists())
+        self.assertIn("Make yourself at home", result.stdout)
+        self.assertRegex(result.stdout, r"(?m)^  ssc tips +Explore your new terminal")
+        self.assertNotRegex(result.stdout, r"(?m)^  tips +Explore")
 
     def test_alias_rows_split_between_main_and_extras_by_platform(self):
         for mac in (True, False):
@@ -153,7 +395,7 @@ class InstallerTests(unittest.TestCase):
             }
             if command[0] == "brew":
                 return listings[tuple(command[1:])]
-            return installer.OMZ_VERSION
+            return installer.CHECKOUTS["oh-my-zsh"]["commit"]
 
         with mock.patch.object(installer, "find_brew", return_value="brew"), mock.patch.object(
             installer.subprocess, "check_output", side_effect=packages
@@ -171,6 +413,62 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("toilet", commands[1])
         self.assertEqual(commands[2], ["brew", "upgrade", "python"])
         self.assertEqual(git, Path("/testbrew/opt/git/bin/git"))
+        # --with-tools upgrades on purpose, also a formula named by an alias.
+        self.assertNotIn("HOMEBREW_NO_INSTALL_UPGRADE", run.call_args_list[1].kwargs["env"])
+
+    def test_default_homebrew_install_adds_only_missing_formulae_and_upgrades_nothing(self):
+        # Issue #74: no update, no outdated query, no upgrade; brew install gets
+        # only what is missing, with Homebrew's documented no-upgrade switch.
+        def packages(command, **kwargs):
+            return {("list", "--formula"): "eza fzf unrelated", ("--prefix", "git"): "/testbrew/opt/git"}[tuple(command[1:])]
+
+        with mock.patch.object(installer, "find_brew", return_value="brew"), mock.patch.object(
+            installer.subprocess, "check_output", side_effect=packages
+        ), mock.patch.object(installer.shutil, "which", return_value=None), mock.patch.object(
+            installer.subprocess, "run"
+        ) as run:
+            with contextlib.redirect_stdout(io.StringIO()):
+                installer.install_brew_dependencies(False)
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [["brew", "install", *[f for f in installer.FORMULAE if f not in ("eza", "fzf")]]])
+        env = run.call_args_list[0].kwargs["env"]
+        self.assertEqual((env.get("HOMEBREW_NO_INSTALL_UPGRADE"), env.get("HOMEBREW_NO_AUTO_UPDATE")), ("1", "1"))
+        self.assertNotIn("HOMEBREW_NO_UPGRADE", env)  # Not a Homebrew setting.
+
+    def test_a_failed_powershell_formula_leaves_the_zsh_packages_alone(self):
+        # Oh My Posh is for PowerShell 7 only, whose profile works without it:
+        # its failure must not stop the Zsh setup (one brew install for both did).
+        def packages(command, **kwargs):
+            return {("list", "--formula"): "unrelated", ("--prefix", "git"): "/testbrew/opt/git"}[tuple(command[1:])]
+
+        code = 1
+
+        def run(command, **kwargs):
+            if "oh-my-posh" in command:
+                raise subprocess.CalledProcessError(code, command)
+            return subprocess.CompletedProcess(command, 0)
+
+        with mock.patch.object(installer, "find_brew", return_value="brew"), mock.patch.object(
+            installer.subprocess, "check_output", side_effect=packages
+        ), mock.patch.object(installer.shutil, "which", return_value=None), mock.patch.object(
+            installer.subprocess, "run", side_effect=run
+        ) as calls:
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                git = installer.install_brew_dependencies(False, extra=installer.POWERSHELL_FORMULAE)
+        commands = [call.args[0] for call in calls.call_args_list]
+        self.assertEqual(commands, [["brew", "install", *installer.FORMULAE], ["brew", "install", "oh-my-posh"]])
+        self.assertEqual(git, Path("/testbrew/opt/git/bin/git"))
+        self.assertIn("could not install oh-my-posh for PowerShell 7", output.getvalue())
+        # Ctrl+C during that step still cancels the run.
+        code = 130
+        with mock.patch.object(installer, "find_brew", return_value="brew"), mock.patch.object(
+            installer.subprocess, "check_output", side_effect=packages
+        ), mock.patch.object(installer.shutil, "which", return_value=None), mock.patch.object(
+            installer.subprocess, "run", side_effect=run
+        ), self.assertRaises(subprocess.CalledProcessError) as canceled, contextlib.redirect_stdout(io.StringIO()):
+            installer.install_brew_dependencies(False, extra=installer.POWERSHELL_FORMULAE)
+        self.assertEqual(canceled.exception.returncode, 130)
 
     def test_linux_installs_missing_apt_packages_and_skips_unavailable_fastfetch(self):
         def command(args, **kwargs):
@@ -247,10 +545,10 @@ class InstallerTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0)
             return run
 
-        url, _ = installer.FASTFETCH_DEB
+        url, _ = installer.FASTFETCH_DEBS["x86_64"]
         self.assertTrue(url.startswith("https://github.com/fastfetch-cli/fastfetch/releases/download/"))
         good = b"the expected package"
-        with mock.patch.object(installer, "FASTFETCH_DEB", (url, installer.digest(good))), \
+        with mock.patch.dict(installer.FASTFETCH_DEBS, {"x86_64": (url, installer.digest(good))}), \
                 mock.patch.object(installer.platform, "machine", return_value="x86_64"):
             with mock.patch.object(installer.subprocess, "run", side_effect=fake_run(good)) as run:
                 installer.install_fastfetch_deb(["sudo"])
@@ -263,10 +561,41 @@ class InstallerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "does not match its checksum"):
                     installer.install_fastfetch_deb(["sudo"])
             self.assertEqual(len(run.call_args_list), 1)  # Only the download, never apt.
-        with mock.patch.object(installer.platform, "machine", return_value="aarch64"), \
+        # ARM64 gets the package for its own CPU, never the x86-64 one.
+        arm_url, _ = installer.FASTFETCH_DEBS["aarch64"]
+        self.assertEqual(arm_url, url.replace("-amd64.deb", "-aarch64.deb"))
+        with mock.patch.dict(installer.FASTFETCH_DEBS, {"aarch64": (arm_url, installer.digest(good))}), \
+                mock.patch.object(installer.platform, "machine", return_value="aarch64"), \
+                mock.patch.object(installer.subprocess, "run", side_effect=fake_run(good)) as run:
+            installer.install_fastfetch_deb(["sudo"])
+            curl, apt = [call.args[0] for call in run.call_args_list]
+            self.assertEqual(curl[-1], arm_url)
+            self.assertTrue(apt[-1].endswith("fastfetch-linux-aarch64.deb"))
+        with mock.patch.object(installer.platform, "machine", return_value="armv7l"), \
                 mock.patch.object(installer.subprocess, "run") as run:
             installer.install_fastfetch_deb([])
             run.assert_not_called()
+
+    def test_64_bit_ubuntu_and_debian_on_x86_64_and_arm64_are_supported(self):
+        def detect(machine, distro="ubuntu", release="6.8.0-generic", maxsize=sys.maxsize):
+            with mock.patch.object(installer.platform, "system", return_value="Linux"), \
+                    mock.patch.object(installer.platform, "machine", return_value=machine), \
+                    mock.patch.object(installer.platform, "release", return_value=release), \
+                    mock.patch.object(installer.sys, "maxsize", maxsize), \
+                    mock.patch.object(installer.Path, "read_text", return_value=f'NAME="Test"\nID={distro}\n'):
+                return installer.detect_platform()
+
+        self.assertEqual(detect("x86_64"), "ubuntu")
+        self.assertEqual(detect("aarch64"), "ubuntu")
+        self.assertEqual(detect("aarch64", "debian"), "debian")
+        self.assertEqual(detect("aarch64", release="6.6.87.2-microsoft-standard-WSL2"), "ubuntu on WSL")
+        for machine in ("armv7l", "i686", "riscv64"):
+            with self.subTest(machine), self.assertRaisesRegex(ValueError, "64-bit Ubuntu/Debian on x86-64 or ARM64"):
+                detect(machine)
+        with self.assertRaisesRegex(ValueError, "Supported platforms"):
+            detect("aarch64", maxsize=2**31 - 1)  # A 32-bit system on a 64-bit kernel.
+        with self.assertRaisesRegex(ValueError, "Supported platforms"):
+            detect("aarch64", "fedora")
 
     def test_clean_install_reinstall_and_uninstall(self):
         self.execute()

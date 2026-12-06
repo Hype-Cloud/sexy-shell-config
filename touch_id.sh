@@ -16,6 +16,10 @@
 set -u
 
 pam=${SSC_PAM_DIR:-/etc/pam.d}  # Tests use a fake folder.
+if [ -n "${SSC_TEST_SANDBOX:-}" ] && [ -z "${SSC_PAM_DIR:-}" ]; then  # tests/sandbox.py
+  echo 'SSC_TEST_SANDBOX is set without SSC_PAM_DIR: tests never use the real /etc/pam.d.' >&2
+  exit 1
+fi
 backups=${SSC_BACKUPS:-$HOME/SSC Backups}
 local_file=$pam/sudo_local
 MARK='# Added by Sexy Shell Config: Touch ID for sudo (ssc touch-id off removes it)'
@@ -66,17 +70,94 @@ available() {
     (c.canEvaluatePolicyError(1, null) && c.biometryType == 1) ? "yes" : "no"' 2>/dev/null)" = yes ]
 }
 
-# write FILE: puts FILE's content into sudo_local as root and reads it back.
-# Owner, group and mode stay those of the file it replaces (root, wheel and
-# read-only, like Apple's PAM files, for a new one). install -S writes a
-# temporary file and renames it, so sudo never reads a partly written file.
-write() {
-  owner=root group=wheel mode=444
-  if [ -e "$local_file" ]; then
-    owner=$(stat -f %u "$local_file") group=$(stat -f %g "$local_file") mode=$(stat -f %Lp "$local_file")
+# Every change follows the same steps, and stops with nothing changed when one
+# of them fails, before sudo runs:
+#   1. copy the current sudo_local to a new folder in ~/SSC Backups and
+#      compare the copy byte for byte (step skipped when there is no file);
+#   2. stage the complete new file in a temporary folder, checking each read
+#      and write (an empty result is only accepted from a successful step);
+#   3. as root, write it only if sudo_local is still what step 1 read
+#      (as_root), so an edit made meanwhile, during the password prompt for
+#      example, is never overwritten;
+#   4. read it back, and on any failure say what sudo_local holds now.
+
+# new_backup: a new folder for this change's copy, in $saved.
+new_backup() {
+  base="$backups/$(date +%Y-%m-%d_%H-%M-%S)_touch-id" saved=$base n=1
+  mkdir -p -- "$backups" || return 1
+  while ! mkdir -- "$saved" 2>/dev/null; do
+    [ -d "$saved" ] || return 1
+    n=$((n + 1)) saved="$base-$n"
+  done
+}
+
+# as_root EXPECTED COMMAND...: runs COMMAND as root only while sudo_local has
+# the same bytes as the file EXPECTED or, with EXPECTED empty, does not exist.
+# Exit 3: it changed, and COMMAND did not run.
+as_root() {
+  reference=$1
+  shift
+  sudo -p 'Mac password for %u: ' /bin/sh -c \
+    'if [ -n "$1" ]; then cmp -s "$1" "$2"; else [ ! -e "$2" ] && [ ! -L "$2" ]; fi || exit 3; shift 2; exec "$@"' \
+    ssc-touch-id "$reference" "$local_file" "$@"
+}
+
+# put NEW EXPECTED: replaces sudo_local with NEW, keeping its owner, group and
+# mode (root, wheel and read-only, like Apple's PAM files, for a new one), and
+# reads it back. install -S renames a complete temporary file into place, so
+# sudo never reads a partly written file. NEW empty: removes sudo_local.
+put() {
+  if [ -z "$1" ]; then
+    as_root "$2" rm -f -- "$local_file" && [ ! -e "$local_file" ] && [ ! -L "$local_file" ]
+    return
   fi
-  sudo -p 'Mac password for %u: ' install -S -o "$owner" -g "$group" -m "$mode" "$1" "$local_file" &&
-    cmp -s "$1" "$local_file"
+  owner=root group=wheel mode=444
+  if [ -n "$2" ]; then
+    owner=$(stat -f %u "$local_file") && group=$(stat -f %g "$local_file") && mode=$(stat -f %Lp "$local_file") || return 1
+  fi
+  as_root "$2" install -S -o "$owner" -g "$group" -m "$mode" "$1" "$local_file" && cmp -s "$1" "$local_file"
+}
+
+# finish VERB STATUS: says what happened when put returned STATUS.
+finish() {
+  [ "$2" -eq 0 ] && return 0
+  if [ "$2" -eq 3 ]; then
+    echo "$local_file changed while SSC was working, so SSC did not write it. Check it, then run ssc touch-id $1 again." >&2
+  elif { [ -n "$expected" ] && cmp -s "$expected" "$local_file"; } ||
+    { [ -z "$expected" ] && [ ! -e "$local_file" ] && [ ! -L "$local_file" ]; }; then
+    echo "SSC could not turn $1 Touch ID for sudo. $local_file is as it was; $(as_before "$1")." >&2
+  else
+    echo "SSC changed $local_file but could not confirm the result. Now: $(explain "$(state)")" >&2
+    if [ -n "$expected" ]; then
+      echo "The file as it was before is saved in $expected." >&2
+    else
+      echo "Before, there was no $local_file." >&2
+    fi
+  fi
+  return 1
+}
+
+as_before() { if [ "$1" = on ]; then echo 'your password works as before'; else echo 'Touch ID for sudo stays on'; fi; }
+
+# refuse VERB REASON: a step before sudo failed.
+refuse() {
+  echo "SSC could not turn $1 Touch ID for sudo: $2. Nothing was changed; $(as_before "$1")." >&2
+  rm -rf -- "$work"
+  return 1
+}
+
+# prepare VERB: a temporary folder ($work) and, when sudo_local exists, steps 1
+# and 2's copy ($expected, empty for no file).
+prepare() {
+  work=$(mktemp -d "${TMPDIR:-/tmp}/ssc-touch-id.XXXXXX") ||
+    { echo "SSC could not turn $1 Touch ID for sudo: it could not create a temporary folder. Nothing was changed." >&2; return 1; }
+  expected=''
+  [ -e "$local_file" ] || return 0
+  if new_backup && cp -p -- "$local_file" "$saved/sudo_local" && cmp -s "$local_file" "$saved/sudo_local"; then
+    expected=$saved/sudo_local
+    return 0
+  fi
+  refuse "$1" "it could not save a copy of $local_file in $backups"
 }
 
 turn_on() {
@@ -86,28 +167,27 @@ turn_on() {
     off) ;;
     *) explain "$current" >&2; return 1 ;;
   esac
-  temp=$(mktemp "${TMPDIR:-/tmp}/ssc-sudo_local.XXXXXX") || return 1
-  saved=''
-  if [ -e "$local_file" ]; then
-    saved="$backups/$(date +%Y-%m-%d_%H-%M-%S)_touch-id"
-    if ! { mkdir -p "$saved" && cp -p "$local_file" "$saved/sudo_local"; }; then rm -f -- "$temp"; return 1; fi
-    cat "$local_file" >"$temp"
-    [ -z "$(tail -c 1 "$temp")" ] || echo >>"$temp"  # A last line without a newline gets one.
-    printf '%s\n%s\n' "$MARK" "$LINE" >>"$temp"
-  else
-    printf '%s\n%s\n%s\n' "$HEADER" "$MARK" "$LINE" >"$temp"
+  prepare on || return 1
+  new=$work/sudo_local
+  if [ -n "$expected" ]; then
+    # A last line without a newline gets one before SSC's lines.
+    if ! { cat -- "$expected" >"$new" && last=$(tail -c 1 "$new") &&
+      { [ -z "$last" ] || printf '\n' >>"$new"; } && printf '%s\n%s\n' "$MARK" "$LINE" >>"$new"; }; then
+      refuse on "it could not prepare the new file in $work"
+      return 1
+    fi
+  elif ! printf '%s\n%s\n%s\n' "$HEADER" "$MARK" "$LINE" >"$new"; then
+    refuse on "it could not prepare the new file in $work"
+    return 1
   fi
   echo 'Touch ID for sudo is a system setting for every account on this Mac.'
   echo "SSC adds Apple's Touch ID line to $local_file. Your password keeps working."
-  if write "$temp"; then
-    rm -f -- "$temp"
-    echo 'Touch ID for sudo is on. Over SSH, with the lid closed or in tmux, sudo asks for your password.'
-    [ -z "$saved" ] || echo "The previous sudo_local is saved in $saved."
-    return 0
-  fi
-  rm -f -- "$temp"
-  echo "SSC could not turn on Touch ID for sudo. Your password works as before." >&2
-  return 1
+  put "$new" "$expected"
+  status=$?
+  rm -rf -- "$work"
+  finish on "$status" || return 1
+  echo 'Touch ID for sudo is on. Over SSH, with the lid closed or in tmux, sudo asks for your password.'
+  [ -z "$expected" ] || echo "The previous sudo_local is saved in $saved."
 }
 
 turn_off() {
@@ -118,23 +198,29 @@ turn_off() {
     off) explain off; return 0 ;;
     *) explain "$current" >&2; return 1 ;;
   esac
-  temp=$(mktemp "${TMPDIR:-/tmp}/ssc-sudo_local.XXXXXX") || return 1
-  awk -v m="$MARK" -v l="$LINE" '
-    held { held = 0; if ($0 == l) next; print m }
-    $0 == m { held = 1; next }
-    { print }
-    END { if (held) print m }' "$local_file" >"$temp"
-  # Only what SSC wrote is left: remove the file SSC created.
-  if ! grep -q -v -x -e "$HEADER" -e '' "$temp"; then
-    sudo -p 'Mac password for %u: ' rm -f -- "$local_file" && [ ! -e "$local_file" ]
+  prepare off || return 1
+  printf '%s\n%s\n%s\n' "$HEADER" "$MARK" "$LINE" >"$work/created" || { refuse off "it could not write to $work"; return 1; }
+  if cmp -s "$work/created" "$expected"; then
+    new=''  # Exactly the file SSC creates: remove it.
   else
-    write "$temp"
+    # Every line but SSC's marked pair, from the checked copy. Only a
+    # successful awk counts, so an empty result really means nothing else.
+    new=$work/sudo_local
+    if ! awk -v m="$MARK" -v l="$LINE" '
+      held { held = 0; if ($0 == l) next; print m }
+      $0 == m { held = 1; next }
+      { print }
+      END { if (held) print m }' "$expected" >"$new" || has_block "$new"; then
+      refuse off "it could not prepare the new file in $work"
+      return 1
+    fi
   fi
+  put "$new" "$expected"
   status=$?
-  rm -f -- "$temp"
-  if [ "$status" -eq 0 ]; then echo 'Touch ID for sudo is off. sudo asks for your password again.'; return 0; fi
-  echo "SSC could not turn off Touch ID for sudo. $local_file is as it was." >&2
-  return 1
+  rm -rf -- "$work"
+  finish off "$status" || return 1
+  echo 'Touch ID for sudo is off. sudo asks for your password again.'
+  echo "The previous sudo_local is saved in $saved."
 }
 
 case ${1:-status} in

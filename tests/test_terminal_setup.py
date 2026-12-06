@@ -7,6 +7,9 @@ import sys
 import unittest
 from unittest.mock import call, patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sandbox  # noqa: E402,F401  What tests may change: see tests/sandbox.py.
+
 import install
 import terminal_setup
 # Restore asks touch_id.sh about Touch ID for sudo: never the host's /etc/pam.d.
@@ -143,10 +146,15 @@ class TerminalSetupTests(unittest.TestCase):
             run.assert_not_called()
 
     def run_installer(self, home, *args):
-        with patch.dict(os.environ, {"HOME": str(home), "XDG_DATA_HOME": str(home / "data"), "ZDOTDIR": ""}), \
+        # These tests fake osascript, defaults and fonts' effects, so the sandbox's
+        # stop for terminal options is off for this in-process run only.
+        with patch.dict(os.environ, {"HOME": str(home), "XDG_DATA_HOME": str(home / "data"), "ZDOTDIR": "",
+                                     "SSC_TEST_SANDBOX": ""}), \
                 patch.object(install, "detect_platform", return_value="macOS Apple Silicon"), \
                 patch.object(install.platform, "system", return_value="Darwin"), \
+                patch.object(install.dependencies, "check", return_value={"zsh": {"status": "ok"}}), \
                 patch.object(sys, "argv", ["install.py", "--skip-deps", "--yes", *args]):
+            # fake_iterm2 answers every command, so the real capability check would see no Zsh.
             install.main()
 
     def test_install_reinstall_and_restore_only_managed_profile_fonts(self):

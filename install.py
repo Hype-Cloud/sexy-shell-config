@@ -1,6 +1,6 @@
 import argparse
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
 import json
@@ -21,6 +21,8 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import alias_import  # noqa: E402  (next to this file)
 import cleanup  # noqa: E402
+import dependencies  # noqa: E402
+import powershell_setup  # noqa: E402
 
 FILES = {
     ".zshrc": "zshrc",
@@ -32,31 +34,61 @@ FILES = {
     ".ssc-tips.zsh": "tips.zsh",
     ".ssc-extras.zsh": "extras.zsh",
 }
-FORMULAE = (
-    "zsh", "git", "curl", "nano", "eza", "fastfetch", "fzf", "zoxide",
-    "powerlevel10k", "zsh-autosuggestions", "zsh-syntax-highlighting",
-    "zsh-you-should-use",
-)
-TOOLS = ("python", "toilet", "jq", "ripgrep", "fd", "bat", "lazygit")
-APT_PACKAGES = (
-    "zsh", "git", "curl", "ca-certificates", "nano", "eza", "fzf", "zoxide",
-    "zsh-autosuggestions", "zsh-syntax-highlighting",
-)
+# An assignment to ZDOTDIR in a Zsh startup file, also after export, typeset
+# or declare and their options, or after ; && || or ( on the same line.
+ZDOTDIR_ASSIGNMENT = re.compile(r"(?:^|[\s;&|(])(?:(?:export|typeset|declare)\s+(?:-\w+\s+)*)?ZDOTDIR=(\S*)")
+
+
+def startup_folder(home, environ, zshenv=True):
+    """Where Zsh would read its startup files instead of home, and what sets
+    it: (folder, source), or None when they are read from home. SSC manages
+    ~/.zshrc and ~/.zprofile only. Runs nothing of the user's startup code:
+    it looks at the exported ZDOTDIR (not in VS Code's terminal, which
+    exports a temporary one of its own and then loads the user's files) and,
+    with zshenv, at assignments in ~/.zshenv, the file Zsh reads before
+    ZDOTDIR matters."""
+    value = None if environ.get("VSCODE_INJECTION") else environ.get("ZDOTDIR")
+    if value and Path(value).expanduser().resolve() != home:
+        return value, "the environment"
+    if not zshenv:
+        return None
+    try:
+        lines = (home / ".zshenv").read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        match = None if line.lstrip().startswith("#") else ZDOTDIR_ASSIGNMENT.search(line)
+        if match:
+            folder = match.group(1).rstrip(";").strip("\"'")
+            if folder.rstrip("/") not in ("$HOME", "${HOME}", "~", str(home)):
+                return folder or "an empty value", "~/.zshenv"
+    return None
+
+
+# Pins and package names come from dependencies.json in this release (#74).
+# A manifest that does not load stops install and update in main(); restore
+# and recover never need it.
+try:
+    DEPENDENCIES, DEPENDENCIES_ERROR = dependencies.load(), None
+except dependencies.ManifestError as error:
+    DEPENDENCIES, DEPENDENCIES_ERROR = dependencies.EMPTY, error
+FORMULAE = tuple(DEPENDENCIES["packages"]["homebrew"]["required"])
+TOOLS = tuple(DEPENDENCIES["packages"]["homebrew"]["tools"])
+POWERSHELL_FORMULAE = tuple(DEPENDENCIES["packages"]["homebrew"]["powershell"])
+APT_PACKAGES = tuple(DEPENDENCIES["packages"]["apt"]["required"])
+APT_TOOLS = tuple(DEPENDENCIES["packages"]["apt"]["tools"])
 # For the install command only: a package's setup question (tzdata on a minimal
 # system) takes its default instead of waiting. Through env, so sudo keeps it;
 # nothing is exported and no system setting changes.
 APT_INSTALL = ("/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--no-install-recommends")
-APT_TOOLS = ("python3", "toilet", "jq", "ripgrep", "fd-find", "bat", "lazygit")
-FZF_LEGACY_VERSION = "d7d2ac39513f2068f70fbe717d212c9bce8750ed"
-P10K_VERSION = "35833ea15f14b71dbcebc7e54c104d8d56ca5268"
+# SSC's own Git checkouts, each at its pinned commit.
+CHECKOUTS = DEPENDENCIES["checkouts"]
 NATIVE_BREW = "/opt/homebrew/bin/brew"
-OMZ_VERSION = "d745fbf3bd49a5038e089d7d343ca89db0cbaaff"
 # Ubuntu 24.04 (the default WSL release) has no Fastfetch package. Use the
-# official .deb from the Fastfetch release, pinned to this version and checksum.
-FASTFETCH_DEB = (
-    "https://github.com/fastfetch-cli/fastfetch/releases/download/2.71.0/fastfetch-linux-amd64.deb",
-    "6dc0b71c03e58f9f981a6b3c62b4fa3fb30b9d5ee9fa783302c91ea4c2a3600e",
-)
+# official .deb for this CPU from the Fastfetch release, pinned to its version
+# and checksum.
+FASTFETCH = DEPENDENCIES["artifacts"].get("fastfetch-deb", {"version": None, "files": {}})
+FASTFETCH_DEBS = {machine: (file["url"], file["sha256"]) for machine, file in FASTFETCH["files"].items()}
 
 
 def detect_platform():
@@ -66,12 +98,14 @@ def detect_platform():
     if system == "Darwin" and rosetta():
         raise ValueError("This terminal runs under Rosetta. Run the installer natively: "
                          "arch -arm64 ./install.sh, or turn off \"Open using Rosetta\" for your terminal app.")
-    if (system, machine) == ("Linux", "x86_64"):
+    # 64-bit Linux on x86-64 or ARM64. A 32-bit system on a 64-bit kernel runs a
+    # 32-bit Python, whose packages SSC does not support.
+    if system == "Linux" and machine in ("x86_64", "aarch64") and sys.maxsize > 2**32:
         release = Path("/etc/os-release").read_text().splitlines()
         distro = next((line[3:].strip('"') for line in release if line.startswith("ID=")), "")
         if distro in ("ubuntu", "debian"):
             return distro + (" on WSL" if "microsoft" in platform.release().lower() else "")
-    raise ValueError("Supported platforms are macOS ARM64 and Ubuntu/Debian x86-64.")
+    raise ValueError("Supported platforms are macOS ARM64 and 64-bit Ubuntu/Debian on x86-64 or ARM64.")
 
 
 def rosetta():
@@ -96,13 +130,18 @@ HOMEBREW_MISSING = ("Homebrew is missing. The SSC installer (get.sh) installs it
                     "or install it from brew.sh and run this again.")
 
 
-def install_brew_dependencies(with_tools, data=None):
+def install_brew_dependencies(with_tools, data=None, extra=()):
     brew = find_brew()
     if not brew:
         raise ValueError(HOMEBREW_MISSING)
 
-    env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_INSTALL_CLEANUP="1",
-               HOMEBREW_NO_UPGRADE="1")
+    env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_INSTALL_CLEANUP="1")
+    if not with_tools:
+        # Homebrew's documented switch (the HOMEBREW_NO_UPGRADE set before is no
+        # Homebrew setting): brew install leaves a formula that is installed but
+        # outdated as it is, also one SSC names by an alias. --with-tools
+        # upgrades the selected formulae on purpose, as before.
+        env["HOMEBREW_NO_INSTALL_UPGRADE"] = "1"
 
     def run(*args):
         subprocess.run([brew, *args], check=True, env=env)
@@ -114,7 +153,7 @@ def install_brew_dependencies(with_tools, data=None):
         run("update")
 
     installed = list_packages("list", "--formula")
-    selected = (*FORMULAE, *TOOLS) if with_tools else FORMULAE
+    selected = (*FORMULAE, *extra, *TOOLS) if with_tools else (*FORMULAE, *extra)
     missing = [
         formula for formula in selected
         if formula not in installed
@@ -125,19 +164,34 @@ def install_brew_dependencies(with_tools, data=None):
         recorded = {c["name"] for c in (cleanup.load(data) or {}).get("components", ())
                     if c["channel"] == "brew-formula"}
         cleanup.forget(data, "brew-formula", recorded - installed)
-    if missing:
+    def install(formulae):
         try:
-            run("install", *missing)
+            run("install", *formulae)
         finally:
             if data:
                 # Only formulae that were not installed before and are now (also after
                 # a failure), by the name SSC asked for: an alias (python) maps to
                 # another name and stays unrecorded.
                 cleanup.record(data, "brew-formula",
-                               sorted(set(missing) & (list_packages("list", "--formula") - installed)))
+                               sorted(set(formulae) & (list_packages("list", "--formula") - installed)))
+
+    # PowerShell 7's formulae (Oh My Posh) on their own: its profile works
+    # without them, so their failure leaves the Zsh setup to go on.
+    later = [formula for formula in missing if formula in extra]
+    missing = [formula for formula in missing if formula not in extra]
+    if missing:
+        install(missing)
         if set(missing) & set(SHELL_PLUGINS):
             print("SSC already loads these in its shell configuration, so Homebrew's notes about "
                   "adding lines to ~/.zshrc need no action.")
+    if later:
+        try:
+            install(later)
+        except subprocess.CalledProcessError as error:
+            if error.returncode in (-signal.SIGINT, 130):
+                raise
+            print(f"Homebrew could not install {', '.join(later)} for PowerShell 7. The Zsh setup goes on; "
+                  "PowerShell 7 keeps its own prompt. To try again: ssc update --powershell", file=sys.stderr)
 
     if with_tools:
         outdated = list_packages("outdated", "--formula", "--quiet")
@@ -223,14 +277,14 @@ def install_apt_dependencies(with_tools, data=None):
 
 
 def install_fastfetch_deb(prefix):
-    url, checksum = FASTFETCH_DEB
-    if platform.machine() != "x86_64":
+    if platform.machine() not in FASTFETCH_DEBS:
         print("Fastfetch is unavailable in the configured APT repositories. Skipping it.")
         return
-    print("Fastfetch is not in your APT repositories. Installing the official Fastfetch 2.71.0 "
+    url, checksum = FASTFETCH_DEBS[platform.machine()]
+    print(f"Fastfetch is not in your APT repositories. Installing the official Fastfetch {FASTFETCH['version']} "
           "package from GitHub, verified by its SHA-256 checksum.")
     with tempfile.TemporaryDirectory(prefix="ssc-fastfetch-") as temp:
-        package = Path(temp) / "fastfetch-linux-amd64.deb"
+        package = Path(temp) / url.rsplit("/", 1)[1]
         subprocess.run([
             "curl", "--fail", "--silent", "--show-error", "--location",
             "--proto", "=https", "--proto-redir", "=https", "--output", package, url,
@@ -242,19 +296,173 @@ def install_fastfetch_deb(prefix):
         subprocess.run([*prefix, *APT_INSTALL, str(package)], check=True)
 
 
-def install_dependencies(data, with_tools):
+def install_dependencies(data, with_tools, formulae=()):
+    """formulae: more Homebrew formulae on macOS (Oh My Posh for PowerShell 7).
+    Returns the checkout replacements staged for the configuration
+    transaction (see install_pinned)."""
+    if os.environ.get("SSC_TEST_SANDBOX"):
+        # Set by the tests (tests/sandbox.py) and inherited by every child
+        # process, also where a script dropped --skip-deps on the way here.
+        raise ValueError("SSC_TEST_SANDBOX is set: tests never run Homebrew or APT. No package was installed.")
     if platform.system() == "Darwin":
-        git = install_brew_dependencies(with_tools, data)
+        git = install_brew_dependencies(with_tools, data, formulae)
+        names = ["oh-my-zsh"]
     else:
         install_apt_dependencies(with_tools, data)
         git = "git"
         fzf = subprocess.run(["/usr/bin/fzf", "--zsh"], capture_output=True)
-        if fzf.returncode or not fzf.stdout:
-            install_checkout(data / "fzf-legacy", git,
-                             "https://github.com/junegunn/fzf.git", FZF_LEGACY_VERSION)
-        install_checkout(data / "powerlevel10k", git,
-                         "https://github.com/romkatv/powerlevel10k.git", P10K_VERSION)
-    install_checkout(data / "oh-my-zsh", git, "https://github.com/ohmyzsh/ohmyzsh.git", OMZ_VERSION)
+        names = (["fzf-legacy"] if fzf.returncode or not fzf.stdout else []) + ["powerlevel10k", "oh-my-zsh"]
+    staged = []
+    try:
+        for name in names:
+            replacement = install_pinned(data, git, name)
+            if replacement:
+                staged.append(replacement)
+    except BaseException:
+        for replacement in staged:
+            discard(Path(replacement["staged"]))
+        raise
+    return staged
+
+
+# What config/zshrc reads from each of SSC's checkouts: a replacement must have it.
+CHECKOUT_ENTRY = {"oh-my-zsh": "oh-my-zsh.sh", "powerlevel10k": "powerlevel10k.zsh-theme",
+                  "fzf-legacy": "shell/key-bindings.zsh"}
+# What an upstream project writes into its own checkout and nothing of the
+# user's: Oh My Zsh's cache and log, both ignored by its .gitignore.
+REGENERATED = {"oh-my-zsh": ("cache/", "log/")}
+
+
+def checkout_paths(data, name):
+    """The checkout, the staged replacement and the copy kept until the
+    transaction commits. Fixed names, so a journal can be checked."""
+    return data / name, data / f".ssc-staged-{name}", data / f".ssc-previous-{name}"
+
+
+def discard(path):
+    """Remove one of SSC's own staged or kept copies (never a link's target)."""
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
+def install_pinned(data, git, name):
+    """One of SSC's own checkouts at the commit dependencies.json pins.
+
+    A missing one is fetched and put in place. One at the pin stays. One at a
+    commit SSC shipped earlier (the manifest's "replaces") that SSC made and
+    nobody changed is replaced: the pinned commit is fetched next to it and
+    checked, and the replacement is returned for the configuration
+    transaction to swap in, so a failed run or an interruption puts the old
+    one back without the network (issue #76). Anything else is the user's:
+    it is refused and left exactly as it is.
+    """
+    pin = CHECKOUTS[name]
+    destination, staged, previous = checkout_paths(data, name)
+    if not os.path.lexists(destination):
+        stage_checkout(git, name, pin["source"], pin["commit"], staged)
+        staged.rename(destination)
+        return None
+    if not destination.is_symlink() and destination.is_dir():
+        head = subprocess.run([git, "-C", destination, "rev-parse", "HEAD"], capture_output=True, text=True)
+        if head.returncode == 0 and head.stdout.strip() == pin["commit"]:
+            return None
+    before = dependencies.checkout_head(destination)
+    problem = "it is not at a commit SSC shipped" if before not in pin["replaces"] else \
+        checkout_problem(destination, git, name, pin["source"], before)
+    if problem:
+        raise ValueError(f"SSC cannot update its copy of {name} in {destination}: {problem}. Your shell "
+                         "configuration was not changed and that folder was left as it is. To let SSC download "
+                         "the version it needs, move the folder somewhere else, then run the installer again.")
+    stage_checkout(git, name, pin["source"], pin["commit"], staged)
+    return {"name": name, "path": str(destination), "staged": str(staged), "previous": str(previous),
+            "before": before, "after": pin["commit"], "source": pin["source"], "git": git}
+
+
+def settle_checkouts(data):
+    """Under the lock, with no pending journal: copies left by a run that
+    stopped before or after its transaction. A staged copy was never
+    swapped in, so it goes. A kept copy is from a committed replacement
+    (or an older installer's recover cleared the journal): it goes, or goes
+    back where the checkout is missing."""
+    for name in CHECKOUT_ENTRY:
+        destination, staged, previous = checkout_paths(data, name)
+        discard(staged)
+        if os.path.lexists(previous):
+            if os.path.lexists(destination):
+                discard(previous)
+            else:
+                previous.rename(destination)
+
+
+def checkout_problem(folder, git, name, source, commit):
+    """Why folder is not SSC's own, unchanged checkout of source at commit, or
+    None. SSC fetches a single commit into an empty repository and detaches
+    HEAD at it: no branch, tag, stash or remote, and FETCH_HEAD names that
+    commit and source. Files the project regenerates (REGENERATED) may be
+    there; any other change, also an ignored or untracked file, is the user's."""
+    if folder.is_symlink() or not folder.is_dir() or dependencies.checkout_head(folder) != commit:
+        return "it is not at a commit SSC shipped"
+    try:
+        fetched = (folder / ".git" / "FETCH_HEAD").read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        fetched = []
+    prefix = f"{commit}\t\t'{commit}' of "
+    if not fetched or not fetched[0].startswith(prefix) or \
+            fetched[0][len(prefix):].rstrip("/") not in (source, source.removesuffix(".git")):
+        return "SSC did not download it"
+    base = [git, "-c", "core.fsmonitor=false", "--no-optional-locks", "-C", str(folder)]
+    refs = subprocess.run([*base, "for-each-ref", "--format=%(refname)"], capture_output=True, text=True)
+    remotes = subprocess.run([*base, "config", "--get-regexp", r"^remote\."], capture_output=True, text=True)
+    if refs.returncode or refs.stdout.strip() or remotes.stdout.strip():
+        return "it has branches, tags or remotes of its own"
+    status = subprocess.run([*base, "status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all"],
+                            capture_output=True)
+    if status.returncode:
+        return "Git cannot read it"
+    entries = [entry.decode("utf-8", "replace") for entry in status.stdout.split(b"\0") if entry]
+    changed = [entry[3:] for entry in entries
+               if not (entry.startswith("!! ") and entry[3:].startswith(REGENERATED.get(name, ())))]
+    if changed:
+        return f"it has changes ({', '.join(changed[:3])}{', ...' if len(changed) > 3 else ''})"
+    return None
+
+
+def stage_checkout(git, name, source, commit, staged):
+    """Fetch commit into staged (next to the checkout, on the same file
+    system) and check it: HEAD at commit, and the file config/zshrc reads is
+    there and Zsh reads it without a syntax error. Removes staged on failure."""
+    discard(staged)  # Left by an earlier run that stopped while staging.
+    try:
+        subprocess.run([git, "init", "-q", staged], check=True)
+        # Quiet: a few MB in seconds; Git's own errors still show.
+        print(f"Downloading {name}...", flush=True)
+        subprocess.run([git, "-C", staged, "fetch", "--quiet", "--depth=1", source, commit], check=True)
+        subprocess.run([git, "-C", staged, "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
+        if dependencies.checkout_head(staged) != commit:
+            raise ValueError(f"The download of {name} is not at commit {commit}.")
+        entry = staged / CHECKOUT_ENTRY[name]
+        if entry.is_symlink() or not entry.is_file():
+            raise ValueError(f"The download of {name} has no {CHECKOUT_ENTRY[name]}.")
+        if dependencies.zsh_parses(platform.system() == "Darwin", entry) is False:
+            raise ValueError(f"Zsh cannot read {CHECKOUT_ENTRY[name]} from the download of {name}.")
+    except BaseException:
+        discard(staged)
+        raise
+
+
+def swap_checkout(replacement):
+    """In the transaction, after the journal names it: check again that the
+    checkout is still SSC's and unchanged, keep it as previous and move the
+    staged replacement into its place. Two renames on one file system."""
+    destination, staged, previous = (Path(replacement[key]) for key in ("path", "staged", "previous"))
+    problem = checkout_problem(destination, replacement["git"], replacement["name"], replacement["source"],
+                               replacement["before"])
+    if problem or dependencies.checkout_head(staged) != replacement["after"] or os.path.lexists(previous):
+        raise ValueError(f"{replacement['name']} changed during installation ({problem or 'staged copy'}).")
+    destination.rename(previous)
+    staged.rename(destination)
 
 
 def record_get_installs(data, installed, mac):
@@ -274,23 +482,6 @@ def record_get_installs(data, installed, mac):
         except (AttributeError, ValueError, KeyError, IndexError, TypeError):
             return
         cleanup.record(data, "brew-formula", [name])
-
-
-def install_checkout(destination, git, upstream, revision):
-    if os.path.lexists(destination):
-        version = subprocess.check_output([git, "-C", destination, "rev-parse", "HEAD"], text=True).strip()
-        if version != revision:
-            raise ValueError(f"Existing managed checkout differs from the pinned revision: {destination.name}")
-        return
-    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
-        checkout = Path(temp) / "checkout"
-        subprocess.run([git, "init", "-q", checkout], check=True)
-        # Quiet: a few MB in seconds; Git's own errors still show.
-        print(f"Downloading {destination.name}...", flush=True)
-        subprocess.run([git, "-C", checkout, "fetch", "--quiet", "--depth=1",
-                        upstream, revision], check=True)
-        subprocess.run([git, "-C", checkout, "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
-        checkout.rename(destination)
 
 
 def digest(content):
@@ -332,8 +523,127 @@ def lock(data, dry_run):
         yield
 
 
+# The installer copy SSC keeps next to its state, so ssc-restore and ssc update
+# with options work without a network (#48, SSC-A03). get.sh runs the verified
+# copy where it unpacked it, in SSC's data folder, with --keep-installer; the
+# swap happens under the lock. The version file always names the kept copy.
+KEPT, PREVIOUS, VERSION_MARK = "installer", "installer.previous", ".ssc-version"
+# In the new copy: state.json's SHA-256 (or "none") when it took over. A state
+# that differs since was written by that copy, which must then stay.
+STATE_MARK = ".ssc-state-before"
+
+
+def state_fingerprint(data):
+    state = snapshot(data / "state.json")
+    return digest(state[0]) if state else "none"
+
+
+def discard_copy(data, path):
+    """Removes an installer copy: renamed first, so a stop leaves no half copy."""
+    if path.is_symlink():
+        path.unlink()
+        return
+    if not path.exists():
+        return
+    trash = Path(tempfile.mkdtemp(prefix="installer.discard-", dir=data))
+    os.rename(path, trash)  # Over the new empty folder, in one step.
+    shutil.rmtree(trash)
+
+
+def copy_version(path):
+    try:
+        return (path / VERSION_MARK).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def settle_installer(data):
+    """Finishes a swap that a stop interrupted. Between its two renames only
+    the previous copy is there: it comes back. After them the new copy stays
+    if the version file already names it (written just before the previous
+    copy goes), or if it already wrote the configuration state: its recovery
+    journal waits, or state.json changed since it took over (stopped after
+    its transaction, before the version file). The state and the copy that
+    can read and restore it then agree, and the version file names it.
+    Otherwise the previous copy, which matches the unchanged state, comes back."""
+    kept, previous = data / KEPT, data / PREVIOUS
+    for trash in data.glob("installer.discard-*"):
+        if trash.is_dir() and not trash.is_symlink():
+            shutil.rmtree(trash)
+    if not previous.is_dir() or previous.is_symlink():
+        return
+    if not (kept.exists() or kept.is_symlink()):
+        os.rename(previous, kept)
+        return
+    version = snapshot(data / "version")
+    named = bool(version) and copy_version(kept) == version[0].decode("utf-8", "replace").strip()
+    try:
+        before = (kept / STATE_MARK).read_text(encoding="utf-8").strip()
+    except OSError:
+        before = None  # A copy from before this mark: the version file decides.
+    wrote = before is not None and ((data / "write-in-progress").exists() or state_fingerprint(data) != before)
+    if named or wrote:
+        discard_copy(data, previous)
+        new = copy_version(kept)
+        if wrote and not named and new and (data / "state.json").exists() and not (data / "write-in-progress").exists():
+            write(data / "version", ((new + "\n").encode(), 0o644))
+    else:
+        discard_copy(data, kept)
+        os.rename(previous, kept)
+
+
+def move_root(path):
+    """This installer's files moved: later reads and imports use the new place."""
+    global ROOT
+    old, ROOT = str(ROOT), path.resolve()
+    sys.path[:] = [str(ROOT) if entry == old else entry for entry in sys.path]
+
+
+@contextmanager
+def keep_installer(data, args):
+    """Makes this verified copy the kept installer for the run. The previous
+    copy stays in installer.previous until the run succeeds; if it fails or
+    stops, the previous copy comes back. On success the version file names
+    the new copy (not after restore), and only then the previous copy goes."""
+    kept, previous, version = data / KEPT, data / PREVIOUS, args.keep_installer
+    if not ROOT.is_relative_to(data.resolve()) or ROOT in (kept.resolve(), previous.resolve()):
+        raise ValueError("--keep-installer is for the copy get.sh unpacks in SSC's data folder.")
+    settle_installer(data)
+    (ROOT / VERSION_MARK).write_text(version + "\n", encoding="utf-8")
+    (ROOT / STATE_MARK).write_text(state_fingerprint(data) + "\n", encoding="utf-8")
+    if kept.exists() or kept.is_symlink():
+        os.rename(kept, previous)
+    try:
+        os.rename(ROOT, kept)
+    except OSError:
+        if previous.exists() and not kept.exists():
+            os.rename(previous, kept)
+        raise
+    move_root(kept)
+    succeeded = False
+    try:
+        yield
+        succeeded = True
+    except SystemExit as error:
+        succeeded = error.code in (0, None)
+        raise
+    finally:
+        try:
+            if succeeded:
+                if args.command not in ("restore", "uninstall"):  # Restore removed it.
+                    write(data / "version", ((version + "\n").encode(), 0o644))
+                discard_copy(data, previous)
+            elif previous.exists():
+                discard_copy(data, kept)
+                os.rename(previous, kept)
+        except OSError as error:
+            print(f"SSC could not finish keeping its installer copy ({error}). "
+                  "The next run of the SSC installer finishes it.", file=sys.stderr)
+
+
 BACKUPS = "SSC Backups"
-SETTINGS = ("state.json", "terminal-fonts.json", "iterm2-profile.json", "tips-off", "status-off", "logo-color-off")
+SETTINGS = ("state.json", "terminal-fonts.json", "iterm2-profile.json", "tips-off", "status-off", "logo-color-off",
+            powershell_setup.RECORD)
 
 
 def save_recovery_copy(home, originals, data, reason):
@@ -420,7 +730,7 @@ def fingerprint(value):
     return None if value is None else [digest(value[0]), value[1]]
 
 
-def transaction_record(backup, changes, profiles):
+def transaction_record(backup, changes, profiles, checkouts=()):
     entries = []
     for path, before, after in changes:
         entries.append({
@@ -428,7 +738,41 @@ def transaction_record(backup, changes, profiles):
             "before": None if before is None else [base64.b64encode(before[0]).decode("ascii"), before[1]],
             "after": fingerprint(after),
         })
-    return json.dumps({"backup": str(backup), "entries": entries, "profiles": profiles}).encode()
+    keys = ("name", "path", "staged", "previous", "before", "after")
+    return json.dumps({"backup": str(backup), "entries": entries, "profiles": profiles,
+                       "checkouts": [{key: replacement[key] for key in keys} for replacement in checkouts]}).encode()
+
+
+def recover_checkouts(entries, allowed_paths, dry_run):
+    """Put back each checkout the journal says was being replaced, using only
+    the renamed folders: no network and no Git. Returns what needs review."""
+    conflicts = []
+    for entry in reversed(entries):
+        path, staged, previous = (Path(entry[key]) for key in ("path", "staged", "previous"))
+        if entry["name"] not in CHECKOUT_ENTRY or (path, staged, previous) != checkout_paths(
+                path.parent, entry["name"]) or not {path, staged, previous} <= allowed_paths or \
+                not all(dependencies.COMMIT.fullmatch(str(entry[key])) for key in ("before", "after")):
+            raise ValueError("The recovery journal contains an unexpected path.")
+        head = dependencies.checkout_head
+        if not os.path.lexists(previous) and head(path) == entry["before"]:
+            action = None  # Not swapped yet: only the staged copy goes.
+        elif os.path.lexists(previous) and head(previous) == entry["before"] and (
+                not os.path.lexists(path) or head(path) == entry["after"]):
+            action = "swap"
+        else:
+            conflicts.append(str(path))
+            continue
+        if dry_run:
+            if action:
+                print(f"Would put back {entry['name']} at {entry['before'][:12]}")
+            continue
+        discard(staged)
+        if action:
+            if os.path.lexists(path):
+                path.rename(staged)  # The copy this run downloaded.
+            previous.rename(path)
+            discard(staged)
+    return conflicts
 
 
 def recover_transaction(record, pending, allowed_paths, dry_run):
@@ -452,6 +796,7 @@ def recover_transaction(record, pending, allowed_paths, dry_run):
             print(f"Would {'restore' if original else 'remove'} {path}")
         for profile, _, _ in record.get("profiles", []):
             print(f"Would check and restore the Terminal font in {profile!r}.")
+        conflicts += recover_checkouts(record.get("checkouts", []), allowed_paths, True)
         if conflicts:
             print("Needs manual review:", ", ".join(conflicts))
         return
@@ -466,6 +811,7 @@ def recover_transaction(record, pending, allowed_paths, dry_run):
                 set_profile_font(profile, before)
             elif current != before:
                 conflicts.append(f"Terminal profile {profile!r}")
+    conflicts += recover_checkouts(record.get("checkouts", []), allowed_paths, False)
     if conflicts:
         raise ValueError(f"Changed after interruption: {', '.join(conflicts)}. Review {record['backup']}.")
     write(pending, None)
@@ -543,6 +889,46 @@ def choose_nano():
         print("Enter Y or N.")
 
 
+def choose_powershell():
+    print("PowerShell 7 is installed. SSC can set it up too: the same prompt, shortcuts and")
+    print("system overview, loaded from PowerShell's own profile. Zsh stays your shell.")
+    while True:
+        try:
+            answer = input("Set up PowerShell 7 as well? [y/N] (X or Ctrl+C to cancel): ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return None
+        if answer == "x":
+            return None
+        if answer in ("", "y", "yes", "n", "no"):
+            return answer in ("y", "yes")
+        print("Enter Y or N.")
+
+
+def show_powershell(plan, data, command, suggest):
+    """What happened to PowerShell 7, after the shell configuration."""
+    changed = any(path != data / powershell_setup.RECORD for path, _, _ in plan.changes)
+    if plan.enabled:
+        heading("PowerShell 7")
+        local = data / powershell_setup.FOLDER / "profile.local.ps1"
+        if plan.loads:
+            print("SSC loads in new PowerShell 7 (pwsh) windows. Your own PowerShell settings go in\n"
+                  f"  {local}")
+        else:
+            print("SSC's files for PowerShell 7 are in place, but PowerShell 7 does not load them yet:")
+    elif changed or plan.notes:
+        heading("PowerShell 7")
+        if plan.leftover:
+            print("SSC's PowerShell 7 setup is not completely removed; SSC keeps a note of it and tries again "
+                  "next time.")
+        elif changed:
+            print("SSC's PowerShell 7 setup was removed." if command == "uninstall" else
+                  "SSC no longer loads in PowerShell 7. Turn it on again with: ssc update --powershell")
+    elif suggest:
+        print("\nPowerShell 7 is installed too. To set up SSC there as well, type: ssc update --powershell")
+    for note in plan.notes:
+        print(note)
+
+
 def shortcut_rows(mac, source="zshrc"):
     """SSC's aliases with their descriptions, read from the inline comments of a config
     file: `_ssc_alias NAME=VALUE  # Description` (or a plain alias, as for ls and cd)."""
@@ -580,14 +966,20 @@ def extras_conflicts(mac):
 
 def show_welcome(restore):
     """The first commands to try, from the same code as `tips`, so they match
-    exactly what the new shell has. tips and aliases keep the full tables."""
+    what the new shell has. tips and aliases keep the full tables. Only SSC's
+    part of ~/.zshrc runs for it: it returns before plugins and ~/.zshrc.local,
+    which the names are checked against as text, as for the startup tip."""
     print()
     zsh = shutil.which("zsh")
-    script = ('source "${ZDOTDIR:-$HOME}/.zshrc" >/dev/null 2>&1 </dev/null; '
+    script = ('_ssc_welcome_only=1; source "${ZDOTDIR:-$HOME}/.zshrc" >/dev/null 2>&1 </dev/null; '
               '(( $+functions[_ssc_tips_welcome] )) || exit 1; '
               '_ssc_tips_welcome ' + shlex.quote(restore))
     sys.stdout.flush()
-    if not zsh or subprocess.run([zsh, "-c", script], stdin=subprocess.DEVNULL).returncode:
+    try:
+        failed = not zsh or subprocess.run([zsh, "-c", script], stdin=subprocess.DEVNULL, timeout=20).returncode
+    except subprocess.TimeoutExpired:
+        failed = True
+    if failed:
         # Without the new shell's list, still say how to get help and how to go back.
         print("Type tips in a new terminal window to see your aliases, keyboard shortcuts and more.")
         print(f"To restore your original shell configuration, run: {restore}")
@@ -944,13 +1336,28 @@ def main():
     parser.add_argument("--iterm2-profile", action="store_true",
                         help="Add an iTerm2 profile with MesloLGS NF and make it the default (macOS).")
     parser.add_argument("--with-iterm2", action="store_true", help="Install or update stable iTerm2 first.")
+    parser.add_argument("--powershell", action=argparse.BooleanOptionalAction,
+                        help="Set up SSC for PowerShell 7 (pwsh) on macOS and Linux as well, or take it out "
+                             "again (asked on a first interactive installation when pwsh is found; remembered).")
     parser.add_argument("--touch-id", action=argparse.BooleanOptionalAction,
                         help="Turn on Touch ID for sudo after installing (macOS 14 and later; asks for the "
                              "password unless sudo is still authorized). Off unless given; never remembered.")
     # From get.sh: what it installed in this run before starting the installer.
+    # get.sh sets up PowerShell 7 in a step of its own after this update (#71),
+    # so this run does not suggest it.
+    parser.add_argument("--powershell-next", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--installed-by-get", action="append", default=[], help=argparse.SUPPRESS,
                         choices=("homebrew", "command-line-tools", "python-apt", "python-brew"))
+    # From get.sh: keep this copy as the installer for later runs (#48, SSC-A03).
+    parser.add_argument("--keep-installer", metavar="VERSION", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    # Set by the tests (tests/sandbox.py) and inherited by every child process:
+    # terminal settings live outside the test's home. install_dependencies
+    # stops in the same way.
+    if os.environ.get("SSC_TEST_SANDBOX") and not args.dry_run and (
+            args.macos_terminal or args.iterm2_profile or args.with_iterm2):
+        parser.error("SSC_TEST_SANDBOX is set: this run would change terminal settings outside the test home. "
+                     "Nothing was changed.")
     if (args.skip_deps or args.command in ("uninstall", "restore", "recover")) and args.with_tools:
         parser.error("--with-tools requires dependency installation")
     print(detect_platform())
@@ -960,13 +1367,24 @@ def main():
     if args.with_iterm2 and (args.skip_deps or args.command in ("uninstall", "restore", "recover")):
         parser.error("--with-iterm2 requires dependency installation")
     home = Path.home().resolve()
-    if os.environ.get("ZDOTDIR") and Path(os.environ["ZDOTDIR"]).expanduser().resolve() != home:
-        raise ValueError("Unset ZDOTDIR or use HOME as ZDOTDIR before installing.")
+    # Restore and recovery put back files in home whatever Zsh reads now.
+    elsewhere = startup_folder(home, os.environ, args.command in ("install", "update"))
+    if elsewhere:
+        raise ValueError(f"Zsh reads its startup files from {elsewhere[0]} (ZDOTDIR, set in {elsewhere[1]}), not "
+                         "from your home folder. SSC sets up ~/.zshrc and ~/.zprofile only, so it would not load "
+                         "there. Nothing was changed.")
     data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share") / "ssc"
     if not data.is_absolute():
         raise ValueError("XDG_DATA_HOME must be an absolute path.")
+    if DEPENDENCIES_ERROR and args.command in (None, "install", "update"):
+        raise ValueError(f"This SSC download is damaged ({DEPENDENCIES_ERROR}), so it cannot install or update. "
+                         "Nothing was changed. Download SSC again; restoring does not need this file.")
     os.umask(0o077)
-    with lock(data, args.dry_run):
+    if args.keep_installer is not None and not re.fullmatch(r"v[0-9][0-9A-Za-z.+-]*", args.keep_installer):
+        parser.error("--keep-installer needs a version such as v1.2.0")
+    keeping = args.keep_installer and not args.dry_run
+    with lock(data, args.dry_run), (keep_installer(data, args) if keeping
+                                    else nullcontext()):
         state = data / "state.json"
         pending = data / "write-in-progress"
         font_record = data / "terminal-fonts.json"
@@ -974,6 +1392,8 @@ def main():
         allowed = {home / target for target in FILES}
         allowed.update(data / "original" / source for source in FILES.values())
         allowed.update((state, font_record, home / IMPORTED))
+        allowed.update(powershell_setup.allowed_paths(home, data))
+        allowed.update(path for name in CHECKOUT_ENTRY for path in checkout_paths(data, name))
         interactive = sys.stdin.isatty() and sys.stdout.isatty()
         interrupted = snapshot(pending)
         if interrupted:
@@ -995,6 +1415,8 @@ def main():
         if args.command == "recover":
             print("No interrupted configuration write to recover.")
             return
+        if not args.dry_run:
+            settle_checkouts(data)
         manifest = snapshot(state)
         previous = read_manifest(manifest)
         if args.command is None and previous and not args.dry_run and not args.yes and sys.stdin.isatty() and sys.stdout.isatty():
@@ -1033,6 +1455,19 @@ def main():
                     print(f"Note: the extras alias {name!r} differs from the main configuration and is skipped.")
             elif args.extras is False:
                 print("Extras are off. Turn them on with: ssc-update --extras")
+        powershell_previous = powershell_setup.read_record(data)
+        powershell = None
+        pwsh_found = bool(powershell_setup.find_pwsh())
+        if args.command != "uninstall":
+            powershell = args.powershell
+            if powershell is None and powershell_previous is not None:
+                powershell = powershell_previous["enabled"]
+            elif powershell is None and pwsh_found and not previous and interactive and not args.yes and not args.dry_run:
+                # Asked on a first installation only, like Nano; an update suggests it instead.
+                powershell = choose_powershell()
+                if powershell is None:
+                    print("Canceled.")
+                    return
         changes, updated, originals = build_plan(
             home, previous, data / "original", args.command, restoring and args.yes, force_nano, bool(extras)
         )
@@ -1048,7 +1483,15 @@ def main():
                 updated[".zshrc"]["aliases"] = alias_state
         if alias_change:
             changes.append(alias_change)
+        if args.command == "uninstall":
+            powershell_plan = powershell_setup.removal(home, data, powershell_previous, snapshot)
+        else:
+            powershell_plan = powershell_setup.plan(home, data, ROOT, powershell_previous, powershell, snapshot)
+        changes.extend(powershell_plan.changes)
+        originals.update(powershell_plan.originals)
         managed_paths = {home / target for target in FILES}
+        # PowerShell 7's own profile is the user's file too: backed up before SSC changes it.
+        managed_paths.update(home / name for name in powershell_plan.originals)
         managed_changes = [(path, before) for path, before, _ in changes if path in managed_paths]
         make_backup = bool(managed_changes) or (not manifest and args.command == "install")
         if args.dry_run and make_backup:
@@ -1067,6 +1510,10 @@ def main():
                     print("Docker Desktop." if mac else "Install available Docker Compose package.")
             if args.with_iterm2 and args.command != "uninstall":
                 print("Would install or update stable iTerm2 through Homebrew first.")
+            if powershell_plan.enabled and mac and not args.skip_deps:
+                print("Would install Oh My Posh through Homebrew for PowerShell 7 if it is missing.")
+            for note in powershell_plan.notes:
+                print(note)
             if args.macos_terminal:
                 print(f"Would {'restore' if restoring else 'configure'} Apple Terminal profile fonts.")
             elif (args.fonts or args.iterm2_profile) and args.command != "uninstall":
@@ -1086,6 +1533,7 @@ def main():
             shortcut_rows(mac, "extras.zsh")
         reason = "pre-restore" if args.command == "uninstall" else "pre-update" if manifest else "pre-install"
         backup = save_recovery_copy(home, originals, data, reason) if make_backup else None
+        replacements = []
         if args.command != "uninstall":
             cleanup.start(data, first_install=not manifest)
             record_get_installs(data, args.installed_by_get, mac)
@@ -1101,7 +1549,21 @@ def main():
                         raise KeyboardInterrupt from error
                     print(f"iTerm2 setup failed. Continuing with the shell configuration. {error}", file=sys.stderr)
             cancel_hint("Setting up required tools")
-            install_dependencies(data, args.with_tools)
+            replacements = install_dependencies(data, args.with_tools,
+                                                POWERSHELL_FORMULAE if powershell_plan.enabled and mac else ())
+        if args.command != "uninstall":
+            # What the new shell will find, also with --skip-deps (#75): Zsh
+            # must start, or the configuration is not written; optional parts
+            # that will not work are named. Read-only, a fraction of a second.
+            checked = dependencies.check(mac, data, powershell=powershell_plan.enabled)
+            dependencies.save_check(data, checked)
+            dependencies.save_off(data, checked, mac)
+            problem = dependencies.zsh_problem(checked)
+            if problem:
+                raise ValueError(f"{problem}, so SSC did not change your shell configuration. "
+                                 "Install Zsh with your package manager and run the installer again.")
+            for note in dependencies.notes(checked, mac):
+                print(note)
         profiles = []
         if (args.fonts or args.iterm2_profile) and not args.macos_terminal and args.command != "uninstall":
             from terminal_setup import install_fonts
@@ -1119,12 +1581,14 @@ def main():
         after_state = (json.dumps(updated).encode(), 0o600) if updated else None
         if manifest != after_state:
             changes.append((state, manifest, after_state))
-        if changes or profiles:
+        if changes or profiles or replacements:
             cancel_hint("Restoring your shell configuration" if args.command == "uninstall" else "Setting up your shell")
             backup = backup or save_recovery_copy(home, originals, data, reason)
-            journal = transaction_record(backup, changes, profiles)
+            journal = transaction_record(backup, changes, profiles, replacements)
             try:
                 write(pending, (journal, 0o600))
+                for replacement in replacements:
+                    swap_checkout(replacement)
                 for path, before, after in changes:
                     if snapshot(path) != before:
                         raise ValueError(f"File changed during installation: {path}")
@@ -1139,8 +1603,14 @@ def main():
                     with finish_rollback():
                         recover_transaction(json.loads(journal), pending, allowed, False)
                 raise
+            for replacement in replacements:
+                print(f"Updated {replacement['name']} to {replacement['after'][:12]}.")
+                try:
+                    discard(Path(replacement["previous"]))  # The transaction committed.
+                except OSError:
+                    pass  # settle_checkouts removes it next time.
         if args.command == "uninstall":
-            (data / "version").unlink(missing_ok=True)  # get.sh writes it; SSC is no longer installed.
+            (data / "version").unlink(missing_ok=True)  # SSC is no longer installed.
         iterm2_status = None
         if mac and (args.iterm2_profile or args.command == "uninstall"):
             import terminal_setup
@@ -1168,6 +1638,14 @@ def main():
         print(alias_note)
     if iterm2_status:
         show_iterm2_status(iterm2_status)
+    if powershell_plan.enabled:
+        search = os.pathsep.join(filter(None, (os.environ.get("PATH"), str(Path(NATIVE_BREW).parent) if mac else "")))
+        note = powershell_setup.prompt_note(mac, search)
+        if note:
+            powershell_plan.notes.append(note)
+    # pwsh is there, but no choice was made or recorded (ssc update asks nothing).
+    suggest = pwsh_found and powershell is None and args.command in ("install", "update") and not args.powershell_next
+    show_powershell(powershell_plan, data, args.command, suggest)
     if args.command == "uninstall" and manifest:
         # Only text to copy: nothing is removed, and nothing is asked.
         try:

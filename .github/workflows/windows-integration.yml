@@ -1,0 +1,110 @@
+name: Windows integration (WSL2)
+# Real WSL2 tests of get.ps1 on GitHub-hosted Windows runners (issue #6).
+# Heavy (about 15 minutes per job), so they run only when started by hand
+# (Actions > Run workflow) or while a pull request has the
+# windows-integration label. Simulated cases (restart, RunOnce, UAC, missing
+# virtualization) are the Pester tests in ci.yml; see tests/windows/README.md.
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'windows-integration')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build the test release as the release workflow does
+        run: |
+          mkdir out
+          git archive --format=tar.gz --prefix=ssc-v0.0.0/ -o out/ssc-v0.0.0.tar.gz HEAD
+          archive="$(sha256sum out/ssc-v0.0.0.tar.gz | cut -c1-64)"
+          sed -e "s/@SSC_VERSION@/v0.0.0/" -e "s/@SSC_SHA256@/$archive/" get.sh > out/get.sh
+          getsh="$(sha256sum out/get.sh | cut -c1-64)"
+          sed -e "s/@SSC_VERSION@/v0.0.0/" -e "s/@SSC_GET_SHA256@/$getsh/" -e "s/@SSC_SHA256@/$archive/" get.ps1 > out/get.ps1
+          if grep -q '@SSC_' out/get.sh out/get.ps1; then exit 1; fi
+          (cd out && sha256sum ssc-v0.0.0.tar.gz get.sh get.ps1 > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ssc-windows-test
+          path: out/
+          if-no-files-found: error
+
+  wsl:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        distribution: [Ubuntu, Debian]
+        shell: [powershell.exe, pwsh]
+    name: wsl (${{ matrix.distribution }}, ${{ matrix.shell }})
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ssc-windows-test
+          path: ${{ runner.temp }}/ssc-test
+      - name: WSL before the test
+        shell: pwsh
+        run: |
+          $env:WSL_UTF8 = '1'
+          wsl --version
+          wsl --status
+          (Get-CimInstance Win32_ComputerSystem).HypervisorPresent
+          $global:LASTEXITCODE = 0
+      - name: get.ps1 to get.sh in ${{ matrix.distribution }}, real WSL2
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\ssc-test"
+          Get-Content "$dir\SHA256SUMS" | ForEach-Object {
+            $sum, $file = $_ -split '\s+', 2
+            if ((Get-FileHash "$dir\$file").Hash -ne $sum.ToUpperInvariant()) { throw "$file does not match SHA256SUMS" }
+          }
+          ./tests/windows/Test-WslIntegration.ps1 -Shell '${{ matrix.shell }}' -Distribution '${{ matrix.distribution }}' -Artifacts $dir
+
+  native:
+    # PowerShell 7 on Windows (issue #38): WinGet installs native builds on
+    # x64 and on Windows on ARM; SSC's profile loads in a new pwsh; restore.
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-11-arm]
+    name: native PowerShell 7 (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ssc-windows-test
+          path: ${{ runner.temp }}/ssc-test
+      - name: WinGet and PowerShell before the test (runner setup, not SSC)
+        shell: pwsh
+        run: |
+          (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
+          Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller | Format-Table Name, Version, Architecture -AutoSize
+          # windows-11-arm has App Installer but not registered for the runner
+          # account, so SSC's own registration runs (the test answers it).
+          # Only an image without App Installer at all, which SSC does not
+          # install, gets WinGet from Microsoft's module first.
+          if (-not (Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller)) {
+            Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser -Repository PSGallery
+            Repair-WinGetPackageManager -AllUsers -Latest -Force
+          }
+          Get-Command winget, pwsh, git -ErrorAction SilentlyContinue | Format-Table Name, Source -AutoSize
+          if (Get-Command winget -ErrorAction SilentlyContinue) { winget --version }
+          $global:LASTEXITCODE = 0
+      - name: get.ps1 -PowerShell, real WinGet
+        shell: pwsh
+        run: ./tests/windows/Test-NativePowerShell.ps1 -Artifacts "$env:RUNNER_TEMP\ssc-test"

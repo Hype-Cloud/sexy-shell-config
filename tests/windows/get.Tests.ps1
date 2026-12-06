@@ -1,0 +1,398 @@
+# Simulated tests (Pester 5) for get.ps1's Windows steps that a hosted runner
+# cannot really go through: the restart and the automatic continuation
+# (RunOnce), a refused administrator prompt (UAC), missing virtualization,
+# declined questions, and failed installations. get.ps1 is not changed for
+# them: its functions are taken from its syntax tree and run here with
+# mocks. The real path (WSL2, Ubuntu and Debian, get.sh) is in
+# Test-WslIntegration.ps1.
+#
+#   Invoke-Pester -Path tests/windows/get.Tests.ps1 -Output Detailed
+
+BeforeAll {
+    # get.ps1's Invoke-NativeConsole stops when a test reaches it without a mock (no WinGet or WSL changes).
+    $env:SSC_TEST_SANDBOX = '1'
+    $path = Join-Path $PSScriptRoot '..\..\get.ps1'
+    $tokens = $null; $errors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path), [ref]$tokens, [ref]$errors)
+    if ($errors) { throw "get.ps1 does not parse: $($errors[0].Message)" }
+    $functions = $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)
+    foreach ($function in $functions) { . ([scriptblock]::Create($function.Extent.Text)) }
+
+    # The values get.ps1 sets before its functions run.
+    $script:version = 'v9.9.9'
+    $script:releaseUrl = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/download/v9.9.9'
+    $script:resumeName = 'SexyShellConfigResume'
+    $script:runOnce = 'HKCU:\Software\SSC-Pester\RunOnce'
+    $script:fontRegistry = 'HKCU:\Software\SSC-Pester\Fonts'
+    $script:fonts = @('MesloLGS NF Regular')
+    $script:DryRun = $false
+    function Restart-Computer { }
+}
+
+AfterAll { Remove-Item 'HKCU:\Software\SSC-Pester' -Recurse -Force -ErrorAction SilentlyContinue }
+
+Describe 'Invoke-NativeConsole argument quoting (PowerShell 5.1 bug)' {
+    It 'quotes <Value> as CommandLineToArgvW reads it' -ForEach @(
+        @{ Value = 'plain'; Expected = 'plain' },
+        @{ Value = 'two words'; Expected = '"two words"' },
+        @{ Value = 'say "hi"'; Expected = '"say \"hi\""' },
+        @{ Value = 'C:\a b\'; Expected = '"C:\a b\\"' },
+        @{ Value = ''; Expected = '""' }
+    ) {
+        ConvertTo-NativeArgument $Value | Should -BeExactly $Expected
+    }
+}
+
+Describe 'Get-Sha256' {
+    It 'matches Get-FileHash' {
+        $file = Join-Path $TestDrive 'sample.bin'
+        [IO.File]::WriteAllBytes($file, [byte[]](0..255))
+        Get-Sha256 $file | Should -BeExactly (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+}
+
+Describe 'ConvertFrom-WslList' {
+    It 'reads rows by shape, whatever the header language' {
+        $rows = @(ConvertFrom-WslList @('  NAME      ZUSTAND      VERSION', '* Ubuntu    Running      2', '  Debian    Stopped      1'))
+        $rows.Count | Should -Be 2
+        $rows[0].Name | Should -Be 'Ubuntu'; $rows[0].Default | Should -BeTrue; $rows[0].Version | Should -Be 2
+        $rows[1].Name | Should -Be 'Debian'; $rows[1].Default | Should -BeFalse; $rows[1].Version | Should -Be 1
+    }
+}
+
+Describe 'Resume after a restart (RunOnce, simulated)' {
+    It 'is a readable command without execution policy or encoded options' {
+        $command = Get-ResumeCommand "$releaseUrl/get.ps1" 'Ubuntu'
+        $command | Should -Match '^powershell\.exe -NoExit -NoProfile -Command '
+        $command | Should -Not -Match 'ExecutionPolicy|Bypass|EncodedCommand|-enc\b|-e\b'
+        $command | Should -Match ([regex]::Escape("$releaseUrl/get.ps1"))
+        $command | Should -Match '-Resume -Distribution Ubuntu"$'
+    }
+    It 'fits the 260 characters RunOnce allows, leaving out a long distribution name' {
+        $command = Get-ResumeCommand "$releaseUrl/get.ps1" 'Ubuntu-24.04-A-Very-Long.Name'
+        $command.Length | Should -BeLessOrEqual 260
+        $command | Should -Match '-Resume"$'
+    }
+    It 'runs as valid PowerShell' {
+        $command = Get-ResumeCommand "$releaseUrl/get.ps1" 'Debian'
+        $inner = $command -replace '^powershell\.exe -NoExit -NoProfile -Command "', '' -replace '"$', ''
+        $errors = $null
+        [void][Management.Automation.Language.Parser]::ParseInput($inner, [ref]$null, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+    }
+    It 'is set and cleared in the per-user RunOnce key' {
+        Set-ResumeAfterReboot 'powershell.exe -Command "x"'
+        (Get-ItemProperty $runOnce).$resumeName | Should -Be 'powershell.exe -Command "x"'
+        Clear-ResumeAfterReboot
+        (Get-ItemProperty $runOnce -ErrorAction SilentlyContinue).$resumeName | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Install-WslPlatform (simulated: needs administrator rights and a restart)' {
+    BeforeEach {
+        $script:DryRun = $false
+        $global:LASTEXITCODE = 0
+        Mock Test-Virtualization { $true }
+        Mock Invoke-NativeConsole { 0 }
+        Mock Set-ResumeAfterReboot { }
+        Mock Restart-Computer { }
+        Mock Write-Host { }
+    }
+    It 'changes nothing in a dry run' {
+        $script:DryRun = $true
+        Install-WslPlatform 'wsl.exe' ''
+        Should -Invoke Invoke-NativeConsole -Times 0
+        Should -Invoke Set-ResumeAfterReboot -Times 0
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'changes nothing when the user declines' {
+        Mock Read-YesNo { $false }
+        Install-WslPlatform 'wsl.exe' ''
+        Should -Invoke Invoke-NativeConsole -Times 0
+        Should -Invoke Set-ResumeAfterReboot -Times 0
+        $LASTEXITCODE | Should -Be 1
+    }
+    It 'stops without resume or restart when the administrator prompt is refused' {
+        Mock Read-YesNo { $true }
+        Mock Invoke-NativeConsole { 1 }  # wsl.exe reports the refused UAC prompt as a failure.
+        Install-WslPlatform 'wsl.exe' ''
+        Should -Invoke Invoke-NativeConsole -Times 1 -ParameterFilter { ($ArgumentList -join ' ') -eq '--install --no-distribution' }
+        Should -Invoke Set-ResumeAfterReboot -Times 0
+        Should -Invoke Restart-Computer -Times 0
+        $LASTEXITCODE | Should -Be 1
+    }
+    It 'arms the continuation and leaves the restart to the user' {
+        $script:answers = [Collections.Queue]::new(@($true, $true, $false))
+        Mock Read-YesNo { $script:answers.Dequeue() }
+        Install-WslPlatform 'wsl.exe' 'Debian'
+        Should -Invoke Set-ResumeAfterReboot -Times 1 -ParameterFilter { $Command -match '-Resume -Distribution Debian' }
+        Should -Invoke Restart-Computer -Times 0
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'restarts only after a yes, and without a continuation when declined' {
+        $script:answers = [Collections.Queue]::new(@($true, $false, $true))
+        Mock Read-YesNo { $script:answers.Dequeue() }
+        Install-WslPlatform 'wsl.exe' ''
+        Should -Invoke Set-ResumeAfterReboot -Times 0
+        Should -Invoke Restart-Computer -Times 1
+    }
+    It 'explains missing virtualization and still lets the user decide' {
+        Mock Test-Virtualization { $false }
+        Mock Read-YesNo { $false }
+        Install-WslPlatform 'wsl.exe' ''
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'virtualization looks off' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'does not change firmware settings' }
+    }
+}
+
+Describe 'Install-NewDistro (simulated failures)' {
+    BeforeEach {
+        Mock Write-Host { }
+        Mock Start-Sleep { }
+    }
+    It 'tries three times and reports a failure' {
+        Mock Invoke-NativeConsole { 1 }
+        Mock Get-WslDistributions { @() }
+        Install-NewDistro 'wsl.exe' 'Ubuntu' | Should -BeFalse
+        Should -Invoke Invoke-NativeConsole -Times 3 -ParameterFilter { ($ArgumentList -join ' ') -eq '--install --distribution Ubuntu --no-launch' }
+    }
+    It 'succeeds when WSL lists the distribution after a retry' {
+        $script:attempt = 0
+        Mock Invoke-NativeConsole { $script:attempt++; if ($script:attempt -lt 2) { 1 } else { 0 } }
+        Mock Get-WslDistributions { if ($script:attempt -ge 2) { [pscustomobject]@{ Name = 'Ubuntu'; Default = $true; Version = 2 } } }
+        Install-NewDistro 'wsl.exe' 'Ubuntu' | Should -BeTrue
+        Should -Invoke Invoke-NativeConsole -Times 2
+    }
+}
+
+Describe 'Initialize-Distro (simulated cancellation)' {
+    It 'reports no user when the first-run setup is left without one' {
+        Mock Write-Host { }
+        Mock Invoke-NativeConsole { 0 }
+        Mock Get-WslDefaultUid { 0 }
+        Initialize-Distro 'wsl.exe' 'Debian' | Should -BeFalse
+    }
+}
+
+Describe 'Read-YesNo' {
+    BeforeEach { Mock Write-Host { }; Mock Reset-TerminalInputMode { } }
+    It 'takes the default on Enter and asks again on other answers' {
+        $script:replies = [Collections.Queue]::new(@('maybe', ''))
+        Mock Read-Host { $script:replies.Dequeue() }
+        Read-YesNo 'Go?' $true | Should -BeTrue
+        Should -Invoke Read-Host -Times 2
+    }
+    It 'reads no' {
+        Mock Read-Host { 'N' }
+        Read-YesNo 'Go?' $true | Should -BeFalse
+    }
+}
+
+Describe 'Windows Terminal fragment and -Restore (simulated folders)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:DryRun = $false
+        Remove-Item $fontRegistry -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -Path $fontRegistry -Force | Out-Null
+        Mock Write-Host { }
+        # An SSC font as Install-SscFonts leaves it: file, registry value, record entry.
+        function New-SscFont($Record) {
+            New-Item -ItemType Directory -Force (Get-FontFolder) | Out-Null
+            $file = Join-Path (Get-FontFolder) 'MesloLGS NF Regular.ttf'
+            Set-Content $file 'font'
+            New-ItemProperty -LiteralPath $fontRegistry -Name 'MesloLGS NF Regular (TrueType)' -Value $file -PropertyType String | Out-Null
+            $Record.fonts += @{ file = $file; name = 'MesloLGS NF Regular (TrueType)'; sha256 = (Get-Sha256 $file) }
+            return $file
+        }
+        function Get-FontValue { (Get-ItemProperty -LiteralPath $fontRegistry -ErrorAction SilentlyContinue).'MesloLGS NF Regular (TrueType)' }
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It 'has a stable GUID per distribution and only sets the font' {
+        $first = Get-TerminalFragment 'Ubuntu' | ConvertFrom-Json
+        $again = Get-TerminalFragment 'Ubuntu' | ConvertFrom-Json
+        $other = Get-TerminalFragment 'Debian' | ConvertFrom-Json
+        $first.profiles[0].guid | Should -Be $again.profiles[0].guid
+        $first.profiles[0].guid | Should -Not -Be $other.profiles[0].guid
+        @($first.profiles[0].PSObject.Properties.Name) | Sort-Object | Should -Be @('commandline', 'font', 'guid', 'name')
+    }
+    It 'removes only what the record lists, and keeps the files of others' {
+        $record = @{ fonts = @(); profiles = @() }
+        $path = Install-TerminalProfile 'Ubuntu' $record
+        $other = Join-Path (Get-TerminalFolder) 'mine.json'
+        Set-Content $other '{}'
+        $font = New-SscFont $record
+        Save-SscRecord $record
+        Restore-WindowsSetup
+        Test-Path $path | Should -BeFalse
+        Test-Path $font | Should -BeFalse
+        Get-FontValue | Should -BeNullOrEmpty
+        Test-Path $other | Should -BeTrue
+        Test-Path $recordPath | Should -BeFalse
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'changes nothing in a dry run, a pending continuation included' {
+        $record = @{ fonts = @(); profiles = @() }
+        $path = Install-TerminalProfile 'Debian' $record
+        Set-ResumeAfterReboot 'powershell.exe -Command "x"'
+        $script:DryRun = $true
+        Restore-WindowsSetup
+        Test-Path $path | Should -BeTrue
+        Test-Path $recordPath | Should -BeTrue
+        (Get-ItemProperty $runOnce).$resumeName | Should -Not -BeNullOrEmpty
+        $script:DryRun = $false
+        Restore-WindowsSetup
+        (Get-ItemProperty $runOnce -ErrorAction SilentlyContinue).$resumeName | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Ownership of the Windows changes (audit SSC-A02, simulated folders)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:DryRun = $false
+        Remove-Item $fontRegistry -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -Path $fontRegistry -Force | Out-Null
+        Mock Write-Host { }
+        $script:fragment = Join-Path (Get-TerminalFolder) 'ubuntu.json'
+        $script:fontFile = Join-Path (Get-FontFolder) 'MesloLGS NF Regular.ttf'
+        $script:fontName = 'MesloLGS NF Regular (TrueType)'
+        # A release archive with one font, served by a mocked download.
+        $script:archiveRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $meslo = Join-Path $archiveRoot "ssc-$version\fonts\meslo"
+        New-Item -ItemType Directory -Force $meslo | Out-Null
+        Set-Content (Join-Path $meslo 'MesloLGS NF Regular.ttf') 'ssc font'
+        # get.ps1 unpacks the fonts and the PowerShell profile together, once per run.
+        New-Item -ItemType Directory -Force (Join-Path $archiveRoot "ssc-$version\config\powershell") | Out-Null
+        Set-Content (Join-Path $archiveRoot "ssc-$version\config\powershell\profile.ps1") '# SSC profile'
+        $script:runCache = @{ Archive = $null; Temp = $null }
+        $script:archive = Join-Path $archiveRoot 'ssc.tar.gz'
+        & (Join-Path $env:SystemRoot 'System32\tar.exe') -czf $archive -C $archiveRoot "ssc-$version"
+        $script:archiveSha256 = Get-Sha256 $archive
+        Mock Invoke-WebRequest { Copy-Item $script:archive $OutFile }
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It 'never replaces a Terminal fragment it did not write' {
+        New-Item -ItemType Directory -Force (Get-TerminalFolder) | Out-Null
+        Set-Content $fragment '{"mine": true}'
+        $record = @{ fonts = @(); profiles = @() }
+        Install-TerminalProfile 'Ubuntu' $record | Should -BeNullOrEmpty
+        Get-Content -Raw $fragment | Should -Match 'mine'
+        $record.profiles.Count | Should -Be 0
+        Test-Path $recordPath | Should -BeFalse
+    }
+    It 'leaves a fragment with SSC''s content that was there before SSC' {
+        New-Item -ItemType Directory -Force (Get-TerminalFolder) | Out-Null
+        [IO.File]::WriteAllBytes($fragment, (New-Object Text.UTF8Encoding $false).GetBytes((Get-TerminalFragment 'Ubuntu')))
+        $record = @{ fonts = @(); profiles = @() }
+        Install-TerminalProfile 'Ubuntu' $record | Should -BeNullOrEmpty
+        $record.profiles.Count | Should -Be 0
+        Restore-WindowsSetup
+        Test-Path $fragment | Should -BeTrue
+    }
+    It 'writes a fragment in one step and leaves no temporary file' {
+        $record = @{ fonts = @(); profiles = @() }
+        Install-TerminalProfile 'Ubuntu' $record | Should -Be $fragment
+        Install-TerminalProfile 'Ubuntu' $record | Should -Be $fragment  # Its own file: replaced.
+        @(Get-ChildItem (Get-TerminalFolder) -Filter '*.ssc-new').Count | Should -Be 0
+        Get-Sha256 $fragment | Should -Be $record.profiles[0].sha256
+    }
+    It 'keeps a fragment the user changed after SSC wrote it, and says so' {
+        $record = @{ fonts = @(); profiles = @() }
+        Install-TerminalProfile 'Ubuntu' $record | Should -Be $fragment
+        Add-Content $fragment ' '
+        Install-TerminalProfile 'Ubuntu' $record | Should -BeNullOrEmpty  # A later run leaves it too.
+        Restore-WindowsSetup
+        Test-Path $fragment | Should -BeTrue
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'changed after SSC added it' }
+        Test-Path $recordPath | Should -BeFalse
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'skips a font whose registry value is already there, and leaves that value' {
+        New-ItemProperty -LiteralPath $fontRegistry -Name $fontName -Value 'C:\Elsewhere\meslo.ttf' -PropertyType String | Out-Null
+        $record = @{ fonts = @(); profiles = @() }
+        Install-SscFonts $record
+        Test-Path $fontFile | Should -BeFalse
+        $record.fonts.Count | Should -Be 0
+        (Get-ItemProperty -LiteralPath $fontRegistry).$fontName | Should -Be 'C:\Elsewhere\meslo.ttf'
+    }
+    It 'records each font before copying it, so an interrupted copy can be undone' {
+        Mock Copy-Item { throw 'disk full' } -ParameterFilter { $Destination -like '*Fonts*' }
+        $record = @{ fonts = @(); profiles = @() }
+        { Install-SscFonts $record } | Should -Throw '*disk full*'
+        @((Get-Content -Raw $recordPath | ConvertFrom-Json).fonts).Count | Should -Be 1
+        Restore-WindowsSetup
+        Test-Path $recordPath | Should -BeFalse
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'changes nothing when the record cannot be saved' {
+        Mock Save-SscRecord { throw 'access denied' }
+        $record = @{ fonts = @(); profiles = @() }
+        { Install-SscFonts $record } | Should -Throw '*access denied*'
+        Test-Path $fontFile | Should -BeFalse
+        (Get-ItemProperty -LiteralPath $fontRegistry -ErrorAction SilentlyContinue).$fontName | Should -BeNullOrEmpty
+        { Install-TerminalProfile 'Ubuntu' $record } | Should -Throw '*access denied*'
+        Test-Path $fragment | Should -BeFalse
+    }
+    It 'installs and restores a font and its registry value' {
+        $record = @{ fonts = @(); profiles = @() }
+        Install-SscFonts $record
+        (Get-ItemProperty -LiteralPath $fontRegistry).$fontName | Should -Be $fontFile
+        Restore-WindowsSetup
+        Test-Path $fontFile | Should -BeFalse
+        (Get-ItemProperty -LiteralPath $fontRegistry -ErrorAction SilentlyContinue).$fontName | Should -BeNullOrEmpty
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'leaves a registry value that now points elsewhere and a font file that changed' {
+        $record = @{ fonts = @(); profiles = @() }
+        Install-SscFonts $record
+        Set-ItemProperty -LiteralPath $fontRegistry -Name $fontName -Value 'C:\Elsewhere\meslo.ttf'
+        Add-Content $fontFile 'edited'
+        Restore-WindowsSetup
+        Test-Path $fontFile | Should -BeTrue
+        (Get-ItemProperty -LiteralPath $fontRegistry).$fontName | Should -Be 'C:\Elsewhere\meslo.ttf'
+        Should -Invoke Write-Host -Times 2 -Exactly -ParameterFilter { "$Object" -match 'changed after SSC added it' }
+    }
+    It 'keeps what it could not remove in the record and does not claim success' {
+        $record = @{ fonts = @(); profiles = @() }
+        Install-SscFonts $record
+        Install-TerminalProfile 'Ubuntu' $record | Out-Null
+        Mock Remove-ItemProperty { throw 'access denied' }
+        Restore-WindowsSetup
+        $LASTEXITCODE | Should -Be 1
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "SSC's Windows changes are removed" } -Times 0 -Exactly
+        $left = Get-Content -Raw $recordPath | ConvertFrom-Json
+        @($left.fonts).Count | Should -Be 1
+        @($left.profiles).Count | Should -Be 0
+        Test-Path $fragment | Should -BeFalse
+    }
+    It 'removes nothing outside its own folders, whatever the record says' {
+        $elsewhere = Join-Path $env:LOCALAPPDATA 'important.json'
+        Set-Content $elsewhere '{}'
+        $outside = Join-Path $env:LOCALAPPDATA 'MesloLGS NF Regular.ttf'
+        Set-Content $outside 'x'
+        Save-SscRecord @{ profiles = @(@{ file = $elsewhere; sha256 = (Get-Sha256 $elsewhere) })
+            fonts = @(@{ file = $outside; name = $fontName; sha256 = (Get-Sha256 $outside) }) }
+        Restore-WindowsSetup
+        Test-Path $elsewhere | Should -BeTrue
+        Test-Path $outside | Should -BeTrue
+        Should -Invoke Write-Host -Times 2 -Exactly -ParameterFilter { "$Object" -match '^Skipped a record entry' }
+    }
+    It 'changes nothing when the record cannot be read' {
+        $record = @{ fonts = @(); profiles = @() }
+        Install-TerminalProfile 'Ubuntu' $record | Out-Null
+        Set-Content $recordPath '{ not json'
+        Restore-WindowsSetup
+        $LASTEXITCODE | Should -Be 1
+        Test-Path $fragment | Should -BeTrue
+        Get-Content -Raw $recordPath | Should -Match 'not json'
+    }
+}
