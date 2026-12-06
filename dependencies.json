@@ -61,6 +61,13 @@
         {"id": "ajeetdsouza.zoxide", "name": "zoxide", "command": "zoxide", "architectures": ["x64", "arm64"], "options": [], "family": null},
         {"id": "junegunn.fzf", "name": "fzf", "command": "fzf", "architectures": ["x64", "arm64"], "options": ["--installer-type", "portable"], "family": null},
         {"id": "eza-community.eza", "name": "eza", "command": "eza", "architectures": ["x64"], "options": [], "family": null}
+      ],
+      "tools": [
+        {"id": "jqlang.jq", "name": "jq", "command": "jq", "architectures": ["x64", "arm64"], "options": [], "family": null},
+        {"id": "BurntSushi.ripgrep.MSVC", "name": "ripgrep", "command": "rg", "architectures": ["x64", "arm64"], "options": [], "family": null},
+        {"id": "sharkdp.fd", "name": "fd", "command": "fd", "architectures": ["x64", "arm64"], "options": [], "family": null},
+        {"id": "sharkdp.bat", "name": "bat", "command": "bat", "architectures": ["x64", "arm64"], "options": [], "family": null},
+        {"id": "JesseDuffield.lazygit", "name": "lazygit", "command": "lazygit", "architectures": ["x64", "arm64"], "options": [], "family": null}
       ]
     }
   },
