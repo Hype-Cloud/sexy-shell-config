@@ -310,6 +310,31 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         Get-Content -Raw (Join-Path $folder 'ssc.omp.json') | Should -Match 'mine'
         @(Get-ChildItem $folder -Filter '*.ssc-new').Count | Should -Be 0
     }
+    It 'takes its block out of the old profile when PowerShell reads another one now' {
+        Mock Get-SscToolPlan { New-Plan @() }
+        Install-PowerShellTarget $record 'arm64' | Out-Null
+        $old = $profilePath
+        Add-Content -LiteralPath $old 'Set-Alias mine Get-Date'
+        $script:profilePath = Join-Path $env:LOCALAPPDATA 'OneDrive\Documents\PowerShell\profile.ps1'
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeTrue
+        Get-Content -Raw $old | Should -Not -Match ([regex]::Escape((Get-SscProfileBlock)[0]))
+        Get-Content -Raw $old | Should -Match 'Set-Alias mine'
+        Get-Content -Raw $profilePath | Should -Match ([regex]::Escape((Get-SscProfileBlock)[2]))
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).powershell.profile | Should -Be $profilePath
+    }
+    It 'keeps the old profile recorded when its block was changed' {
+        Mock Get-SscToolPlan { New-Plan @() }
+        Install-PowerShellTarget $record 'arm64' | Out-Null
+        $old = $profilePath
+        (Get-Content -Raw $old).Replace('Test-Path', 'Test-Path -PathType Leaf') | Set-Content -LiteralPath $old -NoNewline
+        $script:profilePath = Join-Path $env:LOCALAPPDATA 'OneDrive\Documents\PowerShell\profile.ps1'
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeFalse
+        $result.Problems -join ' ' | Should -Match 'was changed after SSC added it'
+        Test-Path $profilePath | Should -BeFalse
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).powershell.profile | Should -Be $old
+    }
     It 'changes nothing in a dry run' {
         Mock Get-SscToolPlan { New-Plan @('pwsh') }
         $script:DryRun = $true

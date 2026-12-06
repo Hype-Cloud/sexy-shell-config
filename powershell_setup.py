@@ -79,8 +79,9 @@ def allowed_paths(home, data):
         record = read_record(data)
     except ValueError:
         record = None
-    if record and isinstance(record.get("profile"), str):
-        paths.add(Path(record["profile"]))
+    for key in ("profile", "previous"):
+        if record and isinstance(record.get(key), str):
+            paths.add(Path(record[key]))
     return paths
 
 
@@ -158,6 +159,35 @@ def run_block_helper(pwsh, root, before):
         return reported, copy.read_bytes(), None
 
 
+def take_out_block(result, home, target, created, snapshot):
+    """Adds the change that takes SSC's block out of target (and the file,
+    if SSC created it and nothing else is left). False, with a note, when
+    the block is there but SSC may not take it out."""
+    again = f"(the lines from {START} to {END}), or move your own lines out of it and run this again."
+    if not target.is_relative_to(home) or has_link(target, home):
+        # SSC never writes there; only a block that is there needs a note.
+        try:
+            present = target.is_file() and without_block(target.read_bytes()) is not None
+        except (OSError, ValueError):
+            present = True
+        if present:
+            result.notes.append(f"{target} is outside your home folder or a link, so SSC did not change it. "
+                                f"Remove SSC's block from it yourself {again}")
+        return not present
+    if not target.is_file():
+        return True
+    before = snapshot(target)
+    try:
+        removed = without_block(before[0])
+    except ValueError as error:
+        result.notes.append(f"SSC left its block in {target}: {error}. Remove it yourself {again}")
+        return False
+    if removed is not None:
+        content, blank = removed
+        result.changes.append((target, before, None if blank and created else (content, before[1])))
+    return True
+
+
 class Plan:
     def __init__(self):
         self.changes = []  # (path, before, after), as in install.py
@@ -178,8 +208,9 @@ def plan(home, data, root, previous, enabled, snapshot):
 
     SSC's two files are SSC's only while the record has their SHA-256 and
     they still match it; a file changed since, or one there before SSC, is
-    left. The block is taken out only as SSC wrote it. What cannot be taken
-    out stays in the record (leftover), so a later run tries again."""
+    left. The block is taken out only as SSC wrote it, also from a profile
+    pwsh no longer reads. What cannot be taken out stays in the record
+    (leftover, or the old profile), so a later run tries again."""
     result = Plan()
     result.enabled = bool(enabled)
     folder = data / FOLDER
@@ -189,8 +220,10 @@ def plan(home, data, root, previous, enabled, snapshot):
     owned = dict(previous.get("files") or {}) if previous else {}
     if enabled is None:
         return result
-    if profile.is_relative_to(home) and not has_link(profile, home) and profile.is_file():
-        result.originals[str(profile.relative_to(home))] = snapshot(profile)
+    # Both, when pwsh reads another profile than the recorded one: SSC may change each.
+    for path in {profile, recorded_profile} - {None}:
+        if path.is_relative_to(home) and not has_link(path, home) and path.is_file():
+            result.originals[str(path.relative_to(home))] = snapshot(path)
     if enabled:
         files = {}
         for name in FILES:
@@ -211,7 +244,14 @@ def plan(home, data, root, previous, enabled, snapshot):
                 result.changes.append((path, before, (content, 0o644)))
         created = bool(previous and previous.get("created") and recorded_profile == profile)
         pwsh = find_pwsh()
-        if not profile.is_relative_to(home) or has_link(profile, home) or (profile.exists() and not profile.is_file()):
+        moved = recorded_profile is not None and recorded_profile != profile
+        # pwsh reads another profile now (XDG_CONFIG_HOME changed, say): SSC's
+        # block leaves the old one first, so the record never loses a block.
+        changes = len(result.changes)
+        if moved and not take_out_block(result, home, recorded_profile, bool(previous.get("created")), snapshot):
+            result.notes.append(f"PowerShell 7 now reads {profile}, so SSC did not set it up there yet.")
+            profile, created = recorded_profile, bool(previous.get("created"))
+        elif not profile.is_relative_to(home) or has_link(profile, home) or (profile.exists() and not profile.is_file()):
             result.notes.append(f"{profile} is outside your home folder, a link or not a file, so SSC did not "
                                 "change it. " + add_lines_note(profile))
         elif pwsh is None:
@@ -229,6 +269,8 @@ def plan(home, data, root, previous, enabled, snapshot):
                 result.changes.append((profile, before, (content, before[1] if before else 0o644)))
                 created = created or before is None
         record = {"enabled": True, "profile": str(profile), "created": created, "files": files}
+        if moved and len(result.changes) > changes and result.changes[changes][0] == recorded_profile:
+            record["previous"] = str(recorded_profile)  # For a recovery journal that names it.
     else:
         record = {"enabled": False}
         if previous and (previous.get("enabled") or previous.get("leftover")):
@@ -242,23 +284,7 @@ def plan(home, data, root, previous, enabled, snapshot):
                     continue
                 result.changes.append((path, before, None))
             target = recorded_profile or profile
-            again = f"(the lines from {START} to {END}), or move your own lines out of it and run this again."
-            if not target.is_relative_to(home) or has_link(target, home):
-                result.notes.append(f"{target} is outside your home folder or a link, so SSC did not change it. "
-                                    f"Remove SSC's block from it yourself {again}")
-                result.leftover = True
-            elif target.is_file():
-                before = snapshot(target)
-                try:
-                    removed = without_block(before[0])
-                except ValueError as error:
-                    removed = None
-                    result.notes.append(f"SSC left its block in {target}: {error}. Remove it yourself {again}")
-                    result.leftover = True
-                if removed is not None:
-                    content, blank = removed
-                    after = None if blank and previous.get("created") else (content, before[1])
-                    result.changes.append((target, before, after))
+            result.leftover = not take_out_block(result, home, target, bool(previous.get("created")), snapshot)
             if result.leftover:
                 record = {"enabled": False, "profile": str(target), "created": bool(previous.get("created")),
                           "leftover": True}
