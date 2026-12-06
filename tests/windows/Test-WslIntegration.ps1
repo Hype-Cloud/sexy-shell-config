@@ -84,8 +84,8 @@ $fresh = Run-GetPs1 'Fresh install' @(
     @{ Expect = '(Enter new UNIX username|Create a default Unix user account):'; Send = ("`b" * 40) + $user },
     @{ Expect = 'New password:'; Send = $password; Secret = $true },
     @{ Expect = 'Retype new password:'; Send = $password; Secret = $true },
-    # Ubuntu's optional usage reports: declined.
-    @{ Expect = '\[Y/n/e\]:'; Send = 'n'; Optional = $true },
+    # Ubuntu's optional usage reports, pre-filled with y: cleared and declined.
+    @{ Expect = '\[Y/n/e\]:'; Send = ("`b" * 5) + 'n'; Optional = $true },
     @{ Expect = "(?m)$user@[^\n]*[$#] *$"; Send = 'exit' },
     @{ Expect = 'Install curl in .* with apt'; Send = 'y'; Optional = $true },
     @{ Expect = 'Your choice \[1/2/X\]'; Send = '1' },
