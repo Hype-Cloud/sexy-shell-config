@@ -91,13 +91,19 @@ installations without a terminal are never asked.
 
 ## Review the installer before running it
 
-Download `get.sh` from the release, read it, and run `bash get.sh`. You can
-compare it with `SHA256SUMS` from the same release:
+Download `get.sh` and `SHA256SUMS` from the release, check `get.sh` against
+its line in `SHA256SUMS`, read it, and run it:
 
 ```sh
-shasum -a 256 -c SHA256SUMS      # macOS
-sha256sum -c SHA256SUMS          # Linux
+curl -fLO https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh
+curl -fLO https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/SHA256SUMS
+grep ' get.sh$' SHA256SUMS | shasum -a 256 -c    # macOS
+grep ' get.sh$' SHA256SUMS | sha256sum -c        # Linux
+bash get.sh
 ```
+
+`SHA256SUMS` also lists the release archive, so checking the whole file needs
+the archive next to it ([manual installation](#manual-installation-from-a-release-or-checkout)).
 
 What the checks mean:
 
