@@ -279,6 +279,10 @@ class InstallTests(unittest.TestCase):
                       result.stdout)
         self.assertFalse(self.profile.exists())
         self.assertFalse(self.record.exists())
+        # get.sh sets it up right after this update (#71): no suggestion, no record.
+        result = self.execute("update", "--yes", "--powershell-next")
+        self.assertNotIn("PowerShell 7 is installed too", result.stdout)
+        self.assertFalse(self.record.exists())
 
     def test_problems_leave_the_profile_and_say_what_to_add(self):
         self.profile.parent.mkdir(parents=True)

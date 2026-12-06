@@ -204,6 +204,46 @@ class GetScriptTests(GetScriptBase):
                 self.assertLessEqual(abs(len(version.lstrip()) // 2 + len(version) - len(version.lstrip())
                                          - columns // 2), 1)
 
+    def test_install_or_update_over_an_existing_installation_offers_powershell_7(self):
+        # #70/#71: get.ps1 runs get.sh's menu in each chosen WSL distribution, on
+        # its console. Over an existing installation it offers PowerShell 7 like
+        # ssc update does; a failure in that separate step leaves SSC as it is.
+        import pty, select, time
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        zshrc = (self.home / ".zshrc").read_bytes()
+        self.tool("pwsh", "exit 1\n")  # This system's own PowerShell 7, broken.
+        script = self.root / "get.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum, self.brew))
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve("/bin/bash", ["bash", str(script), "--skip-deps"], self.env)
+        output, answered, status = bytearray(), 0, None
+        deadline = time.time() + 120
+        while time.time() < deadline and status is None:
+            if select.select([fd], [], [], 0.1)[0]:
+                try:
+                    output.extend(os.read(fd, 65536))
+                except OSError:
+                    pass
+            prompts = output.count(b"Your choice") + output.count(b"[y/N]") + output.count(b"[Y/n]")
+            if prompts > answered:
+                tail = bytes(output[-300:])
+                answer = (b"1\n" if answered == 0 else b"y\n" if b"PowerShell 7 as well? [y/N]" in tail
+                          else b"\n" if b"editor? [Y/n]" in tail else b"n\n")
+                os.write(fd, answer)
+                answered += 1
+            done, code = os.waitpid(pid, os.WNOHANG)
+            if done == pid:
+                status = os.waitstatus_to_exitcode(code)
+        os.close(fd)
+        text = output.decode(errors="replace")
+        self.assertEqual(status, 0, text)
+        self.assertIn("Set up PowerShell 7 as well? [y/N]", text)
+        self.assertEqual((self.home / ".zshrc").read_bytes(), zshrc)
+        started = subprocess.run(["zsh", "--no-globalrcs", "-ic", "print -r -- started"], env=self.env,
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(started.stdout.strip(), "started", started.stderr)
+
     def test_banner_uses_the_real_terminal_width(self):
         # macOS tput reports 80 columns when its stdout is a pipe, as in $(tput cols).
         import fcntl, pty, select, signal, struct, termios, time
@@ -969,6 +1009,64 @@ class BootstrapTests(GetScriptBase):
         override = "interactive() { return 0; }; " if interactive else "interactive() { return 1; }; "
         return self.source(f'{override}{setup}installed="{installed}"; touch_id=; '
                            f'decide_touch_id "{choice}"; echo "touch_id=$touch_id"', answers, env=env)
+
+    def test_an_update_offers_powershell_7_once_and_sets_it_up_in_a_run_of_its_own(self):
+        data = self.root / "data"
+        (data / "installer").mkdir(parents=True)
+        (data / "installer/install.py").write_text("")
+        python = self.root / "python"
+        python.write_text(f'#!/bin/sh\necho "$*" >> "{self.root}/python-calls"\nexit ${{FAKE_EXIT:-0}}\n')
+        python.chmod(0o755)
+        question = "Set up PowerShell 7 as well? [y/N]"
+
+        def offer(answers, interactive=True, passed=""):
+            override = "interactive() { return 0; }; " if interactive else "interactive() { return 1; }; "
+            result = self.source(f'{override}data="{data}"; passed=({passed}); options=(update --yes); '
+                                 'powershell_next=; offer_powershell; echo "options=${options[*]} next=$powershell_next"',
+                                 answers)
+            return result.stdout
+
+        output = offer("y\n")
+        self.assertNotIn(question, output)  # No pwsh on PATH.
+        self.assertIn("options=update --yes next=\n", output)
+        self.tool("pwsh", "exit 0\n")
+        output = offer("y\n")
+        self.assertIn(question, output)
+        self.assertIn("options=update --yes --powershell-next next=yes\n", output)
+        output = offer("\n")  # No is the default, and the update records it.
+        self.assertIn(question, output)
+        self.assertIn("options=update --yes --no-powershell next=\n", output)
+        for name, arguments in (("no terminal", {"interactive": False}),
+                                ("--powershell given", {"passed": "--powershell"}),
+                                ("--no-powershell given", {"passed": "--no-powershell"})):
+            with self.subTest(name):
+                output = offer("y\n", **arguments)
+                self.assertNotIn(question, output)
+                self.assertIn("next=\n", output)
+        (data / "powershell.json").write_text('{"enabled": false}')  # Answered before.
+        output = offer("y\n")
+        self.assertNotIn(question, output)
+        (data / "powershell.json").unlink()
+
+        expand = f'python="{python}"; data="{data}"; passed=(); powershell_next=%s; expand_powershell; echo "rc=$?"'
+        calls = self.root / "python-calls"
+        result = self.source(expand % "")
+        self.assertFalse(calls.exists())  # Not wanted: nothing runs.
+        result = self.source(expand % "yes")
+        self.assertIn("rc=0", result.stdout)
+        self.assertEqual(calls.read_text().splitlines(),
+                         [f"-B -E -s {data}/installer/install.py update --yes --powershell"])
+        # --skip-deps holds for this run too: it installs no packages either.
+        calls.unlink()
+        self.source(expand.replace("passed=()", "passed=(--skip-deps --with-tools)") % "yes")
+        self.assertEqual(calls.read_text().splitlines(),
+                         [f"-B -E -s {data}/installer/install.py update --yes --powershell --skip-deps"])
+        calls.unlink()
+        self.assertNotIn("was not set up", result.stdout)
+        result = self.source(expand % "yes", env={"FAKE_EXIT": "1"})
+        self.assertIn("rc=0", result.stdout)  # The update stays done.
+        self.assertIn("PowerShell 7 was not set up. Your SSC update is complete and stays as it is.", result.stdout)
+        self.assertIn("To try again: ssc update --powershell", result.stdout)
 
     def test_touch_id_is_offered_only_on_a_first_interactive_install_where_it_can_be_used(self):
         question = "Enable Touch ID for sudo? [y/N]"

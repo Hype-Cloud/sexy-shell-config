@@ -83,7 +83,14 @@ installations without a terminal are never asked.
 
 Zsh stays your shell. Where PowerShell 7 (`pwsh`) is already installed, a
 first installation at a terminal asks **Set up PowerShell 7 as well? [y/N]**.
-SSC never installs PowerShell itself: see Microsoft's
+So does `ssc update` from an earlier release, once, before it downloads
+anything, and the installer's **Install or update** over an existing
+installation (as the Windows installer runs it in a WSL distribution you
+chose; SSC starts no other distribution to look for PowerShell). With yes,
+the update finishes first and PowerShell 7 is set up
+after it, with its own backup, so a problem there leaves the update in place.
+Without a terminal nothing is asked. SSC never installs PowerShell itself: see
+Microsoft's
 [installation instructions](https://learn.microsoft.com/powershell/scripting/install/installing-powershell).
 On Ubuntu on ARM64, Microsoft's APT repository has no PowerShell package
 (checked for 24.04 and 26.04); its release `.deb` or `.tar.gz` works there, and
