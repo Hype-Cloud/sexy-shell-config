@@ -647,6 +647,46 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'could not remove .*ssc\.omp\.json' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'PowerShell 7 changes are still there' }
     }
+    It '-Restore -PowerShell removes only the PowerShell 7 part and keeps what Zsh in WSL uses (#94)' {
+        $terminal = Get-TerminalFolder
+        New-Item -ItemType Directory $terminal -Force | Out-Null
+        $fragments = @()
+        foreach ($name in 'powershell-7.json', 'ubuntu.json') {
+            $path = Join-Path $terminal $name
+            Set-Content $path "{ `"name`": `"$name`" }"
+            $fragments += @{ file = $path; sha256 = (Get-Sha256 $path) }
+        }
+        $record = Read-SscRecord
+        $record.profiles = $fragments
+        $record.fonts = @(@{ file = 'C:\elsewhere\MesloLGS NF Regular.ttf'; name = 'MesloLGS NF Regular (TrueType)'; sha256 = '0' })
+        $record.terminal = @{ settings = 'C:\elsewhere\settings.json'; previous = '"{a}"'; value = '"{b}"'; backup = 'C:\elsewhere\b.json' }
+        Save-SscRecord $record
+        New-Item -Path $runOnce -Force | Out-Null
+        Set-ItemProperty -Path $runOnce -Name $resumeName -Value 'powershell.exe -Command "pending"'
+
+        Restore-WindowsSetup 'powershell'
+        $LASTEXITCODE | Should -Be 0
+        [IO.File]::ReadAllText($profilePath) | Should -Be "Set-Alias ll Get-ChildItem`r`n"
+        Test-Path (Join-Path $terminal 'powershell-7.json') | Should -BeFalse
+        Test-Path (Join-Path $terminal 'ubuntu.json') | Should -BeTrue
+        (Get-ItemProperty $runOnce).$resumeName | Should -Be 'powershell.exe -Command "pending"'
+        $left = Get-Content -Raw $recordPath | ConvertFrom-Json
+        @($left.profiles).Count | Should -Be 1
+        @($left.profiles)[0].file | Should -BeLike '*ubuntu.json'
+        @($left.fonts).Count | Should -Be 1
+        $left.terminal.value | Should -Be '"{b}"'
+        $left.powershell | Should -BeNullOrEmpty
+        @($left.packages).Count | Should -Be 0
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  winget uninstall --id junegunn.fzf --exact' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^Kept for Zsh in WSL' }
+
+        # A later full -Restore takes the rest.
+        Restore-WindowsSetup
+        Test-Path (Join-Path $terminal 'ubuntu.json') | Should -BeFalse
+        (Get-ItemProperty $runOnce -ErrorAction SilentlyContinue).$resumeName | Should -BeNullOrEmpty
+        Test-Path $recordPath | Should -BeFalse
+        $LASTEXITCODE | Should -Be 0
+    }
     It 'changes nothing in a dry run' {
         $script:DryRun = $true
         Restore-WindowsSetup

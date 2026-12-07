@@ -824,6 +824,39 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         [IO.File]::ReadAllText($settings) | Should -BeExactly $before
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match "Would set Windows Terminal's default profile back" }
     }
+    It 'ssc default-shell (-DefaultShell) sets, shows and sets back only the default profile (#94)' {
+        $script:Distribution = ''
+        $record = Read-SscRecord
+        $record.packages = @('Git.Git')
+        [void](Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json')
+        [void](Install-TerminalProfile 'Debian' $record)
+        Get-SscProfileNames (Read-SscRecord) | Should -Be @('PowerShell 7', 'Debian')
+        Invoke-DefaultShell 'pwsh'
+        [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape((Get-TerminalProfileGuid 'PowerShell 7')))
+        Invoke-DefaultShell 'show'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "New Windows Terminal tabs open 'Sexy Shell Config - PowerShell 7'." }
+        Mock Read-YesNo { $true }
+        Invoke-DefaultShell 'zsh'
+        [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape((Get-TerminalProfileGuid 'Debian')))
+        Invoke-DefaultShell 'restore'
+        $LASTEXITCODE | Should -Be 0
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+        # Everything else stays: the profiles, their files and the packages.
+        $saved = Get-Content -Raw $recordPath | ConvertFrom-Json
+        $saved.terminal | Should -BeNullOrEmpty
+        @($saved.packages) | Should -Be @('Git.Git')
+        @($saved.profiles).Count | Should -Be 2
+        foreach ($entry in $saved.profiles) { Test-Path -LiteralPath $entry.file | Should -BeTrue }
+    }
+    It 'ssc default-shell zsh without SSC in WSL changes nothing' {
+        $script:Distribution = ''
+        $record = Read-SscRecord
+        [void](Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json')
+        Invoke-DefaultShell 'zsh'
+        $LASTEXITCODE | Should -Be 1
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal | Should -BeNullOrEmpty
+    }
     It 'asks with No as the default, and offers a choice for several distributions' {
         Mock Reset-TerminalInputMode { }
         Mock Read-YesNo { $Default }
