@@ -161,6 +161,13 @@ on #98):
 - **Not possible here**: Pester locally (installing PowerShell in this
   container was refused), so the #97 mutation spot checks are not done;
   CI is the only Pester run.
+- **gitleaks**: `gitleaks git` reads every fetched branch, not only the
+  one under test. The fixed test token in #95's history (`c052d0f`) is
+  therefore found on any branch without #95's `.gitleaksignore`. #103 now
+  carries the same file. #91, and any PR from `main`, will fail the same
+  way on its next run until it has that file too. #91 is left unchanged
+  (maintainer's instruction). gitleaks 8.30.1 can be built here with
+  `go install` to reproduce CI's scan.
 - **Physical hardware**: not run. See below.
 
 ## Maintainer decisions
@@ -194,9 +201,11 @@ done; nothing here counts as hardware validation.
 
 ## Next steps
 
-1. CI: #98 and #100 passed Pester at `9aeb656` and `a537628` (244 tests,
-   PowerShell 7 and 5.1). Read #102 and #103 (profile tests in the
-   `powershell` jobs) and fix failures. #95 is green at `7a5df4c`.
+1. CI: #95 is green at `7a5df4c` (CI and real WSL2): its automated
+   acceptance passes. #98 and #100 passed Pester at `9aeb656` and
+   `a537628` (244 tests, PowerShell 7 and 5.1). #103's first run failed
+   on the theme test (new `root` segment) and gitleaks (see above); both
+   are fixed in `1480c09`. Read #102's and #103's results.
 2. #97: the pilot record is posted on #97 (scenario mapping). Mutation
    spot checks still need a session where Pester can run locally.
 3. Release preparation (#62/#72): review, without changing the gates.
