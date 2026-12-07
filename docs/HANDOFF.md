@@ -16,7 +16,7 @@ The stack, oldest first. Each PR targets the one before it.
 | #62 | `release/v1.2.0-prep` | `main` | open | v1.2.0 integration candidate |
 | #87 | `release/windows-beta` | `release/v1.2.0-prep` | draft | Windows publishing (`get.ps1` in the release) |
 | #95 | `claude/sharp-ride-ruwi1i` | `release/windows-beta` | draft | #93: first run of a new WSL distribution |
-| (new) | `claude/windows-setup-choices` | `claude/sharp-ride-ruwi1i` | draft | #6: three setups, opt-in default Terminal profile |
+| #98 | `claude/windows-setup-choices` | `claude/sharp-ride-ruwi1i` | draft | #6: three setups, opt-in default Terminal profile |
 | #91 | (its own) | | open, head `fad2f4f`, 12 CI jobs green | PowerShell parity. **Leave untouched**: the maintainer tests it on Apple Silicon |
 
 v1.2.0 is paused. Nothing is merged, tagged or released from this work.
@@ -138,7 +138,7 @@ done; nothing here counts as hardware validation.
 1. Draft PR #95 is open with the `windows-integration` label. Read its
    Pester (`ci.yml`) and real-WSL2 (`windows-integration.yml`) results, then
    fix any failures.
-2. #6 draft PR: read its Pester results and fix failures. The real
+2. #6 draft PR #98: Pester (`ci.yml` windows job) passed at `36c84a9`; read the real-WSL2 results and fix failures. The real
    Terminal check (does it keep the fragment's GUID?) needs hardware.
 3. #89 and #90: firmware guidance and restart recovery, reusing #92's
    research. Cover:
