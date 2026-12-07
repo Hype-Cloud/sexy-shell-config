@@ -229,7 +229,7 @@ done; nothing here counts as hardware validation.
      on real WSL2).
    - #102 `91c97c5`: green (later commits change only HANDOFF.md).
    - #103 `43760f5`: green, including the Windows tests of the new commands.
-   - #105 `778a652`: check its CI run.
+   - #105 `778a652`: green.
    - #106: the agent-configuration check is green. Its full CI runs were
      cancelled: no code change beyond #102.
    On a red job, read the log (`gh api .../actions/jobs/ID/logs`) and fix.
