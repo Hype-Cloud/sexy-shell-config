@@ -21,6 +21,7 @@ The stack, oldest first. Each PR targets the one before it.
 | #102 | `claude/windows-scoped-restore` | `claude/windows-firmware` | draft | #94 (get.ps1 part): `-Restore -PowerShell`, `-DefaultShell`, version file |
 | #103 | `claude/pwsh-parity-94` | `feature/pwsh-parity-88` (#91, unchanged) | draft | #94 (profile part): Windows `ssc update`/`restore`/`default-shell`/`shell zsh`, `admin`, `myip`, `ec`, full name, live tips, ADMIN prompt. Lands as its own PR after #91 merges (maintainer decision) |
 | #105 | `claude/gitleaks-test-token` | `main` | draft | `.gitleaksignore`: one fingerprint, the synthetic #95 test token |
+| #106 | `claude/apm-handoff-99` | `claude/windows-scoped-restore` | draft | #99: `ssc-handoff` and `ssc-review` skills, `docs/DECISIONS.md` |
 | #91 | (its own) | | open, head `fad2f4f`, 12 CI jobs green | PowerShell parity. **Leave untouched**: the maintainer tests it on Apple Silicon |
 
 v1.2.0 is paused. Nothing is merged, tagged or released from this work.
@@ -223,25 +224,26 @@ done; nothing here counts as hardware validation.
 
 ## Next steps
 
-1. CI on the current heads:
+1. CI on the current heads (2026-12-07, end of session):
    - #95 `7a5df4c`, #98 `e636a20`, #100 `3ec18ae`: green (#95 and #98 also
      on real WSL2).
-   - #102 `91c97c5` (`-DefaultShell`): the windows Pester job passed; the
-     rest was still running at handoff.
-   - #103 `43760f5`: the first run of the Windows commands failed one test,
-     where the harness stopped on the expected error; fixed in `43760f5`.
-     Check its run.
-   - #105 `778a652`: running.
+   - #102 `91c97c5`: green (later commits change only HANDOFF.md).
+   - #103 `43760f5`: green, including the Windows tests of the new commands.
+   - #105 `778a652`: check its CI run.
+   - #106: the agent-configuration check is green. Its full CI runs were
+     cancelled: no code change beyond #102.
    On a red job, read the log (`gh api .../actions/jobs/ID/logs`) and fix.
-   gitleaks 8.30.1 can be built with `go install` into the scratchpad to
-   reproduce the scan.
+   gitleaks 8.30.1 (`go install`) and APM v0.39.4 (the workflow's pinned
+   tarball and SHA-256) both work in the scratchpad. PowerShell
+   could not be installed here, so Pester runs only in CI.
 2. #97: the pilot record is posted on #97 (scenario mapping). Mutation
    spot checks still need a session where Pester can run locally.
 3. Backlog (#101): triaged, with labels, milestones v1.2.0 and v1.4.0,
    and an overview at the top of #72. Keep #72's overview current when a
    PR's state changes.
-4. #99 (APM): not started. Handoffs, decisions, review skills, limitations;
-   edit `.apm/` only, then regenerate.
+4. #99 (APM): handoff and review skills and DECISIONS.md are in #106.
+   Still open: KNOWN_LIMITATIONS (check the existing docs first) and
+   SECURITY.md (needs the maintainer's reporting channel).
 5. Release preparation (#62/#72): review, without changing the gates.
 6. Keep v1.2.0 paused; no merges, tags or releases.
 
