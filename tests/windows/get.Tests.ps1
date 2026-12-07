@@ -419,6 +419,157 @@ Describe 'Read-YesNo' {
     }
 }
 
+Describe 'The three setups (#6)' {
+    BeforeEach { Mock Write-Host { }; Mock Reset-TerminalInputMode { } }
+    It 'reads Enter and 1 as Zsh + PowerShell, 2 as PowerShell only and 3 as Zsh only' {
+        $script:replies = [Collections.Queue]::new(@('', '1', ' 2 ', '3'))
+        Mock Read-Host { $script:replies.Dequeue() }
+        Read-SscSetupChoice | Should -BeExactly 'both'
+        Read-SscSetupChoice | Should -BeExactly 'both'
+        Read-SscSetupChoice | Should -BeExactly 'powershell'
+        Read-SscSetupChoice | Should -BeExactly 'zsh'
+    }
+    It 'cancels on X and at the end of input' {
+        Mock Read-Host { 'x' }
+        Read-SscSetupChoice | Should -BeNullOrEmpty
+        Mock Read-Host { $null }
+        Read-SscSetupChoice | Should -BeNullOrEmpty
+    }
+    It 'asks again after an answer that is not on the list, and recommends Zsh + PowerShell' {
+        $script:replies = [Collections.Queue]::new(@('4', 'all', '3'))
+        Mock Read-Host { $script:replies.Dequeue() }
+        Read-SscSetupChoice | Should -BeExactly 'zsh'
+        Should -Invoke Read-Host -Times 3 -Exactly
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '1\) Zsh \+ PowerShell \(recommended\)' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '2\) PowerShell only: WSL is not used or changed' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '3\) Zsh only: your PowerShell profile is not changed' }
+    }
+}
+
+Describe 'Windows Terminal settings: the top-level defaultProfile (JSON with comments)' {
+    It 'finds the value of the outermost object only' {
+        $text = @'
+// "defaultProfile": "{in-a-comment}"
+{
+    /* "defaultProfile": "{in-a-block}" */
+    "$help": "https://aka.ms/terminal-documentation",
+    "note": "a \"defaultProfile\": \"{in-a-string}\"",
+    "profiles": { "defaults": { "defaultProfile": "{nested}" }, "list": [ { "guid": "{x}", }, ], },
+    "defaultProfile": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}",
+    "actions": [],
+}
+'@
+        $token = Find-JsoncTopLevelString $text 'defaultProfile'
+        $token.Raw | Should -BeExactly '"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"'
+        $text.Substring($token.Index, $token.Length) | Should -BeExactly $token.Raw
+    }
+    It 'gives up rather than guess: <Case>' -ForEach @(
+        @{ Case = 'missing'; Text = '{ "profiles": { "defaultProfile": "{x}" } }' },
+        @{ Case = 'twice'; Text = '{ "defaultProfile": "{a}", "defaultProfile": "{b}" }' },
+        @{ Case = 'not a string'; Text = '{ "defaultProfile": 5 }' },
+        @{ Case = 'an unfinished string'; Text = '{ "defaultProfile": "{a}' },
+        @{ Case = 'an unfinished comment'; Text = '{ "defaultProfile": "{a}" /* ' }
+    ) {
+        Find-JsoncTopLevelString $Text 'defaultProfile' | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:DryRun = $false
+        Mock Write-Host { }
+        $script:settings = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'
+        New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
+        $script:original = "{`r`n    // mine`r`n    `"defaultProfile`": `"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}`",`r`n    `"profiles`": { `"list`": [], },`r`n}`r`n"
+        [IO.File]::WriteAllText($settings, $original, (New-Object Text.UTF8Encoding $true))
+        $script:guid = Get-TerminalProfileGuid 'Ubuntu'
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It 'changes only the value, after a backup, and records what it was' {
+        $record = Read-SscRecord
+        Set-TerminalDefaultProfile $record 'Ubuntu' $guid | Should -BeExactly ''
+        $now = [IO.File]::ReadAllText($settings)
+        $now | Should -BeExactly ($original -replace '\{61c54bbd-c2c6-5271-96e7-009a87ff44bf\}', $guid)
+        [IO.File]::ReadAllBytes($settings)[0] | Should -Be 0xEF  # The byte order mark stays.
+        $saved = Get-Content -Raw $recordPath | ConvertFrom-Json
+        $saved.terminal.settings | Should -BeExactly $settings
+        $saved.terminal.previous | Should -BeExactly '"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"'
+        $saved.terminal.value | Should -BeExactly "`"$guid`""
+        [IO.File]::ReadAllText($saved.terminal.backup) | Should -BeExactly $original
+        # It is the fragment's GUID.
+        (Get-TerminalFragment 'Ubuntu' | ConvertFrom-Json).profiles[0].guid | Should -BeExactly $guid
+    }
+    It 'keeps the value from before SSC when SSC changes its own choice' {
+        $record = Read-SscRecord
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $guid)
+        [void](Set-TerminalDefaultProfile $record 'Debian' (Get-TerminalProfileGuid 'Debian'))
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal.previous | Should -BeExactly '"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"'
+    }
+    It 'explains the way by hand when it cannot tell which Terminal: <Case>' -ForEach @(
+        @{ Case = 'two installed'; Two = $true }, @{ Case = 'none set up yet'; Two = $false }
+    ) {
+        if ($Two) {
+            $other = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json'
+            New-Item -ItemType Directory -Force (Split-Path $other) | Out-Null
+            Set-Content $other '{ "defaultProfile": "{b}" }'
+        } else {
+            Remove-Item $settings
+        }
+        $record = Read-SscRecord
+        Set-TerminalDefaultProfile $record 'Ubuntu' $guid | Should -Match "Settings, Startup, Default profile, then 'Sexy Shell Config - Ubuntu'"
+        $record.terminal | Should -BeNullOrEmpty
+        if ($Two) { [IO.File]::ReadAllText($settings) | Should -BeExactly $original }
+    }
+    It 'leaves a settings file without a single defaultProfile' {
+        [IO.File]::WriteAllText($settings, '{ "profiles": {} }')
+        $record = Read-SscRecord
+        Set-TerminalDefaultProfile $record 'Ubuntu' $guid | Should -Match 'no single defaultProfile'
+        [IO.File]::ReadAllText($settings) | Should -BeExactly '{ "profiles": {} }'
+    }
+    It '-Restore sets the earlier default back while it is still SSC''s' {
+        $record = Read-SscRecord
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $guid)
+        Restore-WindowsSetup
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+        Test-Path $recordPath | Should -BeFalse
+        $LASTEXITCODE | Should -Be 0
+    }
+    It '-Restore keeps a default the user chose after SSC' {
+        $record = Read-SscRecord
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $guid)
+        $mine = [IO.File]::ReadAllText($settings) -replace [regex]::Escape($guid), '{mine}'
+        [IO.File]::WriteAllText($settings, $mine)
+        Restore-WindowsSetup
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $mine
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "Left: Windows Terminal's default profile changed after SSC" }
+    }
+    It '-DryRun -Restore changes nothing' {
+        $record = Read-SscRecord
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $guid)
+        $before = [IO.File]::ReadAllText($settings)
+        $script:DryRun = $true
+        Restore-WindowsSetup
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $before
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "Would set Windows Terminal's default profile back" }
+    }
+    It 'asks with No as the default, and offers a choice for several distributions' {
+        Mock Reset-TerminalInputMode { }
+        Mock Read-YesNo { $Default }
+        Read-TerminalDefaultChoice @('Ubuntu') | Should -BeExactly ''
+        $script:replies = [Collections.Queue]::new(@('3', '2'))
+        Mock Read-Host { $script:replies.Dequeue() }
+        Read-TerminalDefaultChoice @('Ubuntu', 'Debian') | Should -BeExactly 'Debian'
+        Mock Read-Host { '' }
+        Read-TerminalDefaultChoice @('Ubuntu', 'Debian') | Should -BeExactly ''
+    }
+}
+
 Describe 'Windows Terminal fragment and -Restore (simulated folders)' {
     BeforeEach {
         $script:savedAppData = $env:LOCALAPPDATA

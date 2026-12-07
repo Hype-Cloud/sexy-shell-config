@@ -478,14 +478,17 @@ param(
     # from the name (SHA-256, not MD5, which FIPS mode refuses). SSC keeps the
     # Terminal's colors and sets only the font; it does not make the profile
     # the default.
+    # The GUID of SSC's Terminal profile for NAME: the same in every run.
+    function Get-TerminalProfileGuid([string]$Name) {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("sexy-shell-config:$Name")) } finally { $sha.Dispose() }
+        return '{' + ([guid]::new([byte[]]$hash[0..15])).ToString() + '}'
+    }
     function Get-TerminalFragment([string]$Name, [string]$CommandLine) {
         # SSC's profile starts SSC's Zsh, also where the login shell is another one.
         if (-not $CommandLine) { $CommandLine = "wsl.exe --distribution $Name --cd ~ --exec /usr/bin/zsh -l" }
-        $sha = [Security.Cryptography.SHA256]::Create()
-        try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("sexy-shell-config:$Name")) } finally { $sha.Dispose() }
-        $guid = '{' + ([guid]::new([byte[]]$hash[0..15])).ToString() + '}'
         $fragment = @{ profiles = @(@{
-            guid = $guid
+            guid = Get-TerminalProfileGuid $Name
             name = "Sexy Shell Config - $Name"
             commandline = $CommandLine
             font = @{ face = 'MesloLGS NF' }
@@ -521,14 +524,137 @@ param(
         Save-SscRecord $Record
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
         Write-SscFile $path $bytes
-        foreach ($settings in @(
-                'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json',
-                'Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json',
-                'Microsoft\Windows Terminal\settings.json')) {
-            $file = Join-Path $env:LOCALAPPDATA $settings
-            if (Test-Path -LiteralPath $file) { try { (Get-Item -LiteralPath $file).LastWriteTime = Get-Date } catch { } }
+        foreach ($file in @(Get-TerminalSettingsFiles)) {
+            try { (Get-Item -LiteralPath $file).LastWriteTime = Get-Date } catch { }
         }
         return $path
+    }
+
+    # Windows Terminal's settings.json files that exist: the Store version,
+    # its Preview, an unpackaged install (Microsoft's documented places).
+    function Get-TerminalSettingsCandidates {
+        return @(foreach ($settings in @(
+                'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json',
+                'Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json',
+                'Microsoft\Windows Terminal\settings.json')) { Join-Path $env:LOCALAPPDATA $settings })
+    }
+    function Get-TerminalSettingsFiles {
+        return @(Get-TerminalSettingsCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+    }
+
+    # The top-level "KEY": "value" of Windows Terminal's settings.json, which
+    # may have comments and trailing commas, so it is scanned, not parsed:
+    # strings, // and /* */ comments are skipped, and only the outermost
+    # object counts. Returns @{ Index; Length; Raw } of the value's string
+    # token, quotes included, or $null when the key is missing, there more
+    # than once, or not a string: SSC then does not guess.
+    function Find-JsoncTopLevelString([string]$Text, [string]$Key) {
+        $want = '"' + $Key + '"'
+        $depth = 0; $i = 0; $n = $Text.Length
+        $lastKey = $null; $expectValue = $false; $keys = 0; $found = $null
+        while ($i -lt $n) {
+            $c = $Text[$i]
+            if ($c -eq '/' -and $i + 1 -lt $n -and $Text[$i + 1] -eq '/') {
+                $end = $Text.IndexOf("`n", $i)
+                $i = if ($end -lt 0) { $n } else { $end }
+                continue
+            }
+            if ($c -eq '/' -and $i + 1 -lt $n -and $Text[$i + 1] -eq '*') {
+                $end = $Text.IndexOf('*/', $i + 2)
+                if ($end -lt 0) { return $null }
+                $i = $end + 2
+                continue
+            }
+            if ($c -eq '"') {
+                $start = $i
+                $i++
+                while ($i -lt $n -and $Text[$i] -ne '"') { if ($Text[$i] -eq '\') { $i++ }; $i++ }
+                if ($i -ge $n) { return $null }
+                $i++
+                if ($depth -eq 1) {
+                    $token = $Text.Substring($start, $i - $start)
+                    if ($expectValue) {
+                        if ($lastKey -ceq $want) { $found = @{ Index = $start; Length = $i - $start; Raw = $token } }
+                        $expectValue = $false
+                    } else {
+                        $lastKey = $token
+                    }
+                }
+                continue
+            }
+            switch ($c) {
+                ':' { if ($depth -eq 1) { $expectValue = $true; if ($lastKey -ceq $want) { $keys++ } } }
+                ',' { if ($depth -eq 1) { $expectValue = $false } }
+                { $_ -eq '{' -or $_ -eq '[' } { if ($depth -eq 1) { $expectValue = $false }; $depth++ }
+                { $_ -eq '}' -or $_ -eq ']' } { $depth-- }
+            }
+            $i++
+        }
+        if ($keys -ne 1 -or -not $found) { return $null }
+        return $found
+    }
+
+    # Makes SSC's profile for NAME (GUID as in its fragment) the default for
+    # new Windows Terminal windows and tabs (#6), only after the user said
+    # yes. Only the top-level "defaultProfile" value changes; the file is
+    # backed up first, the value it had is recorded before the change, and
+    # the file is written in one step only while it still has what SSC read.
+    # PowerShell and every other profile stay in the Terminal's list.
+    # Returns '' when done, else what to do by hand.
+    function Set-TerminalDefaultProfile($Record, [string]$Name, [string]$Guid) {
+        $manual = "In Windows Terminal: Settings, Startup, Default profile, then 'Sexy Shell Config - $Name'."
+        $files = @(Get-TerminalSettingsFiles)
+        if ($files.Count -ne 1) {
+            $why = if ($files.Count) { 'more than one Windows Terminal is installed' } else { 'Windows Terminal has no settings file yet (open it once)' }
+            return "SSC did not change the default profile: $why. $manual"
+        }
+        $path = $files[0]
+        $read = Read-ProfileText $path
+        $token = Find-JsoncTopLevelString $read.Text 'defaultProfile'
+        if (-not $token) { return "SSC did not change the default profile: it found no single defaultProfile setting in $path. $manual" }
+        $value = '"' + $Guid + '"'
+        if ($token.Raw -ceq $value) { return '' }
+        $backups = Join-Path $stateFolder 'terminal'
+        New-Item -ItemType Directory -Path $backups -Force | Out-Null
+        $backup = Join-Path $backups ('settings-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json')
+        Copy-Item -LiteralPath $path -Destination $backup -Force
+        # The value from before SSC is kept when SSC changes its own choice again.
+        $before = $Record.terminal
+        $previous = if ($before -and "$($before.settings)" -eq $path) { "$($before.previous)" } else { $token.Raw }
+        $Record.terminal = @{ settings = $path; previous = $previous; value = $value; backup = $backup }
+        Save-SscRecord $Record
+        try {
+            $text = $read.Text.Substring(0, $token.Index) + $value + $read.Text.Substring($token.Index + $token.Length)
+            Write-ProfileText $path $text $read.Encoding $read.Sha256
+        } catch {
+            $Record.terminal = $before
+            Save-SscRecord $Record
+            return "SSC did not change the default profile: $($_.Exception.Message) $manual"
+        }
+        return ''
+    }
+
+    # Asks which of SSC's Zsh profiles new Terminal windows and tabs open, if
+    # any (Enter keeps the current default). Returns the name, or ''.
+    function Read-TerminalDefaultChoice([string[]]$Names) {
+        if ($Names.Count -eq 1) {
+            $question = "Make 'Sexy Shell Config - $($Names[0])' the default profile for new Windows Terminal windows and tabs? PowerShell stays in the Terminal's list."
+            if (Read-YesNo $question $false) { return $Names[0] }
+            return ''
+        }
+        Say 'Which profile should new Windows Terminal windows and tabs open? PowerShell stays in the Terminal''s list.'
+        for ($i = 0; $i -lt $Names.Count; $i++) { Say "  $($i + 1)) Sexy Shell Config - $($Names[$i])" }
+        Say '  K) Keep the current default'
+        while ($true) {
+            Reset-TerminalInputMode
+            $answer = Read-Host 'Default profile [K]'
+            if ($null -eq $answer) { return '' }
+            $answer = "$answer".Trim()
+            if ($answer -eq '' -or $answer -match '^[Kk]$') { return '' }
+            $number = 0
+            if ([int]::TryParse($answer, [ref]$number) -and $number -ge 1 -and $number -le $Names.Count) { return $Names[$number - 1] }
+            Say "  Enter a number from 1 to $($Names.Count), or K." Yellow
+        }
     }
 
     # What SSC changed in Windows, for -Restore: each font file and its
@@ -539,13 +665,17 @@ param(
     # undone; -Restore removes a file or value only while it is still SSC's.
     # A record that cannot be read throws: nothing is changed then.
     function Read-SscRecord {
-        $record = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null }
+        $record = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null }
         if (-not (Test-Path -LiteralPath $recordPath)) { return $record }
         $saved = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($recordPath)) -ErrorAction Stop
         if ($null -eq $saved) { throw 'it is empty' }
         $record.fonts = @($saved.fonts | Where-Object { $_ })
         $record.profiles = @($saved.profiles | Where-Object { $_ })
         $record.packages = @($saved.packages | Where-Object { $_ })
+        # terminal: Windows Terminal's default profile as SSC set it (#6).
+        if ($saved.PSObject.Properties['terminal'] -and $saved.terminal -and $saved.terminal.settings) {
+            $record.terminal = @{ settings = "$($saved.terminal.settings)"; previous = "$($saved.terminal.previous)"; value = "$($saved.terminal.value)"; backup = "$($saved.terminal.backup)" }
+        }
         if ($saved.powershell -and $saved.powershell.profile) {
             # files: the SHA-256 of each of SSC's PowerShell files as SSC wrote it.
             $files = @{}
@@ -555,7 +685,7 @@ param(
         return $record
     }
     function Test-RecordEmpty($Record) {
-        return -not ($Record.fonts.Count -or $Record.profiles.Count -or $Record.packages.Count -or $Record.powershell)
+        return -not ($Record.fonts.Count -or $Record.profiles.Count -or $Record.packages.Count -or $Record.powershell -or $Record.terminal)
     }
     # Written to a new file, then renamed over the old one, so a failed write
     # leaves the previous record.
@@ -646,8 +776,35 @@ param(
             $global:LASTEXITCODE = 1
             return
         }
-        $left = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null }
+        $left = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null }
         $kept = @()
+        # Windows Terminal's default profile first, while SSC's profile is
+        # still there: back to the value it had, only while it is still the
+        # one SSC set and only in one of the Terminal's own settings files.
+        if ($record.terminal) {
+            $entry = $record.terminal
+            $path = "$($entry.settings)"
+            if (@(Get-TerminalSettingsCandidates) -notcontains $path) {
+                Say "Skipped a record entry that is not Windows Terminal's settings: $path" Yellow
+            } elseif (Test-Path -LiteralPath $path) {
+                try {
+                    $read = Read-ProfileText $path
+                    $token = Find-JsoncTopLevelString $read.Text 'defaultProfile'
+                    if (-not $token -or $token.Raw -cne "$($entry.value)") {
+                        $kept += "Windows Terminal's default profile"
+                    } elseif ($DryRun) {
+                        Say "Would set Windows Terminal's default profile back to $($entry.previous)"
+                    } else {
+                        $text = $read.Text.Substring(0, $token.Index) + "$($entry.previous)" + $read.Text.Substring($token.Index + $token.Length)
+                        Write-ProfileText $path $text $read.Encoding $read.Sha256
+                        Say "Windows Terminal's default profile is $($entry.previous) again." Green
+                    }
+                } catch {
+                    Say "SSC could not set Windows Terminal's default profile back ($($_.Exception.Message)). Its backup: $($entry.backup)" Yellow
+                    $left.terminal = $entry
+                }
+            }
+        }
         foreach ($entry in $record.profiles) {
             $path = "$($entry.file)"
             if (-not (Test-InFolder $path (Get-TerminalFolder) '.json')) { Say "Skipped a record entry outside SSC's Terminal folder: $path" Yellow; continue }
@@ -720,6 +877,7 @@ param(
             try { Save-SscRecord $left } catch { Say "SSC could not update $recordPath ($($_.Exception.Message))." Yellow }
             if ($left.fonts.Count -or $left.profiles.Count) { Say 'Some files or registry values could not be removed (a font in use, say). Close Windows Terminal (or sign out), then run -Restore again.' Yellow }
             if ($left.powershell) { Say "Some of SSC's PowerShell 7 changes are still there (see above). Once that is sorted out, run -Restore again." Yellow }
+            if ($left.terminal) { Say "Windows Terminal's default profile is still SSC's (see above). Close Windows Terminal, then run -Restore again." Yellow }
             $global:LASTEXITCODE = 1
         } else {
             $global:LASTEXITCODE = 0
@@ -776,19 +934,44 @@ param(
     # Shows the menu and asks until the answer is valid. Writes the chosen
     # numbers to the pipeline, or nothing to cancel (X, or the end of input):
     # callers collect them with @(...).
-    function Read-SscSelection([string[]]$Labels) {
-        Say 'Which environments would you like to configure?'
+    function Read-SscSelection([string[]]$Labels, [string]$Question = 'Which environments would you like to configure?', [string]$Prompt = 'Select environments') {
+        Say $Question
         for ($i = 0; $i -lt $Labels.Count; $i++) { Say "  $($i + 1)) $($Labels[$i])" }
         Say '  A) All available targets'
         Say '  X) Cancel'
         if ($Labels.Count -ge 10) { Say '  Separate numbers with commas or spaces: 12 means entry 12.' DarkGray }
         while ($true) {
             Reset-TerminalInputMode
-            $answer = Read-Host 'Select environments'
+            $answer = Read-Host $Prompt
             if ($null -eq $answer) { return }
             $numbers = ConvertFrom-SscSelection $answer $Labels.Count
             if ($null -ne $numbers) { return $numbers }
             Say '  Enter numbers from the list (for example 1,2), A for all, or X to cancel.' Yellow
+        }
+    }
+
+    # The three setups (#6). Enter takes the recommended one.
+    function Show-SscSetupChoices {
+        Say 'Which setup would you like?'
+        Say '  1) Zsh + PowerShell (recommended): PowerShell 7 first, then Zsh in WSL2'
+        Say '  2) PowerShell only: WSL is not used or changed'
+        Say '  3) Zsh only: your PowerShell profile is not changed'
+        Say '  X) Cancel'
+    }
+    # Returns both, powershell or zsh; nothing to cancel (X, or the end of input).
+    function Read-SscSetupChoice {
+        Show-SscSetupChoices
+        while ($true) {
+            Reset-TerminalInputMode
+            $answer = Read-Host 'Your choice [1/2/3/X]'
+            if ($null -eq $answer) { return }
+            switch -Regex ("$answer".Trim()) {
+                '^1?$' { return 'both' }
+                '^2$' { return 'powershell' }
+                '^3$' { return 'zsh' }
+                '^[Xx]$' { return }
+            }
+            Say '  Enter 1, 2 or 3 (Enter for 1), or X to cancel.' Yellow
         }
     }
 
@@ -1482,51 +1665,74 @@ param(
         return Stop-Ssc "SSC supports 64-bit Windows on x86-64 or ARM64; this computer reports $native. Nothing was changed."
     }
 
-    # What SSC can configure here: PowerShell 7 on Windows (no WSL needed) and
-    # Zsh in each WSL2 Ubuntu or Debian distribution. -PowerShell and
-    # -Distribution choose without the list; after the restart that finishes
-    # a WSL installation (-Resume), only WSL is left to do.
+    # The setup (#6), chosen before anything in WSL is looked at: Zsh +
+    # PowerShell (recommended; PowerShell 7 first, then Zsh in WSL2),
+    # PowerShell only (WSL is not used or changed) or Zsh only (PowerShell's
+    # profile is not changed). -PowerShell and -Distribution choose without
+    # asking; after the restart that finishes a WSL installation (-Resume),
+    # only the WSL part is left to do. Finding wsl.exe starts nothing.
+    $wsl = Get-WslPath
+    if ($Resume) { $setup = 'zsh' }
+    elseif ($PowerShell -and $Distribution) { $setup = 'both' }
+    elseif ($PowerShell) { $setup = 'powershell' }
+    elseif ($Distribution) { $setup = 'zsh' }
+    elseif (-not $wsl) {
+        Say 'Zsh in WSL is not offered: this Windows has no wsl.exe (WSL needs Windows 10 version 2004 or later).' DarkGray
+        $setup = 'powershell'
+    } elseif ($DryRun) {
+        Show-SscSetupChoices
+        Say 'Dry run: showing the recommended setup, Zsh + PowerShell.' DarkGray
+        $setup = 'both'
+    } else {
+        $setup = Read-SscSetupChoice
+        if (-not $setup) { Say 'Canceled. Nothing was changed.'; $global:LASTEXITCODE = 0; return }
+    }
+
     $targets = @()
-    $explicit = $PowerShell -or [bool]$Distribution
-    $wsl = $null
-    if (-not $Resume -and ($PowerShell -or -not $explicit)) {
+    if ($setup -in @('both', 'powershell')) {
         $note = if (Find-SscTool (Get-SscPackageList)[0]) { '' } else { 'installs PowerShell 7' }
         $targets += [pscustomobject]@{ Kind = 'powershell'; Label = 'PowerShell 7 (Windows)'; Note = $note; Choice = $null }
     }
-    if ($Resume -or $Distribution -or -not $explicit) {
-        $wsl = Get-WslPath
+    $zsh = @()
+    if ($setup -in @('both', 'zsh')) {
         if (Test-WslReady $wsl) {
             foreach ($choice in @(Get-WslChoices $wsl $Distribution)) {
                 $notes = @()
                 if ($choice.Default) { $notes += 'WSL default' }
                 if ($choice.Note) { $notes += $choice.Note }
-                $targets += [pscustomobject]@{ Kind = 'wsl'; Label = "Zsh ($($choice.Name) WSL2)"; Note = ($notes -join ', '); Choice = $choice }
+                $zsh += [pscustomobject]@{ Kind = 'wsl'; Label = "Zsh ($($choice.Name) WSL2)"; Note = ($notes -join ', '); Choice = $choice }
             }
-            if ($Distribution -and -not @($targets | Where-Object { $_.Kind -eq 'wsl' }).Count) {
+            if ($Distribution -and -not $zsh.Count) {
                 return Stop-Ssc "SSC cannot use or install $Distribution (Ubuntu or Debian on WSL2). Nothing was changed."
             }
         } elseif ($wsl) {
-            $targets += [pscustomobject]@{ Kind = 'wsl-platform'; Label = 'Zsh (WSL2)'; Note = 'installs WSL first, then Windows restarts'; Choice = $null }
-        } elseif ($explicit -or $Resume) {
+            $zsh += [pscustomobject]@{ Kind = 'wsl-platform'; Label = 'Zsh (WSL2)'; Note = 'installs WSL first, then Windows restarts'; Choice = $null }
+        } else {
             return Stop-Ssc 'This Windows has no wsl.exe. SSC needs Windows 10 version 2004 or later for WSL.'
-        } else {
-            Say 'Zsh in WSL is not offered: this Windows has no wsl.exe (WSL needs Windows 10 version 2004 or later).' DarkGray
+        }
+        if (-not $zsh.Count) {
+            if ($setup -eq 'zsh') { return Stop-Ssc 'No WSL distribution is ready for SSC (see above). Nothing was changed.' }
+            Say 'No WSL distribution is ready for SSC (see above), so only PowerShell 7 is configured.' Yellow
+        }
+        # Which distributions, when there is more than one to choose from.
+        if ($zsh.Count -gt 1 -and -not $Distribution) {
+            $labels = @($zsh | ForEach-Object { if ($_.Note) { "$($_.Label) - $($_.Note)" } else { $_.Label } })
+            if ($DryRun) {
+                Say 'Which WSL distributions would you like to set up with Zsh?'
+                for ($i = 0; $i -lt $labels.Count; $i++) { Say "  $($i + 1)) $($labels[$i])" }
+            } else {
+                $numbers = @(Read-SscSelection $labels 'Which WSL distributions would you like to set up with Zsh?' 'Select distributions')
+                if (-not $numbers.Count) {
+                    if ($setup -eq 'zsh') { Say 'Canceled. Nothing was changed.'; $global:LASTEXITCODE = 0; return }
+                    Say 'No distribution chosen, so only PowerShell 7 is configured.' Yellow
+                }
+                $zsh = @($numbers | ForEach-Object { $zsh[$_ - 1] })
+            }
         }
     }
-    if (-not $targets.Count) { return Stop-Ssc 'No environment is ready for SSC (see above). Nothing was changed.' }
-
-    $selected = $targets
-    if ($targets.Count -gt 1 -and -not $explicit) {
-        $labels = @($targets | ForEach-Object { if ($_.Note) { "$($_.Label) - $($_.Note)" } else { $_.Label } })
-        if ($DryRun) {
-            Say 'Which environments would you like to configure?'
-            for ($i = 0; $i -lt $labels.Count; $i++) { Say "  $($i + 1)) $($labels[$i])" }
-        } else {
-            $numbers = @(Read-SscSelection $labels)
-            if (-not $numbers.Count) { Say 'Canceled. Nothing was changed.'; $global:LASTEXITCODE = 0; return }
-            $selected = @($numbers | ForEach-Object { $targets[$_ - 1] })
-        }
-    }
+    # PowerShell first: it stays usable whatever happens with WSL.
+    $selected = @($targets) + @($zsh)
+    if (-not $selected.Count) { return Stop-Ssc 'No environment is ready for SSC (see above). Nothing was changed.' }
 
     if ($DryRun) {
         Say 'Dry run: nothing is changed. For each environment, SSC would:' Yellow
@@ -1563,12 +1769,12 @@ param(
                 }
                 foreach ($problem in @($result.Problems) + @($result.Notes)) { Say "  $problem" Yellow }
                 $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $(if ($result.Ok) { 0 } else { 1 }); Open = 'PowerShell 7 (pwsh)' }
-                if ($result.Configured) { $ready += [pscustomobject]@{ Name = 'PowerShell 7'; CommandLine = 'pwsh.exe -NoLogo'; File = 'powershell-7.json' } }
+                if ($result.Configured) { $ready += [pscustomobject]@{ Name = 'PowerShell 7'; CommandLine = 'pwsh.exe -NoLogo'; File = 'powershell-7.json'; Zsh = $false } }
             } else {
                 $result = Install-WslTarget $wsl $target.Choice
                 $open = if ($result.Installed) { $target.Choice.Name } else { '' }
                 $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $result.Code; Open = $open; Status = $result.Status; LoginShell = $result.LoginShell }
-                if ($result.Installed) { $ready += [pscustomobject]@{ Name = $target.Choice.Name; CommandLine = ''; File = '' } }
+                if ($result.Installed) { $ready += [pscustomobject]@{ Name = $target.Choice.Name; CommandLine = ''; File = ''; Zsh = $true } }
             }
         }
 
@@ -1582,14 +1788,29 @@ param(
                     Say 'Fonts installed. Restart Windows Terminal to use them.' Green
                 }
                 if (Test-WindowsTerminal) {
+                    $zshProfiles = @()
                     foreach ($item in $ready) {
                         if (Read-YesNo "Add a Windows Terminal profile 'Sexy Shell Config - $($item.Name)' with that font?" $true) {
                             if (Install-TerminalProfile $item.Name $record $item.CommandLine $item.File) {
                                 Say "Profile added. Open Windows Terminal and choose 'Sexy Shell Config - $($item.Name)'." Green
+                                # Only a Zsh profile whose installation was verified (#6).
+                                if ($item.Zsh) { $zshProfiles += $item.Name }
                             } else {
                                 $file = if ($item.File) { $item.File } else { "$($item.Name.ToLowerInvariant()).json" }
                                 Say "A different file is already at $(Join-Path (Get-TerminalFolder) $file); SSC leaves it and adds no profile." Yellow
                             }
+                        }
+                    }
+                    # A separate question, never implied by the setup chosen:
+                    # SSC's Zsh as the default for new windows and tabs.
+                    if ($zshProfiles.Count) {
+                        $default = Read-TerminalDefaultChoice $zshProfiles
+                        if ($default) {
+                            $problem = Set-TerminalDefaultProfile $record $default (Get-TerminalProfileGuid $default)
+                            if ($problem) { Say $problem Yellow }
+                            else { Say "New Windows Terminal windows and tabs open 'Sexy Shell Config - $default' now; PowerShell is still in the list (the arrow next to the tabs, or Ctrl+Shift+Space). -Restore sets the earlier default back." Green }
+                        } else {
+                            Say 'Windows Terminal keeps its default profile.' DarkGray
                         }
                     }
                 }
