@@ -33,6 +33,7 @@ FILES = {
     ".config/fastfetch/linux.jsonc": "fastfetch/linux.jsonc",
     ".ssc-tips.zsh": "tips.zsh",
     ".ssc-extras.zsh": "extras.zsh",
+    ".ssc-default-shell.sh": "default-shell.sh",
 }
 # An assignment to ZDOTDIR in a Zsh startup file, also after export, typeset
 # or declare and their options, or after ; && || or ( on the same line.

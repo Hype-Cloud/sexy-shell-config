@@ -176,6 +176,82 @@ where its name is free; starting PowerShell downloads nothing.
   SSC's shortcuts, set `$SscSkipShortcuts = @('ll', 'o')` there.
 - `ssc update --no-powershell` or `ssc restore` takes SSC out of PowerShell
   again.
+- The prompt starts with **PS**, in letters, so you can tell PowerShell from
+  Zsh at a glance, also without colors. A `prompt` function of your own in
+  `profile.local.ps1` (or after SSC's block in your profile) still wins.
+- `ssc help` lists the commands that work in this PowerShell, and `ssc tips`
+  (or `tips`) the shortcuts and keys that work here: what your own commands
+  already use, or what a missing tool would need, is left out. Most `ssc`
+  commands are the same as in Zsh: `status`, `logo color`, `aliases`,
+  `edit` (opens `profile.local.ps1`), `update`, `restore` and, on a Mac,
+  `touch-id`. `ssc update check`, `dismiss` and `notify` belong to Zsh's
+  update notice and stay there.
+- `ssc reload` (or `reload`) loads SSC's settings again **in the same
+  PowerShell**: your history, variables and the commands you defined stay,
+  and your main profile does not run again. `profile.local.ps1` does, and the
+  functions and aliases it defines are kept; a variable you set there needs
+  `$global:` to survive a reload.
+- As in Zsh, `ec` opens `profile.local.ps1`, `myip` shows your local IPv4
+  addresses and asks api.ipify.org for your public one (only when you run
+  it, within 5 seconds; it says so when that lookup fails), and
+  `sexy-shell-config` is the full name of `ssc` where `ssc` is taken.
+  `gp` stays PowerShell's own `Get-ItemProperty`; remove that alias in
+  `profile.local.ps1` if you want SSC's `gp` (`git push`).
+- `ssc tips` reads PSReadLine's key bindings when you ask: a key you
+  remapped shows as you bound it, and one that is not bound is left out. It
+  also has a few PowerShell examples (`Get-Help`, `Get-Command`, a pipeline).
+- On Windows, `admin` opens PowerShell 7 as administrator in a **new
+  window**, in the current folder (your home folder for a network drive);
+  Windows asks first, and `exit` closes it. The PowerShell you typed it in
+  stays as it was. The prompt shows **ADMIN** in an elevated PowerShell (in
+  color and without). `ssc tips` there lists a few commands that need an
+  administrator PowerShell (`sfc`, `DISM`); SSC never runs them or elevates
+  by itself.
+
+#### Switching between Zsh and PowerShell 7 (macOS, Linux)
+
+`ssc shell pwsh` switches the current tab from Zsh to PowerShell 7, and
+`ssc shell zsh` switches back **to the same Zsh**, with its history and
+folder. It works from either side and never stacks shells: switching back and
+forth ten times leaves one shell, not twenty. SSC goes back only to a shell it
+started the other one from. If you typed `pwsh` or `zsh` yourself, those keep
+their usual meaning, and SSC tells you to type `exit` to go back.
+
+#### Choosing the shell for new tabs (Apple Terminal)
+
+| Command | What it does |
+| --- | --- |
+| `ssc default-shell` | Show which shell new tabs open, and your account's login shell. |
+| `ssc default-shell pwsh` | New Apple Terminal tabs and windows open PowerShell 7. |
+| `ssc default-shell zsh` | New tabs open Zsh. |
+| `ssc default-shell restore` | Back to the setting from before SSC changed it. |
+
+- It changes Apple Terminal's **Settings > General > Shells open with**, for
+  your user only. Tabs that are already open stay as they are. Installing or
+  updating SSC never changes it.
+- `restore` goes back to what you had before SSC's first change, but only if
+  the setting is still the one SSC wrote: if you changed it yourself since,
+  SSC leaves your choice alone.
+- In iTerm2 and other terminals SSC changes nothing and says where the
+  setting is (in iTerm2: Settings > Profiles > General > Command).
+- `--login` changes your account's login shell instead (with `chsh`, which
+  may ask for your password), only for a shell listed in `/etc/shells`, and
+  `ssc default-shell restore --login` changes it back. On a Mac, Homebrew's
+  `pwsh` is not in `/etc/shells`; SSC does not edit that file, so use the
+  terminal setting for PowerShell.
+
+#### SSC commands in PowerShell 7 on Windows
+
+| Command | What it does |
+|---|---|
+| `ssc update` | Runs the latest release's `get.ps1` for the PowerShell 7 part. Zsh in WSL is updated with `ssc update` in Zsh. |
+| `ssc restore` | After a yes, runs `get.ps1 -Restore -PowerShell` of the installed release. Only SSC's PowerShell 7 changes go; WSL, Zsh, the fonts, `profile.local.ps1` and the rest of your profile stay. |
+| `ssc default-shell [pwsh\|zsh [distribution]\|restore]` | Shows or chooses which of SSC's Windows Terminal profiles new tabs open (`get.ps1 -DefaultShell`). Only Windows Terminal's `defaultProfile` changes, after a backup, and `restore` sets the earlier one back unless you changed it since. |
+| `ssc shell zsh [distribution]` | Opens SSC's Zsh in that WSL distribution in this tab, after checking SSC is set up there. `exit` comes back to PowerShell. |
+
+Each command downloads that release's `get.ps1` from GitHub over HTTPS (the
+file the install command runs) and runs it only if it matches the release's
+`SHA256SUMS`.
 
 ### Everyday shortcuts
 

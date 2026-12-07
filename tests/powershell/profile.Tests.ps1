@@ -92,7 +92,9 @@ BeforeAll {
         }
     }
 
-    $script:Shortcuts = 'ssc', 'status', 'logo', 'll', 'la', 'l', 'docs', 'o'
+    # gp is not among them: PowerShell's own alias gp (Get-ItemProperty) keeps its name.
+    $script:Shortcuts = @('ssc', 'tips', 'reload', 'status', 'logo', 'll', 'la', 'l', 'docs', 'o', 'sexy-shell-config', 'ec', 'myip') +
+        @(if ($IsWindows) { 'admin' })
     $script:ListShortcuts = '$SscTestResult.Functions = @(Get-Command -CommandType Function -Name ' +
         ($Shortcuts -join ',') + ' -ErrorAction Ignore | ForEach-Object Name)'
     # Raises PSReadLine's idle event as the prompt would (tests have no
@@ -133,7 +135,10 @@ Describe 'Files' {
         $theme.version | Should -Be 4
         $theme.upgrade.auto | Should -BeFalse
         $theme.upgrade.notice | Should -BeFalse
-        @($theme.blocks[0].segments.type) | Should -Be @('os', 'path', 'git')
+        @($theme.blocks[0].segments.type) | Should -Be @('os', 'text', 'root', 'path', 'git')
+        # PS marks a PowerShell prompt, in letters, so also without colors (#88).
+        $theme.blocks[0].segments[1].template | Should -Be ' PS '
+        $theme.blocks[0].segments[1].foreground_templates[0] | Should -Match 'SSC_LOGO_MONO'
         @($theme.blocks[1].segments.type) | Should -Be @('status', 'executiontime')
         # The logo in its system's color, monochrome with NO_COLOR or logo color off.
         $os = $theme.blocks[0].segments[0]
@@ -286,6 +291,114 @@ $SscTestResult.MonoOn = [bool]$env:SSC_LOGO_MONO
     }
 }
 
+Describe 'ssc commands (#88)' {
+    It 'lists in help and tips only what works here' {
+        $setup = New-TestSetup
+        Set-Content -LiteralPath (Join-Path $setup.Profile 'profile.local.ps1') -Value @(
+            'function ll { ''mine'' }'
+            '$SscSkipShortcuts = @(''la'', ''reload'')'
+        )
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Help = @(ssc help)
+$SscTestResult.Bare = @(ssc)
+$SscTestResult.Tips = @(ssc tips)
+$SscTestResult.Aliases = @(ssc aliases)
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $help = $run.Result.Help -join "`n"
+        $help | Should -Match 'ssc reload +Load SSC'
+        $help | Should -Match 'ssc tips .*Shortcut: tips\.'
+        $help | Should -Not -Match 'Shortcut: reload'
+        $help | Should -Not -Match '(?m)^  ll '
+        $help | Should -Not -Match '(?m)^  la '
+        $help | Should -Match '(?m)^  docs +Go to Documents'
+        ($run.Result.Bare -join "`n") | Should -Be $help
+        if ($IsWindows) {
+            # Without SSC in WSL: no ssc shell zsh (#94).
+            $help | Should -Not -Match 'ssc shell|touch-id'
+            $help | Should -Match 'ssc default-shell'
+            $help | Should -Match 'ssc update +Update SSC''s PowerShell 7 setup'
+            $help | Should -Match 'ssc restore +Remove SSC''s PowerShell 7 setup; WSL and Zsh stay'
+        } else {
+            $help | Should -Match 'ssc default-shell'
+            $help | Should -Match 'ssc update'
+        }
+        $tips = $run.Result.Tips -join "`n"
+        # No PSReadLine in a test: none of its keys.
+        $tips | Should -Not -Match 'Up / Down|Ctrl\+R|Right arrow'
+        $tips | Should -Match 'Ctrl\+L'
+        $tips | Should -Not -Match '(?m)^  reload '
+        @($run.Result.Aliases | ForEach-Object { ($_.Trim() -split ' ')[0] }) | Should -Not -Contain 'll'
+    }
+
+    It 'names unknown and reserved commands' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Unknown = try { ssc frobnicate; 'no error' } catch { "$_" }
+$SscTestResult.Install = try { ssc install; 'no error' } catch { "$_" }
+$SscTestResult.Shell = try { @(ssc shell pwsh) -join ' ' } catch { "$_" }
+$SscTestResult.Usage = try { ssc shell fish; 'no error' } catch { "$_" }
+'@
+        $run.Result.Unknown | Should -Match 'Unknown SSC command: frobnicate'
+        $run.Result.Install | Should -Match 'not an SSC command'
+        $run.Result.Shell | Should -Match 'already in PowerShell 7'
+        $run.Result.Usage | Should -Match 'Usage: ssc shell'
+    }
+
+    It 'reloads in the same process, keeps your commands and prompt, and adds no second check' {
+        $setup = New-TestSetup
+        $local = Join-Path $setup.Profile 'profile.local.ps1'
+        Set-Content -LiteralPath $local -Value 'function mine { ''one'' }'
+        $run = Invoke-Profile $setup -Before 'New-Module -Name PSReadLine -ScriptBlock { } | Import-Module' `
+            -Environment @{ SSC_TEST_LOCAL = $local } -After ($ListShortcuts + @'
+
+$before = $PID
+function global:typed { 'typed' }
+Set-Alias -Name tt -Value Get-Date -Scope Global
+function global:prompt { 'MY> ' }
+Set-Content -LiteralPath $env:SSC_TEST_LOCAL -Value @('function mine { ''two'' }', '$SscSkipShortcuts = @(''docs'')')
+$SscTestResult.Reload = @(ssc reload) + @(ssc reload) + @(reload)
+$SscTestResult.SamePid = $PID -eq $before
+$SscTestResult.Typed = typed
+$SscTestResult.Alias = [bool](Get-Alias -Name tt -ErrorAction Ignore)
+$SscTestResult.Prompt = prompt
+$SscTestResult.Mine = mine
+$SscTestResult.Docs = [bool](Get-Command -Name docs -CommandType Function -ErrorAction Ignore)
+$SscTestResult.Checks = @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdle -ErrorAction Ignore).Count
+'@)
+        $run.Errors | Should -BeNullOrEmpty
+        @($run.Result.Reload) | Should -Be (@('SSC reloaded in this PowerShell.') * 3)
+        $run.Result.SamePid | Should -BeTrue
+        $run.Result.Typed | Should -Be 'typed'
+        $run.Result.Alias | Should -BeTrue
+        $run.Result.Prompt | Should -Be 'MY> '
+        # profile.local.ps1 runs again, and its functions reach the session.
+        $run.Result.Mine | Should -Be 'two'
+        # A shortcut skipped since the last load goes.
+        $run.Result.Docs | Should -BeFalse
+        $run.Result.Checks | Should -Be 1
+    }
+
+    It 'starts no program for help, tips or the prompt label at startup' {
+        $setup = New-TestSetup
+        $logs = foreach ($name in 'zsh', 'ps', 'sh', 'curl', 'python3') { New-FakeTool $setup $name }
+        $run = Invoke-Profile $setup -After '$SscTestResult.Done = $true'
+        $run.Errors | Should -BeNullOrEmpty
+        foreach ($log in $logs) { Test-Path -LiteralPath $log | Should -BeFalse -Because $log }
+    }
+
+    It 'compares release versions as config/zshrc does' -Skip:$IsWindows {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Cases = @(
+    (Test-SscNewer 'v1.2.0' 'v1.2.0-rc.3'), (Test-SscNewer 'v1.2.0-rc.1' 'v1.2.0-beta.9'),
+    (Test-SscNewer 'v1.2.0-beta.10' 'v1.2.0-beta.9'), (Test-SscNewer 'v1.10.0' 'v1.9.9'),
+    (Test-SscNewer 'v1.1.0' 'v1.2.0-beta.1'), (Test-SscNewer 'v1.2.0' 'v1.2.0'), (Test-SscNewer 'v1.2' 'v1.1.0'))
+'@
+        @($run.Result.Cases) | Should -Be @($true, $true, $true, $true, $false, $false, $false)
+    }
+}
+
 Describe 'status' {
     It 'shows the overview with the layout for this system and turns the greeting off and on' {
         $setup = New-TestSetup
@@ -394,5 +507,227 @@ Describe 'Windows PowerShell 5.1' -Skip:(-not $IsWindows) {
         $count = & powershell.exe -NoProfile -NonInteractive -Command ". '$(Join-Path $Source 'profile.ps1')'; @(Get-Command ssc, ll -ErrorAction SilentlyContinue).Count"
         $LASTEXITCODE | Should -Be 0
         $count | Should -Be '0'
+    }
+}
+
+Describe 'Native Windows ssc update, restore, default-shell and shell zsh (#94)' {
+    It 'runs an installer only with the SHA-256 that SHA256SUMS lists for it' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$bytes = [Text.Encoding]::UTF8.GetBytes('Write-Host hi')
+$sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+$other = 'a' * 64
+$SscTestResult.Good = Test-SscReleaseSum $bytes "$other  get.sh`n$sha  get.ps1`n" 'get.ps1'
+$SscTestResult.Star = Test-SscReleaseSum $bytes "$sha *get.ps1`r`n" 'get.ps1'
+$SscTestResult.Wrong = Test-SscReleaseSum $bytes "$other  get.ps1`n" 'get.ps1'
+$SscTestResult.Missing = Test-SscReleaseSum $bytes "$sha  get.sh`n" 'get.ps1'
+$SscTestResult.Upper = Test-SscReleaseSum $bytes "$($sha.ToUpperInvariant())  get.ps1`n" 'get.ps1'
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Good | Should -BeTrue
+        $run.Result.Star | Should -BeTrue
+        $run.Result.Wrong | Should -BeFalse
+        $run.Result.Missing | Should -BeFalse
+        $run.Result.Upper | Should -BeFalse
+    }
+
+    It 'runs the release''s get.ps1: the latest to update, the installed one to restore and for default-shell' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        New-Item -ItemType Directory -Force $setup.Data | Out-Null
+        Set-Content -LiteralPath (Join-Path $setup.Data 'version') 'v1.2.0'
+        $run = Invoke-Profile $setup -After @'
+$global:SscCalls = @()
+function global:Get-SscWindowsInstaller([string]$Version) {
+    $global:SscCalls += "get $Version"
+    @{ Version = 'v1.3.0'; Text = 'param([switch]$PowerShell, [switch]$Restore, [string]$DefaultShell, [string]$Distribution) $global:SscCalls += "run $PowerShell $Restore [$DefaultShell] [$Distribution]"; $global:LASTEXITCODE = 0' }
+}
+function global:Read-Host { 'y' }
+$null = ssc update
+$null = ssc restore
+ssc default-shell zsh Debian
+ssc default-shell
+$SscTestResult.Calls = $global:SscCalls
+Set-Content -LiteralPath (Join-Path $SscData 'version') 'v9.0.0'
+$global:SscCalls = @()
+$SscTestResult.Newer = @(ssc update) -join ' '
+$SscTestResult.NewerCalls = $global:SscCalls
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Calls | Should -Be @(
+            'get ', 'run True False [] []',
+            'get v1.2.0', 'run True True [] []',
+            'get v1.2.0', 'run False False [zsh] [Debian]',
+            'get v1.2.0', 'run False False [show] []')
+        $run.Result.Newer | Should -Match 'SSC v9\.0\.0 is newer than the latest release, v1\.3\.0\. Nothing was changed\.'
+        $run.Result.NewerCalls | Should -Be @('get ')
+    }
+
+    It 'ssc shell zsh opens SSC''s Zsh in the WSL distribution that has it' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        $fragment = Join-Path $setup.Data 'debian.json'
+        New-Item -ItemType Directory -Force $setup.Data | Out-Null
+        Set-Content -LiteralPath $fragment '{ "profiles": [ { "name": "Sexy Shell Config - Debian", "commandline": "wsl.exe --distribution Debian --cd ~ --exec /usr/bin/zsh -l" } ] }'
+        @{ profiles = @(@{ file = $fragment; sha256 = '' }) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $setup.Data 'windows.json')
+        $log = Join-Path $setup.Data 'wsl.log'
+        $fake = Join-Path $setup.Data 'wsl.ps1'
+        Set-Content -LiteralPath $fake "Add-Content -LiteralPath '$log' (`$args -join ' '); `$global:LASTEXITCODE = 0"
+        $run = Invoke-Profile $setup -After @"
+function global:Get-SscTool([string]`$Name) { if (`$Name -eq 'wsl') { [pscustomobject]@{ Source = '$fake' } } }
+`$SscTestResult.Help = @(ssc help) -join "``n"
+`$SscTestResult.Out = @(ssc shell zsh) -join ' '
+try { ssc shell zsh Ubuntu } catch { `$SscTestResult.Wrong = "`$_" }
+"@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Help | Should -Match 'ssc shell zsh \[distribution\]'
+        $run.Result.Wrong | Should -Match 'SSC is not installed in Ubuntu\. It is in: Debian\.'
+        $run.Result.Out | Should -Match 'Zsh in Debian\. Type exit to come back to PowerShell\.'
+        $calls = @(Get-Content -LiteralPath $log)
+        $calls.Count | Should -Be 2
+        $calls[0] | Should -Match '^--distribution Debian --exec /bin/sh -c test -x /usr/bin/zsh'
+        $calls[1] | Should -Be '--distribution Debian --cd ~ --exec /usr/bin/zsh -l'
+    }
+}
+
+Describe 'Everyday shortcuts, myip, admin and live tips (#94)' {
+    BeforeAll {
+        # A stand-in for PSReadLine with these key bindings and prediction source.
+        function New-FakeReadLine([string[]]$Bindings, [string]$Prediction = 'None') {
+            $handlers = ($Bindings | ForEach-Object {
+                $key, $function = $_ -split '='
+                "[pscustomobject]@{ Key = '$key'; Function = '$function'; Description = '' }"
+            }) -join ', '
+            "New-Module -Name PSReadLine -ScriptBlock { function Get-PSReadLineKeyHandler { [CmdletBinding()] param([switch]`$Bound) @($handlers) }; " +
+                "function Get-PSReadLineOption { [pscustomobject]@{ PredictionSource = '$Prediction' } } } | Import-Module"
+        }
+    }
+
+    It 'keeps PowerShell''s own gp, and pushes with git where the name is free' {
+        $setup = New-TestSetup
+        $log = New-FakeTool $setup 'git'
+        $run = Invoke-Profile $setup -After '$SscTestResult.Gp = (Get-Command gp).CommandType.ToString()'
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Gp | Should -Be 'Alias'
+        $run = Invoke-Profile $setup -Before 'Remove-Item -LiteralPath Alias:gp -Force' -After 'gp origin main; $SscTestResult.Done = $true'
+        $run.Errors | Should -BeNullOrEmpty
+        Get-Content -LiteralPath $log | Should -Be 'push origin main'
+    }
+
+    It 'has ec for ssc edit and the full name sexy-shell-config, both only where free' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Help = @(ssc help) -join "`n"
+$SscTestResult.Full = @(sexy-shell-config help) -join "`n"
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Help | Should -Match 'ssc edit .*Shortcut: ec\.'
+        $run.Result.Full | Should -Be $run.Result.Help
+        $run = Invoke-Profile $setup -Before 'function global:ec { ''mine'' }' -After '$SscTestResult.Ec = ec'
+        $run.Result.Ec | Should -Be 'mine'
+    }
+
+    It 'myip shows the local addresses and the public one, and says when the lookup fails' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+function global:Get-SscLocalIPv4 { [pscustomobject]@{ Interface = 'eth0'; Address = '192.0.2.10' } }
+function global:Get-SscPublicIPv4 { '203.0.113.7' }
+$SscTestResult.Found = @(myip) -join "`n"
+function global:Get-SscPublicIPv4 { $null }
+function global:Get-SscLocalIPv4 { }
+$SscTestResult.Missing = @(myip) -join "`n"
+$SscTestResult.Parsed = @('203.0.113.7', " 198.51.100.1`n", '999.1.1.1', '<html>blocked</html>', '::1', '1.2.3', '') | ForEach-Object { "$(ConvertTo-SscIPv4 $_)" }
+$SscTestResult.Real = @(Get-SscLocalIPv4 | Where-Object { $_.Address -like '127.*' }).Count
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Found | Should -Match 'Local IPv4 +192\.0\.2\.10  \(eth0\)'
+        $run.Result.Found | Should -Match 'Public IPv4 +203\.0\.113\.7'
+        $run.Result.Missing | Should -Match 'Local IPv4 +Unavailable'
+        $run.Result.Missing | Should -Match 'Public IPv4 +Unavailable \(api\.ipify\.org did not answer\)'
+        @($run.Result.Parsed) | Should -Be @('203.0.113.7', '198.51.100.1', '', '', '', '', '')
+        $run.Result.Real | Should -Be 0
+    }
+
+    It 'contacts nothing and starts nothing for myip at startup' {
+        $setup = New-TestSetup
+        $logs = foreach ($name in 'curl', 'git') { New-FakeTool $setup $name }
+        $run = Invoke-Profile $setup -After '$SscTestResult.Myip = [bool](Get-Command myip -CommandType Function)'
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Myip | Should -BeTrue
+        foreach ($log in $logs) { Test-Path -LiteralPath $log | Should -BeFalse -Because $log }
+    }
+
+    It 'tips show the keys as PSReadLine binds them now, a remapped one included' {
+        $setup = New-TestSetup
+        $readLine = New-FakeReadLine @('UpArrow=HistorySearchBackward', 'DownArrow=HistorySearchForward', 'Tab=MenuComplete', 'Ctrl+k=ClearScreen', 'Ctrl+c=CopyOrCancelLine')
+        $run = Invoke-Profile $setup -Before $readLine -After '$SscTestResult.Tips = @(ssc tips) -join "`n"'
+        $run.Errors | Should -BeNullOrEmpty
+        $tips = $run.Result.Tips
+        $tips | Should -Match 'UpArrow / DownArrow +Search your history'
+        $tips | Should -Match 'Tab +Complete commands, file names and options from a menu'
+        $tips | Should -Match 'Ctrl\+k +Clear the screen'
+        $tips | Should -Not -Match 'Ctrl\+L'
+        $tips | Should -Match 'Ctrl\+c +Cancel the running command or the line'
+        $tips | Should -Not -Match 'faded suggestion|fzf|exit PowerShell'
+        $readLine = New-FakeReadLine @('RightArrow=ForwardChar', 'Ctrl+d=DeleteCharOrExit') 'History'
+        $run = Invoke-Profile $setup -Before $readLine -After '$SscTestResult.Tips = @(ssc tips) -join "`n"'
+        $run.Result.Tips | Should -Match 'RightArrow +Accept the faded suggestion'
+        $run.Result.Tips | Should -Match 'Ctrl\+d +On an empty line: exit PowerShell'
+        $run.Result.Tips | Should -Match 'Ctrl\+C +Cancel the running command'
+        $run.Result.Tips | Should -Not -Match 'Search your history'
+    }
+
+    It 'tips have native PowerShell examples, and administrator ones only on Windows' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After '$SscTestResult.Tips = @(ssc tips) -join "`n"'
+        $run.Errors | Should -BeNullOrEmpty
+        $tips = $run.Result.Tips
+        $tips | Should -Match 'Get-Help Get-ChildItem -Examples'
+        $tips | Should -Match 'Get-Process \| Sort-Object CPU -Descending \| Select-Object -First 5'
+        if ($IsWindows) {
+            $tips | Should -Match 'sfc /verifyonly +Check the protected system files \(only reads\)'
+            $tips | Should -Match 'DISM /Online /Cleanup-Image /CheckHealth'
+            $tips | Should -Match '(?m)^  admin +Open PowerShell 7 as administrator|runs as administrator'
+        } else {
+            $tips | Should -Not -Match 'sfc|DISM|Administrator|admin'
+        }
+    }
+
+    It 'admin is only for Windows' -Skip:$IsWindows {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Defined = [bool](Get-Command admin -ErrorAction Ignore)
+$SscTestResult.Direct = try { Start-SscAdmin; 'no error' } catch { "$_" }
+'@
+        $run.Result.Defined | Should -BeFalse
+        $run.Result.Direct | Should -Match 'admin is for Windows'
+    }
+
+    It 'admin opens an elevated PowerShell 7 in this folder, and says when it was declined' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+function global:Test-SscElevated { $false }
+function global:Start-Process { [CmdletBinding()] param($FilePath, $Verb, $ArgumentList) $global:SscStarted = @{ FilePath = $FilePath; Verb = $Verb; Arguments = @($ArgumentList) } }
+Set-Location -LiteralPath $env:HOME
+$SscTestResult.Opened = @(admin) -join ' '
+$SscTestResult.Started = $global:SscStarted
+function global:Start-Process { throw 'The operation was canceled by the user.' }
+$SscTestResult.Declined = @(admin) -join ' '
+function global:Test-SscElevated { $true }
+$SscTestResult.Already = @(admin) -join ' '
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Opened | Should -Match 'opened in a new window'
+        $run.Result.Started.Verb | Should -Be 'RunAs'
+        $run.Result.Started.FilePath | Should -BeLike '*pwsh*'
+        @($run.Result.Started.Arguments) | Should -Be @('-NoLogo', '-WorkingDirectory', ('"' + $setup.Home.TrimEnd('\') + '\."'))
+        $run.Result.Declined | Should -Match '^Canceled'
+        $run.Result.Already | Should -Match 'already runs as administrator'
+    }
+
+    It 'labels an elevated prompt in the theme, in color and monochrome' {
+        $theme = Get-Content -Raw -LiteralPath (Join-Path $Source 'ssc.omp.json') | ConvertFrom-Json
+        $root = @($theme.blocks[0].segments | Where-Object type -eq 'root')
+        $root.Count | Should -Be 1
+        $root[0].template | Should -Match 'ADMIN'
+        ($root[0].background_templates -join ' ') | Should -Match 'SSC_LOGO_MONO'
     }
 }

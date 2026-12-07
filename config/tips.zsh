@@ -456,6 +456,8 @@ _ssc_help() {
       "aliases;;aliases;Show the table of SSC aliases" \
       "edit;;ec zshconfig;Edit your personal shell settings (~/.zshrc.local)" \
       "reload;;reload;Restart Zsh to use changed settings" \
+      ${${commands[pwsh]:+x}:+"shell;pwsh|zsh;;Switch this tab to PowerShell 7 and back, without stacking shells"} \
+      "default-shell;[pwsh|zsh|restore];;Show or choose the shell new terminal tabs start in (add --login for your account's login shell)" \
       "update;[--extras|--no-extras];ssc-update;Update SSC, or turn the extra aliases on or off" \
       "update check;;;Ask GitHub now whether a newer SSC release exists" \
       "update dismiss;;;Stop showing the notice for the release it names" \

@@ -439,12 +439,27 @@ class ShellTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("Usage: ssc COMMAND", result.stdout)  # The short form is the one to use.
             for command in ("ssc tips [on|off]", "ssc status [on|off]", "ssc aliases", "ssc edit", "ssc reload",
-                            "ssc update [--extras|--no-extras]", "ssc restore", "ssc help"):
+                            "ssc update [--extras|--no-extras]", "ssc restore", "ssc help",
+                            "ssc default-shell [pwsh|zsh|restore]"):
                 self.assertIn(command, result.stdout)
+            # ssc shell only where PowerShell 7 is there to switch to (#88).
+            pwsh = shutil.which("pwsh", path=self.env["PATH"])
+            self.assertEqual("ssc shell pwsh|zsh" in result.stdout, bool(pwsh))
             self.assertIn("Shortcut: ec, zshconfig.", result.stdout)
             self.assertNotIn("belongs to something else", result.stdout)
         # Without a command, ssc shows the same help.
         self.assertEqual(self.zsh("COLUMNS=200 ssc").stdout, self.zsh("COLUMNS=200 ssc help").stdout)
+        # ssc shell and ssc default-shell (#88): usage, the shell it is in, the
+        # installed script (never the real Apple Terminal setting in tests).
+        result = self.zsh("ssc shell fish")
+        self.assertEqual((result.returncode, result.stderr.strip()), (2, "Usage: ssc shell pwsh or ssc shell zsh"))
+        self.assertEqual(self.zsh("ssc shell zsh").stdout.strip(), "This tab is already in Zsh.")
+        self.assertTrue((self.home / ".ssc-default-shell.sh").is_file())
+        result = self.zsh("ssc default-shell help")
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "Usage: ssc default-shell [pwsh|zsh|restore] [--login]"))
+        result = self.zsh("ssc default-shell pwsh")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("never change real terminal", result.stderr)
         # An update keeps every shortcut.
         self.install("update")
         self.assertEqual(self.kinds(self.SHORTCUTS), kinds)
