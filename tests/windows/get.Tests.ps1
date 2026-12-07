@@ -322,14 +322,18 @@ Describe 'Zsh as login shell of an account SSC set up (#93, simulated WSL)' {
         Mock Invoke-NativeConsole { 4 }
         (Set-WslLoginShell 'wsl.exe' 'Ubuntu').Text | Should -Match 'has a login shell of its own'
     }
-    It 'says nothing for an account SSC did not see created (<Code>), or when it was decided before' -ForEach @(
-        @{ Code = 5; Status = 'skipped' }, @{ Code = 6; Status = 'decided' }
-    ) {
-        $script:code = $Code
-        Mock Invoke-NativeConsole { $script:code }
+    It 'says nothing for an account SSC did not see created' {
+        Mock Invoke-NativeConsole { 5 }
         Mock Invoke-WslText { throw 'not asked' }
         $note = Set-WslLoginShell 'wsl.exe' 'Ubuntu'
-        $note.Status | Should -Be $Status
+        $note.Status | Should -Be 'skipped'
+        $note.Text | Should -BeNullOrEmpty
+    }
+    It 'says nothing when it was decided in an earlier run' {
+        Mock Invoke-NativeConsole { 6 }
+        Mock Invoke-WslText { throw 'not asked' }
+        $note = Set-WslLoginShell 'wsl.exe' 'Ubuntu'
+        $note.Status | Should -Be 'decided'
         $note.Text | Should -BeNullOrEmpty
     }
     It 'never touches root' {
@@ -338,17 +342,28 @@ Describe 'Zsh as login shell of an account SSC set up (#93, simulated WSL)' {
         (Set-WslLoginShell 'wsl.exe' 'Ubuntu').Text | Should -Match 'could not tell'
         Should -Invoke Invoke-NativeConsole -Times 0 -Exactly
     }
-    It 'gives the earlier login shell back after a restore, unless it was changed since (<Code>)' -ForEach @(
-        @{ Code = 0; Message = 'from before SSC again' }, @{ Code = 4; Message = 'was changed after SSC set Zsh' },
-        @{ Code = 1; Message = 'could not give your account' }
-    ) {
-        $script:code = $Code
-        Mock Invoke-NativeConsole { $script:code }
+    It 'gives the earlier login shell back after a restore' {
+        Mock Invoke-NativeConsole { 0 }
         Restore-WslLoginShell 'wsl.exe' 'Ubuntu'
         Should -Invoke Invoke-NativeConsole -Times 1 -Exactly -ParameterFilter {
             ($ArgumentList -join ' ') -eq '--distribution Ubuntu --user root --exec sh -s -- restore-login-shell 1000'
         }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -match $Message }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'from before SSC again' }
+    }
+    It 'leaves a login shell that was changed after SSC set Zsh' {
+        Mock Invoke-NativeConsole { 4 }
+        Restore-WslLoginShell 'wsl.exe' 'Ubuntu'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'was changed after SSC set Zsh' }
+    }
+    It 'says how to do it by hand when the restore fails' {
+        Mock Invoke-NativeConsole { 1 }
+        Restore-WslLoginShell 'wsl.exe' 'Ubuntu'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'could not give your account.*chsh -s /bin/bash' }
+    }
+    It 'says nothing when there is nothing to restore' {
+        Mock Invoke-NativeConsole { 6 }
+        Restore-WslLoginShell 'wsl.exe' 'Ubuntu'
+        Should -Invoke Write-Host -Times 0 -Exactly
     }
 }
 
