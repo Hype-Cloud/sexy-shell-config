@@ -256,6 +256,11 @@ $global:SscShortcutText = [ordered]@{
     l = 'List all files, hidden ones too'
     docs = 'Go to Documents'
     o = 'Open a file or folder (o . opens this one)'
+    ec = 'Edit your own PowerShell settings (profile.local.ps1)'
+    gp = 'Push commits to your Git remote (git push)'
+    myip = 'Show your local and public IPv4 address (asks api.ipify.org)'
+    admin = 'Open PowerShell 7 as administrator in a new window; exit closes it'
+    'sexy-shell-config' = 'SSC''s commands under their full name, where ssc is taken'
 }
 
 function global:Test-SscUnix { -not $IsWindows }
@@ -286,7 +291,7 @@ function global:Get-SscCommandRows {
         , @('ssc status [off|on]', 'Show the system overview, or turn it off or on at startup', 'status')
         , @('ssc logo color [off|on]', 'The prompt logo in its system''s color or monochrome', 'logo')
         , @('ssc aliases', 'List SSC''s shortcuts in PowerShell', '')
-        , @('ssc edit', 'Edit your own PowerShell settings (profile.local.ps1)', '')
+        , @('ssc edit', 'Edit your own PowerShell settings (profile.local.ps1)', 'ec')
         , @('ssc reload', 'Load SSC''s settings again in this PowerShell', 'reload')
     )
     if ($unix -and (Get-SscTool 'zsh')) {
@@ -296,6 +301,13 @@ function global:Get-SscCommandRows {
         $rows += , @('ssc default-shell [pwsh|zsh|restore]', 'Show or choose the shell new terminal tabs start in', '')
         $rows += , @('ssc update [options]', 'Update SSC, or change a setting such as --no-powershell', '')
         $rows += , @('ssc restore', 'Restore your shell configuration from before SSC', '')
+    } elseif ($IsWindows) {
+        if (@(Get-SscWslDistributions).Count) {
+            $rows += , @('ssc shell zsh [distribution]', 'Zsh in WSL in this tab; exit comes back here', '')
+        }
+        $rows += , @('ssc default-shell [pwsh|zsh|restore]', 'Show or choose SSC''s profile for new Windows Terminal tabs', '')
+        $rows += , @('ssc update', 'Update SSC''s PowerShell 7 setup to the latest release', '')
+        $rows += , @('ssc restore', 'Remove SSC''s PowerShell 7 setup; WSL and Zsh stay', '')
     }
     if ($IsMacOS) { $rows += , @('ssc touch-id [on|off]', 'Use Touch ID for sudo, or stop using it', '') }
     $rows
@@ -304,7 +316,7 @@ function global:Get-SscCommandRows {
 function global:Get-SscShortcutRows {
     # SSC's shortcuts in this PowerShell: [name, description]. Names your own
     # commands have are not SSC's here, and neither are skipped ones.
-    foreach ($name in @('ll', 'la', 'l', 'docs', 'o')) {
+    foreach ($name in @('ll', 'la', 'l', 'docs', 'o', 'ec', 'gp', 'myip', 'admin')) {
         if (Test-SscOwned $name) {
             $text = $SscShortcutText[$name]
             if ($name -in 'll', 'la', 'l') { $text += $(if ($SscEza) { ' (eza)' } else { ' (Get-ChildItem)' }) }
@@ -348,6 +360,62 @@ function global:Show-SscShortcutList {
     Format-SscRows $rows
 }
 
+function global:Get-SscBoundKeys([string[]]$Function) {
+    # The keys PSReadLine has bound to these functions now, your own
+    # remappings included; none when PSReadLine cannot be asked.
+    try {
+        @(Get-PSReadLineKeyHandler -Bound -ErrorAction Stop | Where-Object { $_.Function -in $Function } |
+            ForEach-Object { $_.Key } | Select-Object -Unique)
+    } catch { @() }
+}
+
+function global:Get-SscKeyRows {
+    # The keyboard rows for tips (#94): with PSReadLine, read from its live
+    # key bindings and options, so a key you remapped shows as it is and an
+    # unbound one is left out; without it, the console's own keys.
+    if (-not (Get-Module -Name PSReadLine)) {
+        , @('Ctrl+L', 'Clear the screen')
+        , @('Ctrl+C', 'Cancel the running command or clear the line')
+        return
+    }
+    $rows = [ordered]@{
+        'Search your history for lines that start with what you typed' = @(Get-SscBoundKeys 'HistorySearchBackward', 'HistorySearchForward')
+        'Complete commands, file names and options from a menu' = @(Get-SscBoundKeys 'MenuComplete')
+        'Complete commands, file names and options' = @(Get-SscBoundKeys 'TabCompleteNext', 'Complete')
+        'Search your command history' = @(Get-SscBoundKeys 'ReverseSearchHistory')
+        'Clear the screen' = @(Get-SscBoundKeys 'ClearScreen')
+        'Cancel the running command or the line you are typing' = @(Get-SscBoundKeys 'CopyOrCancelLine', 'CancelLine')
+        'On an empty line: exit PowerShell' = @(Get-SscBoundKeys 'DeleteCharOrExit')
+    }
+    if ($rows['Complete commands, file names and options from a menu'].Count) { $rows.Remove('Complete commands, file names and options') }
+    $prediction = try { "$((Get-PSReadLineOption).PredictionSource)" } catch { 'None' }
+    if ($prediction -and $prediction -ne 'None') {
+        $rows['Accept the faded suggestion from your history'] = @(Get-SscBoundKeys 'AcceptSuggestion', 'ForwardChar')
+    }
+    # PSFzf's keys are its own handlers: shown only where it bound them.
+    if (Get-Module -Name PSFzf) {
+        try {
+            foreach ($handler in @(Get-PSReadLineKeyHandler -Bound -ErrorAction Stop | Where-Object { "$($_.Description)$($_.Function)" -match 'fzf' })) {
+                $text = if ($handler.Key -match '(?i)ctrl\+r$') { 'Search your command history (fzf)' } else { 'Search for a file and insert its path (fzf)' }
+                $rows[$text] = @($handler.Key)
+            }
+        } catch { }
+    }
+    if (-not $rows['Cancel the running command or the line you are typing'].Count) { $rows['Cancel the running command'] = @('Ctrl+C') }
+    foreach ($text in $rows.Keys) {
+        if ($rows[$text].Count) { , @(($rows[$text] -join ' / '), $text) }
+    }
+}
+
+function global:Test-SscElevated {
+    # Windows: whether this PowerShell runs as administrator (elevated), not
+    # only whether the account may become one.
+    if (-not $IsWindows) { return $false }
+    try {
+        ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch { $false }
+}
+
 function global:Show-SscTips {
     # The commands, shortcuts and keys that work in this PowerShell, read at
     # the time you ask: nothing of this runs at startup.
@@ -355,21 +423,6 @@ function global:Show-SscTips {
         Write-Error 'Usage: ssc tips. Startup tips are a Zsh feature; PowerShell shows none.'
         return
     }
-    $readLine = [bool](Get-Module -Name PSReadLine)
-    $keys = @()
-    if ($readLine) {
-        $keys += , @('Up / Down', 'Search your history for lines that start with what you typed')
-        $keys += , @('Tab', 'Complete commands, file names and options from a menu')
-        $prediction = try { (Get-PSReadLineOption).PredictionSource } catch { 'None' }
-        if ("$prediction" -ne 'None') { $keys += , @('Right arrow', 'Accept the faded suggestion from your history') }
-        if (Get-Module -Name PSFzf) {
-            $keys += , @('Ctrl+R', 'Search your command history (fzf)')
-            $keys += , @('Ctrl+T', 'Search for a file and insert its path (fzf)')
-        }
-    }
-    $keys += , @('Ctrl+L', 'Clear the screen')
-    $keys += , @('Ctrl+C', 'Cancel the running command or clear the line')
-    if (-not $IsWindows) { $keys += , @('Ctrl+D', 'On an empty line: exit PowerShell') }
     ''
     '  Sexy Shell Config for PowerShell 7  tips'
     ''
@@ -380,15 +433,122 @@ function global:Show-SscTips {
     Format-SscRows ($commands + @(Get-SscShortcutRows))
     ''
     'Keyboard shortcuts'
-    Format-SscRows $keys
+    Format-SscRows @(Get-SscKeyRows)
     ''
     'Folders'
     Format-SscRows @(, @('cd -', 'Go back to the previous folder'))
     ''
+    'PowerShell'
+    Format-SscRows @(
+        , @('Get-Help Get-ChildItem -Examples', 'How a command is used, with examples')
+        , @('Get-Command *process*', 'Find commands by part of their name')
+        , @('Get-Process | Sort-Object CPU -Descending | Select-Object -First 5', 'Objects through a pipeline: the five busiest processes')
+    )
+    ''
+    if ($IsWindows) {
+        # Windows only (#94): an administrator PowerShell is a separate
+        # window; SSC never elevates by itself.
+        'Administrator'
+        if (Test-SscElevated) {
+            '  This PowerShell runs as administrator. Use it only for what needs it, then exit.'
+        } else {
+            $open = if (Test-SscOwned 'admin') { 'admin' } else { 'Start-Process pwsh -Verb RunAs' }
+            Format-SscRows @(
+                , @($open, 'Open PowerShell 7 as administrator in a new window (Windows asks first); exit closes it')
+                , @('Run as administrator', 'Or right-click Windows Terminal or PowerShell 7 in the Start menu')
+            )
+            '  This window stays as it is. Everyday work needs no administrator rights.'
+        }
+        ''
+        '  These need an administrator PowerShell:'
+        Format-SscRows @(
+            , @('sfc /verifyonly', 'Check the protected system files (only reads)')
+            , @('sfc /scannow', 'Check the protected system files and repair them')
+            , @('DISM /Online /Cleanup-Image /CheckHealth', 'Check the Windows image for damage (only reads)')
+            , @('DISM /Online /Get-Features', 'List the optional Windows features (only reads)')
+        )
+        '  Turning Windows features or services on or off may need it too.'
+        ''
+    }
     if ((Test-SscUnix) -and (Get-SscTool 'zsh')) {
         'Zsh and PowerShell: ssc shell zsh switches this tab to Zsh; its ssc shell pwsh comes back here.'
         ''
     }
+}
+
+# myip (#94). The local addresses come from .NET's own interface list, as in
+# Jon LaBelle's Get-IPAddress (pwsh-profile, b6ffa2b, Functions/NetworkAndDns/
+# Get-IPAddress.ps1; used as a reference, no code copied). The public address
+# is asked of api.ipify.org only when you run myip, within 5 seconds in all.
+function global:Get-SscLocalIPv4 {
+    try {
+        foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+            if ($nic.OperationalStatus -ne 'Up' -or "$($nic.NetworkInterfaceType)" -in 'Loopback', 'Tunnel') { continue }
+            foreach ($unicast in $nic.GetIPProperties().UnicastAddresses) {
+                $address = $unicast.Address
+                if ($address.AddressFamily -ne 'InterNetwork' -or [Net.IPAddress]::IsLoopback($address)) { continue }
+                [pscustomobject]@{ Interface = $nic.Name; Address = $address.ToString() }
+            }
+        }
+    } catch { }
+}
+
+function global:ConvertTo-SscIPv4([string]$Text) {
+    # A dotted IPv4 address, or $null for anything else (an error page, say).
+    $text = "$Text".Trim()
+    $address = $null
+    if ($text -match '^\d{1,3}(\.\d{1,3}){3}$' -and [Net.IPAddress]::TryParse($text, [ref]$address)) { return $address.ToString() }
+    $null
+}
+
+function global:Get-SscPublicIPv4([int]$Seconds = 5) {
+    $client = [Net.Http.HttpClient]::new()
+    $client.Timeout = [TimeSpan]::FromSeconds($Seconds)
+    try { ConvertTo-SscIPv4 $client.GetStringAsync('https://api.ipify.org').GetAwaiter().GetResult() }
+    catch { $null }
+    finally { $client.Dispose() }
+}
+
+function global:Show-SscIp {
+    if ($args.Count) { Write-Error 'Usage: myip'; return }
+    $local = @(Get-SscLocalIPv4)
+    $public = Get-SscPublicIPv4
+    ''
+    'Network'
+    if ($local.Count) {
+        foreach ($item in $local) { 'Local IPv4     {0}  ({1})' -f $item.Address, $item.Interface }
+    } else {
+        'Local IPv4     Unavailable (no network connection is up)'
+    }
+    if ($public) { "Public IPv4    $public" } else { 'Public IPv4    Unavailable (api.ipify.org did not answer)' }
+    ''
+}
+
+function global:Start-SscAdmin {
+    # admin (#94, Windows): PowerShell 7 as administrator in a new window,
+    # through Windows' own prompt (UAC). This PowerShell stays as it was;
+    # nothing is elevated in it. The new window starts in this folder when it
+    # is a local folder, else in your home folder.
+    if (-not $IsWindows) { Write-Error 'admin is for Windows. On macOS and Linux, use sudo.'; return }
+    if ($args.Count) { Write-Error 'Usage: admin'; return }
+    if (Test-SscElevated) { 'This PowerShell already runs as administrator.'; return }
+    $folder = $HOME
+    $location = Get-Location
+    if ($location.Provider.Name -eq 'FileSystem' -and $location.ProviderPath -match '^[A-Za-z]:\\') {
+        try {
+            if ([IO.DriveInfo]::new($location.ProviderPath.Substring(0, 1)).DriveType -ne 'Network') { $folder = $location.ProviderPath }
+        } catch { }
+    }
+    # -WorkingDirectory of pwsh itself: Windows starts an elevated program
+    # in System32 whatever Start-Process asks.
+    $folder = $folder.TrimEnd('\') + '\.'
+    try {
+        Start-Process -FilePath (Get-Process -Id $PID).Path -Verb RunAs -ArgumentList @('-NoLogo', '-WorkingDirectory', ('"' + $folder + '"')) -ErrorAction Stop
+    } catch {
+        'Canceled: no administrator PowerShell was started (Windows asked and it was declined, or it failed).'
+        return
+    }
+    'PowerShell 7 as administrator opened in a new window. exit closes it; this one stays as it was.'
 }
 
 function global:Invoke-SscReload {
@@ -433,20 +593,103 @@ function global:Edit-SscLocal {
     'Type ssc reload to use your changes.'
 }
 
+function global:Get-SscInstalledVersion {
+    # The release get.ps1 installed on Windows (a vX.Y.Z version), or ''.
+    $file = Join-Path $SscData 'version'
+    $version = if (Test-Path -LiteralPath $file) { "$(Get-Content -LiteralPath $file -TotalCount 1)".Trim() } else { '' }
+    if (ConvertTo-SscVersionKey $version) { $version } else { '' }
+}
+
+function global:Test-SscReleaseSum([byte[]]$Bytes, [string]$Sums, [string]$Name) {
+    # Whether BYTES have the SHA-256 that the release's SHA256SUMS lists for NAME.
+    $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
+    $line = "(?m)^([0-9a-f]{64}) [ *]$([regex]::Escape($Name))\r?$"
+    [bool]($Sums -match $line -and $Matches[1] -ceq $sha)
+}
+
+function global:Get-SscWindowsInstaller([string]$Version) {
+    # The release's get.ps1 (VERSION, else the latest release) for ssc update,
+    # restore and default-shell on Windows: the file the documented install
+    # runs, from GitHub over HTTPS, and run only if it matches the release's
+    # SHA256SUMS. Returns @{ Text; Version }, or nothing after an error.
+    $base = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/' + $(if ($Version) { "download/$Version" } else { 'latest/download' })
+    $client = [Net.Http.HttpClient]::new()
+    $client.Timeout = [TimeSpan]::FromSeconds(60)
+    try {
+        $bytes = $client.GetByteArrayAsync("$base/get.ps1").GetAwaiter().GetResult()
+        $sums = $client.GetStringAsync("$base/SHA256SUMS").GetAwaiter().GetResult()
+    } catch {
+        Write-Error "SSC: Could not download the SSC installer ($($_.Exception.InnerException.Message)). Check your internet connection and try again."
+        return
+    } finally { $client.Dispose() }
+    if (-not (Test-SscReleaseSum $bytes $sums 'get.ps1')) {
+        Write-Error 'SSC: The downloaded installer does not match the release''s SHA256SUMS, so it does not run.'
+        return
+    }
+    $text = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF)
+    $release = if ($text -match "(?m)^\s*\`$version = '(v[^']+)'") { $Matches[1] } else { '' }
+    @{ Text = $text; Version = $release }
+}
+
+function global:Invoke-SscWindowsInstaller([string]$Version, [hashtable]$Options) {
+    # Runs that get.ps1 with OPTIONS in this PowerShell, as irm | iex does.
+    $installer = Get-SscWindowsInstaller $Version
+    if (-not $installer) { $global:LASTEXITCODE = 1; return }
+    & ([scriptblock]::Create($installer.Text)) @Options
+}
+
+function global:Get-SscWslDistributions {
+    # The WSL distributions with SSC's Windows Terminal profile, from the
+    # record get.ps1 keeps: SSC installed Zsh there.
+    $record = Join-Path $SscData 'windows.json'
+    if (-not (Test-Path -LiteralPath $record)) { return }
+    try { $saved = Get-Content -Raw -LiteralPath $record | ConvertFrom-Json } catch { return }
+    foreach ($entry in @($saved.profiles)) {
+        try { $item = @((Get-Content -Raw -LiteralPath "$($entry.file)" | ConvertFrom-Json).profiles)[0] } catch { continue }
+        if ("$($item.commandline)" -match '^wsl\.exe --distribution ([A-Za-z0-9._-]+) ') { $Matches[1] }
+    }
+}
+
+function global:Enter-SscWslZsh([string]$Name) {
+    # ssc shell zsh on Windows: SSC's Zsh in WSL in this tab, as SSC's
+    # Terminal profile starts it; exit comes back to this PowerShell.
+    $names = @(Get-SscWslDistributions)
+    if (-not $names.Count) {
+        Write-Error 'ssc shell zsh: SSC is not installed in WSL. To install it, run get.ps1 (see INSTALLATION.md, Windows).'
+        return
+    }
+    if ($Name -and $names -notcontains $Name) {
+        Write-Error "ssc shell zsh: SSC is not installed in $Name. It is in: $($names -join ', ')."
+        return
+    }
+    if (-not $Name -and $names.Count -gt 1) {
+        Write-Error "ssc shell zsh: SSC is installed in $($names -join ' and '). Choose one, for example: ssc shell zsh $($names[0])"
+        return
+    }
+    if (-not $Name) { $Name = $names[0] }
+    $wsl = Get-SscTool 'wsl'
+    if (-not $wsl) { Write-Error 'ssc shell zsh: WSL is not available.'; return }
+    & $wsl.Source --distribution $Name --exec /bin/sh -c 'test -x /usr/bin/zsh && test -f "$HOME/.local/share/ssc/state.json"'
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "ssc shell zsh: SSC's Zsh is not set up in $Name any more. To install it again, run get.ps1 -Distribution $Name."
+        return
+    }
+    "Zsh in $Name. Type exit to come back to PowerShell."
+    & $wsl.Source --distribution $Name --cd '~' --exec /usr/bin/zsh -l
+}
+
 function global:Switch-SscShell {
     # ssc shell zsh|pwsh: this tab in Zsh or back in PowerShell 7, without
     # stacking shells. SSC returns only to a parent that it started this shell
     # from (SSC_SHELL_PARENT names it); otherwise it starts the other shell
     # from here, and its ssc shell pwsh comes back to this PowerShell.
-    if ($args.Count -ne 1 -or $args[0] -notin 'pwsh', 'zsh') {
-        Write-Error 'Usage: ssc shell zsh or ssc shell pwsh'
+    $most = if ($IsWindows -and $args.Count -and $args[0] -eq 'zsh') { 2 } else { 1 }
+    if ($args.Count -lt 1 -or $args.Count -gt $most -or $args[0] -notin 'pwsh', 'zsh') {
+        Write-Error $(if ($IsWindows) { 'Usage: ssc shell zsh [distribution] or ssc shell pwsh' } else { 'Usage: ssc shell zsh or ssc shell pwsh' })
         return
     }
     if ($args[0] -eq 'pwsh') { 'This tab is already in PowerShell 7.'; return }
-    if ($IsWindows) {
-        Write-Error 'ssc shell zsh: Zsh does not run in Windows itself. Open your WSL distribution instead.'
-        return
-    }
+    if ($IsWindows) { Enter-SscWslZsh $(if ($args.Count -eq 2) { [string]$args[1] }); return }
     $parent = (Get-Process -Id $PID).Parent
     $parentName = if ($parent) { $parent.ProcessName -replace '^-', '' } else { '' }
     if ($parentName -eq 'zsh' -and $env:SSC_SHELL_PARENT -eq "$($parent.Id)") { exit 0 }
@@ -471,7 +714,15 @@ function global:Switch-SscShell {
 function global:Invoke-SscDefaultShell {
     # ssc default-shell: the same script as in Zsh, so both share one record.
     if ($IsWindows) {
-        'SSC does not change Windows Terminal yet. In Windows Terminal: Settings > Startup > Default profile.'
+        # get.ps1 -DefaultShell of the installed release: one record with the setup.
+        $choice = if ($args.Count) { [string]$args[0] } else { 'show' }
+        if ($choice -notin 'show', 'pwsh', 'zsh', 'restore' -or $args.Count -gt 2 -or ($args.Count -eq 2 -and $choice -ne 'zsh')) {
+            Write-Error 'Usage: ssc default-shell [pwsh|zsh [distribution]|restore]'
+            return
+        }
+        $options = @{ DefaultShell = $choice }
+        if ($args.Count -eq 2) { $options.Distribution = [string]$args[1] }
+        Invoke-SscWindowsInstaller (Get-SscInstalledVersion) $options
         return
     }
     $script = Join-Path $HOME '.ssc-default-shell.sh'
@@ -505,7 +756,21 @@ function global:Invoke-SscUpdate {
     # ssc update: the latest release's get.sh, as in Zsh; with options, the
     # installer copy changes only those settings.
     if ($IsWindows) {
-        Write-Error 'On Windows, update SSC by running get.ps1 again (see INSTALLATION.md, Windows).'
+        # The latest release's get.ps1 for the PowerShell 7 part; Zsh in WSL
+        # is updated with ssc update in Zsh, as on Linux.
+        if ($args.Count) {
+            Write-Error 'On Windows, ssc update takes no options. For other choices, run get.ps1 with options (see INSTALLATION.md, Windows).'
+            return
+        }
+        $installer = Get-SscWindowsInstaller ''
+        if (-not $installer) { return }
+        $installed = Get-SscInstalledVersion
+        if ($installed -and (Test-SscNewer $installed $installer.Version)) {
+            "SSC $installed is newer than the latest release, $($installer.Version). Nothing was changed."
+            return
+        }
+        & ([scriptblock]::Create($installer.Text)) -PowerShell
+        if ($LASTEXITCODE -eq 0) { 'Open a new tab or type ssc reload to load the update. To update Zsh in WSL, run ssc update there.' }
         return
     }
     if ($args.Count -and $args[0] -in 'check', 'dismiss', 'notify') {
@@ -546,7 +811,11 @@ function global:Invoke-SscUpdate {
 function global:Invoke-SscRestore {
     # ssc restore: the installer's own restore, as in Zsh.
     if ($IsWindows) {
-        Write-Error 'On Windows, restore with get.ps1 -Restore (see INSTALLATION.md, Windows).'
+        # get.ps1 -Restore -PowerShell of the installed release: only what SSC
+        # changed for PowerShell 7; WSL, Zsh, the fonts and your own settings stay.
+        $answer = Read-Host 'Remove SSC''s PowerShell 7 setup on Windows? WSL, Zsh and profile.local.ps1 stay. [y/N]'
+        if ($answer -notin 'y', 'Y', 'yes', 'YES') { 'Canceled.'; return }
+        Invoke-SscWindowsInstaller (Get-SscInstalledVersion) @{ Restore = $true; PowerShell = $true }
         return
     }
     $installer = Get-SscInstaller
@@ -596,7 +865,15 @@ $SscShortcuts = [ordered]@{
         else { Set-Location (Join-Path $HOME 'Documents') }
     }
     o = { if ($args.Count) { Invoke-Item @args } else { Invoke-Item . } }
+    # #94: the full name of ssc (where ssc is taken), and Zsh's ec, gp and
+    # myip. PowerShell's own gp (Get-ItemProperty) keeps its name, as any
+    # taken name does.
+    'sexy-shell-config' = { Invoke-SscCommand @args }
+    ec = { Invoke-SscCommand edit @args }
+    gp = { & git push @args }
+    myip = { Show-SscIp @args }
 }
+if ($IsWindows) { $SscShortcuts['admin'] = { Start-SscAdmin @args } }
 
 $SscLocal = Join-Path $PSScriptRoot 'profile.local.ps1'
 if ((Test-Path -LiteralPath $SscLocal) -and (Get-Variable -Name SscReloading -Scope Global -ValueOnly -ErrorAction Ignore)) {

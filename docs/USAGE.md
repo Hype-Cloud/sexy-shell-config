@@ -191,6 +191,22 @@ where its name is free; starting PowerShell downloads nothing.
   and your main profile does not run again. `profile.local.ps1` does, and the
   functions and aliases it defines are kept; a variable you set there needs
   `$global:` to survive a reload.
+- As in Zsh, `ec` opens `profile.local.ps1`, `myip` shows your local IPv4
+  addresses and asks api.ipify.org for your public one (only when you run
+  it, within 5 seconds; it says so when that lookup fails), and
+  `sexy-shell-config` is the full name of `ssc` where `ssc` is taken.
+  `gp` stays PowerShell's own `Get-ItemProperty`; remove that alias in
+  `profile.local.ps1` if you want SSC's `gp` (`git push`).
+- `ssc tips` reads PSReadLine's key bindings when you ask: a key you
+  remapped shows as you bound it, and one that is not bound is left out. It
+  also has a few PowerShell examples (`Get-Help`, `Get-Command`, a pipeline).
+- On Windows, `admin` opens PowerShell 7 as administrator in a **new
+  window**, in the current folder (your home folder for a network drive);
+  Windows asks first, and `exit` closes it. The PowerShell you typed it in
+  stays as it was. The prompt shows **ADMIN** in an elevated PowerShell (in
+  color and without). `ssc tips` there lists a few commands that need an
+  administrator PowerShell (`sfc`, `DISM`); SSC never runs them or elevates
+  by itself.
 
 #### Switching between Zsh and PowerShell 7 (macOS, Linux)
 
@@ -223,6 +239,19 @@ their usual meaning, and SSC tells you to type `exit` to go back.
   `ssc default-shell restore --login` changes it back. On a Mac, Homebrew's
   `pwsh` is not in `/etc/shells`; SSC does not edit that file, so use the
   terminal setting for PowerShell.
+
+#### SSC commands in PowerShell 7 on Windows
+
+| Command | What it does |
+|---|---|
+| `ssc update` | Runs the latest release's `get.ps1` for the PowerShell 7 part. Zsh in WSL is updated with `ssc update` in Zsh. |
+| `ssc restore` | After a yes, runs `get.ps1 -Restore -PowerShell` of the installed release. Only SSC's PowerShell 7 changes go; WSL, Zsh, the fonts, `profile.local.ps1` and the rest of your profile stay. |
+| `ssc default-shell [pwsh\|zsh [distribution]\|restore]` | Shows or chooses which of SSC's Windows Terminal profiles new tabs open (`get.ps1 -DefaultShell`). Only Windows Terminal's `defaultProfile` changes, after a backup, and `restore` sets the earlier one back unless you changed it since. |
+| `ssc shell zsh [distribution]` | Opens SSC's Zsh in that WSL distribution in this tab, after checking SSC is set up there. `exit` comes back to PowerShell. |
+
+Each command downloads that release's `get.ps1` from GitHub over HTTPS (the
+file the install command runs) and runs it only if it matches the release's
+`SHA256SUMS`.
 
 ### Everyday shortcuts
 
