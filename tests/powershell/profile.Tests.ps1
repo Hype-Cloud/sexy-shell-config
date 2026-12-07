@@ -575,9 +575,11 @@ $SscTestResult.NewerCalls = $global:SscCalls
 function global:Get-SscTool([string]`$Name) { if (`$Name -eq 'wsl') { [pscustomobject]@{ Source = '$fake' } } }
 `$SscTestResult.Help = @(ssc help) -join "``n"
 `$SscTestResult.Out = @(ssc shell zsh) -join ' '
-ssc shell zsh Ubuntu 2>`$null
+try { ssc shell zsh Ubuntu } catch { `$SscTestResult.Wrong = "`$_" }
 "@
+        $run.Errors | Should -BeNullOrEmpty
         $run.Result.Help | Should -Match 'ssc shell zsh \[distribution\]'
+        $run.Result.Wrong | Should -Match 'SSC is not installed in Ubuntu\. It is in: Debian\.'
         $run.Result.Out | Should -Match 'Zsh in Debian\. Type exit to come back to PowerShell\.'
         $calls = @(Get-Content -LiteralPath $log)
         $calls.Count | Should -Be 2
