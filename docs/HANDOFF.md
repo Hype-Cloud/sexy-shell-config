@@ -17,6 +17,7 @@ The stack, oldest first. Each PR targets the one before it.
 | #87 | `release/windows-beta` | `release/v1.2.0-prep` | draft | Windows publishing (`get.ps1` in the release) |
 | #95 | `claude/sharp-ride-ruwi1i` | `release/windows-beta` | draft | #93: first run of a new WSL distribution |
 | #98 | `claude/windows-setup-choices` | `claude/sharp-ride-ruwi1i` | draft | #6: three setups, opt-in default Terminal profile |
+| #100 | `claude/windows-firmware` | `claude/windows-setup-choices` | draft | #89, #90: UEFI guidance, restart into UEFI and continuation |
 | #91 | (its own) | | open, head `fad2f4f`, 12 CI jobs green | PowerShell parity. **Leave untouched**: the maintainer tests it on Apple Silicon |
 
 v1.2.0 is paused. Nothing is merged, tagged or released from this work.
@@ -79,6 +80,34 @@ v1.2.0 is paused. Nothing is merged, tagged or released from this work.
 - Not done here (out of this PR's scope): shell labels and switching with
   #88/#91; Windows on ARM follow-up.
 
+- Acceptance scenarios from #97 (independent of the implementation): the
+  main flow of `get.ps1` now runs in Pester with its own top-level
+  statements unchanged and its functions mocked ("The setup flow" in
+  `get.Tests.ps1`). Covered: cancellation, PowerShell only, Zsh only,
+  PowerShell before any WSL change (also before the WSL restart), WSL
+  failure with per-target outcomes and exit code, resume (WSL only, the
+  earlier distribution), the default profile only for verified Zsh profiles
+  and the exact one chosen, a Terminal settings failure, dry run. Terminal
+  restore preservation (comments, BOM, later edits, unrelated settings) was
+  already covered byte for byte.
+
+**#89 and #90, virtualization off** (on `claude/windows-firmware`, stacked
+on #98):
+
+- `Get-VirtualizationState`: enabled, disabled or unknown.
+- Disabled, in the existing WSL-missing branch only: Windows' own way into
+  UEFI, an entry-key hint for Dell, HP, Lenovo (ThinkPad or not), ASUS
+  (laptop or board) and MSI, and a URL-encoded Google link from the BIOS
+  registry identity (system, or motherboard for a custom build;
+  placeholders dropped; a BIOS code only as a fallback). Virtual machines
+  get a nested-virtualization line instead.
+- Restart into UEFI: interactive, UEFI boot, not a dry run; two questions,
+  No by default; the existing RunOnce continuation plus `resume-stage`;
+  `shutdown.exe /r /fw /t 0` (no `/f`), elevated only after it is refused;
+  any failure puts an earlier continuation back. `-Resume` checks
+  virtualization first; still off stops, and no second offer in that run.
+- Per-model menu paths from #92 are not used (outside #89).
+
 ## Verification, by kind
 
 - **Source review**: WSL's OOBE and `DefaultUid` handling (microsoft/WSL
@@ -110,6 +139,11 @@ v1.2.0 is paused. Nothing is merged, tagged or released from this work.
   24.04.5 and Debian 13 pass everything, adoption and restore included.
   Ubuntu 22.04.5 is not supported: its first run works, but SSC's installer
   stops (no `eza` package), and the login shell stays Bash.
+- **#89/#90**: Pester only (simulated). Nothing about a real firmware
+  restart is verified; see TESTING.md, "Virtualization off".
+- **Not possible here**: Pester locally (installing PowerShell in this
+  container was refused), so the #97 mutation spot checks are not done;
+  CI is the only Pester run.
 - **Physical hardware**: not run. See below.
 
 ## Maintainer decisions
@@ -135,17 +169,15 @@ done; nothing here counts as hardware validation.
 
 ## Next steps
 
-1. Draft PR #95 is open with the `windows-integration` label. Read its
-   Pester (`ci.yml`) and real-WSL2 (`windows-integration.yml`) results, then
-   fix any failures.
-2. #6 draft PR #98: Pester (`ci.yml` windows job) passed at `36c84a9`; read the real-WSL2 results and fix failures. The real
-   Terminal check (does it keep the fragment's GUID?) needs hardware.
-3. #89 and #90: firmware guidance and restart recovery, reusing #92's
-   research. Cover:
-   - the virtualization state (enabled, disabled or unknown)
-   - UEFI hints from the BIOS registry values
-   - `shutdown /r /fw` after two confirmations
-   - resuming after the firmware restart
+1. Read CI for #98 and #100 (Pester in the `ci.yml` windows job; label
+   `windows-integration` on #98 for the real WSL2 run) and fix failures.
+   #95: all jobs green at `7a5df4c`; leave it unless new evidence appears.
+2. Post the #97 scenario mapping and results on #97 and #98.
+3. #94 (PowerShell parity, decisions in #96): it extends the PowerShell
+   profile and `ssc` dispatcher that live in #91, which stays untouched.
+   Work that does not need #91's profile (for example the shared
+   `defaultProfile` operation in `get.ps1`) can go on this stack; the rest
+   waits for #91 or a maintainer decision on stacking on it.
 4. Keep the #72 release gates; v1.2.0 stays paused.
 
 ## Links

@@ -31,6 +31,13 @@ never elevated itself, on Windows on x64 and ARM64.
   Windows Terminal profile the default for new windows and tabs: only
   `defaultProfile` changes, after a backup, and `-Restore` sets the earlier
   default back unless you changed it since.
+- When WSL still has to be installed and hardware virtualization is off
+  (#89, #90), the Windows installer says how to get into UEFI (Windows' own
+  way, the usual key for Dell, HP, Lenovo, ASUS and MSI, a search link for
+  the PC or motherboard model) and, after two confirmations, can restart
+  into the UEFI settings and continue once after you sign in. It checks
+  again then, and never offers a second restart in that run. SSC never
+  changes firmware settings.
 - A new Ubuntu or Debian distribution goes from download to SSC's Zsh in one
   run (#93): SSC prepares it as root before your account exists (system
   check, curl), its own first-run setup asks for your user name and password,

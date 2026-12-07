@@ -26,6 +26,7 @@ BeforeAll {
     $script:fontRegistry = 'HKCU:\Software\SSC-Pester\Fonts'
     $script:fonts = @('MesloLGS NF Regular')
     $script:DryRun = $false
+    $script:firmware = @{ Resumed = $false; Restarting = $false }
     function Restart-Computer { }
 }
 
@@ -107,7 +108,8 @@ Describe 'Install-WslPlatform (simulated: needs administrator rights and a resta
     BeforeEach {
         $script:DryRun = $false
         $global:LASTEXITCODE = 0
-        Mock Test-Virtualization { $true }
+        $script:firmware = @{ Resumed = $false; Restarting = $false }
+        Mock Get-VirtualizationState { 'enabled' }
         Mock Invoke-NativeConsole { 0 }
         Mock Set-ResumeAfterReboot { }
         Mock Restart-Computer { }
@@ -161,11 +163,275 @@ Describe 'Install-WslPlatform (simulated: needs administrator rights and a resta
         Should -Invoke Restart-Computer -Times 1
     }
     It 'explains missing virtualization and still lets the user decide' {
-        Mock Test-Virtualization { $false }
+        Mock Get-VirtualizationState { 'disabled' }
+        Mock Get-FirmwareIdentity { [pscustomobject]@{ Scope = ''; Vendor = ''; Model = ''; Bios = ''; Family = ''; Virtual = $false } }
+        Mock Test-InteractiveSession { $false }
         Mock Read-YesNo { $false }
         Install-WslPlatform 'wsl.exe' ''
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'virtualization looks off' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'does not change firmware settings' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'UEFI Firmware Settings' }
+    }
+    It 'shows no firmware guidance when virtualization is on or unknown (<State>)' -ForEach @(@{ State = 'enabled' }, @{ State = 'unknown' }) {
+        Mock Get-VirtualizationState { $State }
+        Mock Get-FirmwareIdentity { throw 'not read' }
+        Mock Read-YesNo { $false }
+        Install-WslPlatform 'wsl.exe' ''
+        Should -Invoke Get-FirmwareIdentity -Times 0
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'Manual instructions|google' }
+    }
+}
+
+Describe 'Virtualization state (#90)' {
+    It 'is <Expected> for hypervisor <Hypervisor> and firmware flags <Flags>' -ForEach @(
+        @{ Hypervisor = $true; Flags = @($false); Expected = 'enabled' },
+        @{ Hypervisor = $false; Flags = @($true); Expected = 'enabled' },
+        @{ Hypervisor = $false; Flags = @($true, $true); Expected = 'enabled' },
+        @{ Hypervisor = $false; Flags = @($false); Expected = 'disabled' },
+        @{ Hypervisor = $false; Flags = @($null); Expected = 'unknown' },
+        @{ Hypervisor = $false; Flags = @($true, $false); Expected = 'unknown' },
+        @{ Hypervisor = $false; Flags = @(); Expected = 'unknown' }
+    ) {
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' } { [pscustomobject]@{ HypervisorPresent = $Hypervisor } }
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_Processor' } { foreach ($flag in $Flags) { [pscustomobject]@{ VirtualizationFirmwareEnabled = $flag } } }
+        Get-VirtualizationState | Should -BeExactly $Expected
+    }
+    It 'is unknown when Windows cannot be asked' {
+        Mock Get-CimInstance { throw 'WMI is not available' }
+        Get-VirtualizationState | Should -BeExactly 'unknown'
+    }
+}
+
+Describe 'UEFI entry hints and search link (#89, simulated registry)' {
+    BeforeAll {
+        function Use-Bios([hashtable]$Values) { $script:bios = [pscustomobject]$Values }
+    }
+    BeforeEach {
+        Mock Write-Host { }
+        Mock Get-ItemProperty -ParameterFilter { $Path -eq 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' } { $script:bios }
+    }
+    It 'uses the system identity of a PC from a manufacturer' {
+        Use-Bios @{ SystemManufacturer = 'Dell Inc.'; SystemProductName = 'Latitude 5490'; BaseBoardManufacturer = 'Dell Inc.'; BaseBoardProduct = '0KP0FT'; BIOSVersion = '1.15.0' }
+        $identity = Get-FirmwareIdentity
+        $identity.Scope | Should -Be 'system'
+        Get-FirmwareName $identity | Should -BeExactly 'Dell Latitude 5490'
+        Get-UefiEntryHint $identity | Should -Match '^Dell: usually F2'
+        Get-UefiSearchUrl $identity | Should -BeExactly 'https://www.google.com/search?q=Dell%20Latitude%205490%20how%20to%20get%20to%20UEFI'
+    }
+    It 'uses the motherboard of a custom build with placeholder system fields' {
+        Use-Bios @{ SystemManufacturer = 'System manufacturer'; SystemProductName = 'System Product Name'; BaseBoardManufacturer = 'ASUSTeK COMPUTER INC.'; BaseBoardProduct = 'ROG STRIX B550-F GAMING'; BIOSVersion = '2803' }
+        $identity = Get-FirmwareIdentity
+        $identity.Scope | Should -Be 'board'
+        Get-FirmwareName $identity | Should -BeExactly 'ASUS ROG STRIX B550-F GAMING'
+        Get-UefiEntryHint $identity | Should -Match 'motherboards: often Delete'
+        Get-UefiSearchUrl $identity | Should -BeExactly 'https://www.google.com/search?q=ASUS%20ROG%20STRIX%20B550-F%20GAMING%20how%20to%20get%20to%20UEFI'
+        Show-FirmwareGuidance $identity
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'This motherboard looks like: ASUS ROG STRIX B550-F GAMING' }
+    }
+    It 'gives only the Windows route when everything is a placeholder' {
+        Use-Bios @{ SystemManufacturer = 'To Be Filled By O.E.M.'; SystemProductName = 'To Be Filled By O.E.M.'; BaseBoardManufacturer = 'Default string'; BaseBoardProduct = 'Default string'; BIOSVersion = 'P1.40' }
+        $identity = Get-FirmwareIdentity
+        $identity.Vendor | Should -BeExactly ''
+        $identity.Model | Should -BeExactly ''
+        Get-UefiEntryHint $identity | Should -BeExactly ''
+        Get-UefiSearchUrl $identity | Should -BeExactly ''
+        Show-FirmwareGuidance $identity
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'In Windows: Settings > .*UEFI Firmware Settings' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'looks like|Or at startup|google' }
+    }
+    It 'gives an empty identity when the registry key cannot be read' {
+        Mock Get-ItemProperty -ParameterFilter { $Path -eq 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' } { throw 'no key' }
+        $identity = Get-FirmwareIdentity
+        $identity.Vendor + $identity.Model + $identity.Bios | Should -BeExactly ''
+        { Show-FirmwareGuidance $identity } | Should -Not -Throw
+    }
+    It 'qualifies Lenovo by family: <Family>' -ForEach @(
+        @{ Family = 'ThinkPad T14 Gen 1'; Expected = 'ThinkPad: often F1' },
+        @{ Family = 'IdeaPad 5 14ALC05'; Expected = 'often F2' },
+        @{ Family = ''; Expected = 'F1 or Fn\+F1 on a ThinkPad; some models use F2' }
+    ) {
+        Use-Bios @{ SystemManufacturer = 'LENOVO'; SystemProductName = '20UD0013GE'; SystemFamily = $Family; BIOSVersion = 'R1BET65W(1.34 )' }
+        Get-UefiEntryHint (Get-FirmwareIdentity) | Should -Match $Expected
+    }
+    It 'falls back to a BIOS version code when there is no model' {
+        Use-Bios @{ SystemManufacturer = 'LENOVO'; SystemProductName = ''; BIOSVersion = 'N2IET98W (1.76 )' }
+        Get-UefiSearchUrl (Get-FirmwareIdentity) | Should -BeExactly 'https://www.google.com/search?q=Lenovo%20N2IET98W%20how%20to%20get%20to%20UEFI'
+    }
+    It 'does not name the manufacturer twice, and encodes the query' {
+        Use-Bios @{ SystemManufacturer = 'HP'; SystemProductName = 'HP EliteBook 840 G8 Notebook PC' }
+        Get-UefiSearchUrl (Get-FirmwareIdentity) | Should -BeExactly 'https://www.google.com/search?q=HP%20EliteBook%20840%20G8%20Notebook%20PC%20how%20to%20get%20to%20UEFI'
+        Use-Bios @{ SystemManufacturer = 'Northstar & Co'; SystemProductName = 'X14 #2/2026?' }
+        $url = Get-UefiSearchUrl (Get-FirmwareIdentity)
+        $url | Should -BeExactly 'https://www.google.com/search?q=Northstar%20%26%20Co%20X14%20%232%2F2026%3F%20how%20to%20get%20to%20UEFI'
+        Get-UefiEntryHint (Get-FirmwareIdentity) | Should -BeExactly ''
+    }
+    It 'recognizes a virtual machine' {
+        Use-Bios @{ SystemManufacturer = 'Microsoft Corporation'; SystemProductName = 'Virtual Machine' }
+        (Get-FirmwareIdentity).Virtual | Should -BeTrue
+    }
+    It 'has a hint for MSI and HP' {
+        Use-Bios @{ SystemManufacturer = 'Micro-Star International Co., Ltd.'; SystemProductName = 'MS-7C91' }
+        Get-UefiEntryHint (Get-FirmwareIdentity) | Should -Match '^MSI: usually Delete'
+        Use-Bios @{ SystemManufacturer = 'Hewlett-Packard'; SystemProductName = 'HP ProDesk 600 G1 SFF' }
+        Get-UefiEntryHint (Get-FirmwareIdentity) | Should -Match '^HP: Esc'
+    }
+}
+
+Describe 'Restart into UEFI and continue (#90, simulated)' {
+    BeforeAll {
+        function Set-Answers([object[]]$Answers) { $script:answers = [Collections.Queue]::new($Answers) }
+        function Get-Pending { (Get-ItemProperty $runOnce -ErrorAction SilentlyContinue).$resumeName }
+    }
+    BeforeEach {
+        $script:DryRun = $false
+        $global:LASTEXITCODE = 0
+        $script:firmware = @{ Resumed = $false; Restarting = $false }
+        $script:stateFolder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        Remove-ItemProperty -Path $runOnce -Name $resumeName -ErrorAction SilentlyContinue
+        Mock Write-Host { }
+        Mock Get-VirtualizationState { 'disabled' }
+        Mock Get-FirmwareIdentity { [pscustomobject]@{ Scope = 'system'; Vendor = 'Dell'; Model = 'Latitude 5490'; Bios = ''; Family = ''; Virtual = $false } }
+        Mock Test-InteractiveSession { $true }
+        Mock Test-UefiBoot { $true }
+        Mock Invoke-NativeConsole { 0 }
+        Mock Invoke-ElevatedProgram { 0 }
+        Mock Restart-Computer { }
+        $script:answers = [Collections.Queue]::new()
+        Mock Read-YesNo { if ($script:answers.Count) { $script:answers.Dequeue() } else { $false } }
+    }
+    AfterEach { Remove-Variable -Name stateFolder -Scope Script -ErrorAction Ignore }
+
+    It 'asks twice, registers the continuation, then restarts into UEFI without /f' {
+        Set-Answers @($true, $true)
+        Install-WslPlatform 'wsl.exe' 'Debian'
+        Should -Invoke Read-YesNo -Times 1 -ParameterFilter { $Prompt -eq 'Restart into UEFI and continue SSC after signing back in?' -and -not $Default }
+        Should -Invoke Read-YesNo -Times 1 -ParameterFilter { $Prompt -eq 'This PC will restart now. Have you saved all your work?' -and -not $Default }
+        Should -Invoke Invoke-NativeConsole -Times 1 -ParameterFilter { $FilePath -eq 'shutdown.exe' -and ($ArgumentList -join ' ') -eq '/r /fw /t 0' }
+        Should -Invoke Invoke-NativeConsole -Times 0 -ParameterFilter { $FilePath -eq 'wsl.exe' }
+        Should -Invoke Restart-Computer -Times 0
+        Get-Pending | Should -Match '-Resume"$'
+        Get-ResumeDistribution | Should -BeExactly 'Debian'
+        Get-ResumeStage | Should -BeExactly 'firmware'
+        $firmware.Restarting | Should -BeTrue
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'changes nothing when the first question is declined, and goes on with WSL' {
+        Set-Answers @($false, $false)
+        Install-WslPlatform 'wsl.exe' 'Debian'
+        Should -Invoke Invoke-NativeConsole -Times 0
+        Should -Invoke Read-YesNo -Times 1 -ParameterFilter { $Prompt -match '^Install WSL now' }
+        Get-Pending | Should -BeNullOrEmpty
+        Get-ResumeStage | Should -BeExactly ''
+    }
+    It 'changes nothing when the second question is declined' {
+        Set-Answers @($true, $false, $false)
+        Install-WslPlatform 'wsl.exe' 'Debian'
+        Should -Invoke Invoke-NativeConsole -Times 0
+        Get-Pending | Should -BeNullOrEmpty
+        Get-ResumeStage | Should -BeExactly ''
+        $firmware.Restarting | Should -BeFalse
+    }
+    It 'only describes the offer in a dry run' {
+        $script:DryRun = $true
+        Mock Read-YesNo { throw 'no questions in a dry run' }
+        Install-WslPlatform 'wsl.exe' ''
+        Should -Invoke Invoke-NativeConsole -Times 0
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'Dry run: on a PC that starts with UEFI' }
+        Get-Pending | Should -BeNullOrEmpty
+    }
+    It 'does not offer it in a session without a person at the keyboard' {
+        Mock Test-InteractiveSession { $false }
+        Set-Answers @($false)
+        Install-WslPlatform 'wsl.exe' ''
+        Should -Invoke Read-YesNo -Times 0 -ParameterFilter { $Prompt -match 'UEFI' }
+        Should -Invoke Invoke-NativeConsole -Times 0
+    }
+    It 'does not offer it on a PC that did not start with UEFI' {
+        Mock Test-UefiBoot { $false }
+        Set-Answers @($false)
+        Install-WslPlatform 'wsl.exe' ''
+        Should -Invoke Read-YesNo -Times 0 -ParameterFilter { $Prompt -match 'UEFI' }
+    }
+    It 'does not offer it in a virtual machine' {
+        Mock Get-FirmwareIdentity { [pscustomobject]@{ Scope = 'system'; Vendor = 'Microsoft Corporation'; Model = 'Virtual Machine'; Bios = ''; Family = ''; Virtual = $true } }
+        Set-Answers @($false)
+        Install-WslPlatform 'wsl.exe' ''
+        Should -Invoke Read-YesNo -Times 0 -ParameterFilter { $Prompt -match 'UEFI' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'nested virtualization' }
+    }
+    It 'puts an earlier continuation back when the firmware refuses' {
+        Set-ResumeAfterReboot 'powershell.exe -Command "earlier"' 'Ubuntu'
+        Mock Invoke-NativeConsole { 50 } -ParameterFilter { $FilePath -eq 'shutdown.exe' }
+        Set-Answers @($true, $true, $false)
+        Install-WslPlatform 'wsl.exe' 'Debian'
+        Get-Pending | Should -BeExactly 'powershell.exe -Command "earlier"'
+        Get-ResumeDistribution | Should -BeExactly 'Ubuntu'
+        Get-ResumeStage | Should -BeExactly ''
+        Should -Invoke Invoke-ElevatedProgram -Times 0
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "irm $([regex]::Escape($releaseUrl))/get\.ps1 \| iex" }
+        $firmware.Restarting | Should -BeFalse
+        Should -Invoke Read-YesNo -Times 1 -ParameterFilter { $Prompt -match '^Install WSL now' }
+    }
+    It 'asks for administrator rights only after shutdown.exe is refused, and cleans up when that is declined' {
+        Mock Invoke-NativeConsole { 5 } -ParameterFilter { $FilePath -eq 'shutdown.exe' }
+        Mock Invoke-ElevatedProgram { 1223 }
+        Set-Answers @($true, $true, $false)
+        Install-WslPlatform 'wsl.exe' 'Debian'
+        Should -Invoke Invoke-ElevatedProgram -Times 1 -ParameterFilter { $FilePath -eq 'shutdown.exe' -and $Arguments -eq '/r /fw /t 0' }
+        Get-Pending | Should -BeNullOrEmpty
+        Get-ResumeStage | Should -BeExactly ''
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'administrator prompt was declined' }
+    }
+    It 'restarts with administrator rights when they are given' {
+        Mock Invoke-NativeConsole { 5 } -ParameterFilter { $FilePath -eq 'shutdown.exe' }
+        Set-Answers @($true, $true)
+        Install-WslPlatform 'wsl.exe' ''
+        Should -Invoke Invoke-ElevatedProgram -Times 1
+        Get-ResumeStage | Should -BeExactly 'firmware'
+        $firmware.Restarting | Should -BeTrue
+    }
+    It 'does not restart when the continuation cannot be registered' {
+        Set-ResumeAfterReboot 'powershell.exe -Command "earlier"' ''
+        Mock Set-ResumeAfterReboot { throw 'access denied' }
+        Set-Answers @($true, $true, $false)
+        Install-WslPlatform 'wsl.exe' 'Debian'
+        Should -Invoke Invoke-NativeConsole -Times 0 -ParameterFilter { $FilePath -eq 'shutdown.exe' }
+        Get-Pending | Should -BeExactly 'powershell.exe -Command "earlier"'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'could not register its continuation' }
+    }
+    It 'does not restart when the continuation would not fit RunOnce' {
+        Mock Get-ResumeCommand { 'x' * 261 }
+        Set-Answers @($true, $true, $false)
+        Install-WslPlatform 'wsl.exe' ''
+        Should -Invoke Invoke-NativeConsole -Times 0 -ParameterFilter { $FilePath -eq 'shutdown.exe' }
+        Get-Pending | Should -BeNullOrEmpty
+    }
+    It 'offers no second restart into UEFI in the run that follows one' {
+        $script:firmware.Resumed = $true
+        Set-Answers @($false)
+        Install-WslPlatform 'wsl.exe' ''
+        Should -Invoke Get-VirtualizationState -Times 0
+        Should -Invoke Read-YesNo -Times 0 -ParameterFilter { $Prompt -match 'UEFI' }
+        Should -Invoke Invoke-NativeConsole -Times 0
+    }
+    It 'after the restart, continues when virtualization is on (<State>)' -ForEach @(@{ State = 'enabled' }, @{ State = 'unknown' }) {
+        Mock Get-VirtualizationState { $State }
+        Test-VirtualizationAfterFirmware | Should -BeTrue
+    }
+    It 'after the restart, stops with the way by hand when virtualization is still off' {
+        Test-VirtualizationAfterFirmware | Should -BeFalse
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'still off' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'UEFI Firmware Settings' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'run the same SSC command again' }
+    }
+    It 'keeps the stage only for its own value, and clears it with the continuation' {
+        New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $stateFolder 'resume-stage'), 'something else')
+        Get-ResumeStage | Should -BeExactly ''
+        [IO.File]::WriteAllText((Join-Path $stateFolder 'resume-stage'), "firmware`r`n")
+        Get-ResumeStage | Should -BeExactly 'firmware'
+        Clear-ResumeAfterReboot
+        Test-Path (Join-Path $stateFolder 'resume-stage') | Should -BeFalse
     }
 }
 
@@ -831,6 +1097,7 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Read-TerminalDefaultChoice { '' }
         Mock Set-TerminalDefaultProfile { $global:SscSteps.Add("default:$Name"); '' }
         Mock Get-ResumeDistribution { '' }
+        Mock Get-ResumeStage { '' }
         Mock Show-SscSetupChoices { }
     }
     AfterAll { Remove-Variable -Name SscSteps, SscWslOk -Scope Global -ErrorAction Ignore }
