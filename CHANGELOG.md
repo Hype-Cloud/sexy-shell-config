@@ -23,6 +23,14 @@ never elevated itself, on Windows on x64 and ARM64.
   distribution, one automatic continuation after a restart, the MesloLGS NF
   fonts and a Windows Terminal profile. `get.sh` is checked by its SHA-256
   before it runs. `get.ps1 -DryRun` changes nothing.
+- The Windows installer asks first which setup you want (#6): Zsh +
+  PowerShell (recommended: PowerShell 7 first, then Zsh in WSL2), PowerShell
+  only (WSL is not used or changed) or Zsh only (PowerShell's profile is not
+  changed), then which distributions when there are several. Once Zsh is
+  installed and checked, a separate question (No by default) makes its
+  Windows Terminal profile the default for new windows and tabs: only
+  `defaultProfile` changes, after a backup, and `-Restore` sets the earlier
+  default back unless you changed it since.
 - A new Ubuntu or Debian distribution goes from download to SSC's Zsh in one
   run (#93): SSC prepares it as root before your account exists (system
   check, curl), its own first-run setup asks for your user name and password,

@@ -16,6 +16,7 @@ The stack, oldest first. Each PR targets the one before it.
 | #62 | `release/v1.2.0-prep` | `main` | open | v1.2.0 integration candidate |
 | #87 | `release/windows-beta` | `release/v1.2.0-prep` | draft | Windows publishing (`get.ps1` in the release) |
 | #95 | `claude/sharp-ride-ruwi1i` | `release/windows-beta` | draft | #93: first run of a new WSL distribution |
+| #98 | `claude/windows-setup-choices` | `claude/sharp-ride-ruwi1i` | draft | #6: three setups, opt-in default Terminal profile |
 | #91 | (its own) | | open, head `fad2f4f`, 12 CI jobs green | PowerShell parity. **Leave untouched**: the maintainer tests it on Apple Silicon |
 
 v1.2.0 is paused. Nothing is merged, tagged or released from this work.
@@ -61,6 +62,22 @@ v1.2.0 is paused. Nothing is merged, tagged or released from this work.
   matrix, CHANGELOG, and
   [research/wsl-first-run/README.md](../research/wsl-first-run/README.md),
   which holds the sources, experiments and decisions.
+
+**#6, setups and the default Terminal profile** (on
+`claude/windows-setup-choices`, stacked on #95):
+
+- One question before WSL is looked at: 1) Zsh + PowerShell (recommended,
+  Enter), 2) PowerShell only (no `wsl.exe` started), 3) Zsh only (no
+  profile change); then the distributions when there are several.
+  PowerShell is configured first. `-PowerShell`, `-Distribution` and
+  `-Resume` skip the question.
+- After a verified Zsh install and its fragment: a separate question, No by
+  default, for the Terminal's default profile. Only the top-level
+  `defaultProfile` in the one `settings.json` changes (JSONC scanned, not
+  rewritten), after a backup and a record entry; `-Restore` sets it back
+  unless changed since. None or several Terminals: the way by hand.
+- Not done here (out of this PR's scope): shell labels and switching with
+  #88/#91; Windows on ARM follow-up.
 
 ## Verification, by kind
 
@@ -121,11 +138,8 @@ done; nothing here counts as hardware validation.
 1. Draft PR #95 is open with the `windows-integration` label. Read its
    Pester (`ci.yml`) and real-WSL2 (`windows-integration.yml`) results, then
    fix any failures.
-2. #6: the three setup choices (Zsh + PowerShell recommended, PowerShell
-   only, Zsh only). PowerShell is configured first and kept across WSL
-   failures and restarts. Make SSC Zsh the default Windows Terminal profile
-   only after success and explicit consent, with backup and restore. Use a
-   branch stacked on this one; ask before creating another branch name.
+2. #6 draft PR #98: Pester (`ci.yml` windows job) passed at `36c84a9`; read the real-WSL2 results and fix failures. The real
+   Terminal check (does it keep the fragment's GUID?) needs hardware.
 3. #89 and #90: firmware guidance and restart recovery, reusing #92's
    research. Cover:
    - the virtualization state (enabled, disabled or unknown)

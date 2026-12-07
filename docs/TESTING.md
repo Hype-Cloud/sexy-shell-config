@@ -93,6 +93,30 @@ Still to test on a physical Windows PC (x64), each with Ubuntu and Debian:
    shell is never changed.
 6. A non-English Windows display language: the same flow.
 
+## Windows setups and the default Terminal profile (issue #6)
+
+Automated: Pester (simulated) for the three setup answers, the JSONC scan of
+`settings.json` (comments, strings, nested keys, duplicates), setting the
+default with a backup and record, the way by hand when there are no or
+several Terminals, and `-Restore` (back, kept after a user change, dry run).
+The hosted WSL2 and native runs pass `-Distribution` or `-PowerShell`, so
+they skip the question; neither runner has Windows Terminal.
+
+Still to test on a physical Windows PC, with Windows Terminal installed:
+
+1. Each setup with and without WSL distributions: PowerShell only leaves WSL
+   untouched (no `wsl.exe` started); Zsh only leaves `$PROFILE` unchanged;
+   both configure PowerShell first and keep it when WSL is declined, needs a
+   restart or fails.
+2. After a yes to the default profile, a new Windows Terminal window and tab
+   open SSC's Zsh in the chosen distribution (this also checks that the
+   Terminal keeps the GUID in SSC's fragment); PowerShell is still in the
+   dropdown. A no keeps the old default. Several distributions: the chosen
+   one.
+3. `-Restore` sets the earlier default back; after changing the default in
+   the Terminal's settings, it is kept.
+4. Adding the other environment later by running `get.ps1` again.
+
 ## Debian (x86-64)
 
 - Supported and covered by the automated tests of the APT installation path.

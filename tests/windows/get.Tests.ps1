@@ -419,6 +419,157 @@ Describe 'Read-YesNo' {
     }
 }
 
+Describe 'The three setups (#6)' {
+    BeforeEach { Mock Write-Host { }; Mock Reset-TerminalInputMode { } }
+    It 'reads Enter and 1 as Zsh + PowerShell, 2 as PowerShell only and 3 as Zsh only' {
+        $script:replies = [Collections.Queue]::new(@('', '1', ' 2 ', '3'))
+        Mock Read-Host { $script:replies.Dequeue() }
+        Read-SscSetupChoice | Should -BeExactly 'both'
+        Read-SscSetupChoice | Should -BeExactly 'both'
+        Read-SscSetupChoice | Should -BeExactly 'powershell'
+        Read-SscSetupChoice | Should -BeExactly 'zsh'
+    }
+    It 'cancels on X and at the end of input' {
+        Mock Read-Host { 'x' }
+        Read-SscSetupChoice | Should -BeNullOrEmpty
+        Mock Read-Host { $null }
+        Read-SscSetupChoice | Should -BeNullOrEmpty
+    }
+    It 'asks again after an answer that is not on the list, and recommends Zsh + PowerShell' {
+        $script:replies = [Collections.Queue]::new(@('4', 'all', '3'))
+        Mock Read-Host { $script:replies.Dequeue() }
+        Read-SscSetupChoice | Should -BeExactly 'zsh'
+        Should -Invoke Read-Host -Times 3 -Exactly
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '1\) Zsh \+ PowerShell \(recommended\)' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '2\) PowerShell only: WSL is not used or changed' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '3\) Zsh only: your PowerShell profile is not changed' }
+    }
+}
+
+Describe 'Windows Terminal settings: the top-level defaultProfile (JSON with comments)' {
+    It 'finds the value of the outermost object only' {
+        $text = @'
+// "defaultProfile": "{in-a-comment}"
+{
+    /* "defaultProfile": "{in-a-block}" */
+    "$help": "https://aka.ms/terminal-documentation",
+    "note": "a \"defaultProfile\": \"{in-a-string}\"",
+    "profiles": { "defaults": { "defaultProfile": "{nested}" }, "list": [ { "guid": "{x}", }, ], },
+    "defaultProfile": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}",
+    "actions": [],
+}
+'@
+        $token = Find-JsoncTopLevelString $text 'defaultProfile'
+        $token.Raw | Should -BeExactly '"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"'
+        $text.Substring($token.Index, $token.Length) | Should -BeExactly $token.Raw
+    }
+    It 'gives up rather than guess: <Case>' -ForEach @(
+        @{ Case = 'missing'; Text = '{ "profiles": { "defaultProfile": "{x}" } }' },
+        @{ Case = 'twice'; Text = '{ "defaultProfile": "{a}", "defaultProfile": "{b}" }' },
+        @{ Case = 'not a string'; Text = '{ "defaultProfile": 5 }' },
+        @{ Case = 'an unfinished string'; Text = '{ "defaultProfile": "{a}' },
+        @{ Case = 'an unfinished comment'; Text = '{ "defaultProfile": "{a}" /* ' }
+    ) {
+        Find-JsoncTopLevelString $Text 'defaultProfile' | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:DryRun = $false
+        Mock Write-Host { }
+        $script:settings = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'
+        New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
+        $script:original = "{`r`n    // mine`r`n    `"defaultProfile`": `"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}`",`r`n    `"profiles`": { `"list`": [], },`r`n}`r`n"
+        [IO.File]::WriteAllText($settings, $original, (New-Object Text.UTF8Encoding $true))
+        $script:guid = Get-TerminalProfileGuid 'Ubuntu'
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It 'changes only the value, after a backup, and records what it was' {
+        $record = Read-SscRecord
+        Set-TerminalDefaultProfile $record 'Ubuntu' $guid | Should -BeExactly ''
+        $now = [IO.File]::ReadAllText($settings)
+        $now | Should -BeExactly ($original -replace '\{61c54bbd-c2c6-5271-96e7-009a87ff44bf\}', $guid)
+        [IO.File]::ReadAllBytes($settings)[0] | Should -Be 0xEF  # The byte order mark stays.
+        $saved = Get-Content -Raw $recordPath | ConvertFrom-Json
+        $saved.terminal.settings | Should -BeExactly $settings
+        $saved.terminal.previous | Should -BeExactly '"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"'
+        $saved.terminal.value | Should -BeExactly "`"$guid`""
+        [IO.File]::ReadAllText($saved.terminal.backup) | Should -BeExactly $original
+        # It is the fragment's GUID.
+        (Get-TerminalFragment 'Ubuntu' | ConvertFrom-Json).profiles[0].guid | Should -BeExactly $guid
+    }
+    It 'keeps the value from before SSC when SSC changes its own choice' {
+        $record = Read-SscRecord
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $guid)
+        [void](Set-TerminalDefaultProfile $record 'Debian' (Get-TerminalProfileGuid 'Debian'))
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal.previous | Should -BeExactly '"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"'
+    }
+    It 'explains the way by hand when it cannot tell which Terminal: <Case>' -ForEach @(
+        @{ Case = 'two installed'; Two = $true }, @{ Case = 'none set up yet'; Two = $false }
+    ) {
+        if ($Two) {
+            $other = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json'
+            New-Item -ItemType Directory -Force (Split-Path $other) | Out-Null
+            Set-Content $other '{ "defaultProfile": "{b}" }'
+        } else {
+            Remove-Item $settings
+        }
+        $record = Read-SscRecord
+        Set-TerminalDefaultProfile $record 'Ubuntu' $guid | Should -Match "Settings, Startup, Default profile, then 'Sexy Shell Config - Ubuntu'"
+        $record.terminal | Should -BeNullOrEmpty
+        if ($Two) { [IO.File]::ReadAllText($settings) | Should -BeExactly $original }
+    }
+    It 'leaves a settings file without a single defaultProfile' {
+        [IO.File]::WriteAllText($settings, '{ "profiles": {} }')
+        $record = Read-SscRecord
+        Set-TerminalDefaultProfile $record 'Ubuntu' $guid | Should -Match 'no single defaultProfile'
+        [IO.File]::ReadAllText($settings) | Should -BeExactly '{ "profiles": {} }'
+    }
+    It '-Restore sets the earlier default back while it is still SSC''s' {
+        $record = Read-SscRecord
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $guid)
+        Restore-WindowsSetup
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+        Test-Path $recordPath | Should -BeFalse
+        $LASTEXITCODE | Should -Be 0
+    }
+    It '-Restore keeps a default the user chose after SSC' {
+        $record = Read-SscRecord
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $guid)
+        $mine = [IO.File]::ReadAllText($settings) -replace [regex]::Escape($guid), '{mine}'
+        [IO.File]::WriteAllText($settings, $mine)
+        Restore-WindowsSetup
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $mine
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "Left: Windows Terminal's default profile changed after SSC" }
+    }
+    It '-DryRun -Restore changes nothing' {
+        $record = Read-SscRecord
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $guid)
+        $before = [IO.File]::ReadAllText($settings)
+        $script:DryRun = $true
+        Restore-WindowsSetup
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $before
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "Would set Windows Terminal's default profile back" }
+    }
+    It 'asks with No as the default, and offers a choice for several distributions' {
+        Mock Reset-TerminalInputMode { }
+        Mock Read-YesNo { $Default }
+        Read-TerminalDefaultChoice @('Ubuntu') | Should -BeExactly ''
+        $script:replies = [Collections.Queue]::new(@('3', '2'))
+        Mock Read-Host { $script:replies.Dequeue() }
+        Read-TerminalDefaultChoice @('Ubuntu', 'Debian') | Should -BeExactly 'Debian'
+        Mock Read-Host { '' }
+        Read-TerminalDefaultChoice @('Ubuntu', 'Debian') | Should -BeExactly ''
+    }
+}
+
 Describe 'Windows Terminal fragment and -Restore (simulated folders)' {
     BeforeEach {
         $script:savedAppData = $env:LOCALAPPDATA
@@ -631,5 +782,149 @@ Describe 'Ownership of the Windows changes (audit SSC-A02, simulated folders)' {
         $LASTEXITCODE | Should -Be 1
         Test-Path $fragment | Should -BeTrue
         Get-Content -Raw $recordPath | Should -Match 'not json'
+    }
+}
+
+# The main flow of get.ps1 (#6), checked against the independent acceptance
+# scenarios of #97. get.ps1's own top-level statements run unchanged, with
+# its functions mocked: every installation step is a mock that records the
+# order, so nothing is installed and a failure can be injected at any step.
+Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
+    BeforeAll {
+        $file = Join-Path $PSScriptRoot '..\..\get.ps1'
+        $parsed = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$null)
+        $body = $parsed.EndBlock.Statements | Where-Object { $_.Extent.Text.StartsWith('& {') } | Select-Object -First 1
+        $block = $body.Find({ param($node) $node -is [Management.Automation.Language.ScriptBlockExpressionAst] }, $true).ScriptBlock
+        $statements = @($block.EndBlock.Statements | Where-Object { $_ -isnot [Management.Automation.Language.FunctionDefinitionAst] } | ForEach-Object { $_.Extent.Text })
+        $text = ($statements -join "`n").Replace('@SSC_VERSION@', 'v9.9.9').Replace('@SSC_GET_SHA256@', ('0' * 64)).Replace('@SSC_SHA256@', ('0' * 64))
+        $script:main = [scriptblock]::Create($text)
+        # get.ps1's parameters, then its main statements in this scope.
+        function Invoke-GetMain([switch]$DryRun, [string]$Distribution, [switch]$PowerShell, [switch]$Resume) {
+            $Restore = $false; $WithTools = $false
+            . $script:main
+        }
+        function New-Choice([string]$Name) { [pscustomobject]@{ Name = $Name; Default = ($Name -eq 'Ubuntu'); Note = '' } }
+        function New-WslResult([bool]$Ok) {
+            [pscustomobject]@{ Ok = $Ok; Installed = $Ok; Code = $(if ($Ok) { 0 } else { 7 }); Status = ''; LoginShell = $null }
+        }
+    }
+    BeforeEach {
+        $global:SscSteps = [Collections.Generic.List[string]]::new()
+        $global:SscWslOk = @{ Ubuntu = $true; Debian = $true }
+        Mock Write-Host { }
+        Mock Clear-ResumeAfterReboot { }
+        Mock Get-NativeArchitecture { 'AMD64' }
+        Mock Get-WslPath { 'C:\Windows\System32\wsl.exe' }
+        Mock Test-WslReady { $true }
+        Mock Get-WslChoices { New-Choice 'Ubuntu' }
+        Mock Find-SscTool { 'C:\Program Files\PowerShell\7\pwsh.exe' }
+        Mock Read-SscSetupChoice { 'both' }
+        Mock Read-SscSelection { @(1) }
+        Mock Read-SscRecord { [pscustomobject]@{ } }
+        Mock Install-PowerShellTarget { $global:SscSteps.Add('powershell'); [pscustomobject]@{ Ok = $true; Configured = $true; Problems = @(); Notes = @() } }
+        Mock Install-WslTarget { $global:SscSteps.Add("wsl:$($Chosen.Name)"); New-WslResult $global:SscWslOk[$Chosen.Name] }
+        Mock Install-WslPlatform { $global:SscSteps.Add('wsl-platform'); $global:LASTEXITCODE = 0 }
+        Mock Test-FontsPresent { $true }
+        Mock Test-WindowsTerminal { $true }
+        Mock Read-YesNo { $true }
+        Mock Install-TerminalProfile { $global:SscSteps.Add("fragment:$Name"); $true }
+        Mock Read-TerminalDefaultChoice { '' }
+        Mock Set-TerminalDefaultProfile { $global:SscSteps.Add("default:$Name"); '' }
+        Mock Get-ResumeDistribution { '' }
+        Mock Show-SscSetupChoices { }
+    }
+    AfterAll { Remove-Variable -Name SscSteps, SscWslOk -Scope Global -ErrorAction Ignore }
+
+    It 'changes nothing when the setup question is canceled' {
+        Mock Read-SscSetupChoice { $null }
+        Invoke-GetMain
+        $global:SscSteps.Count | Should -Be 0
+        Should -Invoke Read-SscRecord -Times 0
+        Should -Invoke Test-WslReady -Times 0
+        Should -Invoke Install-TerminalProfile -Times 0
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Canceled. Nothing was changed.' }
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'PowerShell only does not look at or change WSL (<How>)' -ForEach @(@{ How = 'answer 2' }, @{ How = '-PowerShell' }) {
+        Mock Read-SscSetupChoice { 'powershell' }
+        if ($How -eq '-PowerShell') { Invoke-GetMain -PowerShell } else { Invoke-GetMain }
+        $global:SscSteps | Should -Be @('powershell', 'fragment:PowerShell 7')
+        Should -Invoke Test-WslReady -Times 0
+        Should -Invoke Get-WslChoices -Times 0
+        Should -Invoke Read-TerminalDefaultChoice -Times 0
+    }
+    It 'Zsh only leaves the PowerShell setup alone' {
+        Mock Read-SscSetupChoice { 'zsh' }
+        Invoke-GetMain
+        $global:SscSteps | Should -Be @('wsl:Ubuntu', 'fragment:Ubuntu')
+        Should -Invoke Install-PowerShellTarget -Times 0
+    }
+    It 'configures PowerShell before any WSL change: <Case>' -ForEach @(
+        @{ Case = 'a distribution'; Ready = $true; Expected = @('powershell', 'wsl:Ubuntu') },
+        @{ Case = 'WSL still to install (restart)'; Ready = $false; Expected = @('powershell', 'wsl-platform') }
+    ) {
+        Mock Test-WslReady { $Ready }
+        Invoke-GetMain
+        @($global:SscSteps | Where-Object { $_ -notlike 'fragment:*' }) | Should -Be $Expected
+        Should -Invoke Install-PowerShellTarget -Times 1
+    }
+    It 'keeps PowerShell and reports each target when WSL fails' {
+        $global:SscWslOk.Ubuntu = $false
+        Invoke-GetMain
+        $global:SscSteps | Should -Be @('powershell', 'wsl:Ubuntu', 'fragment:PowerShell 7')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows): done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2): not finished (see above)' }
+        Should -Invoke Read-TerminalDefaultChoice -Times 0
+        $LASTEXITCODE | Should -Be 7
+    }
+    It 'continues only the WSL part after a restart, with the distribution chosen before it' {
+        Mock Get-ResumeDistribution { 'Debian' }
+        Mock Get-WslChoices { New-Choice $Only }
+        Invoke-GetMain -Resume
+        $global:SscSteps | Should -Be @('wsl:Debian', 'fragment:Debian')
+        Should -Invoke Read-SscSetupChoice -Times 0
+        Should -Invoke Install-PowerShellTarget -Times 0
+        Should -Invoke Get-WslChoices -ParameterFilter { $Only -eq 'Debian' }
+    }
+    It 'asks separately for the default profile and changes nothing without a yes' {
+        Invoke-GetMain
+        Should -Invoke Read-TerminalDefaultChoice -Times 1 -ParameterFilter { @($Names) -join ',' -eq 'Ubuntu' }
+        Should -Invoke Set-TerminalDefaultProfile -Times 0
+    }
+    It 'offers only verified Zsh profiles, and sets the one chosen' {
+        Mock Get-WslChoices { New-Choice 'Ubuntu'; New-Choice 'Debian'; New-Choice 'Kali' }
+        Mock Read-SscSelection { @(1, 2, 3) }
+        $global:SscWslOk.Kali = $false
+        Mock Read-TerminalDefaultChoice { 'Debian' }
+        Invoke-GetMain
+        Should -Invoke Read-TerminalDefaultChoice -Times 1 -ParameterFilter { @($Names) -join ',' -eq 'Ubuntu,Debian' }
+        Should -Invoke Set-TerminalDefaultProfile -Times 1 -ParameterFilter { $Name -eq 'Debian' -and $Guid -eq (Get-TerminalProfileGuid 'Debian') }
+    }
+    It 'offers no default for a distribution whose profile was declined or not written' {
+        Mock Get-WslChoices { New-Choice 'Ubuntu'; New-Choice 'Debian' }
+        Mock Read-SscSelection { @(1, 2) }
+        Mock Read-YesNo { $Prompt -notmatch "'Sexy Shell Config - Ubuntu'" }
+        Mock Install-TerminalProfile { $Name -ne 'Debian' }
+        Invoke-GetMain
+        Should -Invoke Read-TerminalDefaultChoice -Times 0
+    }
+    It 'keeps the shells and reports them done when the Terminal settings cannot be changed' {
+        Mock Read-TerminalDefaultChoice { 'Ubuntu' }
+        Mock Set-TerminalDefaultProfile { throw 'Access to the path is denied.' }
+        Invoke-GetMain
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^A Windows step did not finish: Access to the path is denied' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows): done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2): done' }
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'changes nothing in a dry run of the recommended setup' {
+        Mock Show-WslPlan { }
+        Mock Install-PowerShellTarget { $global:SscSteps.Add('powershell-plan') }
+        Invoke-GetMain -DryRun
+        Should -Invoke Read-SscSetupChoice -Times 0
+        Should -Invoke Clear-ResumeAfterReboot -Times 0
+        Should -Invoke Install-WslTarget -Times 0
+        Should -Invoke Read-SscRecord -Times 0
+        Should -Invoke Show-WslPlan -Times 1
     }
 }

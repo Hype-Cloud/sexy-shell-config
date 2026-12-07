@@ -139,8 +139,16 @@ you update it yourself.
 
 ## Windows
 
-`get.ps1` sets up, as you choose from a numbered list, PowerShell 7 on
-Windows, Zsh in a WSL2 Ubuntu or Debian distribution, or both. Run it in
+`get.ps1` asks first which setup you want, before it looks at WSL:
+
+| Choice | What it does |
+| --- | --- |
+| 1) Zsh + PowerShell (recommended, Enter) | PowerShell 7 on Windows first, then Zsh in WSL2. PowerShell stays set up whatever happens with WSL (a download, a restart, a decline). |
+| 2) PowerShell only | PowerShell 7 on Windows. WSL is not used or changed. |
+| 3) Zsh only | Zsh in WSL2. Your PowerShell profile is not changed. |
+
+With more than one WSL distribution to choose from, it then asks which ones.
+You can add the other environment later by running it again. Run it in
 Windows PowerShell or PowerShell 7 as yourself, not as administrator:
 
 ```powershell
@@ -171,8 +179,18 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
   changed it since. Distributions and accounts you set up before keep their
   login shell; the Windows Terminal profile SSC adds starts its Zsh either
   way.
+- Once Zsh is installed and checked, and you added its Windows Terminal
+  profile, a separate question (No by default) offers to make it the default
+  for new Windows Terminal windows and tabs; with several distributions you
+  choose which one. Only the `defaultProfile` setting in Windows Terminal's
+  `settings.json` changes, after a copy of the file is saved in
+  `%LOCALAPPDATA%\Sexy Shell Config\terminal`; PowerShell and your other
+  profiles stay in the list. When SSC cannot tell which Windows Terminal you
+  use (more than one installed, or never opened), it changes nothing and
+  says how to set it in the Terminal's settings. `-Restore` sets the earlier
+  default back, unless you changed it since.
 - Options: `-DryRun` changes nothing, `-PowerShell` and `-Distribution NAME`
-  choose without the list, `-WithTools` adds jq, ripgrep, fd, bat and
+  choose without asking (both together: both), `-WithTools` adds jq, ripgrep, fd, bat and
   lazygit, and `-Restore` removes SSC's Windows changes (WinGet packages stay,
   with the commands to remove them). With `irm | iex`, pass options like this:
   `& ([scriptblock]::Create((irm URL))) -DryRun`.
