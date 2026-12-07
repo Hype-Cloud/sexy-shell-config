@@ -92,7 +92,9 @@ BeforeAll {
         }
     }
 
-    $script:Shortcuts = 'ssc', 'tips', 'reload', 'status', 'logo', 'll', 'la', 'l', 'docs', 'o'
+    # gp is not among them: PowerShell's own alias gp (Get-ItemProperty) keeps its name.
+    $script:Shortcuts = @('ssc', 'tips', 'reload', 'status', 'logo', 'll', 'la', 'l', 'docs', 'o', 'sexy-shell-config', 'ec', 'myip') +
+        @(if ($IsWindows) { 'admin' })
     $script:ListShortcuts = '$SscTestResult.Functions = @(Get-Command -CommandType Function -Name ' +
         ($Shortcuts -join ',') + ' -ErrorAction Ignore | ForEach-Object Name)'
     # Raises PSReadLine's idle event as the prompt would (tests have no
@@ -501,5 +503,149 @@ Describe 'Windows PowerShell 5.1' -Skip:(-not $IsWindows) {
         $count = & powershell.exe -NoProfile -NonInteractive -Command ". '$(Join-Path $Source 'profile.ps1')'; @(Get-Command ssc, ll -ErrorAction SilentlyContinue).Count"
         $LASTEXITCODE | Should -Be 0
         $count | Should -Be '0'
+    }
+}
+
+Describe 'Everyday shortcuts, myip, admin and live tips (#94)' {
+    BeforeAll {
+        # A stand-in for PSReadLine with these key bindings and prediction source.
+        function New-FakeReadLine([string[]]$Bindings, [string]$Prediction = 'None') {
+            $handlers = ($Bindings | ForEach-Object {
+                $key, $function = $_ -split '='
+                "[pscustomobject]@{ Key = '$key'; Function = '$function'; Description = '' }"
+            }) -join ', '
+            "New-Module -Name PSReadLine -ScriptBlock { function Get-PSReadLineKeyHandler { [CmdletBinding()] param([switch]`$Bound) @($handlers) }; " +
+                "function Get-PSReadLineOption { [pscustomobject]@{ PredictionSource = '$Prediction' } } } | Import-Module"
+        }
+    }
+
+    It 'keeps PowerShell''s own gp, and pushes with git where the name is free' {
+        $setup = New-TestSetup
+        $log = New-FakeTool $setup 'git'
+        $run = Invoke-Profile $setup -After '$SscTestResult.Gp = (Get-Command gp).CommandType.ToString()'
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Gp | Should -Be 'Alias'
+        $run = Invoke-Profile $setup -Before 'Remove-Item -LiteralPath Alias:gp -Force' -After 'gp origin main; $SscTestResult.Done = $true'
+        $run.Errors | Should -BeNullOrEmpty
+        Get-Content -LiteralPath $log | Should -Be 'push origin main'
+    }
+
+    It 'has ec for ssc edit and the full name sexy-shell-config, both only where free' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Help = @(ssc help) -join "`n"
+$SscTestResult.Full = @(sexy-shell-config help) -join "`n"
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Help | Should -Match 'ssc edit .*Shortcut: ec\.'
+        $run.Result.Full | Should -Be $run.Result.Help
+        $run = Invoke-Profile $setup -Before 'function global:ec { ''mine'' }' -After '$SscTestResult.Ec = ec'
+        $run.Result.Ec | Should -Be 'mine'
+    }
+
+    It 'myip shows the local addresses and the public one, and says when the lookup fails' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+function global:Get-SscLocalIPv4 { [pscustomobject]@{ Interface = 'eth0'; Address = '192.0.2.10' } }
+function global:Get-SscPublicIPv4 { '203.0.113.7' }
+$SscTestResult.Found = @(myip) -join "`n"
+function global:Get-SscPublicIPv4 { $null }
+function global:Get-SscLocalIPv4 { }
+$SscTestResult.Missing = @(myip) -join "`n"
+$SscTestResult.Parsed = @('203.0.113.7', " 198.51.100.1`n", '999.1.1.1', '<html>blocked</html>', '::1', '1.2.3', '') | ForEach-Object { "$(ConvertTo-SscIPv4 $_)" }
+$SscTestResult.Real = @(Get-SscLocalIPv4 | Where-Object { $_.Address -like '127.*' }).Count
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Found | Should -Match 'Local IPv4 +192\.0\.2\.10  \(eth0\)'
+        $run.Result.Found | Should -Match 'Public IPv4 +203\.0\.113\.7'
+        $run.Result.Missing | Should -Match 'Local IPv4 +Unavailable'
+        $run.Result.Missing | Should -Match 'Public IPv4 +Unavailable \(api\.ipify\.org did not answer\)'
+        @($run.Result.Parsed) | Should -Be @('203.0.113.7', '198.51.100.1', '', '', '', '', '')
+        $run.Result.Real | Should -Be 0
+    }
+
+    It 'contacts nothing and starts nothing for myip at startup' {
+        $setup = New-TestSetup
+        $logs = foreach ($name in 'curl', 'git') { New-FakeTool $setup $name }
+        $run = Invoke-Profile $setup -After '$SscTestResult.Myip = [bool](Get-Command myip -CommandType Function)'
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Myip | Should -BeTrue
+        foreach ($log in $logs) { Test-Path -LiteralPath $log | Should -BeFalse -Because $log }
+    }
+
+    It 'tips show the keys as PSReadLine binds them now, a remapped one included' {
+        $setup = New-TestSetup
+        $readLine = New-FakeReadLine @('UpArrow=HistorySearchBackward', 'DownArrow=HistorySearchForward', 'Tab=MenuComplete', 'Ctrl+k=ClearScreen', 'Ctrl+c=CopyOrCancelLine')
+        $run = Invoke-Profile $setup -Before $readLine -After '$SscTestResult.Tips = @(ssc tips) -join "`n"'
+        $run.Errors | Should -BeNullOrEmpty
+        $tips = $run.Result.Tips
+        $tips | Should -Match 'UpArrow / DownArrow +Search your history'
+        $tips | Should -Match 'Tab +Complete commands, file names and options from a menu'
+        $tips | Should -Match 'Ctrl\+k +Clear the screen'
+        $tips | Should -Not -Match 'Ctrl\+L'
+        $tips | Should -Match 'Ctrl\+c +Cancel the running command or the line'
+        $tips | Should -Not -Match 'faded suggestion|fzf|exit PowerShell'
+        $readLine = New-FakeReadLine @('RightArrow=ForwardChar', 'Ctrl+d=DeleteCharOrExit') 'History'
+        $run = Invoke-Profile $setup -Before $readLine -After '$SscTestResult.Tips = @(ssc tips) -join "`n"'
+        $run.Result.Tips | Should -Match 'RightArrow +Accept the faded suggestion'
+        $run.Result.Tips | Should -Match 'Ctrl\+d +On an empty line: exit PowerShell'
+        $run.Result.Tips | Should -Match 'Ctrl\+C +Cancel the running command'
+        $run.Result.Tips | Should -Not -Match 'Search your history'
+    }
+
+    It 'tips have native PowerShell examples, and administrator ones only on Windows' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After '$SscTestResult.Tips = @(ssc tips) -join "`n"'
+        $run.Errors | Should -BeNullOrEmpty
+        $tips = $run.Result.Tips
+        $tips | Should -Match 'Get-Help Get-ChildItem -Examples'
+        $tips | Should -Match 'Get-Process \| Sort-Object CPU -Descending \| Select-Object -First 5'
+        if ($IsWindows) {
+            $tips | Should -Match 'sfc /verifyonly +Check the protected system files \(only reads\)'
+            $tips | Should -Match 'DISM /Online /Cleanup-Image /CheckHealth'
+            $tips | Should -Match '(?m)^  admin +Open PowerShell 7 as administrator|runs as administrator'
+        } else {
+            $tips | Should -Not -Match 'sfc|DISM|Administrator|admin'
+        }
+    }
+
+    It 'admin is only for Windows' -Skip:$IsWindows {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Defined = [bool](Get-Command admin -ErrorAction Ignore)
+$SscTestResult.Direct = try { Start-SscAdmin; 'no error' } catch { "$_" }
+'@
+        $run.Result.Defined | Should -BeFalse
+        $run.Result.Direct | Should -Match 'admin is for Windows'
+    }
+
+    It 'admin opens an elevated PowerShell 7 in this folder, and says when it was declined' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+function global:Test-SscElevated { $false }
+function global:Start-Process { [CmdletBinding()] param($FilePath, $Verb, $ArgumentList) $global:SscStarted = @{ FilePath = $FilePath; Verb = $Verb; Arguments = @($ArgumentList) } }
+Set-Location -LiteralPath $env:HOME
+$SscTestResult.Opened = @(admin) -join ' '
+$SscTestResult.Started = $global:SscStarted
+function global:Start-Process { throw 'The operation was canceled by the user.' }
+$SscTestResult.Declined = @(admin) -join ' '
+function global:Test-SscElevated { $true }
+$SscTestResult.Already = @(admin) -join ' '
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Opened | Should -Match 'opened in a new window'
+        $run.Result.Started.Verb | Should -Be 'RunAs'
+        $run.Result.Started.FilePath | Should -BeLike '*pwsh*'
+        @($run.Result.Started.Arguments) | Should -Be @('-NoLogo', '-WorkingDirectory', ('"' + $setup.Home.TrimEnd('\') + '\."'))
+        $run.Result.Declined | Should -Match '^Canceled'
+        $run.Result.Already | Should -Match 'already runs as administrator'
+    }
+
+    It 'labels an elevated prompt in the theme, in color and monochrome' {
+        $theme = Get-Content -Raw -LiteralPath (Join-Path $Source 'ssc.omp.json') | ConvertFrom-Json
+        $root = @($theme.blocks[0].segments | Where-Object type -eq 'root')
+        $root.Count | Should -Be 1
+        $root[0].template | Should -Match 'ADMIN'
+        ($root[0].background_templates -join ' ') | Should -Match 'SSC_LOGO_MONO'
     }
 }

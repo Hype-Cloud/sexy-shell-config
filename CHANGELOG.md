@@ -101,6 +101,13 @@ computer is sent.
   `edit`, `update`, `restore` and `touch-id` as in Zsh. `ssc reload` reloads
   SSC in the same PowerShell process and keeps your commands and prompt.
 - The PowerShell prompt starts with a `PS` label, readable without colors.
+- PowerShell 7 gets Zsh's `ec`, `myip` (asks api.ipify.org only when you run
+  it) and the full name `sexy-shell-config`; `gp` stays PowerShell's own
+  where that alias exists (#94). `ssc tips` reads PSReadLine's actual key
+  bindings and has native PowerShell examples. On Windows, `admin` opens an
+  administrator PowerShell 7 in a new window (Windows asks first), the
+  prompt shows **ADMIN** when elevated, and tips list a few commands that
+  need it (`sfc`, `DISM`) without ever running them.
 - `ssc shell pwsh` and `ssc shell zsh` switch the current tab between Zsh and
   PowerShell 7 and back to the same shell, without stacking shells.
 - `ssc default-shell [pwsh|zsh|restore]` chooses the shell new Apple Terminal

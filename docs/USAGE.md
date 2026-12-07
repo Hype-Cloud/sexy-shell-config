@@ -191,6 +191,22 @@ where its name is free; starting PowerShell downloads nothing.
   and your main profile does not run again. `profile.local.ps1` does, and the
   functions and aliases it defines are kept; a variable you set there needs
   `$global:` to survive a reload.
+- As in Zsh, `ec` opens `profile.local.ps1`, `myip` shows your local IPv4
+  addresses and asks api.ipify.org for your public one (only when you run
+  it, within 5 seconds; it says so when that lookup fails), and
+  `sexy-shell-config` is the full name of `ssc` where `ssc` is taken.
+  `gp` stays PowerShell's own `Get-ItemProperty`; remove that alias in
+  `profile.local.ps1` if you want SSC's `gp` (`git push`).
+- `ssc tips` reads PSReadLine's key bindings when you ask: a key you
+  remapped shows as you bound it, and one that is not bound is left out. It
+  also has a few PowerShell examples (`Get-Help`, `Get-Command`, a pipeline).
+- On Windows, `admin` opens PowerShell 7 as administrator in a **new
+  window**, in the current folder (your home folder for a network drive);
+  Windows asks first, and `exit` closes it. The PowerShell you typed it in
+  stays as it was. The prompt shows **ADMIN** in an elevated PowerShell (in
+  color and without). `ssc tips` there lists a few commands that need an
+  administrator PowerShell (`sfc`, `DISM`); SSC never runs them or elevates
+  by itself.
 
 #### Switching between Zsh and PowerShell 7 (macOS, Linux)
 
