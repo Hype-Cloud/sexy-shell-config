@@ -201,11 +201,14 @@ done; nothing here counts as hardware validation.
 
 ## Next steps
 
-1. CI: #95 is green at `7a5df4c` (CI and real WSL2): its automated
-   acceptance passes. #98 and #100 passed Pester at `9aeb656` and
-   `a537628` (244 tests, PowerShell 7 and 5.1). #103's first run failed
-   on the theme test (new `root` segment) and gitleaks (see above); both
-   are fixed in `1480c09`. Read #102's and #103's results.
+1. CI (all green on the current heads):
+   - #95 at `7a5df4c`: CI and real WSL2. Its automated acceptance passes.
+   - #98 at `e636a20`: CI and real WSL2. The WSL2 harness had stopped
+     at #6's new default-profile question; it now declines it and checks
+     that the record has no Terminal entry.
+   - #102 at `4b44ab4`: CI. #100 has the same code and its run was still
+     going when this was written.
+   - #103 at `1480c09`: CI, after the theme-test and gitleaks fixes above.
 2. #97: the pilot record is posted on #97 (scenario mapping). Mutation
    spot checks still need a session where Pester can run locally.
 3. Release preparation (#62/#72): review, without changing the gates.
