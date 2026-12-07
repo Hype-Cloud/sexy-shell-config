@@ -1,30 +1,124 @@
-# Development handoff: the Windows installer
+# Development handoff: v1.2.0
 
-The state of the Windows installer work, for whoever continues it: a later
-session or another contributor. Update it at every checkpoint (a pushed
-commit, a decision, a test result). Facts about how things work belong in
-the linked documents; this file says where the work stands.
+The state of the v1.2.0 work, for whoever continues it: a later session or
+another contributor. Update it at every checkpoint (a pushed commit, a
+decision, a test result). Facts about how things work belong in the linked
+documents; accepted decisions are in [DECISIONS.md](DECISIONS.md); this file
+says where the work stands.
 
-Last updated: 2026-12-07 (overnight autonomous session).
+Last updated: 2026-12-07 (release-stabilization session).
+
+**Phase: release stabilization.** No new product features before v1.2.0
+(DECISIONS.md). The goal is one verified integration candidate for the
+maintainer's real-hardware tests. Nothing is merged, tagged or released.
 
 ## Branches and pull requests
 
-The stack, oldest first. Each PR targets the one before it.
+The Windows stack, oldest first; each PR targets the one before it.
 
-| PR | Branch | Base | State | What |
+| PR | Branch | Base | Head | What |
 | --- | --- | --- | --- | --- |
-| #62 | `release/v1.2.0-prep` | `main` | open | v1.2.0 integration candidate |
-| #87 | `release/windows-beta` | `release/v1.2.0-prep` | draft | Windows publishing (`get.ps1` in the release) |
-| #95 | `claude/sharp-ride-ruwi1i` | `release/windows-beta` | draft | #93: first run of a new WSL distribution |
-| #98 | `claude/windows-setup-choices` | `claude/sharp-ride-ruwi1i` | draft | #6: three setups, opt-in default Terminal profile |
-| #100 | `claude/windows-firmware` | `claude/windows-setup-choices` | draft | #89, #90: UEFI guidance, restart into UEFI and continuation |
-| #102 | `claude/windows-scoped-restore` | `claude/windows-firmware` | draft | #94 (get.ps1 part): `-Restore -PowerShell`, `-DefaultShell`, version file |
-| #103 | `claude/pwsh-parity-94` | `feature/pwsh-parity-88` (#91, unchanged) | draft | #94 (profile part): Windows `ssc update`/`restore`/`default-shell`/`shell zsh`, `admin`, `myip`, `ec`, full name, live tips, ADMIN prompt. Lands as its own PR after #91 merges (maintainer decision) |
-| #105 | `claude/gitleaks-test-token` | `main` | draft | `.gitleaksignore`: one fingerprint, the synthetic #95 test token |
-| #106 | `claude/apm-handoff-99` | `claude/windows-scoped-restore` | draft | #99: `ssc-handoff` and `ssc-review` skills, `docs/DECISIONS.md` |
-| #91 | (its own) | | open, head `fad2f4f`, 12 CI jobs green | PowerShell parity. **Leave untouched**: the maintainer tests it on Apple Silicon |
+| #62 | `release/v1.2.0-prep` | `main` | `ac5703b` | v1.2.0 integration PR (merge last); already holds #36, #43, #44, #46, #49, #51, #53, #57, #60, #64, #68, #79-#82, #84, #85 and #83's patch |
+| #87 | `release/windows-beta` | #62 | `fd36e30` | Windows publishing (`get.ps1` in the release) |
+| #95 | `claude/sharp-ride-ruwi1i` | #87 | `7a5df4c` | #93: first run of a new WSL distribution |
+| #98 | `claude/windows-setup-choices` | #95 | `e636a20` | #6: three setups, opt-in default Terminal profile |
+| #100 | `claude/windows-firmware` | #98 | `3ec18ae` | #89, #90: UEFI guidance, restart into UEFI and continuation |
+| #102 | `claude/windows-scoped-restore` | #100 | `dbb2d2b` | #94 (get.ps1): `-Restore -PowerShell`, `-DefaultShell`, version file |
+| #106 | `claude/apm-handoff-99` | #102 | `cab0e40` | #99: `ssc-handoff`, `ssc-review`, DECISIONS.md, known limitations |
 
-v1.2.0 is paused. Nothing is merged, tagged or released from this work.
+Beside it:
+
+| PR | Branch | Base | Head | What |
+| --- | --- | --- | --- | --- |
+| #91 | `feature/pwsh-parity-88` | #62 | `fad2f4f` | PowerShell parity (#88). **Not changed by agents**: the maintainer tests it |
+| #103 | `claude/pwsh-parity-94` | #91 | `43760f5` | #94 (profile): Windows `ssc update`/`restore`/`default-shell`/`shell zsh`, `admin`, `myip`, `ec`. Own PR after #91 |
+| #86 | `docs/beta-testing` | #62 | `b412202` | Testers' checklist, feedback form, SECURITY.md |
+| #105 | `claude/gitleaks-test-token` | `main` | `778a652` | `.gitleaksignore`: the synthetic #95 test token |
+| #83 | `fix/clt-ctrl-c-test` | `main` | `88c14b5` | Same patch as `9c5cb65` in #62 |
+
+## Integration candidate
+
+Branch `claude/eager-faraday-6pa8sb`, no PR. Temporary: it exists for the
+real-hardware tests and is deleted once v1.2.0 has landed. Built without
+rewriting any branch:
+
+1. Fast-forward to #106's head `cab0e40` (#62, #87, #95, #98, #100, #102, #106).
+2. Merge #103 at `43760f5`, which brings #91 at `fad2f4f` unchanged. No conflicts.
+3. Merge #105: no change (#95 and #103 already carry the same file).
+4. Merge #86 at `b412202`. No conflicts.
+
+#83 is not merged: `git patch-id` shows the same patch as `9c5cb65` in #62.
+
+Its own commits, to carry into the component PRs before they merge:
+
+| Commit | What | Belongs in |
+| --- | --- | --- |
+| `b4633b4` | Pester: the profile's Windows `ssc default-shell` and `ssc restore` against this repository's `get.ps1`, not a stand-in | #103, once #102 is in its base |
+| `3ac9627` | Archive leaves out `docs/HANDOFF.md` and `research/`; the release build fails on contributor-only files or a missing `wsl/first-run.sh` | #62 (`research/` came with #36) |
+| `7705afd` | SECURITY.md: private vulnerability reporting is the one channel | #86 |
+| this commit | DECISIONS.md rows, this handoff | #106 |
+
+**#103 against #102** (source review, then the Pester test above on a real
+Windows runner): the same state folder (`%LOCALAPPDATA%\Sexy Shell
+Config`), the `version` file get.ps1 writes after the PowerShell target, the
+rendered `$version = 'vX.Y.Z'` line the profile reads, `-PowerShell`,
+`-Restore -PowerShell`, `-DefaultShell show|pwsh|zsh|restore` with
+`-Distribution`, the record's `profiles[].file`, the fragment command line
+`ssc shell zsh` parses, and the two profile files get.ps1 deploys (all of
+`config/powershell`). No mismatch.
+
+**Packaging** (`git archive`, as `release.yml`): 100 files. Present: both
+installers, `install.sh`, the Python modules, `dependencies.json`,
+`powershell_block.ps1`, `config/` (with `default-shell.sh` and
+`powershell/`), fonts, `macos/`, `wsl/first-run.sh`. Left out: the agent
+configuration, `docs/HANDOFF.md`, `research/`. `tests/`, `.github/` and the
+docs stay as in v1.1.0 (the release build runs `tests/test_privacy.py` from
+the extracted archive).
+
+**Findings** (none above minor; each for its own PR, not changed here):
+
+- #91, minor: `test_shell_switch` (`from_pwsh_and_back`) timed out once on
+  macOS CI (run 47803423864): PSReadLine echoed the typed line, the Enter
+  never ran. A harness race (typed-ahead keys and cursor-position queries);
+  the profile and test are as on #103, where it passed. Watch for repeats.
+- #95, nit: `tests/test_first_run.py` (Lint) fails with ShellCheck 0.9 and
+  0.10 (Ubuntu 24.04's and Debian 13's packages): SC2015 (info) at
+  `wsl/first-run.sh:242` on correct code. 0.11 (CI's Homebrew) passes.
+- #86, docs: `docs/BETA_TESTING.md` predates the Windows stack: no scenario
+  for the first run (#93), the three setups (#6), UEFI (#89, #90) or the
+  Windows `ssc` commands (#94). Update before a public beta.
+- #103, unverified hypothesis: Windows `ssc update`, `restore` and
+  `default-shell` run get.ps1 in the caller's scope, so a user's
+  `Set-StrictMode` reaches it; get.ps1 was never tested under strict mode
+  (nor is `irm | iex`). Not demonstrated.
+- CHANGELOG, nit: #103's Windows-only bullets sit under "PowerShell 7 on
+  macOS and Linux".
+
+## Release blockers (#48, #63, #72)
+
+Classified against the candidate; for the maintainer to confirm.
+
+| Item | State | Evidence; what is missing |
+| --- | --- | --- |
+| SSC-A01 Touch ID fails closed | Implemented, awaiting validation | #51 in #62; isolated failure tests (refused write, failed read and transform, read-back mismatch) run on CI macOS. Real Apple Silicon test |
+| SSC-A02 Windows restore ownership | Implemented, awaiting validation | #36 in #62, extended by #95-#102; Pester for foreign and edited fragments, fonts, registry values; real WSL2 runner restores. Physical PC (font in use, Terminal open) |
+| SSC-A05 Handoff outcome, TMPDIR quoting | Implemented and verified (hosted) | `SSC_RESULT`, not `state.json`; cancel with a space in TMPDIR passes on real WSL2 runners on the candidate |
+| SSC-A03 Installer promotion, offline recovery | Implemented and verified (automated) | #57 in #62; interrupted swaps, offline restore after a stopped update, v1.0.0/v1.1.0 tag upgrades. Mac offline restore in the real-device list |
+| SSC-A09 Archive boundary | Implemented and verified | #43 plus `3ac9627`; checked on a local archive build and in the release test build |
+| SSC-A10 PowerShell marker status | Implemented and verified (CI Pester) | #46 in #62; read-only markers |
+| SSC-D01, D02 Docs | Implemented | #53 and #62; re-check wording at release prep |
+| SSC-A04 Release-channel trust | Partly; **maintainer action** | INSTALLATION explains same-channel checksums; SECURITY.md (#86) now names only private vulnerability reporting, which is **off** and cannot be turned on from here. Turn it on before #86 merges. Tag ruleset for `v*`, immutable releases: optional |
+| SSC-A06 Open/browse errors | Deferred | Tracked in #13 |
+| SSC-A07, #76 Pin migration | Implemented and verified (automated) | #81 in #62; no pin changes in v1.2.0 |
+| SSC-A08 CLT Ctrl+C test | Implemented and verified | `9c5cb65` in #62 (#83) |
+| #74 Manifest | Implemented and verified (automated) | #79 in #62: `dependencies.json`, strict loader, `observe`; Homebrew `HOMEBREW_NO_INSTALL_UPGRADE`, WinGet `--no-upgrade` |
+| #75 Capability checks | Implemented and verified (automated) | #80 in #62; real `pwsh` in CI |
+| #63 No holds; OS patching | Verified by source review | No `apt-mark`, `brew pin`, `winget pin` or similar anywhere; the exercise itself not run |
+| #63 Startup cost | Measured here, Mac still open | Ubuntu 24.04 container, `zsh -lic exit`, 30 runs each: v1.1.0 median 64 ms, candidate 59 ms. No terminal, so no greeting or instant prompt; first prompt on a real Mac not measured |
+| #77, #78 | Deferred | After v1.2.0 (maintainer, #63) |
+| #93 (#72 gate for publishing `get.ps1`) | Implemented, awaiting validation | Hosted WSL2 and chroot pass; physical PC list in TESTING.md |
+| #89, #90 | Implemented, awaiting validation | v1.2.0 scope; Pester only; described as tested only after TESTING.md "Virtualization off" |
+| gsudo, lazy PSFzf | Deferred, not blockers | DECISIONS.md |
 
 ## Done
 
@@ -154,13 +248,15 @@ on #98):
 - **Source review**: WSL's OOBE and `DefaultUid` handling (microsoft/WSL
   `b2145a3`), Ubuntu's `wsl-setup`, Debian's `oobe.sh`. Details and line
   references are in the research README.
-- **Automated, here**:
-  - `tests/test_first_run.py` and `tests/test_pty_driver.py` pass.
-  - The full suite fails exactly the same 68 tests as the base commit (this
-    container has no Zsh), so nothing regressed.
-  - `shellcheck` is clean, and the PowerShell files are ASCII-only.
-  - Pester was not run here (no PowerShell 7 in the container); the
-    `ci.yml` windows job runs it.
+- **Automated, here** (candidate, Ubuntu 24.04 container with Zsh 5.9):
+  - The full suite: 366 tests, 365 pass, 32 skipped (macOS-only Touch ID
+    and Homebrew, real `pwsh`, eza). The one failure is ShellCheck 0.9's
+    SC2015 nit on `wsl/first-run.sh` (see Findings).
+  - `shellcheck get.sh install.sh` (0.9, 0.10, 0.11) is clean; the
+    PowerShell files are ASCII-only.
+  - v1.1.0 and the candidate installed with `./install.sh install --yes`
+    into temporary homes (as CI's Linux job), for the startup measurement.
+  - Pester was not run here (no PowerShell 7 in the container); CI runs it.
 - **Chroot (official images, not WSL)**: the whole sequence passes on the
   official Ubuntu 26.04.1 and Debian 13 `.wsl` images:
   1. `prepare` as root
@@ -196,56 +292,46 @@ on #98):
 
 ## Maintainer decisions
 
-- Taken (task brief): no custom images or forks; Arch deferred to v1.4.0
-  (#39); no password automation (#93); Fedora and openSUSE parity not
-  required; #91 left alone; no merges or releases.
-- **Confirmed 2026-12-07:** SSC otherwise never changes a login shell. This
-  work makes one exception: the account SSC watched being created in a
-  distribution SSC installed. Only Bash or sh is replaced, and the change is
-  reversible with `chsh -s /bin/bash`. It is needed so that the first
-  ordinary terminal after the install is SSC Zsh (#93's goal). Limits set
-  by the maintainer: never an existing initialized account; the original
-  shell kept and restored unless the user changed it since; the installation
-  summary says what happened. Done in #95 (see "Done").
+Taken ones are in [DECISIONS.md](DECISIONS.md) (2026-12-07: stabilization,
+#89/#90 in scope, #103 after #91, gsudo and lazy PSFzf deferred, #104 done,
+private vulnerability reporting).
 
-- **Decided (2026-12-07):** #103 stays a separate PR stacked on #91 and
-  is retargeted after #91 merges; #91 is not changed.
-- **Open, needs the maintainer** (also in #101's triage comment):
-  - whether #89/#90 are v1.2.0 scope;
-  - which parts of #48 and #63 block the release;
-  - whether #28 and #29 are superseded.
+Open, need the maintainer:
 
-## Manual tests still required (a real Windows PC)
+- Confirm the classification above.
+- Turn on private vulnerability reporting (Settings, Security); optionally a
+  `v*` tag ruleset and immutable releases. Not possible from this
+  environment (the API path is refused).
+- Whether #28 and #29 (research PRs) are superseded by #36 and the stack.
 
-The list is in [docs/TESTING.md](TESTING.md), "First run of a new WSL
-distribution": fresh install, interruptions at each stage, two runs at once,
-restore, an existing account, a non-English display language. None of it is
-done; nothing here counts as hardware validation.
+## Manual tests still required
+
+None is done. Hosted runners are not hardware validation.
+
+- Real devices from #62's gates: Mac (clean install; v1.1.0 to the
+  candidate with dependencies and an offline restore; Touch ID; PowerShell
+  7, including #91), Ubuntu 24.04 x64, Windows 11 x64 and ARM64.
+- Windows: [docs/TESTING.md](TESTING.md) "First run of a new WSL
+  distribution" (#93, a gate for publishing `get.ps1`) and "Virtualization
+  off" (#89, #90, physical UEFI PC).
+- Build the candidate for these with the release workflow's test build
+  (Actions, Release, Run workflow on `claude/eager-faraday-6pa8sb`): it
+  stores the archive, `get.sh`, `get.ps1` and `SHA256SUMS` as the
+  `ssc-test` artifact and publishes nothing.
 
 ## Next steps
 
-1. CI on the current heads (2026-12-07, end of session):
-   - #95 `7a5df4c`, #98 `e636a20`, #100 `3ec18ae`: green (#95 and #98 also
-     on real WSL2).
-   - #102 `91c97c5`: green (later commits change only HANDOFF.md).
-   - #103 `43760f5`: green, including the Windows tests of the new commands.
-   - #105 `778a652`: green.
-   - #106: the agent-configuration check is green. Its full CI runs were
-     cancelled: no code change beyond #102.
-   On a red job, read the log (`gh api .../actions/jobs/ID/logs`) and fix.
-   gitleaks 8.30.1 (`go install`) and APM v0.39.4 (the workflow's pinned
-   tarball and SHA-256) both work in the scratchpad. PowerShell
-   could not be installed here, so Pester runs only in CI.
-2. #97: the pilot record is posted on #97 (scenario mapping). Mutation
-   spot checks still need a session where Pester can run locally.
-3. Backlog (#101): triaged, with labels, milestones v1.2.0 and v1.4.0,
-   and an overview at the top of #72. Keep #72's overview current when a
-   PR's state changes.
-4. #99 (APM): handoff and review skills and DECISIONS.md are in #106.
-   Still open: KNOWN_LIMITATIONS (check the existing docs first) and
-   SECURITY.md (needs the maintainer's reporting channel).
-5. Release preparation (#62/#72): review, without changing the gates.
-6. Keep v1.2.0 paused; no merges, tags or releases.
+1. Maintainer: the real-device tests above on the candidate.
+2. Maintainer: turn on private vulnerability reporting.
+3. Carry the candidate's own commits into their PRs (table above), then
+   review and merge in #62's order, #87 and the stack, #91, #103 (retargeted),
+   #86 and #105; the candidate branch is then deleted.
+4. A failure on real hardware: fix it in its component PR, merge that into
+   the candidate again, re-run the release test build and the Windows
+   integration workflow there.
+5. Before a public beta: the BETA_TESTING.md update (#86) and the
+   `ssc-release-prep` steps.
+6. No merges, tags or releases without the maintainer.
 
 ## Links
 
