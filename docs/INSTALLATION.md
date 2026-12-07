@@ -16,7 +16,8 @@ Intel Macs and 32-bit systems are not supported. The one-line installer needs
 WSL) does not have it, install it first with `sudo apt-get install curl`. Zsh does not need to be installed: SSC
 installs it with APT and never changes your login shell. The one exception is a WSL
 distribution that the [Windows installer](#windows) sets up from its first run: there Zsh
-becomes the login shell of the account you just created in it.
+becomes the login shell of the new account you create in it, and only of that account.
+Accounts that already existed are never changed.
 
 SSC sets up Zsh's startup files in your home folder (`~/.zshrc` and
 `~/.zprofile`). If Zsh reads them from another folder (`ZDOTDIR`, exported or
@@ -159,9 +160,17 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
   as that account (no Linux command to type, no second installer). Your
   password goes only to the distribution's setup and later to `sudo`. Once
   SSC is installed, Zsh becomes that account's login shell, so opening the
-  distribution starts SSC; to go back, run `chsh -s /bin/bash` in it.
-  Distributions you set up before keep their login shell; the Windows
-  Terminal profile SSC adds starts its Zsh either way.
+  distribution starts SSC, and the summary at the end says so with the shell
+  it had. This applies only to the account created in SSC's own first run of
+  the distribution (SSC notes it, as root, right after the distribution's
+  setup), and only once: if the run stops before (a closed window, a failed
+  download), running SSC again finishes it, but SSC never changes it again
+  after a restore or after you chose another shell. To go back, run
+  `chsh -s /bin/bash` in it; restoring SSC in that distribution through the
+  Windows installer gives the account its earlier shell back, unless you
+  changed it since. Distributions and accounts you set up before keep their
+  login shell; the Windows Terminal profile SSC adds starts its Zsh either
+  way.
 - Options: `-DryRun` changes nothing, `-PowerShell` and `-Distribution NAME`
   choose without the list, `-WithTools` adds jq, ripgrep, fd, bat and
   lazygit, and `-Restore` removes SSC's Windows changes (WinGet packages stay,

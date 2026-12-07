@@ -370,6 +370,10 @@ param(
     #     file in /etc/profile.d that acts only in this session (a random token
     #     in SSC_FIRST_RUN, passed through WSLENV), and SSC goes on by itself.
     #  4. As root, SSC removes that file again, also when step 2 failed.
+    #  5. As root, SSC notes the account the setup created (first-run.sh
+    #     adopt): only an account that did not exist when SSC prepared the
+    #     distribution. Its login shell is the only one SSC may change, also
+    #     in a later run when this one is interrupted (Set-WslLoginShell).
     # Returns ready, unsupported, failed or no-user.
     function Initialize-Distro([string]$Wsl, [string]$Name) {
         $token = [guid]::NewGuid().ToString('N')
@@ -379,7 +383,7 @@ param(
         if ($code -ne 0) {
             Say "Error: SSC could not prepare $Name (exit code $code; see above). Check the internet connection, then run SSC again: $Name stays installed and SSC continues where it stopped." Red
             # A failed prepare can still have left its file.
-            [void](Invoke-FirstRunScript $Wsl $Name @('finish'))
+            [void](Invoke-FirstRunScript $Wsl $Name @('finish', $token))
             return 'failed'
         }
         $savedToken = $env:SSC_FIRST_RUN
@@ -393,35 +397,79 @@ param(
         } finally {
             $env:SSC_FIRST_RUN = $savedToken
             $env:WSLENV = $savedWslEnv
-            $finish = Invoke-FirstRunScript $Wsl $Name @('finish')
+            $finish = Invoke-FirstRunScript $Wsl $Name @('finish', $token)
             if ($finish -ne 0) {
-                Say "SSC could not remove /etc/profile.d/00-ssc-first-run.sh in $Name (exit code $finish). It acts only in SSC's own session; remove it with: wsl -d $Name -u root rm /etc/profile.d/00-ssc-first-run.sh" Yellow
+                Say "SSC could not remove /etc/profile.d/00-ssc-first-run-$token.sh in $Name (exit code $finish). It acts only in SSC's own session, and SSC removes it once your account is set up." Yellow
             }
         }
-        if ((Get-WslDefaultUid $Name) -gt 0) { return 'ready' }
-        return 'no-user'
+        $uid = Get-WslDefaultUid $Name
+        if ($uid -le 0) { return 'no-user' }
+        $adopt = Invoke-FirstRunScript $Wsl $Name @('adopt', "$uid")
+        if ($adopt -ne 0) {
+            Say "SSC could not note your new account in $Name as the one it set up (exit code $adopt), so it leaves its login shell as it is." Yellow
+        }
+        return 'ready'
     }
 
-    # After SSC is installed and checked in a distribution that SSC set up in
-    # this run: Zsh becomes the login shell of the new account, so every
-    # ordinary way into it (wsl, the Start menu, Windows Terminal) opens SSC.
-    # Only the shell the account was created with is replaced (first-run.sh
-    # login-shell). Returns the problem, or '' when Zsh is the login shell.
+    # Whether SSC ran the first run of this distribution: its root-owned
+    # state, readable by everyone (first-run.sh).
+    function Test-SscFirstRun([string]$Wsl, [string]$Name) {
+        return (Invoke-WslText $Wsl @('--distribution', $Name, '--exec', 'test', '-f', '/var/lib/sexy-shell-config/wsl-first-run')).Code -eq 0
+    }
+    function New-LoginShellNote([string]$Status, [string]$Text) {
+        return [pscustomobject]@{ Status = $Status; Text = $Text }
+    }
+
+    # After SSC is installed and checked in a distribution whose first run
+    # SSC did (Test-SscFirstRun), in this run or an earlier one that was
+    # interrupted: Zsh becomes the login shell of the account created in that
+    # first run, so every ordinary way into it (wsl, the Start menu, Windows
+    # Terminal) opens SSC. first-run.sh login-shell decides: only that
+    # account, only the shell it was created with, once; the shell it had is
+    # kept for Restore-WslLoginShell. Any other account is never changed.
+    # Returns a note: Status changed, already, decided (in an earlier run),
+    # kept, skipped (not that account) or failed, and the text to show.
     function Set-WslLoginShell([string]$Wsl, [string]$Name) {
         $uid = Get-WslDefaultUid $Name
-        if ($uid -le 0) { return "SSC could not tell which account is the default user of $Name." }
+        if ($uid -le 0) { return (New-LoginShellNote 'failed' "SSC could not tell which account is the default user of $Name.") }
         $code = Invoke-FirstRunScript $Wsl $Name @('login-shell', "$uid")
-        if ($code -eq 4) { return "Your account in $Name has a login shell of its own, so SSC left it. Start SSC with: zsh -l" }
-        if ($code -ne 0) { return "SSC could not make Zsh the login shell in $Name (exit code $code). To do it yourself: chsh -s /usr/bin/zsh" }
-        # Checked as that account: not root, its own HOME, Zsh as login shell.
-        $probe = Invoke-WslText $Wsl @('--distribution', $Name, '--exec', 'sh', '-c',
-            'echo uid=$(id -u); echo shell=$(getent passwd $(id -u) | cut -d: -f7); test -O $HOME && echo home=own')
-        $values = @{}
-        foreach ($line in $probe.Lines) { if ($line -match '^(uid|shell|home)=(.*)$') { $values[$Matches[1]] = $Matches[2].Trim() } }
-        if ($values.uid -ne "$uid" -or $values.home -ne 'own' -or $values.shell -notmatch '/zsh$') {
-            return "SSC could not confirm Zsh as the login shell of your account in $Name."
+        switch ($code) {
+            0 { }
+            4 { return (New-LoginShellNote 'kept' "Your account in $Name has a login shell of its own, so SSC left it. Start SSC with: zsh -l") }
+            5 { return (New-LoginShellNote 'skipped' '') }
+            6 { return (New-LoginShellNote 'decided' '') }
+            default { return (New-LoginShellNote 'failed' "SSC could not make Zsh the login shell in $Name (exit code $code). To do it yourself: chsh -s /usr/bin/zsh") }
         }
-        return ''
+        # Checked as that account: not root, its own HOME, Zsh as login
+        # shell; and what it had before, from first-run.sh's state.
+        $probe = Invoke-WslText $Wsl @('--distribution', $Name, '--exec', 'sh', '-c',
+            'echo uid=$(id -u); echo shell=$(getent passwd $(id -u) | cut -d: -f7); test -O $HOME && echo home=own; sed -n s/^login-shell=/decision=/p /var/lib/sexy-shell-config/wsl-first-run')
+        $values = @{}
+        foreach ($line in $probe.Lines) { if ($line -match '^(uid|shell|home|decision)=(.*)$') { $values[$Matches[1]] = $Matches[2].Trim() } }
+        if ($values.uid -ne "$uid" -or $values.home -ne 'own' -or $values.shell -notmatch '/zsh$') {
+            return (New-LoginShellNote 'failed' "SSC could not confirm Zsh as the login shell of your account in $Name.")
+        }
+        if ("$($values.decision)" -match '^changed (\S+) ') {
+            $original = $Matches[1]
+            return (New-LoginShellNote 'changed' ("Zsh is now the login shell of the account created in $Name's first run (it was $original), so opening $Name starts SSC. " +
+                "SSC changed only this new account. To go back: chsh -s $original (restoring SSC in $Name with this installer does it for you)."))
+        }
+        return (New-LoginShellNote 'already' "Zsh is the login shell of the account created in $Name's first run.")
+    }
+
+    # After SSC was restored in a distribution whose first run SSC did: the
+    # account gets back the login shell it had, unless it is no longer the
+    # Zsh SSC set (then it was changed since, and stays).
+    function Restore-WslLoginShell([string]$Wsl, [string]$Name) {
+        $uid = Get-WslDefaultUid $Name
+        if ($uid -le 0) { return }
+        $code = Invoke-FirstRunScript $Wsl $Name @('restore-login-shell', "$uid")
+        switch ($code) {
+            0 { Say "The account in $Name has its login shell from before SSC again." Green }
+            4 { Say "The login shell of your account in $Name was changed after SSC set Zsh, so SSC left it." DarkGray }
+            6 { }
+            default { Say "SSC could not give your account in $Name its earlier login shell back (exit code $code). To do it yourself: chsh -s /bin/bash" Yellow }
+        }
     }
 
     # Adapted from Microsoft's Install-TerminalProfile: one fragment file per
@@ -1303,7 +1351,7 @@ param(
         }
         Say "  run SSC $version in $name, with the release's get.sh (SHA-256 $getSha256):"
         Say "    wsl --distribution $name --exec bash -c '$(Get-LinuxCommand "$releaseUrl/get.sh" $getSha256)'" Cyan
-        if ($Chosen.Action -in @('install', 'open')) { Say "  then make Zsh the login shell of your new account in $name" }
+        if ($Chosen.Action -in @('install', 'open')) { Say "  then make Zsh the login shell of the account you create now (only that new account; chsh -s /bin/bash goes back)" }
     }
 
     # SSC in one WSL distribution: install it or create its Linux user if
@@ -1311,12 +1359,9 @@ param(
     # @{ Ok; Code; Installed }; Installed is false after a restore through get.sh.
     function Install-WslTarget([string]$Wsl, $Chosen) {
         $name = $Chosen.Name
-        $result = [pscustomobject]@{ Ok = $false; Code = 1; Installed = $false; Status = 'done' }
+        $result = [pscustomobject]@{ Ok = $false; Code = 1; Installed = $false; Status = 'done'; LoginShell = '' }
         # What this run changed before the Linux installer, for the message if it fails.
         $done = @()
-        # A distribution SSC sets up from its first run on (#93): its new
-        # account gets Zsh as login shell once SSC is installed and checked.
-        $fresh = $Chosen.Action -in @('install', 'open')
         if ($Chosen.Action -eq 'install') {
             Say "SSC installs $name from Microsoft's WSL catalog, prepares it, and you create your Linux account in its own setup."
             Say "Then SSC is installed for that account and Zsh becomes its login shell." DarkGray
@@ -1373,7 +1418,11 @@ param(
         # goes on to the Windows parts for this distribution.
         $before = if ($done) { " Before it, this run $(Join-Done $done)." } else { '' }
         switch ($code) {
-            80 { Say "SSC's configuration in $name is restored, so no Windows fonts or Terminal profile are offered for it.$before" DarkGray; $result.Ok = $true; $result.Code = 0; $result.Status = 'restored'; return $result }
+            80 {
+                Say "SSC's configuration in $name is restored, so no Windows fonts or Terminal profile are offered for it.$before" DarkGray
+                if (Test-SscFirstRun $Wsl $name) { Restore-WslLoginShell $Wsl $name }
+                $result.Ok = $true; $result.Code = 0; $result.Status = 'restored'; return $result
+            }
             81 { Say "Canceled in $name.$before"; $result.Ok = $true; $result.Code = 0; $result.Status = 'canceled'; return $result }
             82 { Say "The installer in $name did not say how it ended, so SSC offers no Windows changes for it. Run SSC again.$before" Yellow; $result.Code = 1; return $result }
         }
@@ -1391,12 +1440,13 @@ param(
             Say "SSC is not installed in $name now, so no Windows fonts or Terminal profile are offered for it. To undo them, run this command with -Restore." DarkGray
             return $result
         }
-        if ($fresh) {
-            $problem = Set-WslLoginShell $Wsl $name
-            if ($problem) {
-                Say $problem Yellow
-            } else {
-                Say "Zsh is your login shell in $name now: opening $name starts SSC. To go back to Bash: chsh -s /bin/bash" Green
+        # The account created in SSC's first run of this distribution (#93),
+        # also when that run was interrupted before this point.
+        if (Test-SscFirstRun $Wsl $name) {
+            $note = Set-WslLoginShell $Wsl $name
+            if ($note.Text) {
+                Say $note.Text $(if ($note.Status -in @('changed', 'already')) { 'Green' } else { 'Yellow' })
+                $result.LoginShell = $note.Text
             }
         }
         return $result
@@ -1517,7 +1567,7 @@ param(
             } else {
                 $result = Install-WslTarget $wsl $target.Choice
                 $open = if ($result.Installed) { $target.Choice.Name } else { '' }
-                $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $result.Code; Open = $open; Status = $result.Status }
+                $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $result.Code; Open = $open; Status = $result.Status; LoginShell = $result.LoginShell }
                 if ($result.Installed) { $ready += [pscustomobject]@{ Name = $target.Choice.Name; CommandLine = ''; File = '' } }
             }
         }
@@ -1556,11 +1606,15 @@ param(
         $outcomes += [pscustomobject]@{ Label = 'Zsh (WSL2)'; Ok = ($LASTEXITCODE -eq 0); Code = $LASTEXITCODE; Open = '' }
     }
 
-    if ($outcomes.Count -gt 1) {
+    $loginShells = @($outcomes | Where-Object { $_.PSObject.Properties['LoginShell'] -and $_.LoginShell })
+    if ($outcomes.Count -gt 1 -or $loginShells.Count) {
         Say 'Summary:'
         foreach ($outcome in $outcomes) {
             $status = if ($outcome.Status) { $outcome.Status } else { 'done' }
             if ($outcome.Ok) { Say "  $($outcome.Label): $status" Green } else { Say "  $($outcome.Label): not finished (see above)" Yellow }
+            # What SSC did with the login shell (#93): only ever the account
+            # created in SSC's first run of a distribution.
+            if ($outcome.PSObject.Properties['LoginShell'] -and $outcome.LoginShell) { Say "    Login shell: $($outcome.LoginShell)" }
         }
     }
     $failed = @($outcomes | Where-Object { -not $_.Ok })

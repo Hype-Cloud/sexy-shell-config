@@ -61,9 +61,10 @@ distribution's own account prompts (user name, password) and `sudo` remain.
 
 | Distribution (WSL catalog name) | Image tested | Seamless path | Evidence so far |
 | --- | --- | --- | --- |
-| Ubuntu (`Ubuntu`, 26.04.1) | `ubuntu-26.04.1-wsl-amd64.wsl`, SHA-256 as in Microsoft's catalog | Yes | Official image in a chroot: preparation as root, Ubuntu's own `wsl-setup`, the handoff, `get.ps1`'s Linux command as the new account, Zsh as login shell. Real WSL2: windows-integration workflow. |
-| Debian (`Debian`, 13) | `Debian_WSL_AMD64_v1.26.0.0.wsl`, SHA-256 as in Microsoft's catalog | Yes | As for Ubuntu, with Debian's own `oobe.sh`. |
-| Other Ubuntu versions in the catalog (`Ubuntu-24.04`, `-22.04`) | Not tested | Same code path (modern `.wsl`, same `wsl-setup` design) | Not verified. |
+| Ubuntu (`Ubuntu`, 26.04.1) | `ubuntu-26.04.1-wsl-amd64.wsl`, SHA-256 as in Microsoft's catalog | Yes | Official image in a chroot (2026-12-07): preparation as root, Ubuntu's own `wsl-setup`, the handoff, `get.ps1`'s Linux command as the new account, adoption, Zsh as login shell once, restore of Bash. Real WSL2: windows-integration workflow passed (Ubuntu and Debian, `powershell.exe` and `pwsh`, before the retry and restore changes). |
+| Ubuntu 24.04 (`Ubuntu-24.04`, 24.04.5) | `ubuntu-24.04.5-wsl-amd64.wsl`, SHA-256 as in Microsoft's catalog | Yes | As for Ubuntu 26.04, all checks pass in a chroot. Not run under real WSL2 (the workflow installs `Ubuntu` and `Debian`). |
+| Debian (`Debian`, 13) | `Debian_WSL_AMD64_v1.26.0.0.wsl`, SHA-256 as in Microsoft's catalog | Yes | As for Ubuntu, with Debian's own `oobe.sh`; all checks pass. |
+| Ubuntu 22.04 (`Ubuntu-22.04`, 22.04.5) | `ubuntu-22.04.5-wsl-amd64.wsl` | No: SSC does not support 22.04 | The first run itself works (preparation, Ubuntu's setup, handoff, adoption), but SSC's installer stops (no `eza` package), so SSC leaves the login shell as it was. Not a supported version. |
 | Arch Linux | Deferred to v1.4.0 (#39) | No | Refused as not Ubuntu or Debian. |
 | ARM64 images | Not tested | Same code path | Not verified (Windows on ARM, #6 follow-up). |
 
@@ -72,6 +73,25 @@ WSL itself: when WSL starts the first-run setup, the registry values it sets
 and `WSLENV` come from WSL's source (commit `b2145a3`) and from the real-WSL2
 CI run. Not verified on a physical Windows computer yet. Details and exact
 commands: [research/wsl-first-run](../research/wsl-first-run/README.md).
+
+Still to test on a physical Windows PC (x64), each with Ubuntu and Debian:
+
+1. From no WSL: `get.ps1`, the restart, then the distribution's own account
+   setup. `get.ps1` continues by itself; the summary names the login shell;
+   Windows Terminal's profile and a plain `wsl` open SSC's Zsh.
+2. Interruptions, each followed by running `get.ps1` again: closing the
+   window during the account setup (offered again as "not set up yet"),
+   after the account exists but before SSC is installed, and after SSC is
+   installed but before the login shell is set. Each time the next run
+   finishes it, and no `00-ssc-first-run-*.sh` is left in `/etc/profile.d`.
+3. Two `get.ps1` windows on the same new distribution at once: neither
+   removes the other's handoff.
+4. A restore through `get.ps1` (option 2 in Linux) gives Bash back; after
+   `chsh -s /usr/bin/fish` first, it is left alone; a later install does not
+   set Zsh again.
+5. An account that existed before (a distribution set up by hand): its login
+   shell is never changed.
+6. A non-English Windows display language: the same flow.
 
 ## Debian (x86-64)
 

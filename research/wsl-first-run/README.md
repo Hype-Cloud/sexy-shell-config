@@ -17,11 +17,11 @@ Status, 2026-12-07. Each finding is marked by how it is known:
 | Step | What `get.ps1` does | Prompts the user sees |
 | --- | --- | --- |
 | 1. Download | `wsl --install --distribution NAME --no-launch` (Microsoft's catalog, unchanged) | "Install NAME in WSL now?" |
-| 2. Prepare | As root, before any account exists: `wsl -d NAME -u root --exec sh -s -- prepare TOKEN < first-run.sh`. Checks `ID` (Ubuntu or Debian), installs curl and CA certificates if missing, writes the one-shot handoff `/etc/profile.d/00-ssc-first-run.sh`. | none |
+| 2. Prepare | As root, before any account exists: `wsl -d NAME -u root --exec sh -s -- prepare TOKEN < first-run.sh`. Checks `ID` (Ubuntu or Debian), installs curl and CA certificates if missing, notes the accounts already there (`/var/lib/sexy-shell-config/wsl-first-run`), writes this run's one-shot handoff `/etc/profile.d/00-ssc-first-run-TOKEN.sh`. | none |
 | 3. Account | `wsl -d NAME` with `SSC_FIRST_RUN=TOKEN` in `WSLENV`: the distribution's own setup runs unchanged. | user name, password twice (both distributions); Ubuntu's Insights consent |
-| 4. Handoff | The login shell WSL starts after the setup reads the handoff, which ends it (token matches, not root). Then `finish` removes the handoff as root, also after a failure. | none |
+| 4. Handoff | The login shell WSL starts after the setup reads the handoff, which ends it (token matches, not root). Then `finish TOKEN` removes this run's handoff as root, also after a failure, and `adopt UID` notes the new default user as the account SSC set up (only one that did not exist at step 2). | none |
 | 5. SSC | The existing path: `get.sh` from the pinned release, SHA-256 checked, as the new default user. | `get.sh`'s menu and options, `sudo` password for APT |
-| 6. Login shell | Only for a distribution SSC set up in this run, after `get.sh` succeeded and SSC's state is there: `login-shell UID` as root (`usermod --shell /usr/bin/zsh`), only from the shell `adduser` gave the account; then checked as that account. | none |
+| 6. Login shell | For a distribution whose first run SSC did (this run or an interrupted earlier one), after `get.sh` succeeded and SSC's state is there: `login-shell UID` as root (`usermod --shell /usr/bin/zsh`), only for the adopted account, only from the shell `adduser` gave it, and only once (the shell it had is kept first); then checked as that account and named in the summary. A restore through `get.ps1` runs `restore-login-shell UID`. | none |
 
 The first ordinary session afterwards (`wsl -d NAME`, the Start menu, the
 distribution's own Windows Terminal profile, SSC's profile) is SSC's Zsh as
@@ -152,7 +152,8 @@ workflow (`tests/windows/Test-WslIntegration.ps1`).
 | Without the token, with a wrong token, and as root: the shell stays | pass | pass |
 | `finish` removes it, twice is fine, a foreign file is refused | | pass |
 | `get.ps1`'s exact Linux command as the new account (pinned `get.sh` from a local `v0.0.0` build, `sudo` with the new password) installs SSC; `~/.zshrc` owned by the account | pass | pass |
-| `login-shell 1000` twice (idempotent); login shell `/usr/bin/zsh` | pass | pass |
+| `adopt 1000`; `login-shell 1000` changes it (exit 0), again changes nothing (exit 6); login shell `/usr/bin/zsh` | pass | pass |
+| `restore-login-shell 1000` gives `/bin/bash` back; a later `login-shell` keeps it (exit 6); no handoff file left (swept) | pass | pass |
 | The account's ordinary login session is Zsh, as that user, in its HOME, with SSC's `ssc` loaded | pass | pass |
 
 Reproduce (as root on a disposable Linux machine; GNU tar keeps the images'
@@ -171,9 +172,13 @@ python3 tools/e2e_test.py /root/wslroots/debian ../../wsl/first-run.sh GET_SH_SH
 
 For Ubuntu, `oobe_test.py` passes `WSL_DISTRO_NAME`, which WSL sets.
 
-The experiments were run twice: once while developing, and again on freshly
-extracted images after the harnesses moved to `tools/pty_driver.py` (all
-pass, both distributions).
+The experiments were run three times: while developing, again on freshly
+extracted images after the harnesses moved to `tools/pty_driver.py`, and
+a third time with adoption, the once-only login-shell decision and restore,
+on Ubuntu 26.04.1, Ubuntu 24.04.5 and Debian 13 (all pass) and, for
+information, Ubuntu 22.04.5: there the first run works, but SSC's installer
+stops (no `eza` package; 22.04 is not a supported version), so the login
+shell stays Bash, as it should.
 
 **The harnesses never wait without a bound.** `tools/pty_driver.py` (tested
 by `tests/test_pty_driver.py`) gives every run a total timeout, an idle
@@ -212,7 +217,24 @@ instead of a hang (Ubuntu's consent answer comes with `y` already typed in).
   is what makes the first ordinary session SSC's Zsh, as #93 requires.
   Existing distributions keep their login shell; SSC's Windows Terminal
   profile runs `wsl.exe --distribution NAME --cd ~ --exec /usr/bin/zsh -l`.
-  `chsh -s /bin/bash` undoes it. Flagged for maintainer confirmation in the PR.
+  `chsh -s /bin/bash` undoes it. Confirmed by the maintainer (2026-12-07),
+  with these limits: never an existing initialized account; the original
+  shell kept and restored unless the user changed it since; the summary says
+  what happened.
+- **Durable, minimal state for retries.** One root-owned file,
+  `/var/lib/sexy-shell-config/wsl-first-run` (key=value lines), holds the
+  accounts there at `prepare`, the adopted account, and the login-shell
+  decision with the shell it replaced, written atomically before `usermod`.
+  `get.ps1` decides from that file, not from what happened in its own run,
+  so a run stopped between the account setup, the SSC installation and the
+  login shell is finished by the next one. Not adopted (a crash between the
+  setup and `adopt`) fails safe: the account is then treated as existing and
+  its login shell is never changed.
+- **One handoff file per run.** `00-ssc-first-run-TOKEN.sh`: `finish` removes
+  only its own, so two runs at once never remove each other's, and
+  `login-shell` removes any an interrupted run left once the account exists
+  (no setup can need one then). Every file is checked for SSC's marker line
+  before it is replaced or removed.
 - **Recovery never unregisters a distribution or deletes data in it.** A
   failed or canceled account setup leaves `RunOOBE` set; the next run offers
   the distribution again as "not set up yet" and continues.
@@ -224,5 +246,5 @@ instead of a hang (Ubuntu's consent answer comes with `y` already typed in).
   (windows-integration) first, then physical x64 hardware.
 - Ubuntu's `powershell.exe` interop call and font copy during `wsl-setup`
   under `get.ps1`'s console.
-- ARM64 images, other Ubuntu versions, a user's own cloud-init user data,
+- ARM64 images, Ubuntu 24.04 under real WSL2, a user's own cloud-init user data,
   `/etc/wsl.conf` `[user] default` together with `DefaultUid`.

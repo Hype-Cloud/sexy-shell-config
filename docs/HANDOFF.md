@@ -42,6 +42,16 @@ v1.2.0 is paused. Nothing is merged, tagged or released from this work.
   - Pester in `get.Tests.ps1` and `native.Tests.ps1` (simulated WSL)
   - `Test-WslIntegration.ps1` steps for the real WSL2 workflow
   - `tests/test_pty_driver.py` for the bounded research harness
+- Retry and ownership (maintainer's completion list for #93): one
+  root-owned state file in the distribution
+  (`/var/lib/sexy-shell-config/wsl-first-run`) holds the accounts at
+  `prepare`, the adopted account and the login-shell decision with the shell
+  it replaced. `get.ps1` decides from it, not from its own run, so an
+  interrupted first run is finished by the next run. The handoff is one file
+  per run (`00-ssc-first-run-TOKEN.sh`); leftovers are swept once the account
+  exists. A restore through `get.ps1` gives the earlier shell back unless it
+  was changed since; `ssc restore` inside Linux says how. The summary has a
+  "Login shell:" line.
 - Test harnesses are bounded: `research/wsl-first-run/tools/pty_driver.py`
   and `tests/windows/ConsoleDriver.psm1`. Each has total, per-step or idle
   limits, names the prompt it waited for and the last line when it stops,
@@ -75,8 +85,14 @@ v1.2.0 is paused. Nothing is merged, tagged or released from this work.
 
   It passed twice, the second time on freshly extracted images with the
   bounded harness.
-- **Real WSL2 (hosted runner)**: requested on #95 (label set); results
-  pending.
+- **Real WSL2 (hosted runner)**: the windows-integration workflow passed
+  on #95 at `c052d0f` and `06a1187`: Ubuntu and Debian, `powershell.exe`
+  and `pwsh`, plus native PowerShell 7 on windows-2025 and windows-11-arm.
+  The retry, adoption and restore changes are re-run there with each push.
+- **Version matrix (chroot, official images)**: Ubuntu 26.04.1, Ubuntu
+  24.04.5 and Debian 13 pass everything, adoption and restore included.
+  Ubuntu 22.04.5 is not supported: its first run works, but SSC's installer
+  stops (no `eza` package), and the login shell stays Bash.
 - **Physical hardware**: not run. See below.
 
 ## Maintainer decisions
@@ -84,26 +100,21 @@ v1.2.0 is paused. Nothing is merged, tagged or released from this work.
 - Taken (task brief): no custom images or forks; Arch deferred to v1.4.0
   (#39); no password automation (#93); Fedora and openSUSE parity not
   required; #91 left alone; no merges or releases.
-- **Needs confirmation:** SSC otherwise never changes a login shell. This
+- **Confirmed 2026-12-07:** SSC otherwise never changes a login shell. This
   work makes one exception: the account SSC watched being created in a
   distribution SSC installed. Only Bash or sh is replaced, and the change is
   reversible with `chsh -s /bin/bash`. It is needed so that the first
-  ordinary terminal after the install is SSC Zsh (#93's goal). It is flagged
-  in the draft PR.
+  ordinary terminal after the install is SSC Zsh (#93's goal). Limits set
+  by the maintainer: never an existing initialized account; the original
+  shell kept and restored unless the user changed it since; the installation
+  summary says what happened. Done in #95 (see "Done").
 
 ## Manual tests still required (a real Windows PC)
 
-From [docs/TESTING.md](TESTING.md), "First run of a new WSL distribution":
-
-1. On a PC without WSL: run `get.ps1`, choose Ubuntu, and complete the
-   restart. Create the account in Ubuntu's own setup, then confirm that
-   `get.ps1` continues by itself, without `exit` or a second installer.
-2. Repeat with Debian.
-3. Afterwards, Windows Terminal's Ubuntu or Debian profile and plain `wsl`
-   both open SSC Zsh as the account.
-4. Cancel the account setup (Ctrl+C), then run `get.ps1` again. Expect no
-   leftover handoff file and the first run offered again.
-5. A non-English Windows display language: the flow is the same.
+The list is in [docs/TESTING.md](TESTING.md), "First run of a new WSL
+distribution": fresh install, interruptions at each stage, two runs at once,
+restore, an existing account, a non-English display language. None of it is
+done; nothing here counts as hardware validation.
 
 ## Next steps
 

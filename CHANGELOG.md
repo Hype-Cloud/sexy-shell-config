@@ -27,10 +27,13 @@ never elevated itself, on Windows on x64 and ARM64.
   run (#93): SSC prepares it as root before your account exists (system
   check, curl), its own first-run setup asks for your user name and password,
   and SSC continues by itself as that account, with no Linux command to type.
-  Zsh then becomes that new account's login shell (`chsh -s /bin/bash`
-  undoes it). Nothing in the distribution's own setup is changed or skipped;
-  SSC's one-shot file in `/etc/profile.d` acts only in the session SSC
-  started and is removed right after. SSC's Windows Terminal profile starts
+  Zsh then becomes that new account's login shell, and the summary says so
+  (`chsh -s /bin/bash` undoes it; a restore through the Windows installer
+  gives the earlier shell back unless it was changed since). Only the account
+  created in SSC's own first run is changed, once; an interrupted run is
+  finished by the next. Nothing in the distribution's own setup is changed or
+  skipped; SSC's one-shot file in `/etc/profile.d` (one per run) acts only in
+  the session SSC started and is removed right after. SSC's Windows Terminal profile starts
   Zsh also in distributions that keep another login shell.
 - `get.ps1 -Restore` undoes only these Windows parts, and only what SSC
   recorded as its own: a font or Terminal profile that was there before SSC,

@@ -151,8 +151,15 @@ Check 'an interactive Zsh loads p10k, tips and myip' {
     (Linux 'TERM=xterm-256color zsh -lic ''(( $+functions[p10k] && $+functions[tips] && $+aliases[myip] ))''').Code -eq 0
 }
 Check 'the first run was prepared as root before the account existed' { $fresh.Text -match "Preparing $Distribution for SSC before your Linux account exists" }
-Check 'the first-run handoff file is removed' { (Linux 'test ! -e /etc/profile.d/00-ssc-first-run.sh').Code -eq 0 }
+Check 'no first-run handoff file is left' { (Linux 'ls /etc/profile.d | grep -c ^00-ssc-first-run').Text.Trim() -eq '0' }
 Check 'the login shell of the new account is Zsh' { (Linux "getent passwd $user | cut -d: -f7").Text.Trim() -match '^(/usr)?/bin/zsh$' }
+Check 'SSC noted the new account and the shell it had' {
+    $state = (Linux 'cat /var/lib/sexy-shell-config/wsl-first-run').Text
+    $state -match "(?m)^account=$uid$" -and $state -match '(?m)^login-shell=changed /bin/bash (/usr)?/bin/zsh$'
+}
+Check 'the summary says what SSC did with the login shell' {
+    $fresh.Text -match 'Login shell: Zsh is now the login shell of the account created' -and $fresh.Text -match 'SSC changed only this new account'
+}
 Check 'a plain wsl session (the ordinary way in) starts Zsh as a login shell' {
     $probe = (Invoke-Wsl @('--distribution', $Distribution) "echo SSC-PROBE:`$0:`$(id -un)`nexit`n" 120).Text
     $probe -match "SSC-PROBE:-zsh:$user"
@@ -198,6 +205,7 @@ $again = Run-GetPs1 'Second install' @(
 )
 Check 'the second run did not ask about fonts again' { $again.Text -notmatch 'Install the MesloLGS NF fonts' }
 Check 'the second run did not reinstall the distribution' { $again.Text -notmatch "Install $Distribution in WSL now" }
+Check 'the second run left the login shell as decided' { $again.Text -notmatch 'Zsh is now the login shell' }
 Check 'the fragment keeps its GUID' { (Get-Content -Raw $fragment | ConvertFrom-Json).profiles[0].guid -eq $guid }
 Check 'the record still lists four fonts and one fragment' {
     $saved = Get-Content -Raw $record | ConvertFrom-Json
@@ -231,6 +239,9 @@ Check 'the Linux restore did not offer Windows fonts or a profile' {
     $linuxRestore.Text -match 'is restored, so no Windows fonts' -and $linuxRestore.Text -notmatch 'Add a Windows Terminal profile'
 }
 Check 'SSC state is gone after the restore' { (Linux 'test -e ~/.local/share/ssc/state.json').Code -ne 0 }
+Check 'the account has its login shell from before SSC again' {
+    $linuxRestore.Text -match 'login shell from before SSC again' -and (Linux "getent passwd $user | cut -d: -f7").Text.Trim() -eq '/bin/bash'
+}
 Check 'SSC files are gone from the home folder' { (Linux 'test ! -e ~/.p10k.zsh').Code -eq 0 }
 Check 'the backups are kept' { (Linux 'ls ~/"SSC Backups"').Code -eq 0 }
 Check 'the Windows parts are untouched by the Linux restore' { (Test-Path $fragment) -and (Test-Path $record) }

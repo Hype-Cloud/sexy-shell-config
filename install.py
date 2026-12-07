@@ -701,6 +701,36 @@ def kept_installer(data):
     return ROOT == (data / "installer").resolve()
 
 
+WSL_FIRST_RUN_STATE = Path("/var/lib/sexy-shell-config/wsl-first-run")
+
+
+def wsl_login_shell_note(state=WSL_FIRST_RUN_STATE, uid=None, shell=None):
+    """After a restore inside Linux: when the Windows installer made Zsh the
+    login shell of this account in its first run of this WSL distribution
+    (wsl/first-run.sh keeps the shell it had), and Zsh still is, say how to go
+    back. Changing it needs the account's password or root, so it is said,
+    not done; a restore through the Windows installer does it."""
+    try:
+        lines = state.read_text().splitlines()
+    except OSError:
+        return None
+    values = dict(line.split("=", 1) for line in lines[1:] if "=" in line)
+    uid = os.getuid() if uid is None else uid
+    if values.get("account") != str(uid):
+        return None
+    decision = values.get("login-shell", "").split()
+    if shell is None:
+        try:
+            import pwd
+            shell = pwd.getpwuid(uid).pw_shell
+        except (ImportError, KeyError):
+            return None
+    if len(decision) != 3 or decision[0] != "changed" or decision[2] != shell:
+        return None
+    return (f"Your login shell is still Zsh, which the Windows installer set when it created this account. "
+            f"To go back: chsh -s {shlex.quote(decision[1])}")
+
+
 def restore_instructions(data):
     script = shlex.quote(str(ROOT / "install.sh"))
     if kept_installer(data):
@@ -1634,6 +1664,9 @@ def main():
     elif manifest:
         heading("Restore complete")
         print("Original shell configuration restored.")
+        note = wsl_login_shell_note()
+        if note:
+            print(note)
     else:
         print("Done.")
     if alias_note:

@@ -40,7 +40,8 @@ def _kill_group(pid):
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(pid, sig)  # pty.fork makes the child a session and group leader.
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
+            # Gone; macOS answers EPERM for a group whose leader is only a zombie.
             return
         time.sleep(0.5)
 
