@@ -18,8 +18,9 @@ The stack, oldest first. Each PR targets the one before it.
 | #95 | `claude/sharp-ride-ruwi1i` | `release/windows-beta` | draft | #93: first run of a new WSL distribution |
 | #98 | `claude/windows-setup-choices` | `claude/sharp-ride-ruwi1i` | draft | #6: three setups, opt-in default Terminal profile |
 | #100 | `claude/windows-firmware` | `claude/windows-setup-choices` | draft | #89, #90: UEFI guidance, restart into UEFI and continuation |
-| #102 | `claude/windows-scoped-restore` | `claude/windows-firmware` | draft | #94 (get.ps1 part): `-Restore -PowerShell` |
-| #103 | `claude/pwsh-parity-94` | `feature/pwsh-parity-88` (#91, unchanged) | draft | #94 (profile part): `admin`, `myip`, `ec`, full name, live tips, ADMIN prompt |
+| #102 | `claude/windows-scoped-restore` | `claude/windows-firmware` | draft | #94 (get.ps1 part): `-Restore -PowerShell`, `-DefaultShell`, version file |
+| #103 | `claude/pwsh-parity-94` | `feature/pwsh-parity-88` (#91, unchanged) | draft | #94 (profile part): Windows `ssc update`/`restore`/`default-shell`/`shell zsh`, `admin`, `myip`, `ec`, full name, live tips, ADMIN prompt. Lands as its own PR after #91 merges (maintainer decision) |
+| #105 | `claude/gitleaks-test-token` | `main` | draft | `.gitleaksignore`: one fingerprint, the synthetic #95 test token |
 | #91 | (its own) | | open, head `fad2f4f`, 12 CI jobs green | PowerShell parity. **Leave untouched**: the maintainer tests it on Apple Silicon |
 
 v1.2.0 is paused. Nothing is merged, tagged or released from this work.
@@ -121,9 +122,31 @@ on #98):
   `admin` (RunAs in a new window, folder via `pwsh -WorkingDirectory`), an
   ADMIN/ROOT theme segment, and tips from PSReadLine's live bindings with
   native and Windows-only administrator examples.
-- Not done (blocked or deferred, see "Maintainer decisions"): Windows
-  `ssc update`/`ssc restore` dispatch, Windows `ssc default-shell`,
-  Windows-to-WSL `ssc shell zsh`, gsudo (#67), lazy PSFzf.
+- Native Windows lifecycle (#102 + #103). The profile downloads the
+  release's `get.ps1` (the file `irm | iex` runs) over HTTPS and runs it only
+  if it matches the release's `SHA256SUMS` (`Test-SscReleaseSum`). No
+  second installer.
+  - `ssc update`: the latest release with `-PowerShell`; never an older
+    release.
+  - `ssc restore`: after a yes, `-Restore -PowerShell` of the installed
+    release (the `version` file `get.ps1` now writes in the state folder).
+  - `ssc default-shell [pwsh|zsh [distro]|restore]`: `get.ps1
+    -DefaultShell`. That reuses `Set-TerminalDefaultProfile`; `restore` is
+    a `terminal` scope of `Restore-WindowsSetup`.
+  - `ssc shell zsh [distro]`: runs `wsl.exe --distribution D --cd ~ --exec
+    /usr/bin/zsh -l` in the same tab, for a distribution from the record's
+    Terminal fragments, after checking `~/.local/share/ssc/state.json`.
+    `exit` returns. No WSL-to-Windows `ssc shell pwsh` (#96: no reliable
+    return path across the boundary).
+- Deferred:
+  - gsudo: automatic delivery waits for #67's validation on real Windows
+    (Microsoft sudo enabled, disabled or absent; standard account; UAC;
+    command resolution). Native `admin` is the fallback, and an existing
+    `gsudo.exe` stays directly callable.
+  - Lazy PSFzf: no measurement justifies it.
+- #104 (renemarc/dotfiles research) is closed: no product action. Its only
+  takeaway is a cross-shell capability table for docs; USAGE.md's Windows
+  command table covers that.
 
 ## Verification, by kind
 
@@ -184,13 +207,12 @@ on #98):
   shell kept and restored unless the user changed it since; the installation
   summary says what happened. Done in #95 (see "Done").
 
-- **Open, needs the maintainer:** how #103 lands. It extends #91's
-  profile, so it targets #91's branch. Retarget it after #91 merges, or
-  fold it into #91. Windows `ssc update`, `ssc restore` and
-  `default-shell` need the profile to call `get.ps1`'s operations (#98's
-  `defaultProfile`, #102's scope). That means a way to get and verify the
-  pinned `get.ps1` from the profile, which is a design decision across
-  #91 and this stack.
+- **Decided (2026-12-07):** #103 stays a separate PR stacked on #91 and
+  is retargeted after #91 merges; #91 is not changed.
+- **Open, needs the maintainer** (also in #101's triage comment):
+  - whether #89/#90 are v1.2.0 scope;
+  - which parts of #48 and #63 block the release;
+  - whether #28 and #29 are superseded.
 
 ## Manual tests still required (a real Windows PC)
 
@@ -201,18 +223,27 @@ done; nothing here counts as hardware validation.
 
 ## Next steps
 
-1. CI (all green on the current heads):
-   - #95 at `7a5df4c`: CI and real WSL2. Its automated acceptance passes.
-   - #98 at `e636a20`: CI and real WSL2. The WSL2 harness had stopped
-     at #6's new default-profile question; it now declines it and checks
-     that the record has no Terminal entry.
-   - #102 at `4b44ab4`: CI. #100 has the same code and its run was still
-     going when this was written.
-   - #103 at `1480c09`: CI, after the theme-test and gitleaks fixes above.
+1. CI on the current heads:
+   - #95 `7a5df4c`, #98 `e636a20`, #100 `3ec18ae`: green (#95 and #98 also
+     on real WSL2).
+   - #102 `91c97c5` (`-DefaultShell`): the windows Pester job passed; the
+     rest was still running at handoff.
+   - #103 `43760f5`: the first run of the Windows commands failed one test,
+     where the harness stopped on the expected error; fixed in `43760f5`.
+     Check its run.
+   - #105 `778a652`: running.
+   On a red job, read the log (`gh api .../actions/jobs/ID/logs`) and fix.
+   gitleaks 8.30.1 can be built with `go install` into the scratchpad to
+   reproduce the scan.
 2. #97: the pilot record is posted on #97 (scenario mapping). Mutation
    spot checks still need a session where Pester can run locally.
-3. Release preparation (#62/#72): review, without changing the gates.
-4. Keep v1.2.0 paused; no merges, tags or releases.
+3. Backlog (#101): triaged, with labels, milestones v1.2.0 and v1.4.0,
+   and an overview at the top of #72. Keep #72's overview current when a
+   PR's state changes.
+4. #99 (APM): not started. Handoffs, decisions, review skills, limitations;
+   edit `.apm/` only, then regenerate.
+5. Release preparation (#62/#72): review, without changing the gates.
+6. Keep v1.2.0 paused; no merges, tags or releases.
 
 ## Links
 
