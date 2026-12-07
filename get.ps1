@@ -35,7 +35,8 @@
 # -WithTools adds optional command-line tools to PowerShell 7 on Windows (jq,
 # ripgrep, fd, bat, lazygit), like --with-tools on macOS and Linux.
 # -Restore removes SSC's Windows changes; WinGet packages stay, with the
-# commands to remove them.
+# commands to remove them. -Restore -PowerShell removes only the PowerShell 7
+# part and keeps what Zsh in WSL uses.
 # Written for Windows PowerShell 5.1 and PowerShell 7, ASCII only. It never
 # calls exit (that would close the window with irm | iex), changes no
 # execution policy and keeps its variables in a script block.
@@ -1030,9 +1031,16 @@ param(
     # Linux, ssc restore undoes SSC. A file or registry value is removed only
     # while it is still what SSC wrote; one changed since is left and named.
     # What could not be removed stays in the record for the next -Restore.
-    function Restore-WindowsSetup {
+    # SCOPE 'all' removes every Windows change SSC recorded. 'powershell'
+    # (-Restore -PowerShell, #94) removes only the PowerShell 7 target: its
+    # profile block and files, its Terminal profile and the package list.
+    # The Zsh Terminal profiles, the default profile, the fonts and a pending
+    # continuation stay, and stay in the record for a later -Restore.
+    function Restore-WindowsSetup([string]$Scope = 'all') {
+        $powershellOnly = $Scope -eq 'powershell'
         $pending = (Get-ItemProperty -Path $runOnce -ErrorAction SilentlyContinue).$resumeName
-        if ($pending -and $DryRun) { Say 'Would cancel the automatic continuation after the next sign-in' }
+        if ($powershellOnly) { }
+        elseif ($pending -and $DryRun) { Say 'Would cancel the automatic continuation after the next sign-in' }
         elseif ($pending) { Clear-ResumeAfterReboot }
         try { $record = Read-SscRecord } catch {
             Say "SSC cannot read its record $recordPath ($($_.Exception.Message)), so it removes nothing." Yellow
@@ -1040,6 +1048,16 @@ param(
             return
         }
         $left = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null }
+        # What the scope leaves on purpose; not a failure.
+        $stay = @{ fonts = @(); profiles = @(); terminal = $null }
+        if ($powershellOnly) {
+            $stay.fonts = @($record.fonts)
+            $stay.terminal = $record.terminal
+            $stay.profiles = @($record.profiles | Where-Object { [IO.Path]::GetFileName("$($_.file)") -ne 'powershell-7.json' })
+            $record.fonts = @()
+            $record.terminal = $null
+            $record.profiles = @($record.profiles | Where-Object { [IO.Path]::GetFileName("$($_.file)") -eq 'powershell-7.json' })
+        }
         $kept = @()
         # Windows Terminal's default profile first, while SSC's profile is
         # still there: back to the value it had, only while it is still the
@@ -1135,17 +1153,35 @@ param(
             foreach ($id in $record.packages) { Say "  winget uninstall --id $id --exact" Cyan }
         }
         foreach ($item in $kept) { Say "Left: $item changed after SSC added it, so it is yours now." Yellow }
+        if ($powershellOnly -and ($stay.profiles.Count -or $stay.fonts.Count -or $stay.terminal -or $pending)) {
+            Say 'Kept for Zsh in WSL (-Restore without -PowerShell removes them): its Windows Terminal profiles, the default profile, the fonts and a pending continuation.' DarkGray
+        }
         if ($DryRun) { $global:LASTEXITCODE = 0; return }
+        $save = @{
+            fonts = @($left.fonts) + @($stay.fonts); profiles = @($left.profiles) + @($stay.profiles); packages = @()
+            powershell = $left.powershell; terminal = $(if ($left.terminal) { $left.terminal } else { $stay.terminal })
+        }
+        if (Test-RecordEmpty $left) {
+            if (Test-RecordEmpty $save) {
+                Remove-Item -LiteralPath $recordPath -Force -ErrorAction SilentlyContinue
+            } else {
+                try { Save-SscRecord $save } catch {
+                    Say "SSC could not update $recordPath ($($_.Exception.Message))." Yellow
+                    $global:LASTEXITCODE = 1
+                    return
+                }
+            }
+            $global:LASTEXITCODE = 0
+            if ($powershellOnly) { Say "SSC's PowerShell 7 changes on Windows are removed. WSL and your Linux distributions are unchanged." Green }
+            else { Say "SSC's Windows changes are removed. WSL and your Linux distributions are unchanged." Green }
+            return
+        }
         if (-not (Test-RecordEmpty $left)) {
-            try { Save-SscRecord $left } catch { Say "SSC could not update $recordPath ($($_.Exception.Message))." Yellow }
+            try { Save-SscRecord $save } catch { Say "SSC could not update $recordPath ($($_.Exception.Message))." Yellow }
             if ($left.fonts.Count -or $left.profiles.Count) { Say 'Some files or registry values could not be removed (a font in use, say). Close Windows Terminal (or sign out), then run -Restore again.' Yellow }
             if ($left.powershell) { Say "Some of SSC's PowerShell 7 changes are still there (see above). Once that is sorted out, run -Restore again." Yellow }
             if ($left.terminal) { Say "Windows Terminal's default profile is still SSC's (see above). Close Windows Terminal, then run -Restore again." Yellow }
             $global:LASTEXITCODE = 1
-        } else {
-            $global:LASTEXITCODE = 0
-            Remove-Item -LiteralPath $recordPath -Force -ErrorAction SilentlyContinue
-            Say "SSC's Windows changes are removed. WSL and your Linux distributions are unchanged." Green
         }
     }
 
@@ -1917,7 +1953,10 @@ param(
     # Set when this run follows the restart into UEFI (#90), and when it asks for one.
     $firmware = @{ Resumed = ($Resume -and (Get-ResumeStage) -eq 'firmware'); Restarting = $false }
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    if ($Restore) { return Restore-WindowsSetup }
+    if ($Restore) {
+        if ($Distribution) { return Stop-Ssc 'To restore SSC in a distribution, run ssc restore inside it. -Restore -PowerShell removes only the PowerShell 7 part on Windows.' }
+        return Restore-WindowsSetup $(if ($PowerShell) { 'powershell' } else { 'all' })
+    }
     # A continuation after the restart, or one left from before: never twice.
     if (-not $DryRun) { Clear-ResumeAfterReboot }
     if ($Resume) { Say 'Continuing the SSC setup after the restart.' DarkGray }
