@@ -1097,6 +1097,7 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Read-TerminalDefaultChoice { '' }
         Mock Set-TerminalDefaultProfile { $global:SscSteps.Add("default:$Name"); '' }
         Mock Get-ResumeDistribution { '' }
+        Mock Get-ResumeStage { '' }
         Mock Show-SscSetupChoices { }
     }
     AfterAll { Remove-Variable -Name SscSteps, SscWslOk -Scope Global -ErrorAction Ignore }
