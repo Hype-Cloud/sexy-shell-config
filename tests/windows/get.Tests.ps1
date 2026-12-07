@@ -218,9 +218,9 @@ Describe 'First run of a new distribution (#93, simulated WSL)' {
         $prepare, $oobe, $finish = $calls
         $script = 'C:\ssc-test\ssc-v9.9.9\wsl\first-run.sh'
         # 1. As root, with --exec: WSL does not start the distribution's setup for a command.
-        ($prepare.Args[0..6] -join ' ') | Should -BeExactly '--distribution Debian --user root --exec sh -s --'
-        $prepare.Args[7] | Should -BeExactly 'prepare'
-        $token = $prepare.Args[8]
+        ($prepare.Args[0..7] -join ' ') | Should -BeExactly '--distribution Debian --user root --exec sh -s --'
+        $prepare.Args[8] | Should -BeExactly 'prepare'
+        $token = $prepare.Args[9]
         $token | Should -Match '^[0-9a-f]{32}$'
         $prepare.Input | Should -BeExactly $script
         # 2. A plain session, the only kind WSL runs the setup for; the token reaches Linux through WSLENV.
@@ -240,7 +240,7 @@ Describe 'First run of a new distribution (#93, simulated WSL)' {
         Mock Get-WslDefaultUid { 1000 }
         [void](Initialize-Distro 'wsl.exe' 'Debian')
         [void](Initialize-Distro 'wsl.exe' 'Debian')
-        $calls[0].Args[8] | Should -Not -Be $calls[3].Args[8]
+        $calls[0].Args[9] | Should -Not -Be $calls[3].Args[9]
     }
     It 'sets WSLENV on its own when it was empty' {
         $env:WSLENV = $null
@@ -405,9 +405,12 @@ Describe 'Ownership of the Windows changes (audit SSC-A02, simulated folders)' {
         $meslo = Join-Path $archiveRoot "ssc-$version\fonts\meslo"
         New-Item -ItemType Directory -Force $meslo | Out-Null
         Set-Content (Join-Path $meslo 'MesloLGS NF Regular.ttf') 'ssc font'
-        # get.ps1 unpacks the fonts and the PowerShell profile together, once per run.
+        # get.ps1 unpacks the fonts, the PowerShell profile and wsl/ together, once per run.
         New-Item -ItemType Directory -Force (Join-Path $archiveRoot "ssc-$version\config\powershell") | Out-Null
         Set-Content (Join-Path $archiveRoot "ssc-$version\config\powershell\profile.ps1") '# SSC profile'
+        # And the first-run script for new WSL distributions (#93).
+        New-Item -ItemType Directory -Force (Join-Path $archiveRoot "ssc-$version\wsl") | Out-Null
+        Set-Content (Join-Path $archiveRoot "ssc-$version\wsl\first-run.sh") '#!/bin/sh'
         $script:runCache = @{ Archive = $null; Temp = $null }
         $script:archive = Join-Path $archiveRoot 'ssc.tar.gz'
         & (Join-Path $env:SystemRoot 'System32\tar.exe') -czf $archive -C $archiveRoot "ssc-$version"

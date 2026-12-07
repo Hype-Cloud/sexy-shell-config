@@ -19,7 +19,7 @@ import sandbox  # noqa: E402,F401  What tests may change: see tests/sandbox.py.
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "wsl" / "first-run.sh"
 MARKER = "# Sexy Shell Config first-run handoff (get.ps1, issue #93)"
-TOKEN = "0123456789abcdef0123456789abcdef"
+TOKEN = "a1" * 16  # A fixed test token of the form get.ps1 uses.
 
 
 class FirstRun(unittest.TestCase):
