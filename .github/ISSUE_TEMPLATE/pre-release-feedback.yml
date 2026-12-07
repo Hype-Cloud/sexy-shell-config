@@ -1,0 +1,112 @@
+name: Pre-release feedback
+description: Report what happened when you tested an SSC pre-release (vX.Y.Z-beta.N or -rc.N).
+title: "Pre-release feedback: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing. The checklist is in [docs/BETA_TESTING.md](https://github.com/Hype-Cloud/sexy-shell-config/blob/main/docs/BETA_TESTING.md).
+        **Do not paste** passwords, tokens, the contents of your own profiles, personal paths or unredacted logs.
+        Replace your user name and host name with `USER` and `HOST`.
+        For what looks like a security problem, do not use this form: [SECURITY.md](https://github.com/Hype-Cloud/sexy-shell-config/blob/main/SECURITY.md) says how to report it privately.
+  - type: input
+    id: version
+    attributes:
+      label: SSC version
+      description: "The output of `cat ~/.local/share/ssc/version`, or the tag you downloaded."
+      placeholder: v1.2.0-beta.1
+    validations:
+      required: true
+  - type: dropdown
+    id: scenario
+    attributes:
+      label: Checklist scenario
+      options:
+        - 1 First installation, macOS or Linux
+        - 2 Your existing configuration
+        - 3 Restore
+        - 4 Update from the latest release
+        - 5 Interruption
+        - 6 PowerShell 7 on macOS or Linux
+        - 7 PowerShell 7 on Windows
+        - 8 WSL2
+        - 9 Both at once
+        - 10 Saying no
+        - 11 Back to the latest release
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Worked as the checklist says
+        - Worked, but differently
+        - Failed
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - macOS
+        - Ubuntu
+        - Debian
+        - Ubuntu in WSL2
+        - Debian in WSL2
+        - Windows (PowerShell 7)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: cpu
+    attributes:
+      label: CPU
+      options:
+        - Apple silicon
+        - x86-64
+        - ARM64 (not Apple)
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Operating system version, and for PowerShell scenarios the PowerShell version (`$PSVersionTable.PSVersion`).
+      placeholder: macOS 15.5; PowerShell 7.5.2
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The steps, so someone else can repeat them. Mention anything unusual about your setup (an existing profile, a spare account, a VM).
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What you expected and what happened
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant output
+      description: Only the lines that matter, with personal details replaced.
+      render: text
+  - type: textarea
+    id: observe
+    attributes:
+      label: "Optional: dependencies.py observe"
+      description: "The output of `python3 ~/.local/share/ssc/installer/dependencies.py observe` (macOS and Linux). It contains no paths; read it before pasting."
+      render: json
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I removed passwords, tokens, profile contents and personal paths from everything above.
+          required: true
