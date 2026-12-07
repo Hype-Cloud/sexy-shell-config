@@ -244,15 +244,181 @@ param(
         return $details
     }
 
-    # Hardware virtualization, which WSL2 needs. A running hypervisor proves
-    # it is on; otherwise the firmware flag is read. Only advice: SSC never
-    # changes firmware settings, and the check can be wrong.
-    function Test-Virtualization {
+    # Hardware virtualization, which WSL2 needs (#90): 'enabled', 'disabled'
+    # or 'unknown'. A running hypervisor proves it is on; otherwise the
+    # firmware flag of every processor is read, and a missing or mixed
+    # answer is 'unknown'. Only advice: SSC never changes firmware settings.
+    function Get-VirtualizationState {
         try {
-            if ((Get-CimInstance Win32_ComputerSystem).HypervisorPresent) { return $true }
-            $cpu = @(Get-CimInstance Win32_Processor)[0]
-            return $cpu.VirtualizationFirmwareEnabled -ne $false
-        } catch { return $true }
+            if ((Get-CimInstance Win32_ComputerSystem).HypervisorPresent) { return 'enabled' }
+            $flags = @(Get-CimInstance Win32_Processor | ForEach-Object { $_.VirtualizationFirmwareEnabled })
+            if (-not $flags.Count) { return 'unknown' }
+            if (-not @($flags | Where-Object { $_ -ne $true }).Count) { return 'enabled' }
+            if (-not @($flags | Where-Object { $_ -ne $false }).Count) { return 'disabled' }
+            return 'unknown'
+        } catch { return 'unknown' }
+    }
+
+    # One value from the BIOS registry key, or '' for an empty value or one
+    # of the placeholders firmware vendors leave in SMBIOS.
+    function ConvertTo-FirmwareValue($Value) {
+        $text = ("$Value".Trim() -replace '\s+', ' ')
+        $placeholder = '^(to be filled by o\.?e\.?m\.?|default string|default|system (product name|manufacturer|version|name|serial number)|' +
+            'base ?board (product|manufacturer|product name|name)|not applicable|not specified|n/?a|none|unknown|invalid|undefined|' +
+            'o\.?e\.?m\.?|type1productconfigid|sku|x+(\.x+)*|0+|1234567890|0123456789|[.\-_ ]+)$'
+        if ($text -match $placeholder) { return '' }
+        return $text
+    }
+    # The short name of a manufacturer with an entry-key hint, or the
+    # cleaned value itself.
+    function ConvertTo-FirmwareVendor([string]$Text) {
+        switch -Regex ($Text) {
+            '^dell\b' { return 'Dell' }
+            '^(hp\b|hewlett)' { return 'HP' }
+            '^lenovo\b' { return 'Lenovo' }
+            '^asus' { return 'ASUS' }
+            '^(msi\b|micro-star)' { return 'MSI' }
+        }
+        return $Text
+    }
+
+    # What this PC is, from HKLM:\HARDWARE\DESCRIPTION\System\BIOS (#89;
+    # readable without administrator rights): the system identity for a PC
+    # from a manufacturer, the motherboard's when the system fields are
+    # missing or placeholders (a custom build). No serial number or UUID is
+    # read. Missing data gives empty fields, never an error.
+    function Get-FirmwareIdentity {
+        $identity = [pscustomobject]@{ Scope = ''; Vendor = ''; Model = ''; Bios = ''; Family = ''; Virtual = $false }
+        try { $bios = Get-ItemProperty -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -ErrorAction Stop } catch { return $identity }
+        $systemVendor = ConvertTo-FirmwareVendor (ConvertTo-FirmwareValue $bios.SystemManufacturer)
+        $systemModel = ConvertTo-FirmwareValue $bios.SystemProductName
+        $boardVendor = ConvertTo-FirmwareVendor (ConvertTo-FirmwareValue $bios.BaseBoardManufacturer)
+        $boardModel = ConvertTo-FirmwareValue $bios.BaseBoardProduct
+        if ("$systemVendor $systemModel" -match 'virtual machine|vmware|virtualbox|\bkvm\b|qemu|parallels|\bxen\b|bochs') {
+            $identity.Virtual = $true
+        }
+        if ($systemVendor -and $systemModel) { $identity.Scope = 'system'; $identity.Vendor = $systemVendor; $identity.Model = $systemModel }
+        elseif ($boardVendor -and $boardModel) { $identity.Scope = 'board'; $identity.Vendor = $boardVendor; $identity.Model = $boardModel }
+        elseif ($systemVendor) { $identity.Scope = 'system'; $identity.Vendor = $systemVendor }
+        elseif ($boardVendor) { $identity.Scope = 'board'; $identity.Vendor = $boardVendor }
+        # A BIOS version names a model only when it is a code (letters and
+        # digits, like N2IET98W); 1.15.0 or 2803 says little.
+        $version = @((ConvertTo-FirmwareValue $bios.BIOSVersion) -split ' ')[0]
+        if ($version.Length -ge 6 -and $version -match '[A-Za-z]' -and $version -match '\d') { $identity.Bios = $version }
+        $identity.Family = (@((ConvertTo-FirmwareValue $bios.SystemFamily), (ConvertTo-FirmwareValue $bios.SystemVersion)) -join ' ').Trim()
+        return $identity
+    }
+
+    # The manufacturer and model, without the manufacturer twice.
+    function Get-FirmwareName($Identity) {
+        if (-not $Identity.Model) { return $Identity.Vendor }
+        if (-not $Identity.Vendor -or $Identity.Model -like "$($Identity.Vendor)*") { return $Identity.Model }
+        return "$($Identity.Vendor) $($Identity.Model)"
+    }
+
+    # How to enter UEFI at startup, for the manufacturers in #89's table
+    # (verified there with their own support pages: Dell 000126121, HP
+    # ish_6292992-6293757-16, Lenovo fs10011, ASUS 1046347 and 1045141, MSI
+    # MB_BIOS_Entry). What to turn on there is said separately.
+    function Get-UefiEntryHint($Identity) {
+        switch ($Identity.Vendor) {
+            'Dell' { return 'Dell: usually F2 when the Dell logo appears.' }
+            'HP' { return 'HP: Esc right after switching on, then F10 in the startup menu (on many HP PCs F10 works at once).' }
+            'Lenovo' {
+                if ($Identity.Family -match 'ThinkPad') { return 'Lenovo ThinkPad: often F1 (or Fn+F1) when the Lenovo logo appears.' }
+                if ($Identity.Family -match 'IdeaPad|Yoga|Legion') { return 'Lenovo: often F2 (or Fn+F2) when the Lenovo logo appears.' }
+                return 'Lenovo: often F1 or Fn+F1 on a ThinkPad; some models use F2 or Fn+F2.'
+            }
+            'ASUS' {
+                if ($Identity.Scope -eq 'board') { return 'ASUS motherboards: often Delete (F2 on some) right after switching on.' }
+                return 'ASUS: often F2 on laptops, Delete on desktop motherboards, right after switching on.'
+            }
+            'MSI' { return 'MSI: usually Delete right after switching on.' }
+        }
+        return ''
+    }
+
+    # A Google search for this model's way into UEFI (#89). Only shown: no
+    # request is made unless the user opens it. Manufacturer and model, or a
+    # BIOS version code when there is no model; nothing else.
+    function Get-UefiSearchUrl($Identity) {
+        $what = if ($Identity.Model) { Get-FirmwareName $Identity } elseif ($Identity.Bios) { "$($Identity.Vendor) $($Identity.Bios)".Trim() } else { '' }
+        if (-not $what) { return '' }
+        return 'https://www.google.com/search?q=' + [Uri]::EscapeDataString("$what how to get to UEFI")
+    }
+
+    # Windows' own way into UEFI, which works on any PC that boots with UEFI.
+    function Get-UefiWindowsRoute {
+        $settings = if ([Environment]::OSVersion.Version.Build -ge 22000) { 'Settings > System > Recovery' } else { 'Settings > Update & Security > Recovery' }
+        return "$settings > Advanced startup: Restart now, then Troubleshoot > Advanced options > UEFI Firmware Settings > Restart."
+    }
+
+    # The manual instructions for the disabled-virtualization case (#89).
+    function Show-FirmwareGuidance($Identity) {
+        $name = Get-FirmwareName $Identity
+        if ($name -and $Identity.Model) {
+            $what = if ($Identity.Scope -eq 'board') { 'motherboard' } else { 'PC' }
+            Say "  This $what looks like: $name."
+        }
+        Say '  Manual instructions:'
+        Say "    In Windows: $(Get-UefiWindowsRoute)"
+        $hint = Get-UefiEntryHint $Identity
+        if ($hint) { Say "    Or at startup, $hint" }
+        Say '    In UEFI, enable Intel Virtualization Technology (VT-x) or, on AMD, SVM Mode; save and exit.'
+        $url = Get-UefiSearchUrl $Identity
+        if ($url) { Say "    Search for your model: $url" }
+    }
+
+    # The restart into UEFI is offered only to someone at the keyboard, in
+    # a session that answers questions, on a PC that booted with UEFI
+    # (GetFirmwareType). Whether the firmware accepts the request still
+    # shows only when shutdown.exe runs.
+    function Test-InteractiveSession {
+        try {
+            if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) { return $false }
+            return -not @([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^[-/]noni' }).Count
+        } catch { return $false }
+    }
+    function Test-UefiBoot {
+        try {
+            if (-not ('SscNative.Firmware' -as [type])) {
+                Add-Type -Namespace SscNative -Name Firmware -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool GetFirmwareType(out int type);'
+            }
+            $type = 0
+            return [SscNative.Firmware]::GetFirmwareType([ref]$type) -and $type -eq 2
+        } catch { return $false }
+    }
+
+    # After the restart into UEFI (#90): $true to go on with the WSL setup.
+    # Still off: the way by hand and the command to run again, no second
+    # restart. Unknown: SSC goes on, and WSL reports it if it is still off.
+    function Test-VirtualizationAfterFirmware {
+        switch (Get-VirtualizationState) {
+            'enabled' { Say 'Hardware virtualization is on now. Continuing the WSL setup.' Green; return $true }
+            'disabled' {
+                Say 'Hardware virtualization is still off, so SSC stops here; nothing was changed.' Yellow
+                Show-FirmwareGuidance (Get-FirmwareIdentity)
+                Say "  Then run the same SSC command again: irm $releaseUrl/get.ps1 | iex"
+                return $false
+            }
+        }
+        Say 'SSC cannot tell whether hardware virtualization is on now; it continues, and WSL says so if it is still off.' Yellow
+        return $true
+    }
+
+    # Starts a program with administrator rights (one UAC prompt) and
+    # returns its exit code; a declined prompt is 1223.
+    function Invoke-ElevatedProgram([string]$FilePath, [string]$Arguments) {
+        if ($env:SSC_TEST_SANDBOX) { throw "SSC_TEST_SANDBOX is set: tests never run $FilePath." }
+        try {
+            $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -Verb RunAs -WindowStyle Hidden -Wait -PassThru
+            return $process.ExitCode
+        } catch {
+            $inner = $_.Exception
+            while ($inner -and -not ($inner -is [ComponentModel.Win32Exception])) { $inner = $inner.InnerException }
+            if ($inner) { return $inner.NativeErrorCode }
+            return -1
+        }
     }
 
     # The command Windows runs once at the next sign-in (RunOnce: at most 260
@@ -282,8 +448,76 @@ param(
     function Clear-ResumeAfterReboot {
         Remove-ItemProperty -Path $runOnce -Name $resumeName -ErrorAction SilentlyContinue
         if ($stateFolder) {
-            Remove-Item -LiteralPath (Join-Path $stateFolder 'resume-distribution') -Force -ErrorAction SilentlyContinue
+            foreach ($file in @('resume-distribution', 'resume-stage')) {
+                Remove-Item -LiteralPath (Join-Path $stateFolder $file) -Force -ErrorAction SilentlyContinue
+            }
         }
+    }
+    # Why the continuation was registered: 'firmware' for the restart into
+    # UEFI (#90), '' for the restart that finishes a WSL installation.
+    function Get-ResumeStage {
+        try { $stage = [IO.File]::ReadAllText((Join-Path $stateFolder 'resume-stage')).Trim() } catch { return '' }
+        if ($stage -eq 'firmware') { return $stage }
+        return ''
+    }
+    # The continuation already pending, if any, so that a failed restart
+    # into UEFI puts it back as it was.
+    function Get-ResumeState {
+        $state = @{ Command = (Get-ItemProperty -Path $runOnce -ErrorAction SilentlyContinue).$resumeName; Files = @{} }
+        foreach ($file in @('resume-distribution', 'resume-stage')) {
+            $path = Join-Path $stateFolder $file
+            if (Test-Path -LiteralPath $path) { $state.Files[$file] = [IO.File]::ReadAllText($path) }
+        }
+        return $state
+    }
+    function Restore-ResumeState($State) {
+        Clear-ResumeAfterReboot
+        foreach ($file in $State.Files.Keys) {
+            New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
+            [IO.File]::WriteAllText((Join-Path $stateFolder $file), $State.Files[$file])
+        }
+        if ($State.Command) { Set-ItemProperty -Path $runOnce -Name $resumeName -Value $State.Command -Force }
+    }
+
+    # The restart into UEFI (#90), after both confirmations: registers the
+    # continuation (stage 'firmware', the distribution, this release), then
+    # runs shutdown.exe /r /fw /t 0. No /f, and no positive /t, which
+    # implies /f: open apps can still stop the restart. Administrator rights
+    # are asked for only if shutdown.exe is refused without them. Returns
+    # $true when Windows is restarting; otherwise everything this attempt
+    # registered is undone and the way by hand is shown.
+    function Invoke-FirmwareRestart([string]$Name) {
+        $manual = "Open UEFI as shown above, enable CPU virtualization there, then run SSC again: irm $releaseUrl/get.ps1 | iex"
+        $command = Get-ResumeCommand "$releaseUrl/get.ps1"
+        if ($command.Length -gt 260) {
+            Say "SSC cannot register its continuation (Windows allows 260 characters), so it does not restart. $manual" Yellow
+            return $false
+        }
+        $saved = Get-ResumeState
+        try {
+            Clear-ResumeAfterReboot
+            Set-ResumeAfterReboot $command $Name
+            New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
+            [IO.File]::WriteAllText((Join-Path $stateFolder 'resume-stage'), 'firmware')
+        } catch {
+            Restore-ResumeState $saved
+            Say "SSC could not register its continuation ($($_.Exception.Message)), so it does not restart. $manual" Yellow
+            return $false
+        }
+        $code = Invoke-NativeConsole 'shutdown.exe' @('/r', '/fw', '/t', '0')
+        if ($code -eq 5 -or $code -eq 1314) {
+            Say 'Windows asks for administrator permission for this restart only.'
+            $code = Invoke-ElevatedProgram 'shutdown.exe' '/r /fw /t 0'
+        }
+        if ($code -eq 0) {
+            Say 'Windows restarts into the UEFI settings now. Enable CPU virtualization there, save and exit; SSC continues after you sign in.' Green
+            return $true
+        }
+        Restore-ResumeState $saved
+        $why = if ($code -eq 1223) { 'the administrator prompt was declined' } else { "shutdown.exe ended with code $code; this PC may not support restarting into its firmware settings" }
+        Say "SSC could not restart into UEFI ($why). It removed the continuation it had registered." Yellow
+        Say $manual
+        return $false
     }
     # The distribution Set-ResumeAfterReboot kept; empty when there is none or
     # it is not a valid name.
@@ -299,9 +533,36 @@ param(
     # without forcing open apps to close.
     function Install-WslPlatform([string]$Wsl, [string]$Name) {
         Say 'SSC runs inside WSL2, which is not installed on this computer yet.'
-        if (-not (Test-Virtualization)) {
+        # After the restart into UEFI, the main flow has checked again; no
+        # second offer in that run (#90).
+        $state = if ($firmware.Resumed) { 'checked' } else { Get-VirtualizationState }
+        if ($state -eq 'disabled') {
             Say 'Hardware virtualization looks off. WSL2 needs Intel VT-x or AMD-V (SVM), turned on in the' Yellow
             Say "computer's UEFI/BIOS settings (often under CPU or Advanced). SSC does not change firmware settings." Yellow
+            $identity = Get-FirmwareIdentity
+            if ($identity.Virtual) {
+                Say '  This looks like a virtual machine: turn on nested virtualization for it on its host.'
+            } else {
+                Show-FirmwareGuidance $identity
+                if ($DryRun) {
+                    Say 'Dry run: on a PC that starts with UEFI, SSC would offer to restart into it and to continue after you sign in.' Yellow
+                } elseif ((Test-InteractiveSession) -and (Test-UefiBoot)) {
+                    Say 'Recommended: SSC restarts this PC into UEFI and continues after you sign in again.' Cyan
+                    if (Read-YesNo 'Restart into UEFI and continue SSC after signing back in?' $false) {
+                        if (Read-YesNo 'This PC will restart now. Have you saved all your work?' $false) {
+                            if (Invoke-FirmwareRestart $Name) {
+                                $firmware.Restarting = $true
+                                $global:LASTEXITCODE = 0
+                                return
+                            }
+                        } else {
+                            Say 'No restart. Save your work, then run SSC again, or use the manual instructions.'
+                        }
+                    }
+                }
+            }
+        } elseif ($state -eq 'unknown') {
+            Say 'SSC cannot tell whether hardware virtualization is on. If WSL does not start later, enable Intel VT-x or AMD-V (SVM) in UEFI.' DarkGray
         }
         if ($DryRun) {
             Say 'Dry run: SSC would ask to run wsl --install --no-distribution, then to restart.' Yellow
@@ -1651,11 +1912,16 @@ param(
     $recordPath = Join-Path $stateFolder 'windows.json'
     # The distribution chosen before the restart (RunOnce has no room for it).
     if ($Resume -and -not $Distribution) { $Distribution = Get-ResumeDistribution }
+    # Set when this run follows the restart into UEFI (#90), and when it asks for one.
+    $firmware = @{ Resumed = ($Resume -and (Get-ResumeStage) -eq 'firmware'); Restarting = $false }
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     if ($Restore) { return Restore-WindowsSetup }
     # A continuation after the restart, or one left from before: never twice.
     if (-not $DryRun) { Clear-ResumeAfterReboot }
     if ($Resume) { Say 'Continuing the SSC setup after the restart.' DarkGray }
+    # After the restart into UEFI: virtualization is checked again before
+    # anything in WSL, and this run offers no second restart into UEFI.
+    if ($firmware.Resumed -and -not (Test-VirtualizationAfterFirmware)) { $global:LASTEXITCODE = 1; return }
 
     # 64-bit Windows on x86-64 or ARM64. The registry has the native
     # architecture also when this PowerShell runs as a 32-bit or emulated process.
@@ -1824,7 +2090,8 @@ param(
 
     if (@($selected | Where-Object { $_.Kind -eq 'wsl-platform' }).Count) {
         Install-WslPlatform $wsl $Distribution
-        $outcomes += [pscustomobject]@{ Label = 'Zsh (WSL2)'; Ok = ($LASTEXITCODE -eq 0); Code = $LASTEXITCODE; Open = '' }
+        $status = if ($firmware.Restarting) { 'continues after the restart into UEFI' } else { '' }
+        $outcomes += [pscustomobject]@{ Label = 'Zsh (WSL2)'; Ok = ($LASTEXITCODE -eq 0); Code = $LASTEXITCODE; Open = ''; Status = $status }
     }
 
     $loginShells = @($outcomes | Where-Object { $_.PSObject.Properties['LoginShell'] -and $_.LoginShell })
