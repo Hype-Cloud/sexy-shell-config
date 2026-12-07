@@ -195,6 +195,24 @@ password prompt, and APT failing halfway through on a real network.
 Intel Macs and 32-bit systems. Other Linux distributions than Ubuntu and
 Debian are not supported.
 
+## Known limitations
+
+Accepted on purpose; each names where it is decided. What still needs a
+test is in the sections above, and open defects are in the issues.
+
+- Ubuntu 22.04 in WSL: its first run works, but SSC's installer stops (no
+  `eza` package), so the login shell stays Bash. Supported: Ubuntu 24.04
+  and 26.04, Debian 13 (#93).
+- Arch Linux: v1.4.0 (#39).
+- Windows: `ssc shell zsh` goes from PowerShell to SSC's Zsh in WSL, and
+  `exit` comes back. There is no `ssc shell pwsh` from WSL back to Windows
+  (#96: no reliable return path across the boundary).
+- Windows: gsudo is not installed for you until #67's checks on real
+  Windows are done. `admin` (Windows' own RunAs) works without it, and a
+  `gsudo.exe` you installed stays usable (#94).
+- Windows: `ssc update`, `ssc restore` and `ssc default-shell` need a
+  release that publishes `get.ps1` (v1.2.0 and later).
+
 ## Automated tests
 
 The local regression suite (`python3 -m unittest discover -s tests`) and

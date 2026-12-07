@@ -9,6 +9,9 @@ SSC. Read it and apply it when designing, implementing and reviewing changes.
 It is the single source of truth for these principles: refer to it rather than
 restating or copying them elsewhere.
 
+Accepted technical decisions are in `docs/DECISIONS.md`; do not undo one
+without a new maintainer decision.
+
 ## Architecture documentation
 
 When a change affects documented architecture, use the diagram maintenance
