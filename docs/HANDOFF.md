@@ -15,7 +15,7 @@ The stack, oldest first. Each PR targets the one before it.
 | --- | --- | --- | --- | --- |
 | #62 | `release/v1.2.0-prep` | `main` | open | v1.2.0 integration candidate |
 | #87 | `release/windows-beta` | `release/v1.2.0-prep` | draft | Windows publishing (`get.ps1` in the release) |
-| (new) | `claude/sharp-ride-ruwi1i` | `release/windows-beta` | draft | #93: first run of a new WSL distribution |
+| #95 | `claude/sharp-ride-ruwi1i` | `release/windows-beta` | draft | #93: first run of a new WSL distribution |
 | #91 | (its own) | | open, head `fad2f4f`, 12 CI jobs green | PowerShell parity. **Leave untouched**: the maintainer tests it on Apple Silicon |
 
 v1.2.0 is paused. Nothing is merged, tagged or released from this work.
@@ -75,8 +75,8 @@ v1.2.0 is paused. Nothing is merged, tagged or released from this work.
 
   It passed twice, the second time on freshly extracted images with the
   bounded harness.
-- **Real WSL2 (hosted runner)**: not run yet. It needs the
-  `windows-integration` label on the draft PR.
+- **Real WSL2 (hosted runner)**: requested on #95 (label set); results
+  pending.
 - **Physical hardware**: not run. See below.
 
 ## Maintainer decisions
@@ -107,8 +107,8 @@ From [docs/TESTING.md](TESTING.md), "First run of a new WSL distribution":
 
 ## Next steps
 
-1. Open the draft PR for #93 (base `release/windows-beta`) and add the
-   `windows-integration` label. Read the Pester and real-WSL2 results, then
+1. Draft PR #95 is open with the `windows-integration` label. Read its
+   Pester (`ci.yml`) and real-WSL2 (`windows-integration.yml`) results, then
    fix any failures.
 2. #6: the three setup choices (Zsh + PowerShell recommended, PowerShell
    only, Zsh only). PowerShell is configured first and kept across WSL
