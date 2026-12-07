@@ -135,7 +135,7 @@ Describe 'Files' {
         $theme.version | Should -Be 4
         $theme.upgrade.auto | Should -BeFalse
         $theme.upgrade.notice | Should -BeFalse
-        @($theme.blocks[0].segments.type) | Should -Be @('os', 'text', 'path', 'git')
+        @($theme.blocks[0].segments.type) | Should -Be @('os', 'text', 'root', 'path', 'git')
         # PS marks a PowerShell prompt, in letters, so also without colors (#88).
         $theme.blocks[0].segments[1].template | Should -Be ' PS '
         $theme.blocks[0].segments[1].foreground_templates[0] | Should -Match 'SSC_LOGO_MONO'
