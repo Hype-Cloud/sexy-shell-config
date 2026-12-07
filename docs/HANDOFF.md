@@ -56,7 +56,8 @@ Its own commits, to carry into the component PRs before they merge:
 | `b4633b4` | Pester: the profile's Windows `ssc default-shell` and `ssc restore` against this repository's `get.ps1`, not a stand-in | #103, once #102 is in its base |
 | `3ac9627` | Archive leaves out `docs/HANDOFF.md` and `research/`; the release build fails on contributor-only files or a missing `wsl/first-run.sh` | #62 (`research/` came with #36) |
 | `7705afd` | SECURITY.md: private vulnerability reporting is the one channel | #86 |
-| this commit | DECISIONS.md rows, this handoff | #106 |
+| `ce10e91` | DECISIONS.md rows, this handoff | #106 |
+| `c00e2ed` | `test_shell_switch`: type only once a line editor has the terminal (test only) | #91, if the maintainer takes it |
 
 **#103 against #102** (source review, then the Pester test above on a real
 Windows runner): the same state folder (`%LOCALAPPDATA%\Sexy Shell
@@ -75,12 +76,19 @@ configuration, `docs/HANDOFF.md`, `research/`. `tests/`, `.github/` and the
 docs stay as in v1.1.0 (the release build runs `tests/test_privacy.py` from
 the extracted archive).
 
-**Findings** (none above minor; each for its own PR, not changed here):
+**Findings** (none above minor; each for its own PR):
 
-- #91, minor: `test_shell_switch` (`from_pwsh_and_back`) timed out once on
-  macOS CI (run 47803423864): PSReadLine echoed the typed line, the Enter
-  never ran. A harness race (typed-ahead keys and cursor-position queries);
-  the profile and test are as on #103, where it passed. Watch for repeats.
+- #91, minor, test only: `test_shell_switch` failed in 3 of 4 macOS runs
+  on the candidate before `c00e2ed` (runs 47803423864, 47805491301 twice;
+  passed in 47806919499): three of its four tests, a different set in
+  each run (only the reload test never failed). It passed in all five
+  completed macOS runs on #91 and #103, whose profile and installer code are
+  the same as on the candidate. Each transcript shows a typed line that
+  PSReadLine echoed but never ran. Likely cause (inferred, not observed):
+  the line was typed while a starting pwsh still had the terminal in
+  canonical mode, so Enter arrived as a line feed (ICRNL). `c00e2ed` types
+  only once a line editor has taken the terminal out of canonical mode.
+  Result: pending (runs 47808707227 and 47808708825).
 - #95, nit: `tests/test_first_run.py` (Lint) fails with ShellCheck 0.9 and
   0.10 (Ubuntu 24.04's and Debian 13's packages): SC2015 (info) at
   `wsl/first-run.sh:242` on correct code. 0.11 (CI's Homebrew) passes.
@@ -272,6 +280,12 @@ on #98):
   on #95 at `c052d0f` and `06a1187`: Ubuntu and Debian, `powershell.exe`
   and `pwsh`, plus native PowerShell 7 on windows-2025 and windows-11-arm.
   The retry, adoption and restore changes are re-run there with each push.
+  On the candidate it passed at `22f0f92` (run 47803420197) and `7705afd`
+  (run 47805495401); later commits change only docs and a macOS/Linux test.
+- **CI on the candidate**: push CI fully green at `ce10e91` (run
+  47806919499), macOS Homebrew install, startup and restore included.
+  `c00e2ed`: the release test build (run 47808707227) and push CI (run
+  47808708825) are pending.
 - **Version matrix (chroot, official images)**: Ubuntu 26.04.1, Ubuntu
   24.04.5 and Debian 13 pass everything, adoption and restore included.
   Ubuntu 22.04.5 is not supported: its first run works, but SSC's installer
