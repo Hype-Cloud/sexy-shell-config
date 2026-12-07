@@ -117,6 +117,38 @@ Still to test on a physical Windows PC, with Windows Terminal installed:
    the Terminal's settings, it is kept.
 4. Adding the other environment later by running `get.ps1` again.
 
+## Virtualization off: UEFI guidance and restart (issues #89 and #90)
+
+Automated: Pester (simulated) for the virtualization state (enabled,
+disabled, unknown), the identity from the BIOS registry values (a PC from a
+manufacturer, a custom build with placeholder system fields, placeholders
+only, a missing key, a virtual machine), the entry-key hints, the search
+link's encoding, both confirmations, dry run, a session without a person,
+no UEFI, a failed or refused `shutdown.exe /r /fw /t 0`, a declined
+administrator prompt, a continuation that cannot be registered, an earlier
+continuation put back, and the check after the restart (no second offer).
+No hosted runner has virtualization off, UEFI to enter, or a restart.
+
+Still to test on a physical UEFI Windows PC with virtualization off (none of
+it is done):
+
+1. The guidance names the PC or motherboard correctly; the hint and the
+   search link fit it. Record the BIOS registry values and the model.
+2. Both confirmations, each declined once: nothing restarts, no RunOnce value.
+3. Both yes, as a standard user and as an administrator without elevation:
+   does `shutdown.exe /r /fw /t 0` need administrator rights? The PC
+   restarts into UEFI; open apps can still stop it.
+4. After enabling virtualization and signing in: the continuation opens a
+   visible console, says virtualization is on, and continues the WSL part
+   with the same release and distribution; PowerShell 7 is not set up again.
+   Also with a standard account (Microsoft documents cases where its RunOnce
+   does not run) and without network at sign-in.
+5. Signing in with virtualization still off: SSC says so, stops, and offers
+   no second restart; the next run asks again.
+6. A PC whose firmware refuses the request: the message, and the earlier
+   pending continuation (if any) still in place.
+7. Windows on ARM: whether the firmware has a virtualization setting at all.
+
 ## Debian (x86-64)
 
 - Supported and covered by the automated tests of the APT installation path.

@@ -189,6 +189,18 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
   use (more than one installed, or never opened), it changes nothing and
   says how to set it in the Terminal's settings. `-Restore` sets the earlier
   default back, unless you changed it since.
+- WSL2 needs hardware virtualization (Intel VT-x or AMD-V/SVM), which is
+  switched on in the PC's UEFI settings. When WSL is not installed yet and
+  Windows reports it off, SSC says how to get into UEFI: Windows' own way
+  (Settings, Recovery, Advanced startup), the usual key for Dell, HP, Lenovo,
+  ASUS and MSI PCs, and a Google search link for your PC or motherboard
+  model, built from its BIOS information (manufacturer and model only; it is
+  only shown). On a PC that starts with UEFI it can also restart straight
+  into the UEFI settings: it asks twice ("Restart into UEFI and continue SSC
+  after signing back in?", then "This PC will restart now. Have you saved
+  all your work?"), and continues the WSL part once after you sign in again.
+  If virtualization is still off then, it says so and stops, without a
+  second restart. SSC never changes firmware settings itself.
 - Options: `-DryRun` changes nothing, `-PowerShell` and `-Distribution NAME`
   choose without asking (both together: both), `-WithTools` adds jq, ripgrep, fd, bat and
   lazygit, and `-Restore` removes SSC's Windows changes (WinGet packages stay,

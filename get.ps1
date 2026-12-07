@@ -14,6 +14,8 @@
 #   - WSL itself, if missing (wsl.exe asks Windows for administrator rights;
 #     this script never runs elevated), a restart, and, if you agree, one
 #     automatic start of this script after you sign in again;
+#   - with virtualization off, a restart into the UEFI settings (two
+#     questions; shutdown.exe /r /fw, no forced close) and one continuation;
 #   - a new Ubuntu or Debian distribution, if you want one;
 #   - the missing packages for PowerShell 7, after one list of them;
 #   - after SSC is installed: the MesloLGS NF fonts for your account and a

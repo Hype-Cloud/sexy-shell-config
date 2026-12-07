@@ -58,7 +58,8 @@ and stop unless `GITHUB_ACTIONS` is `true` (a disposable hosted runner).
 - A real restart and the continuation running at sign-in (simulated only).
 - `wsl --install --no-distribution` on a Windows without WSL, and its UAC
   prompt: hosted runners already have WSL (simulated only).
-- A PC whose virtualization is off (simulated only).
+- A PC whose virtualization is off, and the restart into UEFI with its
+  continuation (simulated only; see TESTING.md, issues #89 and #90).
 - Windows Terminal loading the fragment: the runner has no Windows Terminal;
   the test checks the file, the font files and registry values, and the
   record.
