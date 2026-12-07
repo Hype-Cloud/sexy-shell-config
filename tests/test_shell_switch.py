@@ -38,10 +38,19 @@ class Terminal:
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 160, 0, 0))
         self.output = ""
 
-    def send(self, line):
+    def send(self, line, timeout=30):
         """Types LINE once the shell is waiting for input, as a person would:
-        typed ahead, PSReadLine's cursor questions mix with the keys."""
+        typed ahead, PSReadLine's cursor questions mix with the keys. Waiting
+        means quiet output and the terminal out of canonical mode, that is, a
+        line editor (ZLE, PSReadLine) has it. Typed while a starting pwsh
+        still leaves it canonical, Enter arrives as a line feed (ICRNL), which
+        PSReadLine does not take as Enter."""
         self.settle()
+        deadline = time.monotonic() + timeout
+        while termios.tcgetattr(self.fd)[3] & termios.ICANON:
+            if time.monotonic() > deadline:
+                raise AssertionError(f"no line editor took the terminal: {self.output[-2000:]!r}")
+            self.read(0.1)
         os.write(self.fd, line.encode() + b"\r")
 
     def settle(self, quiet=1.0, timeout=30):
