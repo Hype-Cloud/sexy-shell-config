@@ -376,8 +376,10 @@ everything is SSC's own.
   time (APM 0.39.4).
 - `.apm/skills/NAME/SKILL.md` holds the skills: `ssc-checks` (run the checks
   and report them), `ssc-platform-change` (what must agree when SSC supports
-  a new platform or package manager) and `ssc-release-prep` (prepare a release
-  up to the maintainer's approval). `apm install` copies them to
+  a new platform or package manager), `ssc-release-prep` (prepare a release
+  up to the maintainer's approval), `ssc-handoff` (checkpoint and resume work
+  with `docs/HANDOFF.md`) and `ssc-review` (an independent risk-based review,
+  #97). `apm install` copies them to
   `.claude/skills/` for Claude Code and `.agents/skills/` for Codex, and
   records their hashes in `apm.lock.yaml`.
 - Commit the sources, the generated files and the lockfile together; never
