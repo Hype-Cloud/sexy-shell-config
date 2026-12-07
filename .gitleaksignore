@@ -1,0 +1,4 @@
+# Findings that are not secrets, by gitleaks fingerprint. Each says why.
+# A fixed test token (hex digits in order) of the first-run handoff, #93;
+# replaced in the next commit, still in this commit's history.
+c052d0f1c3723553bb85b6ba0277a81235bffd3c:tests/test_first_run.py:generic-api-key:22
