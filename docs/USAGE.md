@@ -240,6 +240,19 @@ their usual meaning, and SSC tells you to type `exit` to go back.
   `pwsh` is not in `/etc/shells`; SSC does not edit that file, so use the
   terminal setting for PowerShell.
 
+#### SSC commands in PowerShell 7 on Windows
+
+| Command | What it does |
+|---|---|
+| `ssc update` | Runs the latest release's `get.ps1` for the PowerShell 7 part. Zsh in WSL is updated with `ssc update` in Zsh. |
+| `ssc restore` | After a yes, runs `get.ps1 -Restore -PowerShell` of the installed release. Only SSC's PowerShell 7 changes go; WSL, Zsh, the fonts, `profile.local.ps1` and the rest of your profile stay. |
+| `ssc default-shell [pwsh\|zsh [distribution]\|restore]` | Shows or chooses which of SSC's Windows Terminal profiles new tabs open (`get.ps1 -DefaultShell`). Only Windows Terminal's `defaultProfile` changes, after a backup, and `restore` sets the earlier one back unless you changed it since. |
+| `ssc shell zsh [distribution]` | Opens SSC's Zsh in that WSL distribution in this tab, after checking SSC is set up there. `exit` comes back to PowerShell. |
+
+Each command downloads that release's `get.ps1` from GitHub over HTTPS (the
+file the install command runs) and runs it only if it matches the release's
+`SHA256SUMS`.
+
 ### Everyday shortcuts
 
 - **Ctrl+R** searches your command history (fzf). Type a few letters, then

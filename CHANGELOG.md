@@ -108,6 +108,11 @@ computer is sent.
   administrator PowerShell 7 in a new window (Windows asks first), the
   prompt shows **ADMIN** when elevated, and tips list a few commands that
   need it (`sfc`, `DISM`) without ever running them.
+- On Windows, PowerShell 7's `ssc update`, `ssc restore` and `ssc
+  default-shell` work natively (#94): each runs the release's `get.ps1`,
+  checked against the release's `SHA256SUMS`. `ssc restore` removes only the
+  PowerShell 7 part, and `ssc shell zsh [distribution]` opens SSC's Zsh in
+  WSL in the same tab.
 - `ssc shell pwsh` and `ssc shell zsh` switch the current tab between Zsh and
   PowerShell 7 and back to the same shell, without stacking shells.
 - `ssc default-shell [pwsh|zsh|restore]` chooses the shell new Apple Terminal

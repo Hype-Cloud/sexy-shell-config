@@ -301,6 +301,13 @@ function global:Get-SscCommandRows {
         $rows += , @('ssc default-shell [pwsh|zsh|restore]', 'Show or choose the shell new terminal tabs start in', '')
         $rows += , @('ssc update [options]', 'Update SSC, or change a setting such as --no-powershell', '')
         $rows += , @('ssc restore', 'Restore your shell configuration from before SSC', '')
+    } elseif ($IsWindows) {
+        if (@(Get-SscWslDistributions).Count) {
+            $rows += , @('ssc shell zsh [distribution]', 'Zsh in WSL in this tab; exit comes back here', '')
+        }
+        $rows += , @('ssc default-shell [pwsh|zsh|restore]', 'Show or choose SSC''s profile for new Windows Terminal tabs', '')
+        $rows += , @('ssc update', 'Update SSC''s PowerShell 7 setup to the latest release', '')
+        $rows += , @('ssc restore', 'Remove SSC''s PowerShell 7 setup; WSL and Zsh stay', '')
     }
     if ($IsMacOS) { $rows += , @('ssc touch-id [on|off]', 'Use Touch ID for sudo, or stop using it', '') }
     $rows
@@ -586,20 +593,103 @@ function global:Edit-SscLocal {
     'Type ssc reload to use your changes.'
 }
 
+function global:Get-SscInstalledVersion {
+    # The release get.ps1 installed on Windows (a vX.Y.Z version), or ''.
+    $file = Join-Path $SscData 'version'
+    $version = if (Test-Path -LiteralPath $file) { "$(Get-Content -LiteralPath $file -TotalCount 1)".Trim() } else { '' }
+    if (ConvertTo-SscVersionKey $version) { $version } else { '' }
+}
+
+function global:Test-SscReleaseSum([byte[]]$Bytes, [string]$Sums, [string]$Name) {
+    # Whether BYTES have the SHA-256 that the release's SHA256SUMS lists for NAME.
+    $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
+    $line = "(?m)^([0-9a-f]{64}) [ *]$([regex]::Escape($Name))\r?$"
+    [bool]($Sums -match $line -and $Matches[1] -ceq $sha)
+}
+
+function global:Get-SscWindowsInstaller([string]$Version) {
+    # The release's get.ps1 (VERSION, else the latest release) for ssc update,
+    # restore and default-shell on Windows: the file the documented install
+    # runs, from GitHub over HTTPS, and run only if it matches the release's
+    # SHA256SUMS. Returns @{ Text; Version }, or nothing after an error.
+    $base = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/' + $(if ($Version) { "download/$Version" } else { 'latest/download' })
+    $client = [Net.Http.HttpClient]::new()
+    $client.Timeout = [TimeSpan]::FromSeconds(60)
+    try {
+        $bytes = $client.GetByteArrayAsync("$base/get.ps1").GetAwaiter().GetResult()
+        $sums = $client.GetStringAsync("$base/SHA256SUMS").GetAwaiter().GetResult()
+    } catch {
+        Write-Error "SSC: Could not download the SSC installer ($($_.Exception.InnerException.Message)). Check your internet connection and try again."
+        return
+    } finally { $client.Dispose() }
+    if (-not (Test-SscReleaseSum $bytes $sums 'get.ps1')) {
+        Write-Error 'SSC: The downloaded installer does not match the release''s SHA256SUMS, so it does not run.'
+        return
+    }
+    $text = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF)
+    $release = if ($text -match "(?m)^\s*\`$version = '(v[^']+)'") { $Matches[1] } else { '' }
+    @{ Text = $text; Version = $release }
+}
+
+function global:Invoke-SscWindowsInstaller([string]$Version, [hashtable]$Options) {
+    # Runs that get.ps1 with OPTIONS in this PowerShell, as irm | iex does.
+    $installer = Get-SscWindowsInstaller $Version
+    if (-not $installer) { $global:LASTEXITCODE = 1; return }
+    & ([scriptblock]::Create($installer.Text)) @Options
+}
+
+function global:Get-SscWslDistributions {
+    # The WSL distributions with SSC's Windows Terminal profile, from the
+    # record get.ps1 keeps: SSC installed Zsh there.
+    $record = Join-Path $SscData 'windows.json'
+    if (-not (Test-Path -LiteralPath $record)) { return }
+    try { $saved = Get-Content -Raw -LiteralPath $record | ConvertFrom-Json } catch { return }
+    foreach ($entry in @($saved.profiles)) {
+        try { $item = @((Get-Content -Raw -LiteralPath "$($entry.file)" | ConvertFrom-Json).profiles)[0] } catch { continue }
+        if ("$($item.commandline)" -match '^wsl\.exe --distribution ([A-Za-z0-9._-]+) ') { $Matches[1] }
+    }
+}
+
+function global:Enter-SscWslZsh([string]$Name) {
+    # ssc shell zsh on Windows: SSC's Zsh in WSL in this tab, as SSC's
+    # Terminal profile starts it; exit comes back to this PowerShell.
+    $names = @(Get-SscWslDistributions)
+    if (-not $names.Count) {
+        Write-Error 'ssc shell zsh: SSC is not installed in WSL. To install it, run get.ps1 (see INSTALLATION.md, Windows).'
+        return
+    }
+    if ($Name -and $names -notcontains $Name) {
+        Write-Error "ssc shell zsh: SSC is not installed in $Name. It is in: $($names -join ', ')."
+        return
+    }
+    if (-not $Name -and $names.Count -gt 1) {
+        Write-Error "ssc shell zsh: SSC is installed in $($names -join ' and '). Choose one, for example: ssc shell zsh $($names[0])"
+        return
+    }
+    if (-not $Name) { $Name = $names[0] }
+    $wsl = Get-SscTool 'wsl'
+    if (-not $wsl) { Write-Error 'ssc shell zsh: WSL is not available.'; return }
+    & $wsl.Source --distribution $Name --exec /bin/sh -c 'test -x /usr/bin/zsh && test -f "$HOME/.local/share/ssc/state.json"'
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "ssc shell zsh: SSC's Zsh is not set up in $Name any more. To install it again, run get.ps1 -Distribution $Name."
+        return
+    }
+    "Zsh in $Name. Type exit to come back to PowerShell."
+    & $wsl.Source --distribution $Name --cd '~' --exec /usr/bin/zsh -l
+}
+
 function global:Switch-SscShell {
     # ssc shell zsh|pwsh: this tab in Zsh or back in PowerShell 7, without
     # stacking shells. SSC returns only to a parent that it started this shell
     # from (SSC_SHELL_PARENT names it); otherwise it starts the other shell
     # from here, and its ssc shell pwsh comes back to this PowerShell.
-    if ($args.Count -ne 1 -or $args[0] -notin 'pwsh', 'zsh') {
-        Write-Error 'Usage: ssc shell zsh or ssc shell pwsh'
+    $most = if ($IsWindows -and $args.Count -and $args[0] -eq 'zsh') { 2 } else { 1 }
+    if ($args.Count -lt 1 -or $args.Count -gt $most -or $args[0] -notin 'pwsh', 'zsh') {
+        Write-Error $(if ($IsWindows) { 'Usage: ssc shell zsh [distribution] or ssc shell pwsh' } else { 'Usage: ssc shell zsh or ssc shell pwsh' })
         return
     }
     if ($args[0] -eq 'pwsh') { 'This tab is already in PowerShell 7.'; return }
-    if ($IsWindows) {
-        Write-Error 'ssc shell zsh: Zsh does not run in Windows itself. Open your WSL distribution instead.'
-        return
-    }
+    if ($IsWindows) { Enter-SscWslZsh $(if ($args.Count -eq 2) { [string]$args[1] }); return }
     $parent = (Get-Process -Id $PID).Parent
     $parentName = if ($parent) { $parent.ProcessName -replace '^-', '' } else { '' }
     if ($parentName -eq 'zsh' -and $env:SSC_SHELL_PARENT -eq "$($parent.Id)") { exit 0 }
@@ -624,7 +714,15 @@ function global:Switch-SscShell {
 function global:Invoke-SscDefaultShell {
     # ssc default-shell: the same script as in Zsh, so both share one record.
     if ($IsWindows) {
-        'SSC does not change Windows Terminal yet. In Windows Terminal: Settings > Startup > Default profile.'
+        # get.ps1 -DefaultShell of the installed release: one record with the setup.
+        $choice = if ($args.Count) { [string]$args[0] } else { 'show' }
+        if ($choice -notin 'show', 'pwsh', 'zsh', 'restore' -or $args.Count -gt 2 -or ($args.Count -eq 2 -and $choice -ne 'zsh')) {
+            Write-Error 'Usage: ssc default-shell [pwsh|zsh [distribution]|restore]'
+            return
+        }
+        $options = @{ DefaultShell = $choice }
+        if ($args.Count -eq 2) { $options.Distribution = [string]$args[1] }
+        Invoke-SscWindowsInstaller (Get-SscInstalledVersion) $options
         return
     }
     $script = Join-Path $HOME '.ssc-default-shell.sh'
@@ -658,7 +756,21 @@ function global:Invoke-SscUpdate {
     # ssc update: the latest release's get.sh, as in Zsh; with options, the
     # installer copy changes only those settings.
     if ($IsWindows) {
-        Write-Error 'On Windows, update SSC by running get.ps1 again (see INSTALLATION.md, Windows).'
+        # The latest release's get.ps1 for the PowerShell 7 part; Zsh in WSL
+        # is updated with ssc update in Zsh, as on Linux.
+        if ($args.Count) {
+            Write-Error 'On Windows, ssc update takes no options. For other choices, run get.ps1 with options (see INSTALLATION.md, Windows).'
+            return
+        }
+        $installer = Get-SscWindowsInstaller ''
+        if (-not $installer) { return }
+        $installed = Get-SscInstalledVersion
+        if ($installed -and (Test-SscNewer $installed $installer.Version)) {
+            "SSC $installed is newer than the latest release, $($installer.Version). Nothing was changed."
+            return
+        }
+        & ([scriptblock]::Create($installer.Text)) -PowerShell
+        if ($LASTEXITCODE -eq 0) { 'Open a new tab or type ssc reload to load the update. To update Zsh in WSL, run ssc update there.' }
         return
     }
     if ($args.Count -and $args[0] -in 'check', 'dismiss', 'notify') {
@@ -699,7 +811,11 @@ function global:Invoke-SscUpdate {
 function global:Invoke-SscRestore {
     # ssc restore: the installer's own restore, as in Zsh.
     if ($IsWindows) {
-        Write-Error 'On Windows, restore with get.ps1 -Restore (see INSTALLATION.md, Windows).'
+        # get.ps1 -Restore -PowerShell of the installed release: only what SSC
+        # changed for PowerShell 7; WSL, Zsh, the fonts and your own settings stay.
+        $answer = Read-Host 'Remove SSC''s PowerShell 7 setup on Windows? WSL, Zsh and profile.local.ps1 stay. [y/N]'
+        if ($answer -notin 'y', 'Y', 'yes', 'YES') { 'Canceled.'; return }
+        Invoke-SscWindowsInstaller (Get-SscInstalledVersion) @{ Restore = $true; PowerShell = $true }
         return
     }
     $installer = Get-SscInstaller

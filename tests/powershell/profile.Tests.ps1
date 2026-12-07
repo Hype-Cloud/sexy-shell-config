@@ -314,7 +314,11 @@ $SscTestResult.Aliases = @(ssc aliases)
         $help | Should -Match '(?m)^  docs +Go to Documents'
         ($run.Result.Bare -join "`n") | Should -Be $help
         if ($IsWindows) {
-            $help | Should -Not -Match 'ssc shell|ssc update|ssc restore|ssc default-shell|touch-id'
+            # Without SSC in WSL: no ssc shell zsh (#94).
+            $help | Should -Not -Match 'ssc shell|touch-id'
+            $help | Should -Match 'ssc default-shell'
+            $help | Should -Match 'ssc update +Update SSC''s PowerShell 7 setup'
+            $help | Should -Match 'ssc restore +Remove SSC''s PowerShell 7 setup; WSL and Zsh stay'
         } else {
             $help | Should -Match 'ssc default-shell'
             $help | Should -Match 'ssc update'
@@ -503,6 +507,82 @@ Describe 'Windows PowerShell 5.1' -Skip:(-not $IsWindows) {
         $count = & powershell.exe -NoProfile -NonInteractive -Command ". '$(Join-Path $Source 'profile.ps1')'; @(Get-Command ssc, ll -ErrorAction SilentlyContinue).Count"
         $LASTEXITCODE | Should -Be 0
         $count | Should -Be '0'
+    }
+}
+
+Describe 'Native Windows ssc update, restore, default-shell and shell zsh (#94)' {
+    It 'runs an installer only with the SHA-256 that SHA256SUMS lists for it' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$bytes = [Text.Encoding]::UTF8.GetBytes('Write-Host hi')
+$sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+$other = 'a' * 64
+$SscTestResult.Good = Test-SscReleaseSum $bytes "$other  get.sh`n$sha  get.ps1`n" 'get.ps1'
+$SscTestResult.Star = Test-SscReleaseSum $bytes "$sha *get.ps1`r`n" 'get.ps1'
+$SscTestResult.Wrong = Test-SscReleaseSum $bytes "$other  get.ps1`n" 'get.ps1'
+$SscTestResult.Missing = Test-SscReleaseSum $bytes "$sha  get.sh`n" 'get.ps1'
+$SscTestResult.Upper = Test-SscReleaseSum $bytes "$($sha.ToUpperInvariant())  get.ps1`n" 'get.ps1'
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Good | Should -BeTrue
+        $run.Result.Star | Should -BeTrue
+        $run.Result.Wrong | Should -BeFalse
+        $run.Result.Missing | Should -BeFalse
+        $run.Result.Upper | Should -BeFalse
+    }
+
+    It 'runs the release''s get.ps1: the latest to update, the installed one to restore and for default-shell' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        New-Item -ItemType Directory -Force $setup.Data | Out-Null
+        Set-Content -LiteralPath (Join-Path $setup.Data 'version') 'v1.2.0'
+        $run = Invoke-Profile $setup -After @'
+$global:SscCalls = @()
+function global:Get-SscWindowsInstaller([string]$Version) {
+    $global:SscCalls += "get $Version"
+    @{ Version = 'v1.3.0'; Text = 'param([switch]$PowerShell, [switch]$Restore, [string]$DefaultShell, [string]$Distribution) $global:SscCalls += "run $PowerShell $Restore [$DefaultShell] [$Distribution]"; $global:LASTEXITCODE = 0' }
+}
+function global:Read-Host { 'y' }
+$null = ssc update
+$null = ssc restore
+ssc default-shell zsh Debian
+ssc default-shell
+$SscTestResult.Calls = $global:SscCalls
+Set-Content -LiteralPath (Join-Path $SscData 'version') 'v9.0.0'
+$global:SscCalls = @()
+$SscTestResult.Newer = @(ssc update) -join ' '
+$SscTestResult.NewerCalls = $global:SscCalls
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Calls | Should -Be @(
+            'get ', 'run True False [] []',
+            'get v1.2.0', 'run True True [] []',
+            'get v1.2.0', 'run False False [zsh] [Debian]',
+            'get v1.2.0', 'run False False [show] []')
+        $run.Result.Newer | Should -Match 'SSC v9\.0\.0 is newer than the latest release, v1\.3\.0\. Nothing was changed\.'
+        $run.Result.NewerCalls | Should -Be @('get ')
+    }
+
+    It 'ssc shell zsh opens SSC''s Zsh in the WSL distribution that has it' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        $fragment = Join-Path $setup.Data 'debian.json'
+        New-Item -ItemType Directory -Force $setup.Data | Out-Null
+        Set-Content -LiteralPath $fragment '{ "profiles": [ { "name": "Sexy Shell Config - Debian", "commandline": "wsl.exe --distribution Debian --cd ~ --exec /usr/bin/zsh -l" } ] }'
+        @{ profiles = @(@{ file = $fragment; sha256 = '' }) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $setup.Data 'windows.json')
+        $log = Join-Path $setup.Data 'wsl.log'
+        $fake = Join-Path $setup.Data 'wsl.ps1'
+        Set-Content -LiteralPath $fake "Add-Content -LiteralPath '$log' (`$args -join ' '); `$global:LASTEXITCODE = 0"
+        $run = Invoke-Profile $setup -After @"
+function global:Get-SscTool([string]`$Name) { if (`$Name -eq 'wsl') { [pscustomobject]@{ Source = '$fake' } } }
+`$SscTestResult.Help = @(ssc help) -join "``n"
+`$SscTestResult.Out = @(ssc shell zsh) -join ' '
+ssc shell zsh Ubuntu 2>`$null
+"@
+        $run.Result.Help | Should -Match 'ssc shell zsh \[distribution\]'
+        $run.Result.Out | Should -Match 'Zsh in Debian\. Type exit to come back to PowerShell\.'
+        $calls = @(Get-Content -LiteralPath $log)
+        $calls.Count | Should -Be 2
+        $calls[0] | Should -Match '^--distribution Debian --exec /bin/sh -c test -x /usr/bin/zsh'
+        $calls[1] | Should -Be '--distribution Debian --cd ~ --exec /usr/bin/zsh -l'
     }
 }
 
