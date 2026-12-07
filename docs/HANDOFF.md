@@ -5,7 +5,7 @@ session or another contributor. Update it at every checkpoint (a pushed
 commit, a decision, a test result). Facts about how things work belong in
 the linked documents; this file says where the work stands.
 
-Last updated: 2026-12-07.
+Last updated: 2026-12-07 (overnight autonomous session).
 
 ## Branches and pull requests
 
@@ -18,6 +18,8 @@ The stack, oldest first. Each PR targets the one before it.
 | #95 | `claude/sharp-ride-ruwi1i` | `release/windows-beta` | draft | #93: first run of a new WSL distribution |
 | #98 | `claude/windows-setup-choices` | `claude/sharp-ride-ruwi1i` | draft | #6: three setups, opt-in default Terminal profile |
 | #100 | `claude/windows-firmware` | `claude/windows-setup-choices` | draft | #89, #90: UEFI guidance, restart into UEFI and continuation |
+| #102 | `claude/windows-scoped-restore` | `claude/windows-firmware` | draft | #94 (get.ps1 part): `-Restore -PowerShell` |
+| #103 | `claude/pwsh-parity-94` | `feature/pwsh-parity-88` (#91, unchanged) | draft | #94 (profile part): `admin`, `myip`, `ec`, full name, live tips, ADMIN prompt |
 | #91 | (its own) | | open, head `fad2f4f`, 12 CI jobs green | PowerShell parity. **Leave untouched**: the maintainer tests it on Apple Silicon |
 
 v1.2.0 is paused. Nothing is merged, tagged or released from this work.
@@ -108,6 +110,21 @@ on #98):
   virtualization first; still off stops, and no second offer in that run.
 - Per-model menu paths from #92 are not used (outside #89).
 
+**#94, PowerShell parity** (decisions in #96), in two draft PRs:
+
+- #102 (`get.ps1`, on this stack): `-Restore -PowerShell` removes only the
+  PowerShell 7 target and keeps the Zsh fragments, the Terminal default,
+  the fonts and a pending continuation in the record.
+- #103 (profile, stacked on #91's branch without changing it): `ec`,
+  `sexy-shell-config`, `gp` (only where PowerShell's alias is gone),
+  `myip` (api.ipify.org only when run, 5 s, IPv4 checked), Windows
+  `admin` (RunAs in a new window, folder via `pwsh -WorkingDirectory`), an
+  ADMIN/ROOT theme segment, and tips from PSReadLine's live bindings with
+  native and Windows-only administrator examples.
+- Not done (blocked or deferred, see "Maintainer decisions"): Windows
+  `ssc update`/`ssc restore` dispatch, Windows `ssc default-shell`,
+  Windows-to-WSL `ssc shell zsh`, gsudo (#67), lazy PSFzf.
+
 ## Verification, by kind
 
 - **Source review**: WSL's OOBE and `DefaultUid` handling (microsoft/WSL
@@ -160,6 +177,14 @@ on #98):
   shell kept and restored unless the user changed it since; the installation
   summary says what happened. Done in #95 (see "Done").
 
+- **Open, needs the maintainer:** how #103 lands. It extends #91's
+  profile, so it targets #91's branch. Retarget it after #91 merges, or
+  fold it into #91. Windows `ssc update`, `ssc restore` and
+  `default-shell` need the profile to call `get.ps1`'s operations (#98's
+  `defaultProfile`, #102's scope). That means a way to get and verify the
+  pinned `get.ps1` from the profile, which is a design decision across
+  #91 and this stack.
+
 ## Manual tests still required (a real Windows PC)
 
 The list is in [docs/TESTING.md](TESTING.md), "First run of a new WSL
@@ -169,16 +194,13 @@ done; nothing here counts as hardware validation.
 
 ## Next steps
 
-1. Read CI for #98 and #100 (Pester in the `ci.yml` windows job; label
-   `windows-integration` on #98 for the real WSL2 run) and fix failures.
-   #95: all jobs green at `7a5df4c`; leave it unless new evidence appears.
-2. Post the #97 scenario mapping and results on #97 and #98.
-3. #94 (PowerShell parity, decisions in #96): it extends the PowerShell
-   profile and `ssc` dispatcher that live in #91, which stays untouched.
-   Work that does not need #91's profile (for example the shared
-   `defaultProfile` operation in `get.ps1`) can go on this stack; the rest
-   waits for #91 or a maintainer decision on stacking on it.
-4. Keep the #72 release gates; v1.2.0 stays paused.
+1. CI: #98 and #100 passed Pester at `9aeb656` and `a537628` (244 tests,
+   PowerShell 7 and 5.1). Read #102 and #103 (profile tests in the
+   `powershell` jobs) and fix failures. #95 is green at `7a5df4c`.
+2. #97: the pilot record is posted on #97 (scenario mapping). Mutation
+   spot checks still need a session where Pester can run locally.
+3. Release preparation (#62/#72): review, without changing the gates.
+4. Keep v1.2.0 paused; no merges, tags or releases.
 
 ## Links
 
