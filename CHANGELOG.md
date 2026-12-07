@@ -21,9 +21,20 @@ never elevated itself, on Windows on x64 and ARM64.
   which stays the only code that configures Zsh. It asks before each change:
   WSL itself (`wsl.exe` asks for administrator rights), a Ubuntu or Debian
   distribution, one automatic continuation after a restart, the MesloLGS NF
-  fonts and a Windows Terminal profile. A new distribution is opened once so
-  you create your Linux user; `get.sh` is checked by its SHA-256 before it
-  runs. `get.ps1 -DryRun` changes nothing.
+  fonts and a Windows Terminal profile. `get.sh` is checked by its SHA-256
+  before it runs. `get.ps1 -DryRun` changes nothing.
+- A new Ubuntu or Debian distribution goes from download to SSC's Zsh in one
+  run (#93): SSC prepares it as root before your account exists (system
+  check, curl), its own first-run setup asks for your user name and password,
+  and SSC continues by itself as that account, with no Linux command to type.
+  Zsh then becomes that new account's login shell, and the summary says so
+  (`chsh -s /bin/bash` undoes it; a restore through the Windows installer
+  gives the earlier shell back unless it was changed since). Only the account
+  created in SSC's own first run is changed, once; an interrupted run is
+  finished by the next. Nothing in the distribution's own setup is changed or
+  skipped; SSC's one-shot file in `/etc/profile.d` (one per run) acts only in
+  the session SSC started and is removed right after. SSC's Windows Terminal profile starts
+  Zsh also in distributions that keep another login shell.
 - `get.ps1 -Restore` undoes only these Windows parts, and only what SSC
   recorded as its own: a font or Terminal profile that was there before SSC,
   or that changed since, stays. Inside Linux, `ssc restore` applies as usual.

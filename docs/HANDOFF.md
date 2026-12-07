@@ -1,0 +1,145 @@
+# Development handoff: the Windows installer
+
+The state of the Windows installer work, for whoever continues it: a later
+session or another contributor. Update it at every checkpoint (a pushed
+commit, a decision, a test result). Facts about how things work belong in
+the linked documents; this file says where the work stands.
+
+Last updated: 2026-12-07.
+
+## Branches and pull requests
+
+The stack, oldest first. Each PR targets the one before it.
+
+| PR | Branch | Base | State | What |
+| --- | --- | --- | --- | --- |
+| #62 | `release/v1.2.0-prep` | `main` | open | v1.2.0 integration candidate |
+| #87 | `release/windows-beta` | `release/v1.2.0-prep` | draft | Windows publishing (`get.ps1` in the release) |
+| #95 | `claude/sharp-ride-ruwi1i` | `release/windows-beta` | draft | #93: first run of a new WSL distribution |
+| #91 | (its own) | | open, head `fad2f4f`, 12 CI jobs green | PowerShell parity. **Leave untouched**: the maintainer tests it on Apple Silicon |
+
+v1.2.0 is paused. Nothing is merged, tagged or released from this work.
+
+## Done
+
+**#93, first run of a new WSL distribution** (on `claude/sharp-ride-ruwi1i`):
+
+- `wsl/first-run.sh` (POSIX sh, run as root by `get.ps1` through
+  `wsl --user root --exec sh -s`): `prepare` checks for Ubuntu or Debian,
+  installs curl and CA certificates when missing, and writes a token-scoped,
+  one-shot `/etc/profile.d` handoff. `finish` removes it. `login-shell` makes
+  Zsh the login shell of the account SSC watched being created.
+- `get.ps1`: offers a first run only where WSL's `RunOOBE` is still 1. It
+  prepares as root, runs the vendor's own OOBE unchanged (`wsl -d NAME`, with
+  the token in `WSLENV`), always runs `finish`, and installs SSC as the new
+  account. It then changes the login shell. The Terminal fragment starts
+  `zsh -l`.
+- The installer reads no prompt text: it acts on registry values, exit
+  codes, `os-release` and UIDs, so a reworded or translated OOBE changes
+  nothing.
+- Tests:
+  - `tests/test_first_run.py` (fake root, real shells)
+  - Pester in `get.Tests.ps1` and `native.Tests.ps1` (simulated WSL)
+  - `Test-WslIntegration.ps1` steps for the real WSL2 workflow
+  - `tests/test_pty_driver.py` for the bounded research harness
+- Retry and ownership (maintainer's completion list for #93): one
+  root-owned state file in the distribution
+  (`/var/lib/sexy-shell-config/wsl-first-run`) holds the accounts at
+  `prepare`, the adopted account and the login-shell decision with the shell
+  it replaced. `get.ps1` decides from it, not from its own run, so an
+  interrupted first run is finished by the next run. The handoff is one file
+  per run (`00-ssc-first-run-TOKEN.sh`); leftovers are swept once the account
+  exists. A restore through `get.ps1` gives the earlier shell back unless it
+  was changed since; `ssc restore` inside Linux says how. The summary has a
+  "Login shell:" line.
+- Test harnesses are bounded: `research/wsl-first-run/tools/pty_driver.py`
+  and `tests/windows/ConsoleDriver.psm1`. Each has total, per-step or idle
+  limits, names the prompt it waited for and the last line when it stops,
+  and kills the process group or tree. Direct `wsl.exe` calls in the
+  integration script are bounded too.
+- Docs: architecture diagram and rows, INSTALLATION, ARCHITECTURE, TESTING
+  matrix, CHANGELOG, and
+  [research/wsl-first-run/README.md](../research/wsl-first-run/README.md),
+  which holds the sources, experiments and decisions.
+
+## Verification, by kind
+
+- **Source review**: WSL's OOBE and `DefaultUid` handling (microsoft/WSL
+  `b2145a3`), Ubuntu's `wsl-setup`, Debian's `oobe.sh`. Details and line
+  references are in the research README.
+- **Automated, here**:
+  - `tests/test_first_run.py` and `tests/test_pty_driver.py` pass.
+  - The full suite fails exactly the same 68 tests as the base commit (this
+    container has no Zsh), so nothing regressed.
+  - `shellcheck` is clean, and the PowerShell files are ASCII-only.
+  - Pester was not run here (no PowerShell 7 in the container); the
+    `ci.yml` windows job runs it.
+- **Chroot (official images, not WSL)**: the whole sequence passes on the
+  official Ubuntu 26.04.1 and Debian 13 `.wsl` images:
+  1. `prepare` as root
+  2. the vendor OOBE, answered for a throwaway account
+  3. the handoff
+  4. `get.ps1`'s exact Linux command
+  5. `login-shell`
+  6. the ordinary login session as SSC Zsh
+
+  It passed twice, the second time on freshly extracted images with the
+  bounded harness.
+- **Real WSL2 (hosted runner)**: the windows-integration workflow passed
+  on #95 at `c052d0f` and `06a1187`: Ubuntu and Debian, `powershell.exe`
+  and `pwsh`, plus native PowerShell 7 on windows-2025 and windows-11-arm.
+  The retry, adoption and restore changes are re-run there with each push.
+- **Version matrix (chroot, official images)**: Ubuntu 26.04.1, Ubuntu
+  24.04.5 and Debian 13 pass everything, adoption and restore included.
+  Ubuntu 22.04.5 is not supported: its first run works, but SSC's installer
+  stops (no `eza` package), and the login shell stays Bash.
+- **Physical hardware**: not run. See below.
+
+## Maintainer decisions
+
+- Taken (task brief): no custom images or forks; Arch deferred to v1.4.0
+  (#39); no password automation (#93); Fedora and openSUSE parity not
+  required; #91 left alone; no merges or releases.
+- **Confirmed 2026-12-07:** SSC otherwise never changes a login shell. This
+  work makes one exception: the account SSC watched being created in a
+  distribution SSC installed. Only Bash or sh is replaced, and the change is
+  reversible with `chsh -s /bin/bash`. It is needed so that the first
+  ordinary terminal after the install is SSC Zsh (#93's goal). Limits set
+  by the maintainer: never an existing initialized account; the original
+  shell kept and restored unless the user changed it since; the installation
+  summary says what happened. Done in #95 (see "Done").
+
+## Manual tests still required (a real Windows PC)
+
+The list is in [docs/TESTING.md](TESTING.md), "First run of a new WSL
+distribution": fresh install, interruptions at each stage, two runs at once,
+restore, an existing account, a non-English display language. None of it is
+done; nothing here counts as hardware validation.
+
+## Next steps
+
+1. Draft PR #95 is open with the `windows-integration` label. Read its
+   Pester (`ci.yml`) and real-WSL2 (`windows-integration.yml`) results, then
+   fix any failures.
+2. #6: the three setup choices (Zsh + PowerShell recommended, PowerShell
+   only, Zsh only). PowerShell is configured first and kept across WSL
+   failures and restarts. Make SSC Zsh the default Windows Terminal profile
+   only after success and explicit consent, with backup and restore. Use a
+   branch stacked on this one; ask before creating another branch name.
+3. #89 and #90: firmware guidance and restart recovery, reusing #92's
+   research. Cover:
+   - the virtualization state (enabled, disabled or unknown)
+   - UEFI hints from the BIOS registry values
+   - `shutdown /r /fw` after two confirmations
+   - resuming after the firmware restart
+4. Keep the #72 release gates; v1.2.0 stays paused.
+
+## Links
+
+- Issues: #6 (setup choices), #39 (Arch, v1.4.0), #72 (release gates),
+  #89 and #90 (firmware, restart recovery), #92 (firmware research),
+  #93 (first run).
+- [research/wsl-first-run/README.md](../research/wsl-first-run/README.md),
+  [docs/TESTING.md](TESTING.md),
+  [docs/architecture/platform-and-dependencies.md](architecture/platform-and-dependencies.md),
+  [tests/windows/README.md](../tests/windows/README.md).

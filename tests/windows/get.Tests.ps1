@@ -189,12 +189,219 @@ Describe 'Install-NewDistro (simulated failures)' {
     }
 }
 
-Describe 'Initialize-Distro (simulated cancellation)' {
-    It 'reports no user when the first-run setup is left without one' {
+Describe 'First run of a new distribution (#93, simulated WSL)' {
+    BeforeEach {
         Mock Write-Host { }
-        Mock Invoke-NativeConsole { 0 }
+        Mock Get-SscArchive { 'C:\ssc-test\ssc-v9.9.9' }
+        $script:calls = [Collections.Generic.List[object]]::new()
+        $script:savedWslEnv = $env:WSLENV
+        $env:WSLENV = 'BASH_ENV/p'
+        Remove-Item Env:SSC_FIRST_RUN -ErrorAction SilentlyContinue
+        # Each wsl.exe call with what WSL would see: arguments, script on stdin, environment.
+        Mock Invoke-NativeConsole {
+            $script:calls.Add([pscustomobject]@{ Args = @($ArgumentList); Input = $InputFile; Token = $env:SSC_FIRST_RUN; WslEnv = $env:WSLENV })
+            $first = @($ArgumentList)
+            if ($first -contains 'prepare') { return $script:prepareCode }
+            if ($first -contains 'finish') { return 0 }
+            if ($first -contains 'adopt') { return $script:adoptCode }
+            if ($first.Count -eq 2) { if ($script:oobeThrows) { throw 'console closed' }; return 0 }
+            return 0
+        }
+        $script:prepareCode = 0
+        $script:adoptCode = 0
+        $script:oobeThrows = $false
+    }
+    AfterEach { $env:WSLENV = $script:savedWslEnv }
+
+    It 'prepares as root before the account exists, runs the distribution''s own setup, then removes the handoff' {
+        Mock Get-WslDefaultUid { 1000 }
+        Initialize-Distro 'wsl.exe' 'Debian' | Should -Be 'ready'
+        $calls.Count | Should -Be 4
+        $prepare, $oobe, $finish, $adopt = $calls
+        $script = 'C:\ssc-test\ssc-v9.9.9\wsl\first-run.sh'
+        # 1. As root, with --exec: WSL does not start the distribution's setup for a command.
+        ($prepare.Args[0..7] -join ' ') | Should -BeExactly '--distribution Debian --user root --exec sh -s --'
+        $prepare.Args[8] | Should -BeExactly 'prepare'
+        $token = $prepare.Args[9]
+        $token | Should -Match '^[0-9a-f]{32}$'
+        $prepare.Input | Should -BeExactly $script
+        # 2. A plain session, the only kind WSL runs the setup for; the token reaches Linux through WSLENV.
+        ($oobe.Args -join ' ') | Should -BeExactly '--distribution Debian'
+        $oobe.Input | Should -BeNullOrEmpty
+        $oobe.Token | Should -BeExactly $token
+        $oobe.WslEnv | Should -BeExactly 'BASH_ENV/p:SSC_FIRST_RUN'
+        # 3. This run's handoff removed again as root.
+        ($finish.Args -join ' ') | Should -BeExactly "--distribution Debian --user root --exec sh -s -- finish $token"
+        $finish.Input | Should -BeExactly $script
+        $finish.Token | Should -BeNullOrEmpty
+        # 4. The account the setup created noted as the one SSC set up.
+        ($adopt.Args -join ' ') | Should -BeExactly '--distribution Debian --user root --exec sh -s -- adopt 1000'
+        $adopt.Input | Should -BeExactly $script
+        # The caller's environment is as before.
+        $env:WSLENV | Should -BeExactly 'BASH_ENV/p'
+        $env:SSC_FIRST_RUN | Should -BeNullOrEmpty
+    }
+    It 'uses a new token each run' {
+        Mock Get-WslDefaultUid { 1000 }
+        [void](Initialize-Distro 'wsl.exe' 'Debian')
+        [void](Initialize-Distro 'wsl.exe' 'Debian')
+        $calls[0].Args[8] | Should -BeExactly 'prepare'
+        $calls[4].Args[8] | Should -BeExactly 'prepare'
+        $calls[0].Args[9] | Should -Not -Be $calls[4].Args[9]
+    }
+    It 'sets WSLENV on its own when it was empty' {
+        $env:WSLENV = $null
+        Mock Get-WslDefaultUid { 1000 }
+        [void](Initialize-Distro 'wsl.exe' 'Ubuntu')
+        $calls[1].WslEnv | Should -BeExactly 'SSC_FIRST_RUN'
+        $env:WSLENV | Should -BeNullOrEmpty
+    }
+    It 'reports no user when the setup is left without an account, after removing the handoff' {
         Mock Get-WslDefaultUid { 0 }
-        Initialize-Distro 'wsl.exe' 'Debian' | Should -BeFalse
+        Initialize-Distro 'wsl.exe' 'Debian' | Should -Be 'no-user'
+        @($calls | Where-Object { $_.Args -contains 'finish' }).Count | Should -Be 1
+        @($calls | Where-Object { $_.Args -contains 'adopt' }).Count | Should -Be 0
+    }
+    It 'goes on when the account cannot be noted, and says its login shell stays' {
+        Mock Get-WslDefaultUid { 1000 }
+        $script:adoptCode = 5
+        Initialize-Distro 'wsl.exe' 'Debian' | Should -Be 'ready'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'leaves its login shell as it is' }
+    }
+    It 'removes the handoff also when the console session fails' {
+        $script:oobeThrows = $true
+        Mock Get-WslDefaultUid { 0 }
+        { Initialize-Distro 'wsl.exe' 'Debian' } | Should -Throw
+        @($calls | Where-Object { $_.Args -contains 'finish' }).Count | Should -Be 1
+        $env:WSLENV | Should -BeExactly 'BASH_ENV/p'
+        $env:SSC_FIRST_RUN | Should -BeNullOrEmpty
+    }
+    It 'stops before the setup when the system is not Ubuntu or Debian' {
+        $script:prepareCode = 3
+        Initialize-Distro 'wsl.exe' 'Fedora' | Should -Be 'unsupported'
+        @($calls | Where-Object { $_.Args.Count -eq 2 }).Count | Should -Be 0
+    }
+    It 'stops before the setup when the preparation fails (no network), and cleans up' {
+        $script:prepareCode = 1
+        Initialize-Distro 'wsl.exe' 'Debian' | Should -Be 'failed'
+        @($calls | Where-Object { $_.Args.Count -eq 2 }).Count | Should -Be 0
+        @($calls | Where-Object { $_.Args -contains 'finish' }).Count | Should -Be 1
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'Debian stays installed and SSC continues where it stopped' }
+    }
+}
+
+Describe 'Zsh as login shell of an account SSC set up (#93, simulated WSL)' {
+    BeforeEach {
+        Mock Write-Host { }
+        Mock Get-SscArchive { 'C:\ssc-test\ssc-v9.9.9' }
+        Mock Get-WslDefaultUid { 1000 }
+    }
+    It 'changes it as root for the default user, confirms it as that user and says what it was' {
+        Mock Invoke-NativeConsole { 0 }
+        Mock Invoke-WslText { @{ Code = 0; Lines = @('uid=1000', 'shell=/usr/bin/zsh', 'home=own', 'decision=changed /bin/bash /usr/bin/zsh') } }
+        $note = Set-WslLoginShell 'wsl.exe' 'Ubuntu'
+        $note.Status | Should -Be 'changed'
+        $note.Text | Should -Match 'it was /bin/bash'
+        $note.Text | Should -Match 'SSC changed only this new account'
+        $note.Text | Should -Match 'chsh -s /bin/bash'
+        Should -Invoke Invoke-NativeConsole -Times 1 -Exactly -ParameterFilter {
+            ($ArgumentList -join ' ') -eq '--distribution Ubuntu --user root --exec sh -s -- login-shell 1000' -and $InputFile -like '*\wsl\first-run.sh'
+        }
+    }
+    It 'says so when Zsh already was its login shell' {
+        Mock Invoke-NativeConsole { 0 }
+        Mock Invoke-WslText { @{ Code = 0; Lines = @('uid=1000', 'shell=/usr/bin/zsh', 'home=own', 'decision=unchanged') } }
+        (Set-WslLoginShell 'wsl.exe' 'Ubuntu').Status | Should -Be 'already'
+    }
+    It 'reports a shell it could not confirm' {
+        Mock Invoke-NativeConsole { 0 }
+        Mock Invoke-WslText { @{ Code = 0; Lines = @('uid=1000', 'shell=/bin/bash', 'home=own') } }
+        (Set-WslLoginShell 'wsl.exe' 'Ubuntu').Text | Should -Match 'could not confirm'
+    }
+    It 'leaves an account''s own login shell' {
+        Mock Invoke-NativeConsole { 4 }
+        (Set-WslLoginShell 'wsl.exe' 'Ubuntu').Text | Should -Match 'has a login shell of its own'
+    }
+    It 'says nothing for an account SSC did not see created' {
+        Mock Invoke-NativeConsole { 5 }
+        Mock Invoke-WslText { throw 'not asked' }
+        $note = Set-WslLoginShell 'wsl.exe' 'Ubuntu'
+        $note.Status | Should -Be 'skipped'
+        $note.Text | Should -BeNullOrEmpty
+    }
+    It 'says nothing when it was decided in an earlier run' {
+        Mock Invoke-NativeConsole { 6 }
+        Mock Invoke-WslText { throw 'not asked' }
+        $note = Set-WslLoginShell 'wsl.exe' 'Ubuntu'
+        $note.Status | Should -Be 'decided'
+        $note.Text | Should -BeNullOrEmpty
+    }
+    It 'never touches root' {
+        Mock Get-WslDefaultUid { 0 }
+        Mock Invoke-NativeConsole { 0 }
+        (Set-WslLoginShell 'wsl.exe' 'Ubuntu').Text | Should -Match 'could not tell'
+        Should -Invoke Invoke-NativeConsole -Times 0 -Exactly
+    }
+    It 'gives the earlier login shell back after a restore' {
+        Mock Invoke-NativeConsole { 0 }
+        Restore-WslLoginShell 'wsl.exe' 'Ubuntu'
+        Should -Invoke Invoke-NativeConsole -Times 1 -Exactly -ParameterFilter {
+            ($ArgumentList -join ' ') -eq '--distribution Ubuntu --user root --exec sh -s -- restore-login-shell 1000'
+        }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'from before SSC again' }
+    }
+    It 'leaves a login shell that was changed after SSC set Zsh' {
+        Mock Invoke-NativeConsole { 4 }
+        Restore-WslLoginShell 'wsl.exe' 'Ubuntu'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'was changed after SSC set Zsh' }
+    }
+    It 'says how to do it by hand when the restore fails' {
+        Mock Invoke-NativeConsole { 1 }
+        Restore-WslLoginShell 'wsl.exe' 'Ubuntu'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'could not give your account.*chsh -s /bin/bash' }
+    }
+    It 'says nothing when there is nothing to restore' {
+        Mock Invoke-NativeConsole { 6 }
+        Restore-WslLoginShell 'wsl.exe' 'Ubuntu'
+        Should -Invoke Write-Host -Times 0 -Exactly
+    }
+}
+
+Describe 'A first run that was interrupted finishes in a later run (#93, simulated WSL)' {
+    BeforeEach {
+        Mock Write-Host { }
+        $script:supportedIds = @('ubuntu', 'debian')
+        $script:getSha256 = 'a' * 64
+        # The account exists now (WSL reports it as the default user), so the
+        # distribution is a plain 'check' in this run: no first run here.
+        Mock Get-WslDetails { @{ id = 'ubuntu'; curl = 'yes' } }
+        Mock Invoke-NativeConsole { $script:getShCode }
+        Mock Invoke-WslText { @{ Code = 0; Lines = @() } }
+        Mock Set-WslLoginShell { New-LoginShellNote 'changed' 'Zsh is now the login shell (test).' }
+        Mock Restore-WslLoginShell { }
+        $script:getShCode = 0
+    }
+    It 'still makes Zsh the login shell when SSC''s first run of the distribution was before this run' {
+        Mock Test-SscFirstRun { $true }
+        $result = Install-WslTarget 'wsl.exe' ([pscustomobject]@{ Name = 'Ubuntu'; Action = 'check' })
+        $result.Installed | Should -BeTrue
+        Should -Invoke Set-WslLoginShell -Times 1 -Exactly
+        $result.LoginShell | Should -Be 'Zsh is now the login shell (test).'
+    }
+    It 'never asks for the login shell of a distribution SSC did not set up' {
+        Mock Test-SscFirstRun { $false }
+        $result = Install-WslTarget 'wsl.exe' ([pscustomobject]@{ Name = 'mine'; Action = 'check' })
+        $result.Installed | Should -BeTrue
+        Should -Invoke Set-WslLoginShell -Times 0 -Exactly
+        $result.LoginShell | Should -BeNullOrEmpty
+    }
+    It 'gives the login shell back when SSC is restored in such a distribution' {
+        Mock Test-SscFirstRun { $true }
+        $script:getShCode = 80
+        $result = Install-WslTarget 'wsl.exe' ([pscustomobject]@{ Name = 'Ubuntu'; Action = 'check' })
+        $result.Status | Should -Be 'restored'
+        Should -Invoke Restore-WslLoginShell -Times 1 -Exactly
+        Should -Invoke Set-WslLoginShell -Times 0 -Exactly
     }
 }
 
@@ -243,6 +450,9 @@ Describe 'Windows Terminal fragment and -Restore (simulated folders)' {
         $first.profiles[0].guid | Should -Be $again.profiles[0].guid
         $first.profiles[0].guid | Should -Not -Be $other.profiles[0].guid
         @($first.profiles[0].PSObject.Properties.Name) | Sort-Object | Should -Be @('commandline', 'font', 'guid', 'name')
+    }
+    It 'starts SSC''s Zsh, also where the login shell is another one' {
+        (Get-TerminalFragment 'Ubuntu' | ConvertFrom-Json).profiles[0].commandline | Should -BeExactly 'wsl.exe --distribution Ubuntu --cd ~ --exec /usr/bin/zsh -l'
     }
     It 'removes only what the record lists, and keeps the files of others' {
         $record = @{ fonts = @(); profiles = @() }
@@ -293,9 +503,12 @@ Describe 'Ownership of the Windows changes (audit SSC-A02, simulated folders)' {
         $meslo = Join-Path $archiveRoot "ssc-$version\fonts\meslo"
         New-Item -ItemType Directory -Force $meslo | Out-Null
         Set-Content (Join-Path $meslo 'MesloLGS NF Regular.ttf') 'ssc font'
-        # get.ps1 unpacks the fonts and the PowerShell profile together, once per run.
+        # get.ps1 unpacks the fonts, the PowerShell profile and wsl/ together, once per run.
         New-Item -ItemType Directory -Force (Join-Path $archiveRoot "ssc-$version\config\powershell") | Out-Null
         Set-Content (Join-Path $archiveRoot "ssc-$version\config\powershell\profile.ps1") '# SSC profile'
+        # And the first-run script for new WSL distributions (#93).
+        New-Item -ItemType Directory -Force (Join-Path $archiveRoot "ssc-$version\wsl") | Out-Null
+        Set-Content (Join-Path $archiveRoot "ssc-$version\wsl\first-run.sh") '#!/bin/sh'
         $script:runCache = @{ Archive = $null; Temp = $null }
         $script:archive = Join-Path $archiveRoot 'ssc.tar.gz'
         & (Join-Path $env:SystemRoot 'System32\tar.exe') -czf $archive -C $archiveRoot "ssc-$version"
