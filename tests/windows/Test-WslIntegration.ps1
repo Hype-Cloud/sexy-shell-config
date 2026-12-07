@@ -131,7 +131,9 @@ $fresh = Run-GetPs1 'Fresh install' @(
     @{ Expect = 'Use Nano as your default terminal editor\?'; Send = '' },
     @{ Expect = 'Install it with APT now\?'; Send = 'y'; Optional = $true },
     @{ Expect = 'Install the MesloLGS NF fonts'; Send = 'y' },
-    @{ Expect = 'Add a Windows Terminal profile'; Send = 'y' }
+    @{ Expect = 'Add a Windows Terminal profile'; Send = 'y' },
+    # Asked only when Windows Terminal's settings exist; declined (the default).
+    @{ Expect = 'the default profile for new Windows Terminal windows'; Send = ''; Optional = $true }
 )
 Check 'the release downloads came from the CI build' { $fresh.Text -match 'serving get\.sh from the CI build' -and $fresh.Text -match "serving ssc-v0\.0\.0\.tar\.gz" }
 
@@ -192,6 +194,9 @@ Check 'the record lists four fonts and the fragment' {
     @($saved.fonts).Count -eq 4 -and @($saved.profiles).Count -eq 1 -and @($saved.profiles)[0].file -eq $fragment -and
         @($saved.fonts | Where-Object { $_.sha256 -match '^[0-9a-f]{64}$' }).Count -eq 4
 }
+Check 'declining the default profile left the Terminal default alone' {
+    -not (Get-Content -Raw $record | ConvertFrom-Json).terminal
+}
 Check 'the earlier automatic continuation was cleared at start' {
     -not (Get-ItemProperty $runOnce -ErrorAction Ignore).SexyShellConfigResume
 }
@@ -201,7 +206,8 @@ $guid = (Get-Content -Raw $fragment | ConvertFrom-Json).profiles[0].guid
 $again = Run-GetPs1 'Second install' @(
     @{ Expect = 'Your choice \[1/2/X\]'; Send = '1' },
     @{ Expect = 'Use Nano as your default terminal editor\?'; Send = '' },
-    @{ Expect = 'Add a Windows Terminal profile'; Send = 'y' }
+    @{ Expect = 'Add a Windows Terminal profile'; Send = 'y' },
+    @{ Expect = 'the default profile for new Windows Terminal windows'; Send = ''; Optional = $true }
 )
 Check 'the second run did not ask about fonts again' { $again.Text -notmatch 'Install the MesloLGS NF fonts' }
 Check 'the second run did not reinstall the distribution' { $again.Text -notmatch "Install $Distribution in WSL now" }
