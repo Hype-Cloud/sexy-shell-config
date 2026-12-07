@@ -56,7 +56,7 @@ Its own commits, to carry into the component PRs before they merge:
 | `b4633b4` | Pester: the profile's Windows `ssc default-shell` and `ssc restore` against this repository's `get.ps1`, not a stand-in | #103, once #102 is in its base |
 | `3ac9627` | Archive leaves out `docs/HANDOFF.md` and `research/`; the release build fails on contributor-only files or a missing `wsl/first-run.sh` | #62 (`research/` came with #36) |
 | `7705afd` | SECURITY.md: private vulnerability reporting is the one channel | #86 |
-| `ce10e91` | DECISIONS.md rows, this handoff | #106 |
+| `ce10e91`, then handoff-only commits | DECISIONS.md rows, this handoff | #106 |
 | `c00e2ed` | `test_shell_switch`: type only once a line editor has the terminal (test only) | #91, if the maintainer takes it |
 
 **#103 against #102** (source review, then the Pester test above on a real
@@ -88,7 +88,9 @@ the extracted archive).
   the line was typed while a starting pwsh still had the terminal in
   canonical mode, so Enter arrived as a line feed (ICRNL). `c00e2ed` types
   only once a line editor has taken the terminal out of canonical mode.
-  Result: pending (runs 47808707227 and 47808708825).
+  Result: all four tests passed on macOS in both runs on `c00e2ed`
+  (47808707227, 47808708825). Take it into #91 or leave it: the
+  maintainer's call.
 - #95, nit: `tests/test_first_run.py` (Lint) fails with ShellCheck 0.9 and
   0.10 (Ubuntu 24.04's and Debian 13's packages): SC2015 (info) at
   `wsl/first-run.sh:242` on correct code. 0.11 (CI's Homebrew) passes.
@@ -284,8 +286,13 @@ on #98):
   (run 47805495401); later commits change only docs and a macOS/Linux test.
 - **CI on the candidate**: push CI fully green at `ce10e91` (run
   47806919499), macOS Homebrew install, startup and restore included.
-  `c00e2ed`: the release test build (run 47808707227) and push CI (run
-  47808708825) are pending.
+  At `c00e2ed` the push CI (run 47808708825) and the release test build
+  (run 47808707227) are fully green: all of ci.yml (Linux containers x64
+  and arm64, PowerShell jobs, Windows Pester, macOS with the Homebrew
+  install and restore), then the `release` job. Its `ssc-test` artifact was
+  checked here: `SHA256SUMS` verifies, both installers are rendered (no
+  `@SSC_` left, `get.ps1` ASCII only), and the archive's 100 files are
+  exactly `git archive` of `c00e2ed`, without contributor-only files.
 - **Version matrix (chroot, official images)**: Ubuntu 26.04.1, Ubuntu
   24.04.5 and Debian 13 pass everything, adoption and restore included.
   Ubuntu 22.04.5 is not supported: its first run works, but SSC's installer
@@ -331,7 +338,9 @@ None is done. Hosted runners are not hardware validation.
 - Build the candidate for these with the release workflow's test build
   (Actions, Release, Run workflow on `claude/eager-faraday-6pa8sb`): it
   stores the archive, `get.sh`, `get.ps1` and `SHA256SUMS` as the
-  `ssc-test` artifact and publishes nothing.
+  `ssc-test` artifact and publishes nothing. The one from run 47808707227
+  (`c00e2ed`, kept until 2027-03-07) can be used as it is: later commits
+  change only this file, which the archive leaves out.
 
 ## Next steps
 
