@@ -8,3 +8,7 @@ apm.lock.yaml export-ignore
 .claude export-ignore
 AGENTS.md export-ignore
 CLAUDE.md export-ignore
+# Contributors' working files, which SSC does not use either: the agents'
+# rolling handoff (ssc-handoff skill) and the research notes and harnesses.
+docs/HANDOFF.md export-ignore
+research export-ignore

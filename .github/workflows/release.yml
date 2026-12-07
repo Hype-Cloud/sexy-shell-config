@@ -40,6 +40,10 @@ jobs:
           git archive --format=tar.gz --prefix="ssc-$tag/" -o "$file" HEAD
           mkdir extracted
           tar -xzf "$file" -C extracted
+          # Contributor-only files stay out (export-ignore in .gitattributes).
+          if tar -tzf "$file" | grep -E "^ssc-$tag/(apm\.yml|apm\.lock\.yaml|\.apm/|\.agents/|\.claude/|AGENTS\.md|CLAUDE\.md|docs/HANDOFF\.md|research/)"; then exit 1; fi
+          # What get.ps1 runs from the archive inside WSL (#93).
+          test -f "extracted/ssc-$tag/wsl/first-run.sh"
           brew install gitleaks
           gitleaks dir --redact extracted
           # git archive is deterministic: rebuilding must give identical bytes.
