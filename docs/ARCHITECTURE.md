@@ -38,7 +38,7 @@ flowchart TD
 - [`powershell_setup.py`](../powershell_setup.py) plans the opt-in PowerShell 7 target on macOS and Linux: SSC's profile files in the SSC data directory and a marked block in `$PROFILE.CurrentUserAllHosts`, as ordinary journaled changes of `install.py`. `pwsh` places the block with `get.ps1`'s own functions ([`powershell_block.ps1`](../powershell_block.ps1)) on a copy; Python removes it, so restore needs no `pwsh`.
 - [`touch_id.sh`](../touch_id.sh) is SSC's only code that reads or changes PAM: one marked line in `/etc/pam.d/sudo_local`, turned on and off with `ssc touch-id`. It is a system setting outside the shell configuration, so `restore` does not change it.
 - [`get.ps1`](../get.ps1) asks before each Windows change: WSL itself (`wsl.exe` requests administrator rights), a distribution, a one-time continuation after restart in the per-user RunOnce key, the missing PowerShell 7 tools (one list, installed with WinGet), the fonts and a Windows Terminal fragment per environment. Its own `-Restore` undoes only these Windows parts and lists the WinGet packages it installed; inside Linux, SSC's normal restore applies.
-- Package and system-tool changes go through the native package managers or Apple's installers. SSC writes its shell configuration as the user, and the installer preserves the user's login-shell setting.
+- Package and system-tool changes go through the native package managers or Apple's installers. SSC writes its shell configuration as the user, and the installer preserves the user's login-shell setting. The one exception is a WSL distribution that `get.ps1` sets up from its first run, where Zsh becomes the new account's login shell ([first run](architecture/platform-and-dependencies.md)).
 
 ## Detailed architecture
 
@@ -49,7 +49,7 @@ for the review steps.
 
 | Area | Behavior to review | Primary source paths |
 | --- | --- | --- |
-| [Platform detection and dependencies](architecture/platform-and-dependencies.md) | Architecture checks, native prerequisites, dependency sources, the PowerShell 7 target and the Windows WSL handoff | `get.sh`, `get.ps1`, `install.sh`, `install.py`, `powershell_setup.py`, `touch_id.sh` |
+| [Platform detection and dependencies](architecture/platform-and-dependencies.md) | Architecture checks, native prerequisites, dependency sources, the PowerShell 7 target, the Windows WSL handoff and a new distribution's first run | `get.sh`, `get.ps1`, `wsl/first-run.sh`, `install.sh`, `install.py`, `powershell_setup.py`, `touch_id.sh` |
 | [Dependency manifest](architecture/dependencies.md) | Pins and package names in `dependencies.json`, the strict check, ownership, call sites, what is verified, missing-only installs and the read-only observation | `dependencies.json`, `dependencies.py`, `install.py`, `get.sh`, `get.ps1`, `tests/check_dependencies.py` |
 | [Transactions and recovery](architecture/transactions-and-recovery.md) | Backups, journal scope, rollback, offline restore and what restore leaves (Touch ID, Windows parts) | `get.sh`, `get.ps1`, `install.py`, `powershell_setup.py`, `terminal_setup.py`, `touch_id.sh` |
 | [Terminal integration](architecture/terminal-integration.md) | Font files, Apple Terminal profiles, iTerm2 preferences and the Windows Terminal fragment | `get.sh`, `get.ps1`, `install.py`, `terminal_setup.py`, `macos/terminal-font.applescript` |

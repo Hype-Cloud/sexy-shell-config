@@ -442,7 +442,8 @@ Describe 'WSL distributions in the list (simulated WSL and registry)' {
         Add-Registration 'Ubuntu' @{ DefaultUid = 1000; PackageFamilyName = 'CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc' }
         Add-Registration 'Fedora' @{ DefaultUid = 1000; Flavor = 'fedora' }
         Add-Registration 'mydev' @{ DefaultUid = 1000 }
-        Add-Registration 'Debian' @{ PackageFamilyName = 'TheDebianProject.DebianGNULinux_76v4gfsz19hv4' }
+        # Modern (.wsl) distribution, its own first-run setup still to come (#93).
+        Add-Registration 'Debian' @{ PackageFamilyName = 'TheDebianProject.DebianGNULinux_76v4gfsz19hv4'; RunOOBE = 1 }
         Add-Registration 'rootonly' @{ DefaultUid = 0; Flavor = 'ubuntu' }
         Add-Registration 'oldone' @{ DefaultUid = 1000 }
         $choices = @(Get-WslChoices 'wsl.exe' '')
@@ -452,6 +453,23 @@ Describe 'WSL distributions in the list (simulated WSL and registry)' {
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'Fedora: fedora is not supported' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'rootonly: its default user is root' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'oldone: WSL1' }
+        Should -Invoke Get-WslDetails -Times 0 -Exactly
+    }
+
+    It 'offers a first run only where WSL still has it to do (RunOOBE), never for root-only or legacy ones' {
+        Mock Get-WslDistributions {
+            foreach ($name in 'Ubuntu', 'Debian', 'Ubuntu-24.04', 'Done') { [pscustomobject]@{ Name = $name; Default = $false; Version = 2 } }
+        }
+        Add-Registration 'Ubuntu' @{ Flavor = 'ubuntu'; RunOOBE = 1 }
+        # A legacy Store distribution left at root: no RunOOBE.
+        Add-Registration 'Debian' @{ PackageFamilyName = 'TheDebianProject.DebianGNULinux_76v4gfsz19hv4' }
+        Add-Registration 'Ubuntu-24.04' @{ Flavor = 'ubuntu'; RunOOBE = 1 }
+        # Its first run succeeded once (RunOOBE cleared), its user removed since.
+        Add-Registration 'Done' @{ Flavor = 'debian'; RunOOBE = 0 }
+        $choices = @(Get-WslChoices 'wsl.exe' '')
+        @($choices | Where-Object Action -eq 'open' | ForEach-Object Name) | Should -Be @('Ubuntu', 'Ubuntu-24.04')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'Debian: its default user is root' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'Done: its default user is root' }
         Should -Invoke Get-WslDetails -Times 0 -Exactly
     }
 

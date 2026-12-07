@@ -45,9 +45,15 @@ and shell configuration.
 - `tests/`: the regression tests.
 - `get.ps1`: the Windows installer (issues #6 and #38), attached to each
   release from v1.2.0 on, with its tests in `tests/windows/` (see
-  [Windows tests](../tests/windows/README.md)). `research/one-command/`: the
-  one-command research with its detection proof of concept (issue #7); see
-  [the research notes](../research/one-command/README.md).
+  [Windows tests](../tests/windows/README.md)). `wsl/first-run.sh`: what
+  `get.ps1` runs as root in a new WSL distribution before and after its own
+  first-run setup (issue #93), shipped in the release archive.
+  `research/one-command/`: the one-command research with its detection proof
+  of concept (issue #7); see [the research notes](../research/one-command/README.md).
+  `research/wsl-first-run/`: how WSL, Ubuntu and Debian run a new
+  distribution's first run, with sources and test evidence (issue #93).
+- [`HANDOFF.md`](HANDOFF.md): the current state of the Windows installer work
+  for the next session or contributor: branches, PRs, decisions, open tests.
 
 ## Commands and shortcuts
 

@@ -11,8 +11,15 @@
 #
 # Steps are matched in order; an Optional step is skipped when a later
 # step's prompt shows up first. Always rules answer every new match (sudo
-# password prompts). Send text is followed by Enter. Returns the exit code
-# and the whole screen text, and fails on a timeout with the screen shown.
+# password prompts). Send text is followed by Enter; a NoInput step only has
+# to show up and types nothing. Returns the exit code
+# and the whole screen text.
+#
+# Bounded, so a prompt that does not match never blocks the job: a total
+# timeout, a timeout per step, and an idle limit (the screen has not changed
+# and nothing matched: most likely a question no step expects). On any stop
+# the error names the step it waited for and the last screen line, the
+# screen is shown, and the program's whole process tree is ended.
 Set-StrictMode -Version 3
 
 Add-Type -TypeDefinition @'
@@ -105,6 +112,12 @@ function Get-Key($Object, [string]$Name) {
 }
 function Out([string]$Text) { [Console]::Out.WriteLine($Text); [Console]::Out.Flush() }
 
+# Ends a process and everything it started (wsl.exe, conhost): taskkill /T
+# works in Windows PowerShell 5.1 and PowerShell 7 alike.
+function Stop-ProcessTree([int]$ProcessId) {
+    & "$env:SystemRoot\System32\taskkill.exe" /T /F /PID $ProcessId 2>&1 | Out-Null
+}
+
 # Runs in a helper process of its own: attaching to the program's console
 # means leaving the helper's console, which the calling CI step keeps.
 function Invoke-ConsoleDriverLoop([int]$ProcessId, [string]$RequestFile) {
@@ -134,8 +147,11 @@ function Invoke-ConsoleDriverLoop([int]$ProcessId, [string]$RequestFile) {
     $stepStarted = Get-Date
     $text = ''
     $shown = 0
+    $lastChange = Get-Date
     while ($true) {
+        $previous = $text
         $text = ([SscConsole]::ReadScreen()) -join "`n"
+        if ($text -ne $previous) { $lastChange = Get-Date }
         # Echo new screen lines to the job log as they appear.
         $lines = $text -split "`n"
         for (; $shown -lt $lines.Count - 1; $shown++) { Out "  | $($lines[$shown])" }
@@ -159,18 +175,29 @@ function Invoke-ConsoleDriverLoop([int]$ProcessId, [string]$RequestFile) {
             $consumed += $best.Match.Index + $best.Match.Length
             $send = "$(Get-Key $best.Rule 'Send')"
             $shownText = if (Get-Key $best.Rule 'Secret') { '(secret)' } else { $send }
-            Out ">> matched '$($best.Rule.Expect)', typing: $shownText"
-            Start-Sleep -Milliseconds 300
-            [SscConsole]::Type("$send`r")
+            if (Get-Key $best.Rule 'NoInput') {
+                # Only has to show up (a message, not a prompt): nothing is typed.
+                Out ">> matched '$($best.Rule.Expect)'"
+            } else {
+                Out ">> matched '$($best.Rule.Expect)', typing: $shownText"
+                Start-Sleep -Milliseconds 300
+                [SscConsole]::Type("$send`r")
+            }
             if ($best.Step -ge 0) { $index = $best.Step + 1; $stepStarted = Get-Date }
+            $lastChange = Get-Date
             continue
         }
         if ($process.HasExited) { break }
-        if ((Get-Date) -gt $deadline -or ((Get-Date) - $stepStarted).TotalMinutes -gt $request.StepTimeoutMinutes) {
-            $waiting = if ($index -lt $Steps.Count) { $Steps[$index].Expect } else { 'the program to end' }
+        $why = if ((Get-Date) -gt $deadline) { "the session took over $($request.TimeoutMinutes) minutes" }
+            elseif (((Get-Date) - $stepStarted).TotalMinutes -gt $request.StepTimeoutMinutes) { "the step took over $($request.StepTimeoutMinutes) minutes" }
+            elseif (((Get-Date) - $lastChange).TotalMinutes -gt $request.IdleMinutes) { "the screen did not change for $($request.IdleMinutes) minutes (an unexpected question?)" }
+            else { '' }
+        if ($why) {
+            $waiting = if ($index -lt $Steps.Count) { "step $($index + 1) of $($Steps.Count), '$($Steps[$index].Expect)'" } else { 'the program to end' }
             for (; $shown -lt $lines.Count; $shown++) { Out "  | $($lines[$shown])" }
-            try { $process.Kill() } catch { }
-            $result.Error = "Timed out waiting for: $waiting"
+            $last = @($lines | Where-Object { $_.Trim() }) | Select-Object -Last 1
+            Stop-ProcessTree $ProcessId
+            $result.Error = "Stopped: $why. Waiting for $waiting. Last screen line: '$last'"
             break
         }
         Start-Sleep -Milliseconds 500
@@ -190,7 +217,8 @@ function Invoke-ConsoleSession {
         [hashtable[]]$Steps = @(),
         [hashtable[]]$Always = @(),
         [int]$TimeoutMinutes = 40,
-        [int]$StepTimeoutMinutes = 15
+        [int]$StepTimeoutMinutes = 15,
+        [int]$IdleMinutes = 10
     )
     # A new console of its own (not this step's redirected one).
     $process = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -PassThru -WindowStyle Hidden
@@ -199,19 +227,27 @@ function Invoke-ConsoleSession {
     $id = [guid]::NewGuid().ToString('N')
     $requestFile = Join-Path $temp "ssc-driver-$id.json"
     $resultFile = Join-Path $temp "ssc-driver-$id-result.json"
-    ConvertTo-Json -Depth 5 @{ Steps = @($Steps); Always = @($Always); TimeoutMinutes = $TimeoutMinutes
-        StepTimeoutMinutes = $StepTimeoutMinutes; ResultFile = $resultFile } | Set-Content -LiteralPath $requestFile -Encoding utf8
-    $module = Join-Path $PSScriptRoot 'ConsoleDriver.psm1'
-    & (Get-Process -Id $PID).Path -NoProfile -Command "Import-Module '$module'; Invoke-ConsoleDriverLoop $($process.Id) '$requestFile'"
-    if (-not (Test-Path -LiteralPath $resultFile)) { throw 'The console driver did not report a result.' }
-    $result = Get-Content -Raw -LiteralPath $resultFile | ConvertFrom-Json
-    if ($result.Error) {
-        Write-Host '--- screen when the driver stopped'
-        ("$($result.Text)" -split "`n") | Where-Object { $_.Trim() } | ForEach-Object { Write-Host "  | $_" }
-        throw $result.Error
+    try {
+        ConvertTo-Json -Depth 5 @{ Steps = @($Steps); Always = @($Always); TimeoutMinutes = $TimeoutMinutes
+            StepTimeoutMinutes = $StepTimeoutMinutes; IdleMinutes = $IdleMinutes; ResultFile = $resultFile } |
+            Set-Content -LiteralPath $requestFile -Encoding utf8
+        $module = Join-Path $PSScriptRoot 'ConsoleDriver.psm1'
+        & (Get-Process -Id $PID).Path -NoProfile -Command "Import-Module '$module'; Invoke-ConsoleDriverLoop $($process.Id) '$requestFile'"
+        if (-not (Test-Path -LiteralPath $resultFile)) { throw 'The console driver did not report a result.' }
+        $result = Get-Content -Raw -LiteralPath $resultFile | ConvertFrom-Json
+        if ($result.Error) {
+            Write-Host '--- screen when the driver stopped'
+            ("$($result.Text)" -split "`n") | Where-Object { $_.Trim() } | ForEach-Object { Write-Host "  | $_" }
+            throw $result.Error
+        }
+        # The driver saw the program end; a short bound for its last exit.
+        if (-not $process.WaitForExit(60000)) { throw 'The program did not end within a minute after its last screen.' }
+        return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = $result.Text; Missing = $result.Missing }
+    } finally {
+        # Whatever happened, nothing of this session is left running.
+        if (-not $process.HasExited) { Stop-ProcessTree $process.Id }
+        Remove-Item -LiteralPath $requestFile, $resultFile -Force -ErrorAction SilentlyContinue
     }
-    $process.WaitForExit()
-    return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = $result.Text; Missing = $result.Missing }
 }
 
 Export-ModuleMember -Function Invoke-ConsoleSession, Invoke-ConsoleDriverLoop

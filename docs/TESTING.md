@@ -53,6 +53,26 @@ No further test on a clean Mac is planned for v1.0.0.
 - Not verified: opening files and websites in Windows (`o`, `browse`) and the
   font setup in Windows Terminal.
 
+## First run of a new WSL distribution (issue #93, Windows installer)
+
+Seamless means: one Windows command, no Linux command typed, and the first
+ordinary session after it is SSC's Zsh as the new account. Only the
+distribution's own account prompts (user name, password) and `sudo` remain.
+
+| Distribution (WSL catalog name) | Image tested | Seamless path | Evidence so far |
+| --- | --- | --- | --- |
+| Ubuntu (`Ubuntu`, 26.04.1) | `ubuntu-26.04.1-wsl-amd64.wsl`, SHA-256 as in Microsoft's catalog | Yes | Official image in a chroot: preparation as root, Ubuntu's own `wsl-setup`, the handoff, `get.ps1`'s Linux command as the new account, Zsh as login shell. Real WSL2: windows-integration workflow. |
+| Debian (`Debian`, 13) | `Debian_WSL_AMD64_v1.26.0.0.wsl`, SHA-256 as in Microsoft's catalog | Yes | As for Ubuntu, with Debian's own `oobe.sh`. |
+| Other Ubuntu versions in the catalog (`Ubuntu-24.04`, `-22.04`) | Not tested | Same code path (modern `.wsl`, same `wsl-setup` design) | Not verified. |
+| Arch Linux | Deferred to v1.4.0 (#39) | No | Refused as not Ubuntu or Debian. |
+| ARM64 images | Not tested | Same code path | Not verified (Windows on ARM, #6 follow-up). |
+
+The chroot runs use the real images and their own first-run scripts, but not
+WSL itself: when WSL starts the first-run setup, the registry values it sets
+and `WSLENV` come from WSL's source (commit `b2145a3`) and from the real-WSL2
+CI run. Not verified on a physical Windows computer yet. Details and exact
+commands: [research/wsl-first-run](../research/wsl-first-run/README.md).
+
 ## Debian (x86-64)
 
 - Supported and covered by the automated tests of the APT installation path.

@@ -2,12 +2,15 @@
 # runner with real WSL2. Each phase runs the CI build of get.ps1 in a console
 # of its own and answers its questions like a person (ConsoleDriver.psm1):
 #
-#   1. fresh install: get.ps1 installs the distribution from Microsoft's
-#      catalog, its first-run setup creates a non-root user, get.ps1 hands
-#      over to get.sh, which installs SSC and its packages; then the fonts
-#      and the Windows Terminal fragment;
-#   2. checks: WSL2 (not WSL1), the Linux user, SSC and its tools, Zsh, the
-#      login shell left alone, the backup, the Windows files and records;
+#   1. fresh install (#93): get.ps1 installs the distribution from
+#      Microsoft's catalog, prepares it as root before any account exists,
+#      runs its own first-run setup, which creates a non-root user, and the
+#      shell after it ends by itself (no exit typed); get.ps1 hands over to
+#      get.sh, which installs SSC and its packages, makes Zsh the new
+#      account's login shell, then the fonts and the Windows Terminal fragment;
+#   2. checks: WSL2 (not WSL1), the Linux user, SSC and its tools, Zsh as
+#      login shell and in a plain wsl session, the first-run file removed,
+#      the backup, the Windows files and records;
 #   3. a second install over the first (an update of the same version);
 #   3b. a cancel at get.sh's menu, with a space in TMPDIR (audit SSC-A05):
 #      no Windows question, no temporary file left;
@@ -42,10 +45,40 @@ function Check([string]$Name, [scriptblock]$Test) {
     }
     $failures.Add($Name)
 }
+# One argument as the Windows C runtime parses it: quoted when needed, with
+# the backslashes before a quote doubled and the quote escaped.
+function ConvertTo-NativeArgument([string]$Text) {
+    if ($Text -and $Text -notmatch '[\s"]') { return $Text }
+    $escaped = $Text -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
+# wsl.exe with ARGUMENTS (and INPUT on standard input), bounded: after
+# SECONDS its whole process tree is ended and the check fails with what it
+# printed so far, instead of the job hanging until its own timeout.
+function Invoke-Wsl([string[]]$Arguments, [string]$InputText = $null, [int]$Seconds = 300) {
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = 'wsl.exe'
+    $start.Arguments = ($Arguments | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' '
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.RedirectStandardInput = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $out = $process.StandardOutput.ReadToEndAsync()
+    $err = $process.StandardError.ReadToEndAsync()
+    if ($InputText) { $process.StandardInput.Write($InputText) }
+    $process.StandardInput.Close()
+    $code = if ($process.WaitForExit($Seconds * 1000)) { $process.WaitForExit(); $process.ExitCode } else {
+        & "$env:SystemRoot\System32\taskkill.exe" /T /F /PID $process.Id 2>&1 | Out-Null
+        Write-Host "  wsl.exe $($start.Arguments) did not end within $Seconds seconds; ended."
+        -1
+    }
+    $text = ("$($out.Result)$($err.Result)" -replace "`0", '').TrimEnd()
+    return [pscustomobject]@{ Code = $code; Text = $text }
+}
 function Linux([string]$Command) {
     # As the distribution's default user (the one get.ps1 installed for).
-    $output = & wsl.exe --distribution $Distribution --exec bash -c $Command 2>&1 | ForEach-Object { "$_" -replace "`0", '' }
-    return [pscustomobject]@{ Code = $LASTEXITCODE; Text = ($output -join "`n") }
+    return Invoke-Wsl @('--distribution', $Distribution, '--exec', 'bash', '-c', $Command)
 }
 function Run-GetPs1([string]$Phase, [hashtable[]]$Steps, [switch]$Restore) {
     Write-Host "`n=== $Phase ($Shell)" -ForegroundColor Magenta
@@ -91,7 +124,8 @@ $fresh = Run-GetPs1 'Fresh install' @(
     @{ Expect = 'Retype new password:'; Send = $password; Secret = $true },
     # Ubuntu's optional usage reports, pre-filled with y: cleared and declined.
     @{ Expect = '\[Y/n/e\]:'; Send = ("`b" * 5) + 'n'; Optional = $true },
-    @{ Expect = "(?m)$user@[^\n]*[$#] *$"; Send = 'exit' },
+    # No Linux prompt to leave: the shell after the account setup ends by itself.
+    @{ Expect = 'Your Linux account is ready\. The Sexy Shell Config setup continues in Windows\.'; NoInput = $true },
     @{ Expect = 'Install curl in .* with apt'; Send = 'y'; Optional = $true },
     @{ Expect = 'Your choice \[1/2/X\]'; Send = '1' },
     @{ Expect = 'Use Nano as your default terminal editor\?'; Send = '' },
@@ -116,10 +150,16 @@ Check 'zsh, git, fzf and fastfetch are installed' { (Linux 'command -v zsh && co
 Check 'an interactive Zsh loads p10k, tips and myip' {
     (Linux 'TERM=xterm-256color zsh -lic ''(( $+functions[p10k] && $+functions[tips] && $+aliases[myip] ))''').Code -eq 0
 }
-Check 'the login shell is unchanged' { (Linux "getent passwd $user | cut -d: -f7").Text.Trim() -eq '/bin/bash' }
+Check 'the first run was prepared as root before the account existed' { $fresh.Text -match "Preparing $Distribution for SSC before your Linux account exists" }
+Check 'the first-run handoff file is removed' { (Linux 'test ! -e /etc/profile.d/00-ssc-first-run.sh').Code -eq 0 }
+Check 'the login shell of the new account is Zsh' { (Linux "getent passwd $user | cut -d: -f7").Text.Trim() -match '^(/usr)?/bin/zsh$' }
+Check 'a plain wsl session (the ordinary way in) starts Zsh as a login shell' {
+    $probe = (Invoke-Wsl @('--distribution', $Distribution) "echo SSC-PROBE:`$0:`$(id -un)`nexit`n" 120).Text
+    $probe -match "SSC-PROBE:-zsh:$user"
+}
 Check 'the backup folder exists' { (Linux 'ls ~/"SSC Backups"').Code -eq 0 }
 Check 'the Fastfetch greeting works in a real login shell' {
-    $repo = (& wsl.exe --distribution $Distribution --exec wslpath -a ((Resolve-Path "$PSScriptRoot\..\..").Path) | ForEach-Object { "$_" -replace "`0", '' }).Trim()
+    $repo = (Invoke-Wsl @('--distribution', $Distribution, '--exec', 'wslpath', '-a', (Resolve-Path "$PSScriptRoot\..\..").Path) -Seconds 60).Text.Trim()
     (Linux "cd '$repo' && python3 tests/startup_check.py").Code -eq 0
 }
 foreach ($font in 'MesloLGS NF Regular', 'MesloLGS NF Bold', 'MesloLGS NF Italic', 'MesloLGS NF Bold Italic') {
@@ -138,7 +178,7 @@ Check 'the Terminal fragment is valid and complete' {
     $json = Get-Content -Raw $fragment | ConvertFrom-Json
     $item = @($json.profiles)[0]
     $item.guid -match '^\{[0-9a-f-]{36}\}$' -and $item.name -eq "Sexy Shell Config - $Distribution" -and
-        $item.commandline -eq "wsl.exe --distribution $Distribution --cd ~" -and $item.font.face -eq 'MesloLGS NF'
+        $item.commandline -eq "wsl.exe --distribution $Distribution --cd ~ --exec /usr/bin/zsh -l" -and $item.font.face -eq 'MesloLGS NF'
 }
 Check 'the record lists four fonts and the fragment' {
     $saved = Get-Content -Raw $record | ConvertFrom-Json

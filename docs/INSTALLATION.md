@@ -14,7 +14,9 @@
 Intel Macs and 32-bit systems are not supported. The one-line installer needs
 `bash` and `curl`. macOS includes `curl`; if Ubuntu or Debian (also in
 WSL) does not have it, install it first with `sudo apt-get install curl`. Zsh does not need to be installed: SSC
-installs it with APT and never changes your login shell.
+installs it with APT and never changes your login shell. The one exception is a WSL
+distribution that the [Windows installer](#windows) sets up from its first run: there Zsh
+becomes the login shell of the account you just created in it.
 
 SSC sets up Zsh's startup files in your home folder (`~/.zshrc` and
 `~/.zprofile`). If Zsh reads them from another folder (`ZDOTDIR`, exported or
@@ -151,6 +153,15 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
   your account where the package allows it, as native x64 or ARM64 builds.
 - For Zsh, it installs WSL and a distribution if you want them, then runs
   the same release's `get.sh` inside Linux, checked by its SHA-256.
+- A new Ubuntu or Debian distribution is set up in one go: SSC checks it and
+  installs curl as root before your Linux account exists, the distribution's
+  own setup asks for your user name and password, and SSC continues by itself
+  as that account (no Linux command to type, no second installer). Your
+  password goes only to the distribution's setup and later to `sudo`. Once
+  SSC is installed, Zsh becomes that account's login shell, so opening the
+  distribution starts SSC; to go back, run `chsh -s /bin/bash` in it.
+  Distributions you set up before keep their login shell; the Windows
+  Terminal profile SSC adds starts its Zsh either way.
 - Options: `-DryRun` changes nothing, `-PowerShell` and `-Distribution NAME`
   choose without the list, `-WithTools` adds jq, ripgrep, fd, bat and
   lazygit, and `-Restore` removes SSC's Windows changes (WinGet packages stay,
