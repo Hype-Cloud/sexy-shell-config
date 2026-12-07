@@ -586,6 +586,68 @@ try { ssc shell zsh Ubuntu } catch { `$SscTestResult.Wrong = "`$_" }
         $calls[0] | Should -Match '^--distribution Debian --exec /bin/sh -c test -x /usr/bin/zsh'
         $calls[1] | Should -Be '--distribution Debian --cd ~ --exec /usr/bin/zsh -l'
     }
+
+    It 'drives this repository''s get.ps1: default-shell, and a restore that keeps Zsh in WSL' -Skip:(-not $IsWindows) {
+        # The profile's commands against the real installer, not a stand-in:
+        # get.ps1 pinned as the release workflow renders it, with only the
+        # download left out. Everything it reads or removes is in the test's
+        # LOCALAPPDATA; the record holds two Terminal profiles, nothing else.
+        $setup = New-TestSetup
+        New-Item -ItemType Directory -Force $setup.Data | Out-Null
+        Set-Content -LiteralPath (Join-Path $setup.Data 'version') 'v1.2.0'
+        $installer = Join-Path $setup.Base 'get.ps1'
+        $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../get.ps1'))
+        [IO.File]::WriteAllText($installer, $text.Replace('@SSC_VERSION@', 'v1.2.0').Replace('@SSC_GET_SHA256@', '0' * 64).Replace('@SSC_SHA256@', '0' * 64))
+        $fragments = Join-Path $setup.LocalAppData 'Microsoft\Windows Terminal\Fragments\Sexy Shell Config'
+        New-Item -ItemType Directory -Force $fragments | Out-Null
+        $debian = Join-Path $fragments 'debian.json'
+        $pwsh7 = Join-Path $fragments 'powershell-7.json'
+        Set-Content -LiteralPath $debian '{ "profiles": [ { "name": "Sexy Shell Config - Debian", "commandline": "wsl.exe --distribution Debian --cd ~ --exec /usr/bin/zsh -l" } ] }'
+        Set-Content -LiteralPath $pwsh7 '{ "profiles": [ { "name": "Sexy Shell Config - PowerShell 7", "commandline": "pwsh.exe -NoLogo" } ] }'
+        $sha = { param($Path) [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Path))).ToLowerInvariant() }
+        $record = @{ profiles = @(@{ file = $debian; sha256 = (& $sha $debian) }, @{ file = $pwsh7; sha256 = (& $sha $pwsh7) }) }
+        $run = Invoke-Profile $setup -After @"
+`$global:SscAsked = @()
+function global:Get-SscWindowsInstaller([string]`$Version) {
+    `$global:SscAsked += `$Version
+    @{ Text = [IO.File]::ReadAllText('$installer'); Version = 'v1.2.0' }
+}
+function global:Read-Host { 'y' }
+# irm | iex runs get.ps1 without strict mode; this test is about the options.
+Set-StrictMode -Off
+`$SscTestResult.Zsh = @(ssc default-shell zsh Ubuntu 6>&1) -join ' '
+`$SscTestResult.ZshCode = `$LASTEXITCODE
+`$SscTestResult.Show = @(ssc default-shell 6>&1) -join ' '
+`$SscTestResult.Back = @(ssc default-shell restore 6>&1) -join ' '
+`$SscTestResult.BackCode = `$LASTEXITCODE
+'$($record | ConvertTo-Json -Depth 4 -Compress)' | Set-Content -LiteralPath (Join-Path `$SscData 'windows.json')
+`$SscTestResult.Pwsh = @(ssc default-shell pwsh 6>&1) -join ' '
+`$SscTestResult.PwshCode = `$LASTEXITCODE
+`$SscTestResult.Restore = @(ssc restore 6>&1) -join ' '
+`$SscTestResult.RestoreCode = `$LASTEXITCODE
+`$SscTestResult.Kept = @(Get-SscWslDistributions)
+`$SscTestResult.Asked = `$global:SscAsked
+"@
+        $run.Errors | Should -BeNullOrEmpty
+        # -DefaultShell zsh with -Distribution, before SSC has any Zsh profile.
+        $run.Result.Zsh | Should -Match 'SSC has no Windows Terminal profile for Zsh in Ubuntu\.'
+        $run.Result.ZshCode | Should -Be 1
+        $run.Result.Show | Should -Match 'SSC finds no single Windows Terminal settings file'
+        $run.Result.Back | Should -Match 'SSC has not changed Windows Terminal''s default profile'
+        $run.Result.BackCode | Should -Be 0
+        # With SSC's PowerShell 7 profile recorded, pwsh gets past the profile
+        # check and stops only at the missing Terminal settings file.
+        $run.Result.Pwsh | Should -Match 'Windows Terminal has no settings file yet'
+        $run.Result.PwshCode | Should -Be 1
+        # -Restore -PowerShell: only the PowerShell 7 part goes.
+        $run.Result.Restore | Should -Match 'Kept for Zsh in WSL'
+        $run.Result.Restore | Should -Match 'SSC''s PowerShell 7 changes on Windows are removed\.'
+        $run.Result.RestoreCode | Should -Be 0
+        Test-Path -LiteralPath $pwsh7 | Should -BeFalse
+        Test-Path -LiteralPath $debian | Should -BeTrue
+        @($run.Result.Kept) | Should -Be @('Debian')
+        @($run.Result.Asked) | Should -Be @('v1.2.0', 'v1.2.0', 'v1.2.0', 'v1.2.0', 'v1.2.0')
+    }
 }
 
 Describe 'Everyday shortcuts, myip, admin and live tips (#94)' {
