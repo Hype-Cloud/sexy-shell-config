@@ -5,11 +5,10 @@
 Please do not post the details of a security problem in a public issue,
 discussion or pull request.
 
-- If this repository's **Security** tab has **Report a vulnerability**, use
-  it. Only the maintainers see the report.
-- If it does not, open an issue that says only that you have found a security
-  problem: no details, no steps and no proof of concept. The maintainer will
-  reply there with a private way to send it.
+Report it with **Report a vulnerability** on this repository's
+[**Security** tab](https://github.com/Hype-Cloud/sexy-shell-config/security)
+(GitHub's private vulnerability reporting). Only you and the maintainers see
+the report and the conversation about it.
 
 A useful report has the SSC version (`cat ~/.local/share/ssc/version`), your
 operating system and CPU, the steps, and what someone could do with the
@@ -17,8 +16,8 @@ problem. Leave out passwords, tokens, the contents of your own profiles and
 personal paths.
 
 SSC is maintained by volunteers, so there is no fixed response time. You
-will hear back in the issue or the report. Say whether you want to be
-credited when the fix is released.
+will hear back in the report. Say whether you want to be credited when the
+fix is released.
 
 ## What to report
 
