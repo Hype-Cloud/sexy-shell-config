@@ -37,6 +37,9 @@
 # -Restore removes SSC's Windows changes; WinGet packages stay, with the
 # commands to remove them. -Restore -PowerShell removes only the PowerShell 7
 # part and keeps what Zsh in WSL uses.
+# -DefaultShell show|pwsh|zsh|restore shows or sets which of SSC's profiles
+# new Windows Terminal tabs open (ssc default-shell runs it); with zsh,
+# -Distribution NAME picks the distribution.
 # Written for Windows PowerShell 5.1 and PowerShell 7, ASCII only. It never
 # calls exit (that would close the window with irm | iex), changes no
 # execution policy and keeps its variables in a script block.
@@ -52,7 +55,8 @@ param(
     [switch]$PowerShell,
     [switch]$Restore,
     [switch]$Resume,
-    [switch]$WithTools
+    [switch]$WithTools,
+    [string]$DefaultShell
 )
 
 & {
@@ -1038,8 +1042,10 @@ param(
     # continuation stay, and stay in the record for a later -Restore.
     function Restore-WindowsSetup([string]$Scope = 'all') {
         $powershellOnly = $Scope -eq 'powershell'
+        # terminal: only Windows Terminal's default profile (ssc default-shell restore).
+        $terminalOnly = $Scope -eq 'terminal'
         $pending = (Get-ItemProperty -Path $runOnce -ErrorAction SilentlyContinue).$resumeName
-        if ($powershellOnly) { }
+        if ($powershellOnly -or $terminalOnly) { }
         elseif ($pending -and $DryRun) { Say 'Would cancel the automatic continuation after the next sign-in' }
         elseif ($pending) { Clear-ResumeAfterReboot }
         try { $record = Read-SscRecord } catch {
@@ -1049,7 +1055,18 @@ param(
         }
         $left = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null }
         # What the scope leaves on purpose; not a failure.
-        $stay = @{ fonts = @(); profiles = @(); terminal = $null }
+        $stay = @{ fonts = @(); profiles = @(); terminal = $null; packages = @(); powershell = $null }
+        if ($terminalOnly) {
+            if (-not $record.terminal) { Say "SSC has not changed Windows Terminal's default profile, so there is nothing to set back." }
+            $stay.fonts = @($record.fonts)
+            $stay.profiles = @($record.profiles)
+            $stay.packages = @($record.packages)
+            $stay.powershell = $record.powershell
+            $record.fonts = @()
+            $record.profiles = @()
+            $record.packages = @()
+            $record.powershell = $null
+        }
         if ($powershellOnly) {
             $stay.fonts = @($record.fonts)
             $stay.terminal = $record.terminal
@@ -1158,8 +1175,8 @@ param(
         }
         if ($DryRun) { $global:LASTEXITCODE = 0; return }
         $save = @{
-            fonts = @($left.fonts) + @($stay.fonts); profiles = @($left.profiles) + @($stay.profiles); packages = @()
-            powershell = $left.powershell; terminal = $(if ($left.terminal) { $left.terminal } else { $stay.terminal })
+            fonts = @($left.fonts) + @($stay.fonts); profiles = @($left.profiles) + @($stay.profiles); packages = @($stay.packages)
+            powershell = $(if ($left.powershell) { $left.powershell } else { $stay.powershell }); terminal = $(if ($left.terminal) { $left.terminal } else { $stay.terminal })
         }
         if (Test-RecordEmpty $left) {
             if (Test-RecordEmpty $save) {
@@ -1172,7 +1189,8 @@ param(
                 }
             }
             $global:LASTEXITCODE = 0
-            if ($powershellOnly) { Say "SSC's PowerShell 7 changes on Windows are removed. WSL and your Linux distributions are unchanged." Green }
+            if ($terminalOnly) { }
+            elseif ($powershellOnly) { Say "SSC's PowerShell 7 changes on Windows are removed. WSL and your Linux distributions are unchanged." Green }
             else { Say "SSC's Windows changes are removed. WSL and your Linux distributions are unchanged." Green }
             return
         }
@@ -1183,6 +1201,49 @@ param(
             if ($left.terminal) { Say "Windows Terminal's default profile is still SSC's (see above). Close Windows Terminal, then run -Restore again." Yellow }
             $global:LASTEXITCODE = 1
         }
+    }
+
+    # The names of SSC's Windows Terminal profiles in the record: 'PowerShell 7'
+    # and each WSL distribution, as in 'Sexy Shell Config - NAME'.
+    function Get-SscProfileNames($Record) {
+        return @(foreach ($entry in @($Record.profiles)) {
+            try { $item = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$($entry.file)")) -ErrorAction Stop).profiles)[0] } catch { continue }
+            if ("$($item.name)" -like 'Sexy Shell Config - *') { "$($item.name)".Substring(20) }
+        })
+    }
+
+    # -DefaultShell (ssc default-shell on Windows): shows or sets which of
+    # SSC's profiles new Windows Terminal windows and tabs open, with the same
+    # backup and record as the setup's question; restore sets the earlier one back.
+    function Invoke-DefaultShell([string]$Choice) {
+        if ($Choice -eq 'restore') { return Restore-WindowsSetup 'terminal' }
+        try { $record = Read-SscRecord } catch { return Stop-Ssc "SSC cannot read its record $recordPath ($($_.Exception.Message))." }
+        $names = @(Get-SscProfileNames $record)
+        $global:LASTEXITCODE = 0
+        if ($Choice -eq 'show') {
+            $files = @(Get-TerminalSettingsFiles)
+            if ($files.Count -ne 1) { Say 'SSC finds no single Windows Terminal settings file, so it cannot tell which profile new tabs open.'; return }
+            $token = Find-JsoncTopLevelString (Read-ProfileText $files[0]).Text 'defaultProfile'
+            $current = @($names | Where-Object { $token -and $token.Raw -eq ('"' + (Get-TerminalProfileGuid $_) + '"') })
+            if ($current.Count) { Say "New Windows Terminal tabs open 'Sexy Shell Config - $($current[0])'." }
+            else { Say 'New Windows Terminal tabs open a profile that is not one of SSC''s.' }
+            Say 'Choose with: ssc default-shell pwsh, ssc default-shell zsh, or ssc default-shell restore' DarkGray
+            return
+        }
+        if ($Choice -eq 'pwsh') {
+            if ($names -notcontains 'PowerShell 7') { return Stop-Ssc "SSC's Windows Terminal profile for PowerShell 7 is not installed. Run ssc update first." }
+            $name = 'PowerShell 7'
+        } else {
+            $zsh = @($names | Where-Object { $_ -ne 'PowerShell 7' })
+            if ($Distribution) { $zsh = @($zsh | Where-Object { $_ -eq $Distribution }) }
+            if (-not $zsh.Count) { return Stop-Ssc "SSC has no Windows Terminal profile for Zsh$(if ($Distribution) { " in $Distribution" }). Install SSC in WSL with get.ps1 first." }
+            $name = Read-TerminalDefaultChoice $zsh
+            if (-not $name) { Say 'Nothing was changed.'; return }
+        }
+        if ($DryRun) { Say "Would make 'Sexy Shell Config - $name' the default profile for new Windows Terminal windows and tabs."; return }
+        $problem = Set-TerminalDefaultProfile $record $name (Get-TerminalProfileGuid $name)
+        if ($problem) { Say $problem Yellow; $global:LASTEXITCODE = 1; return }
+        Say "New Windows Terminal windows and tabs open 'Sexy Shell Config - $name'. ssc default-shell restore sets the earlier default back." Green
     }
 
     function Join-Done([string[]]$Items) {
@@ -1753,6 +1814,8 @@ param(
             Say "Your PowerShell profile is saved as $($added.Backup)." DarkGray
         }
         $result.Configured = $true
+        # The installed release, for ssc update, restore and default-shell.
+        [IO.File]::WriteAllText((Join-Path $stateFolder 'version'), "$version`n")
         Say "PowerShell 7 loads SSC's profile from $($details.Profile)." Green
         if ($details.Policy -in @('Restricted', 'AllSigned')) {
             $result.Problems += "PowerShell 7's execution policy is $($details.Policy), so it runs no unsigned profile. SSC does not change it; see Get-Help about_Execution_Policies."
@@ -1953,6 +2016,10 @@ param(
     # Set when this run follows the restart into UEFI (#90), and when it asks for one.
     $firmware = @{ Resumed = ($Resume -and (Get-ResumeStage) -eq 'firmware'); Restarting = $false }
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    if ($DefaultShell) {
+        if ($DefaultShell -notin 'show', 'pwsh', 'zsh', 'restore') { return Stop-Ssc "-DefaultShell takes show, pwsh, zsh or restore, not $DefaultShell." }
+        return Invoke-DefaultShell $DefaultShell
+    }
     if ($Restore) {
         if ($Distribution) { return Stop-Ssc 'To restore SSC in a distribution, run ssc restore inside it. -Restore -PowerShell removes only the PowerShell 7 part on Windows.' }
         return Restore-WindowsSetup $(if ($PowerShell) { 'powershell' } else { 'all' })

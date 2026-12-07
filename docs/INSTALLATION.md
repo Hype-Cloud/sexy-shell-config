@@ -207,7 +207,9 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
   with the commands to remove them). `-Restore -PowerShell` removes only the
   PowerShell 7 part (its profile block and files and its Terminal profile)
   and keeps what Zsh in WSL uses: its Terminal profiles, the default
-  profile, the fonts and a pending continuation. With `irm | iex`, pass options like this:
+  profile, the fonts and a pending continuation. `-DefaultShell
+  show|pwsh|zsh|restore` shows or sets which of SSC's profiles new Windows
+  Terminal tabs open (`ssc default-shell` in PowerShell runs it). With `irm | iex`, pass options like this:
   `& ([scriptblock]::Create((irm URL))) -DryRun`.
 
 To review it first, download it and check it against the release's
