@@ -604,12 +604,12 @@ $global:SscTipList = @(
     'windows+cmd:o|Type o . to open this folder in File Explorer.'
     'macos+cmd:o|Type o . to open this folder in Finder.'
     'cmd:myip|Type myip to see your local and public IP address. It asks api.ipify.org for the public one.'
-    'cmd:gp|Type gp to push your commits to your Git remote. It is short for git push.'
+    'cmd:gp+tool:git|Type gp to push your commits to your Git remote. It is short for git push.'
     'cmd:admin+standard|Type admin to open PowerShell 7 as administrator in a new window. This window stays as it is.'
-    'windows|sfc /verifyonly in an administrator PowerShell checks the protected Windows system files without changing them.'
+    'windows+tool:sfc|sfc /verifyonly in an administrator PowerShell checks the protected Windows system files without changing them.'
     'windows+tool:winget|winget upgrade lists the apps that have updates. winget upgrade --all installs them.'
-    'wsl|Type ssc shell zsh to open SSC''s Zsh from WSL in this tab. exit comes back here.'
-    'unix+tool:zsh|Type ssc shell zsh to switch this tab to Zsh. ssc shell pwsh there comes back.'
+    'wsl+cmd:ssc|Type ssc shell zsh to open SSC''s Zsh from WSL in this tab. exit comes back here.'
+    'unix+tool:zsh+cmd:ssc|Type ssc shell zsh to switch this tab to Zsh. ssc shell pwsh there comes back.'
     'cmd:tips|Type tips to see every SSC shortcut and the keys that work in this PowerShell.'
     'cmd:ssc|Every SSC command also works as ssc COMMAND. Type ssc help to see them all.'
 )
@@ -631,8 +631,8 @@ function global:Test-SscTipNeed([string]$Need) {
             $source = try { "$((Get-PSReadLineOption).PredictionSource)" } catch { 'None' }
             return $source -and $source -ne 'None'
         }
-        '^zoxide$' { return [bool]((Get-Command -Name __zoxide_z -CommandType Function -ErrorAction Ignore) -and (Get-Alias -Name z -ErrorAction Ignore)) }
-        '^zi$' { return [bool]((Get-Command -Name __zoxide_zi -CommandType Function -ErrorAction Ignore) -and (Get-Alias -Name zi -ErrorAction Ignore) -and (Get-SscTool 'fzf')) }
+        '^zoxide$' { return [bool]((Get-Command -Name __zoxide_z -CommandType Function -ErrorAction Ignore) -and (@(Get-Alias -Name z -ErrorAction Ignore | Where-Object Definition -eq '__zoxide_z').Count -gt 0)) }
+        '^zi$' { return [bool]((Get-Command -Name __zoxide_zi -CommandType Function -ErrorAction Ignore) -and (@(Get-Alias -Name zi -ErrorAction Ignore | Where-Object Definition -eq '__zoxide_zi').Count -gt 0) -and (Get-SscTool 'fzf')) }
         '^wsl$' { return $IsWindows -and @(Get-SscWslDistributions).Count -gt 0 }
     }
     $false

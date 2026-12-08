@@ -1102,6 +1102,29 @@ $SscTestResult.Zi = Test-SscTipNeed 'zi'
         $run.Result.Zi | Should -BeFalse
     }
 
+    It 'does not advertise overridden navigation, missing Git or a colliding ssc name' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+function global:__zoxide_z { }
+function global:__zoxide_zi { }
+function global:MyNavigation { }
+Set-Alias -Name z -Value MyNavigation -Scope Global
+Set-Alias -Name zi -Value MyNavigation -Scope Global
+$SscTestResult.Z = Test-SscTipNeed 'zoxide'
+$SscTestResult.Zi = Test-SscTipNeed 'zi'
+$global:SscTipList = @('zoxide|BAD z', 'zi|BAD zi', 'cmd:gp+tool:git|BAD git')
+$SscTestResult.Tips = @(Show-SscStartupTip)
+function global:ssc { 'user command' }
+$global:SscTipList = @('unix+tool:zsh+cmd:ssc|BAD switch', 'wsl+cmd:ssc|BAD WSL')
+$SscTestResult.Switch = @(Show-SscStartupTip)
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Z | Should -BeFalse
+        $run.Result.Zi | Should -BeFalse
+        @($run.Result.Tips).Count | Should -Be 0
+        @($run.Result.Switch).Count | Should -Be 0
+    }
+
     It 'shows the keys PSReadLine binds now, remapped ones included, and skips unbound ones' {
         $setup = New-TestSetup
         $readLine = New-FakeReadLine @('Ctrl+k=ClearScreen', 'Tab=MenuComplete', 'UpArrow=HistorySearchBackward', 'RightArrow=ForwardChar') 'History'

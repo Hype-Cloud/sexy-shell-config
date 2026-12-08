@@ -35,6 +35,13 @@ Validation of #108 additionally found Preview/non-native pwsh must stop before
 optional installations; checks and focused cases now cover that. #107/#108/#111 remain open; physical tests and #111 maintainer sign-off remain
 release gates. No merge, tag or release authorized.
 
+#110 verification: the existing tip catalog, preferences, remapped key lookup,
+color handling and startup/reload tests are retained. Review additionally
+found zoxide alias-target collisions, missing Git for gp, and a taken ssc
+name in shell-switch tips; requirements and focused cases now cover these.
+No startup process, network call or key override was added. CI timing
+comparison and final matrix are recorded in the consolidated test report.
+
 ## Branches and pull requests
 
 The Windows stack, oldest first; each PR targets the one before it.
