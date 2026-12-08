@@ -85,7 +85,7 @@ $fresh = Run-GetPs1 'Install' @(
     @{ Expect = 'Register App Installer for your account now\?'; Send = 'y'; Optional = $true },
     @{ Expect = 'Install them now\?'; Send = 'y'; Optional = $true },
     @{ Expect = 'Install the MesloLGS NF fonts'; Send = 'y'; Optional = $true },
-    @{ Expect = "Add a Windows Terminal profile 'Sexy Shell Config - PowerShell 7'"; Send = 'y' }
+    @{ Expect = "Add a Windows Terminal profile 'SSC - PowerShell 7'"; Send = 'y' }
 )
 Check 'the archive came from the CI build' { $fresh.Text -match 'serving ssc-v0\.0\.0\.tar\.gz from the CI build' }
 
@@ -124,14 +124,18 @@ $prompt = Invoke-NewPwsh '"posh-variables=" + ((Get-ChildItem Env:POSH_*).Name -
 Write-Host $prompt
 Check 'the prompt comes from Oh My Posh' { $prompt -match '(?im)^posh-variables=\S*POSH_|^modules=.*posh' }
 $fragment = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\Sexy Shell Config\powershell-7.json'
-Check 'the Terminal fragment starts pwsh with the font' {
+Check 'the Terminal fragment starts pwsh in the home folder with the font' {
     $item = @((Get-Content -Raw $fragment | ConvertFrom-Json).profiles)[0]
-    $item.commandline -eq 'pwsh.exe -NoLogo' -and $item.font.face -eq 'MesloLGS NF'
+    $item.commandline -eq 'pwsh.exe -NoLogo' -and $item.font.face -eq 'MesloLGS NF' -and
+        $item.name -eq 'SSC - PowerShell 7' -and $item.startingDirectory -eq '%USERPROFILE%'
 }
+# The closing lines name the Terminal profile and a restore command one can type.
+Check 'the closing line names the Terminal profile' { $fresh.Text -match "Done\. To use SSC, choose 'SSC - PowerShell 7' in Windows Terminal" }
+Check 'the closing lines give a restore command' { $fresh.Text -match '& \(\[scriptblock\]::Create\(\(irm https://\S+/get\.ps1\)\)\) -Restore' }
 
 # 3. Again: nothing new to install or ask.
 $again = Run-GetPs1 'Second run' @(
-    @{ Expect = "Add a Windows Terminal profile 'Sexy Shell Config - PowerShell 7'"; Send = 'y' }
+    @{ Expect = "Add a Windows Terminal profile 'SSC - PowerShell 7'"; Send = 'y' }
 )
 Check 'the second run installed nothing' { $again.Text -notmatch 'Install them now\?' }
 # Missing-only also inside WinGet: asked again for a package it installed in

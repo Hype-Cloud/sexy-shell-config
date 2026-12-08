@@ -788,7 +788,7 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
             Remove-Item $settings
         }
         $record = Read-SscRecord
-        Set-TerminalDefaultProfile $record 'Ubuntu' $guid | Should -Match "Settings, Startup, Default profile, then 'Sexy Shell Config - Ubuntu'"
+        Set-TerminalDefaultProfile $record 'Ubuntu' $guid | Should -Match "Settings, Startup, Default profile, then 'SSC - Ubuntu'"
         $record.terminal | Should -BeNullOrEmpty
         if ($Two) { [IO.File]::ReadAllText($settings) | Should -BeExactly $original }
     }
@@ -831,10 +831,16 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         [void](Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json')
         [void](Install-TerminalProfile 'Debian' $record)
         Get-SscProfileNames (Read-SscRecord) | Should -Be @('PowerShell 7', 'Debian')
+        # A profile from an SSC before v1.2.0, with the long name, still counts.
+        $file = @((Read-SscRecord).profiles)[1].file
+        $written = [IO.File]::ReadAllText($file)
+        [IO.File]::WriteAllText($file, ($written -replace '"SSC - Debian"', '"Sexy Shell Config - Debian"'))
+        Get-SscProfileNames (Read-SscRecord) | Should -Be @('PowerShell 7', 'Debian')
+        [IO.File]::WriteAllText($file, $written)
         Invoke-DefaultShell 'pwsh'
         [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape((Get-TerminalProfileGuid 'PowerShell 7')))
         Invoke-DefaultShell 'show'
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "New Windows Terminal tabs open 'Sexy Shell Config - PowerShell 7'." }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "New Windows Terminal tabs open 'SSC - PowerShell 7'." }
         Mock Read-YesNo { $true }
         Invoke-DefaultShell 'zsh'
         [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape((Get-TerminalProfileGuid 'Debian')))
@@ -900,6 +906,16 @@ Describe 'Windows Terminal fragment and -Restore (simulated folders)' {
         $first.profiles[0].guid | Should -Be $again.profiles[0].guid
         $first.profiles[0].guid | Should -Not -Be $other.profiles[0].guid
         @($first.profiles[0].PSObject.Properties.Name) | Sort-Object | Should -Be @('commandline', 'font', 'guid', 'name')
+    }
+    It 'names the profile SSC - NAME and starts PowerShell 7 in the home folder' {
+        $wsl = @((Get-TerminalFragment 'Ubuntu' | ConvertFrom-Json).profiles)[0]
+        $wsl.name | Should -BeExactly 'SSC - Ubuntu'
+        $pwsh = @((Get-TerminalFragment 'PowerShell 7' 'pwsh.exe -NoLogo' | ConvertFrom-Json).profiles)[0]
+        $pwsh.name | Should -BeExactly 'SSC - PowerShell 7'
+        $pwsh.commandline | Should -BeExactly 'pwsh.exe -NoLogo'
+        $pwsh.startingDirectory | Should -BeExactly '%USERPROFILE%'
+        # The GUID depends on NAME only, so the Terminal keeps the profile after the rename.
+        $pwsh.guid | Should -BeExactly (Get-TerminalProfileGuid 'PowerShell 7')
     }
     It 'starts SSC''s Zsh, also where the login shell is another one' {
         (Get-TerminalFragment 'Ubuntu' | ConvertFrom-Json).profiles[0].commandline | Should -BeExactly 'wsl.exe --distribution Ubuntu --cd ~ --exec /usr/bin/zsh -l'
@@ -1203,7 +1219,7 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
     It 'offers no default for a distribution whose profile was declined or not written' {
         Mock Get-WslChoices { New-Choice 'Ubuntu'; New-Choice 'Debian' }
         Mock Read-SscSelection { @(1, 2) }
-        Mock Read-YesNo { $Prompt -notmatch "'Sexy Shell Config - Ubuntu'" }
+        Mock Read-YesNo { $Prompt -notmatch "'SSC - Ubuntu'" }
         Mock Install-TerminalProfile { $Name -ne 'Debian' }
         Invoke-GetMain
         Should -Invoke Read-TerminalDefaultChoice -Times 0

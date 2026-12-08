@@ -186,7 +186,7 @@ Check 'the font files are the ones in the SSC archive' {
 Check 'the Terminal fragment is valid and complete' {
     $json = Get-Content -Raw $fragment | ConvertFrom-Json
     $item = @($json.profiles)[0]
-    $item.guid -match '^\{[0-9a-f-]{36}\}$' -and $item.name -eq "Sexy Shell Config - $Distribution" -and
+    $item.guid -match '^\{[0-9a-f-]{36}\}$' -and $item.name -eq "SSC - $Distribution" -and
         $item.commandline -eq "wsl.exe --distribution $Distribution --cd ~ --exec /usr/bin/zsh -l" -and $item.font.face -eq 'MesloLGS NF'
 }
 Check 'the record lists four fonts and the fragment' {

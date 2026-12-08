@@ -292,6 +292,25 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         $result.Problems[0] | Should -Match 'fzf could not be installed \(WinGet exit code 1603\)'
         @($record.packages) | Should -Be @('JanDeDobbeleer.OhMyPosh')
     }
+    It 'says that WinGet only lists a package as installed when its command is missing, and what to do' {
+        # An uninstall entry without its program: WinGet answers "already installed".
+        Mock Get-SscToolPlan { New-Plan @('pwsh', 'fzf') }
+        Mock Install-WinGetPackage { if ($Package.Id -eq 'Microsoft.PowerShell') { -1978335189 } else { 0 } }
+        Mock Find-SscTool { if ($Package.Command -eq 'pwsh') { $null } else { [pscustomobject]@{ Path = "C:\tools\$($Package.Command).exe"; Architecture = 'arm64' } } }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Ok | Should -BeFalse
+        $text = $result.Problems -join ' '
+        $text | Should -Match 'WinGet lists PowerShell 7 \(Microsoft\.PowerShell\) as already installed, but SSC finds no pwsh command\.'
+        $text | Should -Match 'winget uninstall --id Microsoft\.PowerShell --exact\), then run SSC again'
+        $text | Should -Not -Match 'was installed'
+        @($record.packages) | Should -Be @('junegunn.fzf')
+    }
+    It 'says what to do when WinGet installed a package whose command is not found yet' {
+        Mock Get-SscToolPlan { New-Plan @('fzf') }
+        Mock Find-SscTool { if ($Package.Command -eq 'fzf') { $null } else { [pscustomobject]@{ Path = "C:\tools\$($Package.Command).exe"; Architecture = 'arm64' } } }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Problems -join ' ' | Should -BeExactly 'WinGet installed fzf, but SSC finds no fzf command. Open a new PowerShell window and run SSC again.'
+    }
     It 'reports what goes wrong with an optional tool as a note and still finishes the target' {
         Mock Get-SscToolPlan { New-Plan @('fzf') @('jq', 'bat') }
         Mock Install-WinGetPackage { if ($Package.Id -eq 'jqlang.jq') { 1603 } else { 0 } }
@@ -405,6 +424,35 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         Should -Invoke Install-WinGetPackage -Times 0
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'would run: winget install --id Microsoft.PowerShell --exact --source winget --architecture arm64' }
         Test-Path $stateFolder | Should -BeFalse
+    }
+}
+
+Describe 'The closing lines' {
+    It 'names <Expected>' -ForEach @(
+        @{ Added = @('PowerShell 7'); Open = @('PowerShell 7');
+           Expected = "Done. To use SSC, choose 'SSC - PowerShell 7' in Windows Terminal (the arrow next to the tabs)." }
+        @{ Added = @(); Open = @('PowerShell 7');
+           Expected = 'Done. To use SSC, open PowerShell 7 (pwsh).' }
+        @{ Added = @('PowerShell 7', 'Ubuntu'); Open = @('PowerShell 7', 'Ubuntu');
+           Expected = "Done. To use SSC, choose 'SSC - PowerShell 7' or 'SSC - Ubuntu' in Windows Terminal (the arrow next to the tabs)." }
+        @{ Added = @('Ubuntu'); Open = @('PowerShell 7', 'Ubuntu', 'Debian');
+           Expected = "Done. To use SSC, choose 'SSC - Ubuntu' in Windows Terminal (the arrow next to the tabs), or open PowerShell 7 (pwsh) or Debian." }
+    ) {
+        $outcomes = @(foreach ($name in $Open) {
+            $what = if ($name -eq 'PowerShell 7') { 'PowerShell 7 (pwsh)' } else { $name }
+            [pscustomobject]@{ Open = $what; Profile = $name }
+        })
+        Get-DoneText $outcomes $Added | Should -BeExactly $Expected
+    }
+    It 'gives a restore command one can type after irm | iex, for this release' {
+        $command = Get-SscCommand '-Restore'
+        $command | Should -BeExactly '& ([scriptblock]::Create((irm https://github.com/Hype-Cloud/sexy-shell-config/releases/download/v9.9.9/get.ps1))) -Restore'
+        # It parses as one command with the option.
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseInput($command, [ref]$null, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        @($ast.EndBlock.Statements).Count | Should -Be 1
+        $ast.Extent.Text | Should -Match '\) -Restore$'
     }
 }
 

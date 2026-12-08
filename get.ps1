@@ -428,6 +428,10 @@ param(
         }
     }
 
+    # The command that runs this release's get.ps1 with OPTIONS, to show:
+    # "this command with -Restore" is nothing a person can type after irm | iex.
+    function Get-SscCommand([string]$Options) { return "& ([scriptblock]::Create((irm $releaseUrl/get.ps1))) $Options" }
+
     # The command Windows runs once at the next sign-in (RunOnce: at most 260
     # characters, so the chosen distribution waits in a file instead; see
     # Set-ResumeAfterReboot). Readable on purpose: no encoded command and no
@@ -590,7 +594,7 @@ param(
         $command = Get-ResumeCommand "$releaseUrl/get.ps1"
         if ($command.Length -le 260 -and (Read-YesNo 'Continue the SSC setup automatically after the restart, when you sign in?' $true)) {
             Set-ResumeAfterReboot $command $Name
-            Say 'SSC starts again once after you sign in. To cancel that, run this command with -Restore.' DarkGray
+            Say "SSC starts again once after you sign in. To cancel that, run in PowerShell: $(Get-SscCommand '-Restore')" DarkGray
         } else {
             Say 'After the restart, run the same SSC command again.'
         }
@@ -752,16 +756,25 @@ param(
         try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("sexy-shell-config:$Name")) } finally { $sha.Dispose() }
         return '{' + ([guid]::new([byte[]]$hash[0..15])).ToString() + '}'
     }
+    # The name the Terminal shows for SSC's profile for NAME. Before v1.2.0 it
+    # was 'Sexy Shell Config - NAME', which Get-SscProfileNames still reads.
+    function Get-TerminalProfileName([string]$Name) { return "SSC - $Name" }
     function Get-TerminalFragment([string]$Name, [string]$CommandLine) {
-        # SSC's profile starts SSC's Zsh, also where the login shell is another one.
-        if (-not $CommandLine) { $CommandLine = "wsl.exe --distribution $Name --cd ~ --exec /usr/bin/zsh -l" }
-        $fragment = @{ profiles = @(@{
+        $item = @{
             guid = Get-TerminalProfileGuid $Name
-            name = "Sexy Shell Config - $Name"
-            commandline = $CommandLine
+            name = Get-TerminalProfileName $Name
             font = @{ face = 'MesloLGS NF' }
-        }) }
-        return ConvertTo-Json -InputObject $fragment -Depth 5
+        }
+        if ($CommandLine) {
+            # PowerShell 7 starts in the home folder, not in the folder the
+            # Terminal itself started in (System32 when Windows starts it).
+            $item.commandline = $CommandLine
+            $item.startingDirectory = '%USERPROFILE%'
+        } else {
+            # SSC's profile starts SSC's Zsh, also where the login shell is another one.
+            $item.commandline = "wsl.exe --distribution $Name --cd ~ --exec /usr/bin/zsh -l"
+        }
+        return ConvertTo-Json -InputObject @{ profiles = @($item) } -Depth 5
     }
     function Get-TerminalFolder { return Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\Sexy Shell Config' }
     function Test-WindowsTerminal {
@@ -870,7 +883,7 @@ param(
     # PowerShell and every other profile stay in the Terminal's list.
     # Returns '' when done, else what to do by hand.
     function Set-TerminalDefaultProfile($Record, [string]$Name, [string]$Guid) {
-        $manual = "In Windows Terminal: Settings, Startup, Default profile, then 'Sexy Shell Config - $Name'."
+        $manual = "In Windows Terminal: Settings, Startup, Default profile, then '$(Get-TerminalProfileName $Name)'."
         $files = @(Get-TerminalSettingsFiles)
         if ($files.Count -ne 1) {
             $why = if ($files.Count) { 'more than one Windows Terminal is installed' } else { 'Windows Terminal has no settings file yet (open it once)' }
@@ -906,12 +919,12 @@ param(
     # any (Enter keeps the current default). Returns the name, or ''.
     function Read-TerminalDefaultChoice([string[]]$Names) {
         if ($Names.Count -eq 1) {
-            $question = "Make 'Sexy Shell Config - $($Names[0])' the default profile for new Windows Terminal windows and tabs? PowerShell stays in the Terminal's list."
+            $question = "Make '$(Get-TerminalProfileName $Names[0])' the default profile for new Windows Terminal windows and tabs? PowerShell stays in the Terminal's list."
             if (Read-YesNo $question $false) { return $Names[0] }
             return ''
         }
         Say 'Which profile should new Windows Terminal windows and tabs open? PowerShell stays in the Terminal''s list.'
-        for ($i = 0; $i -lt $Names.Count; $i++) { Say "  $($i + 1)) Sexy Shell Config - $($Names[$i])" }
+        for ($i = 0; $i -lt $Names.Count; $i++) { Say "  $($i + 1)) $(Get-TerminalProfileName $Names[$i])" }
         Say '  K) Keep the current default'
         while ($true) {
             Reset-TerminalInputMode
@@ -1204,11 +1217,15 @@ param(
     }
 
     # The names of SSC's Windows Terminal profiles in the record: 'PowerShell 7'
-    # and each WSL distribution, as in 'Sexy Shell Config - NAME'.
+    # and each WSL distribution, as in 'SSC - NAME' (or 'Sexy Shell Config -
+    # NAME', from an SSC before v1.2.0 that has not updated the file yet).
     function Get-SscProfileNames($Record) {
         return @(foreach ($entry in @($Record.profiles)) {
             try { $item = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$($entry.file)")) -ErrorAction Stop).profiles)[0] } catch { continue }
-            if ("$($item.name)" -like 'Sexy Shell Config - *') { "$($item.name)".Substring(20) }
+            $name = "$($item.name)"
+            foreach ($prefix in @('SSC - ', 'Sexy Shell Config - ')) {
+                if ($name.StartsWith($prefix, [StringComparison]::Ordinal) -and $name.Length -gt $prefix.Length) { $name.Substring($prefix.Length); break }
+            }
         })
     }
 
@@ -1225,7 +1242,7 @@ param(
             if ($files.Count -ne 1) { Say 'SSC finds no single Windows Terminal settings file, so it cannot tell which profile new tabs open.'; return }
             $token = Find-JsoncTopLevelString (Read-ProfileText $files[0]).Text 'defaultProfile'
             $current = @($names | Where-Object { $token -and $token.Raw -eq ('"' + (Get-TerminalProfileGuid $_) + '"') })
-            if ($current.Count) { Say "New Windows Terminal tabs open 'Sexy Shell Config - $($current[0])'." }
+            if ($current.Count) { Say "New Windows Terminal tabs open '$(Get-TerminalProfileName $current[0])'." }
             else { Say 'New Windows Terminal tabs open a profile that is not one of SSC''s.' }
             Say 'Choose with: ssc default-shell pwsh, ssc default-shell zsh, or ssc default-shell restore' DarkGray
             return
@@ -1240,15 +1257,29 @@ param(
             $name = Read-TerminalDefaultChoice $zsh
             if (-not $name) { Say 'Nothing was changed.'; return }
         }
-        if ($DryRun) { Say "Would make 'Sexy Shell Config - $name' the default profile for new Windows Terminal windows and tabs."; return }
+        if ($DryRun) { Say "Would make '$(Get-TerminalProfileName $name)' the default profile for new Windows Terminal windows and tabs."; return }
         $problem = Set-TerminalDefaultProfile $record $name (Get-TerminalProfileGuid $name)
         if ($problem) { Say $problem Yellow; $global:LASTEXITCODE = 1; return }
-        Say "New Windows Terminal windows and tabs open 'Sexy Shell Config - $name'. ssc default-shell restore sets the earlier default back." Green
+        Say "New Windows Terminal windows and tabs open '$(Get-TerminalProfileName $name)'. ssc default-shell restore sets the earlier default back." Green
     }
 
-    function Join-Done([string[]]$Items) {
+    function Join-Done([string[]]$Items, [string]$Last = 'and') {
         if ($Items.Count -le 1) { return "$Items" }
-        return ($Items[0..($Items.Count - 2)] -join ', ') + ' and ' + $Items[-1]
+        return ($Items[0..($Items.Count - 2)] -join ', ') + " $Last " + $Items[-1]
+    }
+
+    # The closing line: where to use SSC now. OUTCOMES have Open (what to
+    # start) and Profile (the name of its Terminal profile); ADDED are the
+    # profiles added in this run, which are named instead.
+    function Get-DoneText($Outcomes, [string[]]$Added) {
+        $profiles = @($Outcomes | Where-Object { $Added -contains $_.Profile } | ForEach-Object { "'$(Get-TerminalProfileName $_.Profile)'" })
+        $others = @($Outcomes | Where-Object { $Added -notcontains $_.Profile } | ForEach-Object { $_.Open })
+        $ways = @()
+        if ($profiles.Count) {
+            $ways += "choose $(Join-Done $profiles 'or') in Windows Terminal (the arrow next to the tabs)"
+        }
+        if ($others.Count) { $ways += "open $(Join-Done $others 'or')" }
+        return "Done. To use SSC, $($ways -join ', or ')."
     }
 
     # A program's captured output and exit code. Windows PowerShell 5.1 turns
@@ -1726,13 +1757,16 @@ param(
         }
         if ($missing.Count) {
             $failed = @()
+            $listed = @()
             foreach ($item in $missing) {
                 Say "Installing $($item.Package.Name) ($($item.Package.Id))..." Cyan
                 $code = Install-WinGetPackage $winget $item.Package $Architecture
                 if ($code -eq 0) {
                     if ($Record.packages -notcontains $item.Package.Id) { $Record.packages += $item.Package.Id }
                     Save-SscRecord $Record
-                } elseif (-not (Test-AlreadyInstalled $code)) {
+                } elseif (Test-AlreadyInstalled $code) {
+                    $listed += $item.Package.Id
+                } else {
                     $failed += $item.Package.Id
                     $message = "$($item.Package.Name) could not be installed (WinGet exit code $code)."
                     if ($item.Extra) { $result.Notes += $message } else { $result.Problems += $message }
@@ -1744,7 +1778,16 @@ param(
                 $found = Find-SscTool $item.Package
                 $message = $null
                 if (-not $found) {
-                    if ($failed -notcontains $item.Package.Id) { $message = "$($item.Package.Name) was installed, but its command is not found." }
+                    $id = $item.Package.Id
+                    $command = $item.Package.Command
+                    # WinGet goes by its list of installed apps, which can
+                    # name a program that is no longer there.
+                    if ($listed -contains $id) {
+                        $message = "WinGet lists $($item.Package.Name) ($id) as already installed, but SSC finds no $command command. " +
+                            "Remove that entry in Settings, Apps, Installed apps (or run: winget uninstall --id $id --exact), then run SSC again."
+                    } elseif ($failed -notcontains $id) {
+                        $message = "WinGet installed $($item.Package.Name), but SSC finds no $command command. Open a new PowerShell window and run SSC again."
+                    }
                 } elseif ($found.Architecture -and $found.Architecture -ne 'other' -and $found.Architecture -ne $Architecture) {
                     $message = "$($item.Package.Name) at $($found.Path) is built for $($found.Architecture), not $Architecture."
                 }
@@ -1982,7 +2025,7 @@ param(
             'test -f ${XDG_DATA_HOME:-$HOME/.local/share}/ssc/state.json')
         $result.Installed = ($state.Code -eq 0)
         if (-not $result.Installed) {
-            Say "SSC is not installed in $name now, so no Windows fonts or Terminal profile are offered for it. To undo them, run this command with -Restore." DarkGray
+            Say "SSC is not installed in $name now, so no Windows fonts or Terminal profile are offered for it. To undo SSC's Windows changes, run in PowerShell: $(Get-SscCommand '-Restore')" DarkGray
             return $result
         }
         # The account created in SSC's first run of this distribution (#93),
@@ -2133,6 +2176,8 @@ param(
     $runCache = @{ Archive = $null; Temp = $null }
     $outcomes = @()
     $ready = @()
+    # The names of the Windows Terminal profiles added in this run.
+    $added = @()
     try {
         foreach ($target in @($selected | Where-Object { $_.Kind -ne 'wsl-platform' })) {
             if ($target.Kind -eq 'powershell') {
@@ -2142,12 +2187,12 @@ param(
                     $result = [pscustomobject]@{ Ok = $false; Configured = $false; Problems = @("$($_.Exception.Message)"); Notes = @() }
                 }
                 foreach ($problem in @($result.Problems) + @($result.Notes)) { Say "  $problem" Yellow }
-                $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $(if ($result.Ok) { 0 } else { 1 }); Open = 'PowerShell 7 (pwsh)' }
+                $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $(if ($result.Ok) { 0 } else { 1 }); Open = 'PowerShell 7 (pwsh)'; Profile = 'PowerShell 7' }
                 if ($result.Configured) { $ready += [pscustomobject]@{ Name = 'PowerShell 7'; CommandLine = 'pwsh.exe -NoLogo'; File = 'powershell-7.json'; Zsh = $false } }
             } else {
                 $result = Install-WslTarget $wsl $target.Choice
                 $open = if ($result.Installed) { $target.Choice.Name } else { '' }
-                $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $result.Code; Open = $open; Status = $result.Status; LoginShell = $result.LoginShell }
+                $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $result.Code; Open = $open; Profile = $open; Status = $result.Status; LoginShell = $result.LoginShell }
                 if ($result.Installed) { $ready += [pscustomobject]@{ Name = $target.Choice.Name; CommandLine = ''; File = ''; Zsh = $true } }
             }
         }
@@ -2164,9 +2209,10 @@ param(
                 if (Test-WindowsTerminal) {
                     $zshProfiles = @()
                     foreach ($item in $ready) {
-                        if (Read-YesNo "Add a Windows Terminal profile 'Sexy Shell Config - $($item.Name)' with that font?" $true) {
+                        if (Read-YesNo "Add a Windows Terminal profile '$(Get-TerminalProfileName $item.Name)' with that font?" $true) {
                             if (Install-TerminalProfile $item.Name $record $item.CommandLine $item.File) {
-                                Say "Profile added. Open Windows Terminal and choose 'Sexy Shell Config - $($item.Name)'." Green
+                                Say "Profile added. Open Windows Terminal and choose '$(Get-TerminalProfileName $item.Name)'." Green
+                                $added += $item.Name
                                 # Only a Zsh profile whose installation was verified (#6).
                                 if ($item.Zsh) { $zshProfiles += $item.Name }
                             } else {
@@ -2182,7 +2228,7 @@ param(
                         if ($default) {
                             $problem = Set-TerminalDefaultProfile $record $default (Get-TerminalProfileGuid $default)
                             if ($problem) { Say $problem Yellow }
-                            else { Say "New Windows Terminal windows and tabs open 'Sexy Shell Config - $default' now; PowerShell is still in the list (the arrow next to the tabs, or Ctrl+Shift+Space). -Restore sets the earlier default back." Green }
+                            else { Say "New Windows Terminal windows and tabs open '$(Get-TerminalProfileName $default)' now; PowerShell is still in the list (the arrow next to the tabs, or Ctrl+Shift+Space). To set the earlier default back: $(Get-SscCommand '-DefaultShell restore')" Green }
                         } else {
                             Say 'Windows Terminal keeps its default profile.' DarkGray
                         }
@@ -2218,9 +2264,10 @@ param(
         $global:LASTEXITCODE = $(if ($failed[0].Code) { $failed[0].Code } else { 1 })
         return
     }
-    $open = @($outcomes | Where-Object { $_.Open } | ForEach-Object { $_.Open })
+    $open = @($outcomes | Where-Object { $_.Open })
     if ($open.Count) {
-        Say "Done. Open $(Join-Done $open) (or its Terminal profile) to use SSC. To undo the Windows changes, run this command with -Restore." Green
+        Say (Get-DoneText $open $added) Green
+        Say "To undo SSC's Windows changes later, run in PowerShell: $(Get-SscCommand '-Restore')" DarkGray
     }
     $global:LASTEXITCODE = 0
 }
