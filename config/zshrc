@@ -251,19 +251,38 @@ _ssc_want function ssc-restore '_ssc_command restore "$@"'
 (( ! ${#_ssc_owned} )) || _ssc_release
 
 [[ ! -r ${ZDOTDIR:-$HOME}/.ssc-tips.zsh ]] || source "${ZDOTDIR:-$HOME}/.ssc-tips.zsh"
-# Fastfetch with SSC's layout: compact on Linux, Fastfetch's own on macOS.
+# Fastfetch with SSC's layout for the terminal's width, read each time it shows
+# (the greeting and status). From 100 columns the full layout: Fastfetch's own
+# with the large logo on macOS, linux.jsonc on Linux and WSL. From 80 the
+# compact one (compact.jsonc) with the system's small logo, and below 80 the
+# same lines without a logo, so that no line runs past the window. Into a file
+# or a pipe there is no window to fit: the full layout. PowerShell's status
+# (config/powershell/profile.ps1) picks the same way.
 _ssc_fastfetch() {
   # --pipe false (for the greeting) forces colors; with NO_COLOR, the last
   # --pipe true keeps the layout without them.
   [[ -z ${NO_COLOR+x} ]] || set -- "$@" --pipe true
-  if [[ $_ssc_platform == Linux && -r $HOME/.config/fastfetch/linux.jsonc ]]; then
-    command fastfetch --config "$HOME/.config/fastfetch/linux.jsonc" "$@"
+  local folder=$HOME/.config/fastfetch
+  local -a layout
+  local -i columns=${COLUMNS:-80}
+  [[ -t 1 ]] || columns=100
+  if (( columns < 100 )); then
+    layout=(--config "$folder/compact.jsonc")
+    [[ -r $folder/compact.jsonc ]] ||
+      layout=(--config none --logo-type small --structure title:separator:os:kernel:uptime:shell:cpu:memory:battery)
+    if (( columns < 80 )); then
+      layout+=(--logo none)
+    elif [[ $_ssc_platform == Darwin ]]; then
+      layout+=(--logo macos_small)
+    fi
   elif [[ $_ssc_platform == Linux ]]; then
-    command fastfetch --config none --logo-type small \
-      --structure title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk "$@"
+    layout=(--config "$folder/linux.jsonc")
+    [[ -r $folder/linux.jsonc ]] ||
+      layout=(--config none --logo-type small --structure title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk)
   else
-    command fastfetch "$@"
+    layout=(--logo macos)
   fi
+  command fastfetch "${layout[@]}" "$@"
 }
 # status shows the system overview. status off / status on choose whether it
 # also shows when a terminal opens, remembered like tips off / tips on.
@@ -635,13 +654,7 @@ _ssc_update_command() {
 if [[ -o interactive && -t 1 ]]; then
   _ssc_greeted=0 _ssc_tip_shown=0
   if [[ ! -e $_ssc_status_off ]] && (( $+commands[fastfetch] && ! ${_ssc_off[(Ie)fastfetch]} )); then
-    if [[ $_ssc_platform == Linux ]]; then
-      _ssc_fastfetch --pipe false
-    elif (( COLUMNS < 100 )); then
-      _ssc_fastfetch --pipe false --config "$HOME/.config/fastfetch/compact.jsonc"
-    else
-      _ssc_fastfetch --pipe false --logo macos
-    fi
+    _ssc_fastfetch --pipe false
     _ssc_greeted=1
   fi
   (( ! $+functions[_ssc_startup_tip] )) || _ssc_startup_tip

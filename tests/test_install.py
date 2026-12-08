@@ -754,8 +754,9 @@ class InstallerTests(unittest.TestCase):
         disk = [module for module in layout["modules"] if isinstance(module, dict) and module["type"] == "disk"]
         self.assertEqual(disk, [{"type": "disk", "folders": "/:/home"}])
         self.assertEqual(layout["logo"], {"type": "small"})
+        # The Zsh greeting and status use it from 100 columns (test_shell.py).
         zshrc = (ROOT / "config/zshrc").read_text()
-        self.assertIn('fastfetch --config "$HOME/.config/fastfetch/linux.jsonc"', zshrc)
+        self.assertIn('layout=(--config "$folder/linux.jsonc")', zshrc)
         self.execute("install")
         self.assertEqual((self.home / ".config/fastfetch/linux.jsonc").read_text(), text)
 

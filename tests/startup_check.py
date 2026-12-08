@@ -22,6 +22,7 @@ import time
 
 MARKER = "Kernel"  # Present in the full, compact and Linux layouts.
 FULL_LOGO = "MMMMMMMMMM"  # Only in the large macOS logo.
+FULL_ONLY = "Disk ("  # A row of the full layouts (macOS, Linux) that the compact one leaves out.
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]|\x1b[=>]")
 
 
@@ -30,6 +31,9 @@ def zsh():
 
 
 def session(commands, columns=120, settle=5.0):
+    """What a login shell shows for COMMANDS, typed one by one. A number
+    among them resizes the window to that many columns (the terminal sends
+    SIGWINCH, as when a window is dragged narrower)."""
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(Path.home())
@@ -55,6 +59,10 @@ def session(commands, columns=120, settle=5.0):
 
     pump(settle)
     for command in commands:
+        if isinstance(command, int):
+            fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, command, 0, 0))
+            pump(1.0)
+            continue
         os.write(fd, command.encode() + b"\r")
         pump(settle)
     try:
@@ -120,6 +128,31 @@ def main():
         expect("wide terminal uses the large logo", FULL_LOGO in session(["exit"], columns=120))
         expect("narrow terminal uses the compact layout",
                FULL_LOGO not in session(["exit"], columns=80))
+
+    # The layout for the window's width on every platform: full from 100
+    # columns, compact with a logo from 80, compact without a logo below.
+    def kernel_lines(text):
+        return [line for line in text.replace("\r", "").splitlines() if MARKER in line]
+
+    def logo_beside(text):
+        # With a logo, the logo's own characters come before the Kernel row.
+        lines = kernel_lines(text)
+        return bool(lines) and not lines[-1].lstrip(" ").startswith(MARKER)
+
+    text = session(["exit"], columns=120)
+    expect("120 columns: the full layout with a logo", FULL_ONLY in text and logo_beside(text), text)
+    text = session(["exit"], columns=90)
+    expect("90 columns: the compact layout with a logo",
+           MARKER in text and FULL_ONLY not in text and logo_beside(text), text)
+    text = session(["exit"], columns=70)
+    expect("70 columns: the compact layout without a logo",
+           MARKER in text and FULL_ONLY not in text and not logo_beside(text), text)
+    width = max((len(line) for line in text.replace("\r", "").splitlines() if MARKER in line), default=0)
+    expect("70 columns: no overview row runs past the window", width <= 70, text)
+    # Narrowed after the start: status reads the width again.
+    text = session([70, "status", "exit"], columns=120)
+    expect("status after narrowing the window uses the narrow layout",
+           text.count(FULL_ONLY) == 1 and len(kernel_lines(text)) == 2 and not logo_beside(text), text)
 
     # One startup tip, below the greeting and before the prompt. tips off and
     # tips on are remembered across sessions.

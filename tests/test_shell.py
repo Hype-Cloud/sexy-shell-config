@@ -4,15 +4,19 @@ optional tools, browse, tips, ls, updates and backups.
 The tests install into a temporary home with --skip-deps and run the real zsh.
 Programs such as open, xdg-open or docker are small fakes on PATH.
 """
+import fcntl
 import json
 import os
 from pathlib import Path
+import platform
 import pty
 import select
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import unittest
 
@@ -65,11 +69,14 @@ class ShellTests(unittest.TestCase):
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         return result
 
-    def on_terminal(self, args, env):
+    def on_terminal(self, args, env, columns=None):
         """Run with a pseudo-terminal as stdout and stderr and return what it printed.
         The terminal is read while the command runs: output larger than its
-        buffer (small on macOS) would otherwise block the command forever."""
+        buffer (small on macOS) would otherwise block the command forever.
+        With columns, the terminal is that wide."""
         master, slave = pty.openpty()
+        if columns:
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, columns, 0, 0))
         output = bytearray()
         try:
             process = subprocess.Popen(args, stdout=slave, stderr=slave, stdin=subprocess.DEVNULL, env=env)
@@ -886,6 +893,40 @@ class ShellTests(unittest.TestCase):
         self.zsh("tips off")
         self.assertFalse(off.exists())
         self.assertTrue((self.home / "data/ssc/tips-off").exists())
+
+    def test_the_overview_fits_the_window_width_each_time_it_shows(self):
+        # From 100 columns the full layout, from 80 the compact one with the
+        # system's small logo, below 80 the compact lines without a logo; the
+        # width is read for the greeting and for each status.
+        self.install()
+        self.tool("fastfetch", 'printf "%s\\n" "fastfetch $*" >> "$SSC_TEST_LOG"')
+        folder = self.home / ".config/fastfetch"
+        mac = platform.system() == "Darwin"
+        full = "fastfetch --logo macos" if mac else f"fastfetch --config {folder}/linux.jsonc"
+        compact = f"fastfetch --config {folder}/compact.jsonc" + (" --logo macos_small" if mac else "")
+        bare = f"fastfetch --config {folder}/compact.jsonc --logo none"
+        env = dict(self.env, SSC_TEST_LOG=str(self.log))
+        for columns, expected in ((160, full), (100, full), (99, compact), (80, compact), (79, bare), (40, bare)):
+            with self.subTest(columns=columns):
+                self.on_terminal([*self.ZSH, "-ic", "status"], env, columns=columns)
+                # The greeting, then status: the same layout.
+                self.assertEqual(self.calls()[-2:], [f"{expected} --pipe false", expected])
+        # One shell, the window narrowed between two calls.
+        self.on_terminal([*self.ZSH, "-ic", "COLUMNS=120 status; COLUMNS=70 status"], env, columns=90)
+        self.assertEqual(self.calls()[-3:], [f"{compact} --pipe false", full, bare])
+        # Into a pipe there is no window to fit: the full layout, as before.
+        self.zsh("COLUMNS=60 status --format json")
+        self.assertEqual(self.calls()[-1], f"{full} --format json")
+        # Without SSC's layout files, the same lines through options.
+        (folder / "compact.jsonc").unlink()
+        (folder / "linux.jsonc").unlink()
+        self.on_terminal([*self.ZSH, "-ic", "status"], env, columns=90)
+        self.assertEqual(self.calls()[-1], "fastfetch --config none --logo-type small --structure "
+                         "title:separator:os:kernel:uptime:shell:cpu:memory:battery" + (" --logo macos_small" if mac else ""))
+        if not mac:
+            self.on_terminal([*self.ZSH, "-ic", "status"], env, columns=120)
+            self.assertEqual(self.calls()[-1], "fastfetch --config none --logo-type small --structure "
+                             "title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk")
 
     def test_startup_tip_uses_the_semantic_colors_only_on_a_terminal(self):
         self.install()
