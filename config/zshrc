@@ -313,11 +313,14 @@ _ssc_alias logo='_ssc_command logo' # Turn the prompt's colored Linux logo on or
 # /etc/os-release on Linux and by the platform elsewhere (darwin). A system
 # without an entry (macOS too), NO_COLOR and `logo color off` use the monochrome pair.
 _ssc_logo_off="$_ssc_data/logo-color-off"  # logo color off / logo color on.
+_ssc_logo_background_off="$_ssc_data/logo-background-off"  # Zsh only; existing style stays the default.
 _ssc_os_release=/etc/os-release
 typeset -gA _ssc_logo_pairs=(
   mono   '232 7'    # SSC's default icon, as in ~/.p10k.zsh
   ubuntu '232 166'  # Ubuntu orange
   debian '231 161'  # Debian red
+  ubuntu-glyph '166 232'  # Orange on near-black, 5.3:1 contrast.
+  debian-glyph '161 231'  # Red on white, 5.2:1 contrast.
 )
 
 # The colors for this computer in REPLY ('FOREGROUND BACKGROUND').
@@ -336,6 +339,9 @@ _ssc_logo_colors() {
       done <"$_ssc_os_release"
     fi
   fi
+  if [[ -e $_ssc_logo_background_off && -n ${_ssc_logo_pairs[$id-glyph]-} ]]; then
+    id=$id-glyph
+  fi
   [[ -z $id || -z ${_ssc_logo_pairs[$id]-} || $id == mono ]] || REPLY=$_ssc_logo_pairs[$id]
 }
 
@@ -350,7 +356,29 @@ _ssc_logo_apply() {
 _ssc_logo() {
   _ssc_name logo logo
   local logo=$REPLY
+  if (( $# > 2 )); then
+    print -u2 -r -- "Usage: $logo color|background [on|off]"
+    return 2
+  fi
   case "${1-} ${2-}" in
+    "background off")
+      command mkdir -p -- "${_ssc_logo_background_off:h}" && : >| "$_ssc_logo_background_off" || return 1 ;;
+    "background on")
+      command rm -f -- "$_ssc_logo_background_off" 2>/dev/null
+      if [[ -e $_ssc_logo_background_off || -L $_ssc_logo_background_off ]]; then
+        print -u2 -r -- "SSC could not turn the logo background on: remove ${_ssc_logo_background_off/#$HOME/~} yourself."
+        return 1
+      fi ;;
+    "background ")
+      if [[ -e $_ssc_logo_background_off ]]; then
+        print -r -- "Logo background: off (colored glyph on a neutral segment)."
+      else
+        print -r -- "Logo background: on (distribution-colored segment)."
+      fi
+      if [[ -e $_ssc_logo_off || -n ${NO_COLOR+x} ]]; then
+        print -r -- "The logo stays monochrome while logo color is off or NO_COLOR is set."
+      fi
+      return 0 ;;
     "color off")
       command mkdir -p -- "${_ssc_logo_off:h}" && : >| "$_ssc_logo_off" || return 1 ;;
     "color on")
@@ -369,14 +397,18 @@ _ssc_logo() {
       fi
       return 0 ;;
     *)
-      print -u2 -r -- "Usage: $logo color [on|off]"
+      print -u2 -r -- "Usage: $logo color|background [on|off]"
       return 2 ;;
   esac
   if ! _ssc_logo_apply; then
     print -r -- "Saved. Your ~/.p10k.zsh sets the logo's colors itself, so the prompt keeps them."
-  elif [[ $2 == off ]]; then
+  elif [[ -e $_ssc_logo_off || -n ${NO_COLOR+x} ]]; then
     (( ! $+functions[p10k] )) || p10k reload
-    print -r -- "The prompt's logo is monochrome now."
+    if [[ -n ${NO_COLOR+x} ]]; then
+      print -r -- "Saved. The prompt's logo stays monochrome while NO_COLOR is set."
+    else
+      print -r -- "The prompt's logo is monochrome now."
+    fi
   else
     (( ! $+functions[p10k] )) || p10k reload
     if [[ -n ${NO_COLOR+x} ]]; then

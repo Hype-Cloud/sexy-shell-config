@@ -868,6 +868,42 @@ class ShellTests(unittest.TestCase):
         # Without NO_COLOR, as before.
         self.assertIn("To turn that off, run: logo color off", self.logo("logo color", "ID=ubuntu\n").stdout)
 
+    def test_logo_background_preference_keeps_monochrome_custom_colors_and_persists(self):
+        self.install()
+        mono = "POWERLEVEL9K_OS_ICON_FOREGROUND=232 POWERLEVEL9K_OS_ICON_BACKGROUND=7; "
+        show = "; print -r -- $POWERLEVEL9K_OS_ICON_FOREGROUND $POWERLEVEL9K_OS_ICON_BACKGROUND"
+        result = self.logo(mono + "ssc logo background off" + show, "ID=ubuntu\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split()[-2:], ["166", "232"])
+        self.assertTrue((self.home / "data/ssc/logo-background-off").is_file())
+        self.assertIn("background: off", self.zsh("ssc logo background").stdout)
+        self.assertEqual(self.logo(mono + "_ssc_logo_apply" + show, "ID=debian\n").stdout.split()[-2:], ["161", "231"])
+        self.assertEqual(self.logo(mono + "_ssc_logo_apply" + show, "ID=unknown\n").stdout.split()[-2:], ["232", "7"])
+        for color in ("", "1"):
+            result = self.logo(mono + "ssc logo color on" + show, "ID=ubuntu\n", env={"NO_COLOR": color})
+            self.assertEqual(result.stdout.split()[-2:], ["232", "7"])
+        self.assertEqual(self.logo(mono + "ssc logo color off" + show, "ID=ubuntu\n").stdout.split()[-2:], ["232", "7"])
+        self.assertEqual(self.logo(mono + "ssc logo color on" + show, "ID=ubuntu\n").stdout.split()[-2:], ["166", "232"])
+        custom = "POWERLEVEL9K_OS_ICON_FOREGROUND=15 POWERLEVEL9K_OS_ICON_BACKGROUND=4; "
+        result = self.logo(custom + "ssc logo background on" + show, "ID=ubuntu\n")
+        self.assertIn("keeps them", result.stdout)
+        self.assertEqual(result.stdout.split()[-2:], ["15", "4"])
+        self.assertFalse((self.home / "data/ssc/logo-background-off").exists())
+        self.assertEqual(self.logo(mono + "_ssc_logo_apply" + show, "ID=ubuntu\n").stdout.split()[-2:], ["232", "166"])
+        self.assertEqual(self.zsh("ssc logo background bogus").returncode, 2)
+        self.assertEqual(self.zsh("ssc logo background off extra").returncode, 2)
+
+    def test_colored_logo_glyphs_have_readable_contrast_on_their_neutral_backgrounds(self):
+        # Standard xterm palette RGB values; verify actual contrast rather
+        # than assuming foreground/background can simply be swapped.
+        def luminance(rgb):
+            linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+                      for v in (channel / 255 for channel in rgb)]
+            return sum(c * w for c, w in zip(linear, (.2126, .7152, .0722)))
+        for foreground, background in (((215, 95, 0), (8, 8, 8)), ((215, 0, 95), (255, 255, 255))):
+            values = sorted((luminance(foreground), luminance(background)))
+            self.assertGreaterEqual((values[1] + .05) / (values[0] + .05), 4.5)
+
     # status on / status off
 
     def test_status_controls_the_startup_overview_and_still_works_by_hand(self):

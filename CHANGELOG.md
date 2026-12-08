@@ -11,6 +11,11 @@ any point keeps a working configuration. As before, nothing is downloaded,
 installed or removed without being asked, and nothing about you or your
 computer is sent.
 
+- Zsh's `ssc logo background off` shows a colored distribution glyph on a
+  neutral segment; `on` retains the existing colored segment, still the
+  default (#109). The choice persists independently of monochrome mode and
+  preserves personal Powerlevel10k colors.
+
 ### Windows installer (#6, #38)
 
 `get.ps1` is attached to each release from v1.2.0 on, next to `get.sh`, and

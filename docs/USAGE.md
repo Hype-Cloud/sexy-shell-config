@@ -35,6 +35,7 @@ working when a shortcut's name is taken:
 | `ssc tips` / `ssc tips on` / `ssc tips off` | `tips` |
 | `ssc status` / `ssc status on` / `ssc status off` | `status` |
 | `ssc logo color` / `ssc logo color on` / `ssc logo color off` | `logo` |
+| `ssc logo background` / `ssc logo background on` / `ssc logo background off` (Zsh) | `logo` |
 | `ssc aliases` | `aliases` |
 | `ssc edit` | `ec`, `zshconfig` |
 | `ssc reload` | `reload` |
@@ -280,6 +281,15 @@ file the install command runs) and runs it only if it matches the release's
 - **Esc Esc** adds `sudo` to the start of the command.
 - **Ctrl+D** on an empty line exits the shell; **Ctrl+C** stops a running
   command.
+
+In Zsh, `ssc logo background off` puts the distribution-colored glyph on a
+neutral segment; `ssc logo background on` restores the existing colored
+segment (the default). `ssc logo background` reports that preference.
+Ubuntu uses orange on near-black and Debian red on white, each above 4.5:1
+contrast in the standard xterm palette. Custom terminal palettes and fonts
+still need visual review. `logo color off` and `NO_COLOR` take precedence;
+turning color back on restores your selected background style. Personal
+Powerlevel10k colors and separators stay yours. This preference is Zsh-only.
 
 ## Your personal settings
 

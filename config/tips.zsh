@@ -453,6 +453,7 @@ _ssc_help() {
       "tips;[on|off];tips;Show all tips, or turn the startup tip on or off" \
       "status;[on|off];status;Show the system overview, or turn it on or off at startup" \
       "logo color;[on|off];logo;Color the prompt's Linux logo by distribution, or keep it monochrome" \
+      "logo background;[on|off];logo;Choose a colored segment or a colored glyph on a neutral segment" \
       "aliases;;aliases;Show the table of SSC aliases" \
       "edit;;ec zshconfig;Edit your personal shell settings (~/.zshrc.local)" \
       "reload;;reload;Restart Zsh to use changed settings" \

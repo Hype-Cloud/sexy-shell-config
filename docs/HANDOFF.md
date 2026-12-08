@@ -27,7 +27,10 @@ staging/promotion failure and interrupted/same-version updates.
 
 Local baseline: 367 Python tests, 35 skipped (platform/tool prerequisites),
 passed; ShellCheck 0.11.0 passes. No local pwsh: Pester runs on CI. Updated
-candidate CI and consolidated hardware artifact are pending this checkpoint.
+candidate CI is running at `88b24b7` (48187596434); the consolidated hardware
+artifact is pending. #109 now has the small Zsh background preference, with
+standard-palette contrast and persistence/ownership tests; physical visual
+review is still needed.
 #107/#108/#111 remain open; physical tests and #111 maintainer sign-off remain
 release gates. No merge, tag or release authorized.
 

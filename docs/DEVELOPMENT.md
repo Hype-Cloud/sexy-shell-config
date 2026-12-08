@@ -134,6 +134,11 @@ another distribution or platform, add one entry with at least 4.5:1 contrast
 between its two colors, and a test case in `tests/test_shell.py`; nothing else
 changes. SSC applies the colors after `~/.p10k.zsh` loads and only while that
 file still uses one of the pairs in the table, so colors a user chose stay.
+`logo background off` (`~/.local/share/ssc/logo-background-off`) selects the
+`SYSTEM-glyph` pair where present; otherwise the normal fallback applies.
+The table includes both styles so toggling still recognizes SSC-owned colors.
+Keep at least 4.5:1 contrast for each pair. The existing background stays the
+default pending visual review.
 `logo color off` (`~/.local/share/ssc/logo-color-off`) and `NO_COLOR` select
 `mono`.
 
