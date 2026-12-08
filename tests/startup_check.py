@@ -92,6 +92,18 @@ def logo_beside(raw):
     return False
 
 
+def resized_status_is_compact(raw):
+    """The first overview is full and the last is compact without a logo.
+    A Mac can have several mounted volumes: count overviews, not disk rows.
+    Disk rows occur after Kernel in the full layouts on every platform.
+    """
+    text = ANSI.sub("", raw)
+    if text.count(MARKER) != 2:
+        return False
+    before, last = text.rsplit(MARKER, 1)
+    return FULL_ONLY in before and FULL_ONLY not in last and not logo_beside(raw)
+
+
 def median_ms(command, runs):
     import statistics
     times = []
@@ -169,7 +181,7 @@ def main():
     raw = session([70, "status", "exit"], columns=120, raw=True)
     text = ANSI.sub("", raw)
     expect("status after narrowing the window uses the narrow layout",
-           text.count(FULL_ONLY) == 1 and len(kernel_lines(text)) == 2 and not logo_beside(raw), text)
+           resized_status_is_compact(raw), text)
 
     # One startup tip, below the greeting and before the prompt. tips off and
     # tips on are remembered across sessions.

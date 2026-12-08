@@ -91,6 +91,16 @@ at once and are kept across sessions and updates. Colors you set yourself for
 the logo in `~/.p10k.zsh` (`POWERLEVEL9K_OS_ICON_FOREGROUND` and
 `_BACKGROUND`) always win. The Fastfetch overview does not change.
 
+In Zsh, `ssc logo background off` puts the distribution-colored glyph on a
+neutral segment; `ssc logo background on` restores the existing colored
+segment (the default). `ssc logo background` reports that preference.
+Ubuntu uses orange on near-black and Debian red on white, each above 4.5:1
+contrast in the standard xterm palette. Custom terminal palettes and fonts
+still need visual review. `logo color off` and `NO_COLOR` take precedence;
+turning color back on restores your selected background style. Personal
+Powerlevel10k colors and separators stay yours. This preference is Zsh-only.
+
+
 ### Update notices
 
 When a newer SSC release is out, the startup screen shows one more line below
@@ -282,14 +292,6 @@ file the install command runs) and runs it only if it matches the release's
 - **Ctrl+D** on an empty line exits the shell; **Ctrl+C** stops a running
   command.
 
-In Zsh, `ssc logo background off` puts the distribution-colored glyph on a
-neutral segment; `ssc logo background on` restores the existing colored
-segment (the default). `ssc logo background` reports that preference.
-Ubuntu uses orange on near-black and Debian red on white, each above 4.5:1
-contrast in the standard xterm palette. Custom terminal palettes and fonts
-still need visual review. `logo color off` and `NO_COLOR` take precedence;
-turning color back on restores your selected background style. Personal
-Powerlevel10k colors and separators stay yours. This preference is Zsh-only.
 
 ## Your personal settings
 

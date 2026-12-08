@@ -195,10 +195,11 @@ Check 'the record lists four fonts and the fragment' {
         @($saved.fonts | Where-Object { $_.sha256 -match '^[0-9a-f]{64}$' }).Count -eq 4
 }
 # SSC's local copy of get.ps1 for -Restore without the network (#107).
-$copy = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\installer\get-v0.0.0.ps1'
+$copyEntry = (Get-Content -Raw $record | ConvertFrom-Json).installer
+$copy = Join-Path (Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\installer') $copyEntry.file
 Check 'SSC keeps a local copy of the release''s get.ps1, byte for byte' {
     $sha = { param($Path) [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($Path))).Replace('-', '').ToLowerInvariant() }
-    (Test-Path $copy) -and (& $sha $copy) -eq (& $sha $getPs1) -and (Get-Content -Raw $record | ConvertFrom-Json).installer.file -eq 'get-v0.0.0.ps1'
+    (Test-Path $copy) -and (& $sha $copy) -eq (& $sha $getPs1) -and $copyEntry.file -match '^get-v0\.0\.0-[0-9a-f]{12}\.ps1$' -and $copyEntry.version -eq 'v0.0.0' -and $copyEntry.sha256 -eq (& $sha $copy).ToLowerInvariant()
 }
 Check 'declining the default profile left the Terminal default alone' {
     -not (Get-Content -Raw $record | ConvertFrom-Json).terminal

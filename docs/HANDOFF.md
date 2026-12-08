@@ -24,7 +24,8 @@ maintainer's component branches, including #91, are unchanged.
   Windows Pester had an overbroad assertion (word WinGet in keep message),
   profile Pester had missing-property reads under strict mode. Corrected.
 - Local Python baseline and recovery check: 367 tests, 35 skipped, passed.
-  Focused Zsh logo suite: 69 tests, 2 skipped, passed. Final full suite: 369 tests, 35 skipped, passed. Skips are platform/tool prerequisites.
+  Focused Zsh logo suite: 69 tests, 2 skipped, passed. Full suite before harness fixes: 369 tests, 35 skipped, passed.
+  After both harness fixes: 373 tests, 35 skipped, passed (137.331 s). Skips are platform/tool prerequisites.
 - ShellCheck 0.11.0: get.sh, install.sh, research detection and first-run.sh
   pass. Zsh syntax and PowerShell ASCII checks pass; workflow YAML parses.
 - Recovery commit `88b24b7`: Windows Pester and every PowerShell profile
@@ -52,6 +53,20 @@ Original #110 before/after measurement (CI 48177338303, 9 medians each):
 Before has no startup-tip function: its tip column is negative lookup overhead,
 not a previous feature. Samples are informational and noisy, not a physical
 first-prompt measurement. The scoped filtering changes add no new processes.
+
+macOS follow-up: the install/startup check on `88b24b7` exposed an
+incorrect resize-test assumption (`Disk (` exactly once). The transcript
+shows the second overview is compact with no logo, but the first full
+overview lists multiple mounted volumes. The check now separates the two
+overviews and rejects disk rows/logos only in the resized one; focused cases
+cover multiple initial mounts, a wrong full/logo resize and missing/duplicate
+overviews. This is a test-only fix, not a change to the overview.
+
+The first Debian WSL run at `064fb35` passed provisioning/restore and failed
+only a stale hardcoded get-v0.0.0.ps1 filename in its recovery assertion.
+The harness now follows the recorded digest-qualified filename, validates
+version/hash and retains byte-for-byte comparison, like the native harness.
+A replacement candidate matrix is required for these two test fixes.
 
 ## One hardware artifact
 
