@@ -24,16 +24,20 @@ MARKER = "Kernel"  # Present in the full, compact and Linux layouts.
 FULL_LOGO = "MMMMMMMMMM"  # Only in the large macOS logo.
 FULL_ONLY = "Disk ("  # A row of the full layouts (macOS, Linux) that the compact one leaves out.
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]|\x1b[=>]")
+SGR = re.compile(r"\x1b\[[0-9;]*m")
+CURSOR_RIGHT = re.compile(r"\x1b\[(\d*)C")   # n columns right
+CURSOR_COLUMN = re.compile(r"\x1b\[(\d*)G")  # to column n
 
 
 def zsh():
     return shutil.which("zsh") or "/bin/zsh"
 
 
-def session(commands, columns=120, settle=5.0):
-    """What a login shell shows for COMMANDS, typed one by one. A number
-    among them resizes the window to that many columns (the terminal sends
-    SIGWINCH, as when a window is dragged narrower)."""
+def session(commands, columns=120, settle=5.0, raw=False):
+    """What a login shell shows for COMMANDS, typed one by one, without escape
+    sequences (with raw, as the terminal received it). A number among them
+    resizes the window to that many columns (the terminal sends SIGWINCH, as
+    when a window is dragged narrower)."""
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(Path.home())
@@ -71,7 +75,21 @@ def session(commands, columns=120, settle=5.0):
         pass
     os.waitpid(pid, 0)
     os.close(fd)
-    return ANSI.sub("", output.decode("utf-8", "replace"))
+    text = output.decode("utf-8", "replace")
+    return text if raw else ANSI.sub("", text)
+
+
+def logo_beside(raw):
+    """Whether the last overview in RAW output has a logo beside its rows.
+    Fastfetch draws it as text before each row (2.71) or first, then moves
+    the cursor right before each row (2.57 on a terminal): either way, a row
+    beside a logo does not start with its key."""
+    for line in reversed(raw.replace("\r", "").split("\n")):
+        if MARKER in line:
+            line = CURSOR_RIGHT.sub(lambda match: " " * int(match.group(1) or 1), SGR.sub("", line))
+            line = CURSOR_COLUMN.sub(lambda match: " " * (int(match.group(1) or 1) - 1), line)
+            return not ANSI.sub("", line).startswith(MARKER)
+    return False
 
 
 def median_ms(command, runs):
@@ -134,25 +152,24 @@ def main():
     def kernel_lines(text):
         return [line for line in text.replace("\r", "").splitlines() if MARKER in line]
 
-    def logo_beside(text):
-        # With a logo, the logo's own characters come before the Kernel row.
-        lines = kernel_lines(text)
-        return bool(lines) and not lines[-1].lstrip(" ").startswith(MARKER)
-
-    text = session(["exit"], columns=120)
-    expect("120 columns: the full layout with a logo", FULL_ONLY in text and logo_beside(text), text)
-    text = session(["exit"], columns=90)
+    raw = session(["exit"], columns=120, raw=True)
+    text = ANSI.sub("", raw)
+    expect("120 columns: the full layout with a logo", FULL_ONLY in text and logo_beside(raw), text)
+    raw = session(["exit"], columns=90, raw=True)
+    text = ANSI.sub("", raw)
     expect("90 columns: the compact layout with a logo",
-           MARKER in text and FULL_ONLY not in text and logo_beside(text), text)
-    text = session(["exit"], columns=70)
+           MARKER in text and FULL_ONLY not in text and logo_beside(raw), text)
+    raw = session(["exit"], columns=70, raw=True)
+    text = ANSI.sub("", raw)
     expect("70 columns: the compact layout without a logo",
-           MARKER in text and FULL_ONLY not in text and not logo_beside(text), text)
-    width = max((len(line) for line in text.replace("\r", "").splitlines() if MARKER in line), default=0)
+           MARKER in text and FULL_ONLY not in text and not logo_beside(raw), text)
+    width = max((len(line) for line in kernel_lines(text)), default=0)
     expect("70 columns: no overview row runs past the window", width <= 70, text)
     # Narrowed after the start: status reads the width again.
-    text = session([70, "status", "exit"], columns=120)
+    raw = session([70, "status", "exit"], columns=120, raw=True)
+    text = ANSI.sub("", raw)
     expect("status after narrowing the window uses the narrow layout",
-           text.count(FULL_ONLY) == 1 and len(kernel_lines(text)) == 2 and not logo_beside(text), text)
+           text.count(FULL_ONLY) == 1 and len(kernel_lines(text)) == 2 and not logo_beside(raw), text)
 
     # One startup tip, below the greeting and before the prompt. tips off and
     # tips on are remembered across sessions.
