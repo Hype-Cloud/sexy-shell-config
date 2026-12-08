@@ -639,11 +639,13 @@ Remove-Item -LiteralPath $TestCopy
 Test-Case 'Missing'
 Remove-Item -LiteralPath $TestRecord
 Test-Case 'None'
+@{ installer = @{ file = 'get-v1.2.0.ps1' } } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $TestRecord
+Test-Case 'Incomplete'
 '@
         $run.Errors | Should -BeNullOrEmpty
         $run.Result.Good | Should -Be 'local from '
         $run.Result.'Good-warning' | Should -BeNullOrEmpty
-        foreach ($case in 'Changed', 'Other', 'Missing', 'None') { $run.Result.$case | Should -Be 'downloaded from v1.2.0' }
+        foreach ($case in 'Changed', 'Other', 'Missing', 'None', 'Incomplete') { $run.Result.$case | Should -Be 'downloaded from v1.2.0' }
         $run.Result.'Changed-warning' | Should -Match 'SSC: SSC''s local copy of its installer \(.*get-v1\.2\.0\.ps1\) is not the file SSC wrote, so it does not run\. Downloading the installer of SSC v1\.2\.0 from GitHub instead\.'
         $run.Result.'Other-warning' | Should -Match 'is for SSC v1\.3\.0, not the installed v1\.2\.0 \(an update did not finish\)\.'
         $run.Result.'Missing-warning' | Should -Match 'SSC''s local copy of its installer is missing'

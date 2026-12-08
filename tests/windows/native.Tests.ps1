@@ -577,6 +577,22 @@ Describe "SSC's local copy of get.ps1 (#107, simulated archive)" {
         $record.installerPending.version | Should -Be 'v9.9.10'
         Test-Path (Join-Path (Get-InstallerFolder) $record.installer.file) | Should -BeTrue
     }
+    It 'retains the still-installed predecessor across a second interrupted promotion' {
+        Save-SscInstallerCopy $record
+        Complete-SscInstallerCopy $record
+        $first = $record.installer.file
+        [IO.File]::WriteAllText((Join-Path $stateFolder 'version'), 'v9.9.9')
+        $script:version = 'v9.9.10'
+        Save-SscInstallerCopy $record
+        Complete-SscInstallerCopy $record
+        # Stop before the version marker, then attempt a different update.
+        $script:version = 'v9.9.11'
+        Save-SscInstallerCopy $record
+        Complete-SscInstallerCopy $record
+        (Read-SscRecord).installerPrevious.version | Should -Be 'v9.9.9'
+        Test-Path (Join-Path (Get-InstallerFolder) $first) | Should -BeTrue
+        [IO.File]::ReadAllText((Join-Path $stateFolder 'version')) | Should -Be 'v9.9.9'
+    }
     It 'keeps an earlier unpublished build with the same version and refuses tampered staging bytes' {
         Save-SscInstallerCopy $record
         Complete-SscInstallerCopy $record

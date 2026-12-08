@@ -142,7 +142,8 @@ Check 'the record names the local copy with its SHA-256' {
     $recorded.installer.file -match '^get-v0\.0\.0-[0-9a-f]{12}\.ps1$' -and $recorded.installer.version -eq 'v0.0.0' -and $recorded.installer.sha256 -eq (Get-Sha256 $copy)
 }
 Check 'the closing lines give a restore command that runs the local copy' {
-    $fresh.Text.Contains($recorded.installer.sha256) -and $fresh.Text.Contains('SSC recovery installer checksum mismatch; nothing was run.')
+    ($fresh.Text -replace '\s', '').Contains($recorded.installer.sha256) -and
+        ($fresh.Text -replace '\s', '').Contains('SSCrecoveryinstallerchecksummismatch;nothingwasrun.')
 }
 
 # 3. Again: nothing new to install or ask.

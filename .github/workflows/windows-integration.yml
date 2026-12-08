@@ -5,6 +5,8 @@ name: Windows integration (WSL2)
 # windows-integration label. Simulated cases (restart, RunOnce, UAC, missing
 # virtualization) are the Pester tests in ci.yml; see tests/windows/README.md.
 on:
+  push:
+    branches: ['claude/eager-faraday-6pa8sb']
   workflow_dispatch:
   pull_request:
     types: [labeled, synchronize]
@@ -12,7 +14,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'windows-integration')
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'windows-integration')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

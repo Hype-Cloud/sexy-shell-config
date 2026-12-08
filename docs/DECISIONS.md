@@ -12,7 +12,7 @@ adds specific choices. Proposals and open questions live in their issues.
 | No password automation in a distribution's first run; the vendor's own setup asks. | Credentials stay with the user and the vendor's tool. | #93 | Never without a security review. |
 | Exception: SSC changes the login shell to Zsh only for an account it saw being created in a distribution it installed, and only from Bash or sh. It says so in the summary and restores it unless the user changed it. | The first ordinary terminal must be SSC Zsh. | #93 (approved 2026-12-07), #95 | A distribution starts Zsh without it. |
 | `get.sh` stays the only code that configures Zsh; `get.ps1` prepares Windows and hands over. | One installer framework. | #6, #38 | Never. |
-| Windows `ssc update`, `ssc restore` and `ssc default-shell` run the release's `get.ps1`, checked against the release's `SHA256SUMS`; no second installer. Restore of PowerShell keeps WSL and Zsh. | Reuse release verification and ownership. | #94, #102, #103 | A signed-script requirement. |
+| Windows lifecycle reuses the release's `get.ps1`, never a second installer. Restore/default-shell prefer the exact installed version's verified local recovery copy; same-release online fallback checks SHA256SUMS. Update remains intentionally online. Restore of PowerShell keeps WSL and Zsh. | Reuse release verification and ownership. | #94, #102, #103 | A signed-script requirement. |
 | gsudo: default-enabled with opt-out, but automatic delivery only after #67 validates a route that keeps Microsoft `sudo` and command resolution intact. Until then native `admin` (RunAs). Not a v1.2.0 release blocker (2026-12-07). | WinGet and MSI packages add a `sudo` name or a machine PATH entry. | #96, #67, #94 | #67's validation is done on real Windows. |
 | No Windows debloat or desktop customization. | Outside SSC's purpose. | #54, #55 | Never. |
 | Agent instructions and skills come from `.apm/` (Microsoft APM); generated files are never edited by hand. | One source for every agent. | #43, #99 | APM is replaced. |
@@ -24,3 +24,10 @@ adds specific choices. Proposals and open questions live in their issues.
 | Security reports go through GitHub private vulnerability reporting only; `SECURITY.md` names no other channel. It must be enabled before `SECURITY.md` is published (2026-12-07). | One private channel the maintainer controls. | #48 (SSC-A04), #86 | The maintainer chooses another channel. |
 | Exception to the v1.2.0 freeze: PowerShell 7's startup tips ship in v1.2.0 as part of PowerShell parity, built on the profile's existing mechanisms (no separate tips framework), with their own `tips on`/`off` setting apart from Zsh's. PSReadLine highlighting of unknown commands is out of scope (2026-12-08). | Zsh's startup screen has a tip; PowerShell's did not. Narrow, and it reuses what `ssc tips` already reads. | #94 | v1.2.0 is released. |
 | The findings of the first manual Windows test are v1.2.0 fixes, not features: the overview fits the window on every platform (full layout from 100 columns, compact with a small logo from 80, no logo below, the full layout without a terminal), PowerShell's prompt has Zsh's shape and a short path, Terminal profiles are named `SSC - NAME` and PowerShell's starts in the home folder, and the installer's messages give commands one can type (2026-12-08). | Each was seen on the maintainer's PC; the Mac already had the width rule. | #94, `docs/HANDOFF.md` | A layout or the theme changes. |
+
+Implementation constraints from #107/#111 and the takeover request (2026-12-09):
+recovery staging/promotion preserves the previous installer through an
+interrupted update; manual recovery commands verify integrity. Windows restore
+leaves dependencies installed and prints no removal commands. The Ethernet
+incident has no established causal link; #111 requires explicit maintainer
+sign-off before clearing its gate. These do not authorize a release.

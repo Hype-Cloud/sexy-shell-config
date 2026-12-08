@@ -911,6 +911,10 @@ function global:Get-SscLocalInstaller([string]$Version) {
     } catch { }
     $problem = 'SSC has no local copy of its installer (it was set up before SSC kept one).'
     foreach ($entry in $entries) {
+        if (-not $entry.PSObject.Properties['file'] -or -not $entry.PSObject.Properties['version'] -or -not $entry.PSObject.Properties['sha256']) {
+            $problem = 'SSC has an incomplete local recovery record; no unverified copy was run.'
+            continue
+        }
         $file = "$($entry.file)"; $recorded = "$($entry.version)"; $sum = "$($entry.sha256)"
         if ($file -notmatch '^get-v[0-9A-Za-z.-]+\.ps1$') { continue }
         $path = Join-Path (Join-Path $SscData 'installer') $file

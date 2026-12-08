@@ -2,6 +2,8 @@ name: Release
 on:
   push:
     tags: ['v*']
+    # Temporary integration branch: artifact-only testing, never a release.
+    branches: ['claude/eager-faraday-6pa8sb']
   # By hand: with a tag (for example v1.0.0), a draft release from exactly that
   # tag; without one, a test build v0.0.0 kept as a workflow artifact.
   workflow_dispatch:
@@ -23,7 +25,7 @@ jobs:
     permissions:
       contents: write
     env:
-      VERSION: ${{ github.event_name != 'workflow_dispatch' && github.ref_name || inputs.tag || 'v0.0.0' }}
+      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v0.0.0' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -80,8 +82,17 @@ jobs:
         run: |
           shasum -a 256 "ssc-$VERSION.tar.gz" get.sh get.ps1 > SHA256SUMS
           shasum -a 256 -c SHA256SUMS
+      - name: Identify the hardware candidate
+        if: env.VERSION == 'v0.0.0'
+        shell: bash
+        run: |
+          git rev-parse HEAD > BUILD.txt
+          cp tests/windows/Start-GetPs1.ps1 Start-GetPs1.ps1
+          cp docs/TEST_CANDIDATE.md TEST_CANDIDATE.md
+          shasum -a 256 BUILD.txt Start-GetPs1.ps1 TEST_CANDIDATE.md >> SHA256SUMS
+          shasum -a 256 -c SHA256SUMS
       - name: Save the test build
-        if: github.event_name == 'workflow_dispatch' && inputs.tag == ''
+        if: env.VERSION == 'v0.0.0'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ssc-test
@@ -91,8 +102,11 @@ jobs:
             get.sh
             get.ps1
             SHA256SUMS
+            BUILD.txt
+            Start-GetPs1.ps1
+            TEST_CANDIDATE.md
       - name: Create draft GitHub Release
-        if: github.event_name == 'push' || inputs.tag != ''
+        if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash

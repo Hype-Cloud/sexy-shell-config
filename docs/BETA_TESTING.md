@@ -1,5 +1,14 @@
 # Testing a pre-release
 
+Public beta publication remains blocked under #72. For the unpublished
+integration build, use [TEST_CANDIDATE.md](TEST_CANDIDATE.md): setup choices,
+Ubuntu/Debian first run, UEFI continuation, Windows offline restore/default
+shell, Preview/stale registrations, responsive overview, tips and dependency
+preservation. #107/#108 and the unresolved Ethernet/DHCP incident #111 need
+physical review; #111 requires explicit maintainer sign-off. An unpublished
+v0.0.0 build cannot upgrade v1.1.0 and must not bypass downgrade protection.
+
+
 [← Back to the README](../README.md)
 
 Before some releases, the maintainer may publish a pre-release

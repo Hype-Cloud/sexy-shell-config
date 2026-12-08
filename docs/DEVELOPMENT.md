@@ -350,7 +350,12 @@ A tag on a commit whose message contains `[skip ci]` starts no workflow. For
 such a tag, run the release workflow by hand (`workflow_dispatch`) with the
 tag as input: it checks out exactly that tag, runs the same checks and creates
 the draft release. Without a tag it builds a `v0.0.0` test archive, kept as a
-workflow artifact. A draft is published only by hand.
+workflow artifact. On the temporary integration branch
+`claude/eager-faraday-6pa8sb`, a push also builds only the v0.0.0 test artifact
+and runs Windows integration. The draft-release step is restricted to tags
+or an explicit tagged manual run; a branch test cannot create a release.
+The artifact includes a source SHA, matching helper and hardware checklist.
+A draft is published only by hand.
 
 To release: update `CHANGELOG.md`, merge to `main` and wait for CI, tag that
 commit (`git tag -a vX.Y.Z -m "Sexy Shell Config vX.Y.Z"`), push the tag,

@@ -11,6 +11,14 @@ automated tests. The detailed record is in
 
 To help test a later pre-release, see [Testing a pre-release](BETA_TESTING.md).
 
+## v1.2.0 integration candidate (2026-12-09)
+
+Use [TEST_CANDIDATE.md](TEST_CANDIDATE.md) for the single verified artifact,
+checksum commands, physical test matrix and version limitations. Historical
+v1.0.0 results below are not evidence that the v1.2.0 hardware gates passed.
+Current automated evidence is in HANDOFF.md and #72. #107/#108 need physical
+retests; #111 also needs incident review and explicit maintainer sign-off.
+
 ## macOS on Apple Silicon (primary platform)
 
 **Tested by hand on real Macs**
@@ -256,17 +264,18 @@ test is in the sections above, and open defects are in the issues.
 - Windows: gsudo is not installed for you until #67's checks on real
   Windows are done. `admin` (Windows' own RunAs) works without it, and a
   `gsudo.exe` you installed stays usable (#94).
-- Windows: `ssc update`, `ssc restore` and `ssc default-shell` need a
-  release that publishes `get.ps1` (v1.2.0 and later).
-- Windows: PowerShell's full overview lists every fixed drive, not only the
-  system drive as on Linux and WSL: Windows has no layout file of SSC's, and
-  Fastfetch's command line no longer limits its modules (#94).
+- Windows: update needs online release assets. Restore/default-shell use
+  the exact installed release's verified local recovery copy offline;
+  legacy/missing/corrupt copies require the same release online (#107).
+- Windows: Fastfetch uses the system disk; width selects the full/compact/no-logo
+  layout. Physical visual checks remain in TEST_CANDIDATE.md (#109).
 
 ## Automated tests
 
 The local regression suite (`python3 -m unittest discover -s tests`) and
-ShellCheck pass for the code in this repository. GitHub Actions have not run
-on the final changes, so no CI result is claimed here. See
+ShellCheck run before commits. Current CI evidence and exact commits are
+recorded in HANDOFF.md and #72; pending hardware results are never inferred
+from those jobs. See
 [Development](DEVELOPMENT.md).
 
 If something does not work on your computer, please
