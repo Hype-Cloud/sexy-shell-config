@@ -210,7 +210,13 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
   profile, the fonts and a pending continuation. `-DefaultShell
   show|pwsh|zsh|restore` shows or sets which of SSC's profiles new Windows
   Terminal tabs open (`ssc default-shell` in PowerShell runs it). With `irm | iex`, pass options like this:
-  `& ([scriptblock]::Create((irm URL))) -DryRun`.
+  `& ([scriptblock]::Create((irm URL))) -DryRun`. At the end, SSC prints
+  this command with `-Restore` and the release's URL, ready to paste.
+- When Windows Terminal is installed, SSC offers a profile for each
+  environment, with the MesloLGS NF font: **SSC - PowerShell 7**, which
+  starts in your home folder, and **SSC - Ubuntu** (or your distribution's
+  name). Profiles from before v1.2.0, called *Sexy Shell Config - …*, are
+  renamed when you run SSC again and add them.
 
 To review it first, download it and check it against the release's
 `SHA256SUMS`. This block runs nothing it downloads, and it stops with an error

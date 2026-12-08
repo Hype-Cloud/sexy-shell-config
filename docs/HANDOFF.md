@@ -6,10 +6,12 @@ decision, a test result). Facts about how things work belong in the linked
 documents; accepted decisions are in [DECISIONS.md](DECISIONS.md); this file
 says where the work stands.
 
-Last updated: 2026-12-08 (first manual Windows test on the candidate).
+Last updated: 2026-12-08 (fixes from the first manual Windows test, and
+PowerShell startup tips).
 
 **Phase: release stabilization.** No new product features before v1.2.0
-(DECISIONS.md). The goal is one verified integration candidate for the
+(DECISIONS.md), with one maintainer exception: PowerShell 7's startup tips
+(#94, 2026-12-08). The goal is one verified integration candidate for the
 maintainer's real-hardware tests. Nothing is merged, tagged or released.
 
 ## Branches and pull requests
@@ -58,7 +60,11 @@ Its own commits, to carry into the component PRs before they merge:
 | `7705afd` | SECURITY.md: private vulnerability reporting is the one channel | #86 |
 | `ce10e91`, then handoff-only commits | DECISIONS.md rows, this handoff | #106 |
 | `c00e2ed` | `test_shell_switch`: type only once a line editor has the terminal (test only) | #91, if the maintainer takes it |
-| this commit | `Start-GetPs1.ps1` widens the console only on CI, so it can serve the test build by hand (test only) | #95 |
+| `67e12e0` | `Start-GetPs1.ps1` widens the console only on CI, so it can serve the test build by hand (test only) | #95 |
+| `600e7fc` | get.ps1: `SSC - NAME` Terminal profiles (old names still read), PowerShell 7 profile in the home folder, the WinGet "already installed" message, closing lines with a restore command one can type | #102 (the top of the stack, which has every function it changes) |
+| `aee62f7` | Zsh: the overview's layout for the window's width on every platform, read each time; `compact.jsonc` with the system's small logo | #62 |
+| `0c7821b` | PowerShell 7: startup tips, the overview's width, Zsh's prompt shape and short path; CI renders the prompt with Oh My Posh and prints startup times | #103 |
+| docs commit after it | CHANGELOG, USAGE, INSTALLATION, TESTING for the three commits above (each part with its commit's PR); this handoff and DECISIONS.md | the PRs above; #106 |
 
 **#103 against #102** (source review, then the Pester test above on a real
 Windows runner): the same state folder (`%LOCALAPPDATA%\Sexy Shell
@@ -254,15 +260,53 @@ on #98):
   takeaway is a cross-shell capability table for docs; USAGE.md's Windows
   command table covers that.
 
+**Fixes from the first manual Windows test, and PowerShell startup tips**
+(2026-12-08, on the candidate; decisions in DECISIONS.md):
+
+- PowerShell startup tips (variant B, #94): 37 tips in the profile's
+  `requirements|text` form, filtered by the same checks `ssc tips` uses
+  (shortcut ownership, tools, platform, elevation, PSReadLine keys read
+  once per selection). Zsh's colors, wrapping at the width minus 2 and its
+  footer breakpoints. `tips on|off` in `powershell-tips-off`, apart from
+  Zsh's `tips-off` (the data folder is shared on macOS and Linux). Shown
+  only for a plain interactive start on a terminal; `ssc reload` shows the
+  overview and a tip again, like Zsh's `reload` (one handler, no duplicate).
+- The overview fits the window on macOS, Linux, WSL and PowerShell: the
+  Mac's rule (100 and 80 columns) now everywhere, through one function in
+  each shell, read for the greeting and for each `status`. Without a
+  terminal the full layout, so `status --format json` keeps its Disk row
+  (CI's Linux job checks it).
+- Deviation: on Windows the full layout lists every fixed drive. A layout
+  file would be needed to limit it (Fastfetch 2.71 has no module options on
+  the command line), and SSC writes no Fastfetch file on Windows. In TESTING
+  "Known limitations".
+- Prompt: plain Oh My Posh segments joined with Zsh's `\uE0B4`, a rounded
+  start, a pointed `\uE0B0` end after the path or Git segment (as in
+  `config/p10k.zsh`), `agnoster_short` with depth 1 (`~\…\my-project`,
+  `C:\…\System32`). Oh My Posh prints no newline before the first prompt,
+  so the profile prints the empty line after the greeting and tip.
+- get.ps1 (`600e7fc`): both findings below are fixed; still to confirm on
+  the PC.
+- Startup time: CI prints the profile's load and tip times beside the
+  previous commit's (`tests/powershell/Measure-Startup.ps1`). No local
+  PowerShell here; numbers are under "Verification".
+
 ## Verification, by kind
 
 - **Source review**: WSL's OOBE and `DefaultUid` handling (microsoft/WSL
   `b2145a3`), Ubuntu's `wsl-setup`, Debian's `oobe.sh`. Details and line
   references are in the research README.
 - **Automated, here** (candidate, Ubuntu 24.04 container with Zsh 5.9):
-  - The full suite: 366 tests, 365 pass, 32 skipped (macOS-only Touch ID
-    and Homebrew, real `pwsh`, eza). The one failure is ShellCheck 0.9's
-    SC2015 nit on `wsl/first-run.sh` (see Findings).
+  - The full suite at `0c7821b`: 367 tests, 2 failures, 31 skipped. Both
+    failures also occur at `67e12e0` in this container, without the new
+    commits: ShellCheck 0.9's SC2015 nit on `wsl/first-run.sh` (see
+    Findings) and `test_an_optional_tool_that_failed_its_check_stays_off_until_it_changes`,
+    which here finds the container's own `/usr/bin/fzf`. CI is the
+    reference for both.
+  - `tests/startup_check.py` on a scratch install (`--skip-deps`): every
+    check passes, the new ones at 120, 90 and 70 columns and after
+    narrowing the window included, except the instant-prompt cache (no
+    Powerlevel10k without dependencies).
   - `shellcheck get.sh install.sh` (0.9, 0.10, 0.11) is clean; the
     PowerShell files are ASCII-only.
   - v1.1.0 and the candidate installed with `./install.sh install --yes`
@@ -346,12 +390,15 @@ PowerShell 7 Preview (7.6.0-preview.4) in `Program Files\PowerShell\7-preview`.
   "already installed" for `Microsoft.PowerShell`. SSC then said
   "PowerShell 7 was installed, but its command is not found", which is
   false, and gave no next step. It must say that WinGet lists it as
-  installed but no `pwsh` is found, and what to do. Not fixed yet.
+  installed but no `pwsh` is found, and what to do. Fixed in `600e7fc`
+  (Pester); to confirm on the PC.
 - **Unclear wording (get.ps1):** the closing line "Open PowerShell 7 (pwsh)
   (or its Terminal profile) to use SSC. To undo the Windows changes, run
   this command with -Restore." does not name the Terminal profile, and
   "this command with -Restore" is no command a person can type after
-  `irm | iex`. Not fixed yet.
+  `irm | iex`. Fixed in `600e7fc` (Pester; the windows-integration
+  workflow's real installation checks the closing lines); to confirm on
+  the PC.
 - Ubuntu with SSC v1.1.0: the v0.0.0 test build refuses to go back
   (correct). The v1.1.0 update in WSL needs a pre-release, not the test
   build.
@@ -374,7 +421,10 @@ PowerShell 7 Preview (7.6.0-preview.4) in `Program Files\PowerShell\7-preview`.
   `ssc-test` artifact and publishes nothing. The one from run 47808707227
   (`c00e2ed`, kept until 2027-03-07) can be used as it is: later commits
   change only this file and a test helper, nothing that get.ps1 installs.
-  Take `Start-GetPs1.ps1` from the branch, not from that archive.
+  Take `Start-GetPs1.ps1` from the branch, not from that archive. For the
+  fixes of 2026-12-08, a new test build is needed (see Verification). In a
+  test build the printed restore command names v0.0.0, which is not
+  published: restore with `Start-GetPs1.ps1 ... -Restore` instead.
 
 ## Next steps
 

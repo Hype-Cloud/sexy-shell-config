@@ -84,6 +84,20 @@ never elevated itself, on Windows on x64 and ARM64.
   overwritten and an interrupted write leaves the old profile. Restore takes
   out only the block and files exactly as SSC wrote them; anything else stays,
   restore says so and ends with an error, and a later `-Restore` tries again.
+- SSC's Windows Terminal profiles are called **SSC - PowerShell 7** and
+  **SSC - Ubuntu** (or the distribution's name) instead of *Sexy Shell
+  Config - …*; profiles added by earlier versions are still recognized, and
+  running SSC again renames them. The PowerShell 7 profile starts in your
+  home folder instead of `C:\Windows\System32`.
+- The installer's last lines name the Terminal profile to choose and give a
+  restore command you can type after `irm | iex`
+  (`& ([scriptblock]::Create((irm …/get.ps1))) -Restore`), instead of "run
+  this command with -Restore". The same goes for the message after a WSL
+  restart is scheduled.
+- When WinGet reports a package as already installed but its command is not
+  there (an uninstall entry left without its program), SSC says exactly that
+  and how to remove the entry, instead of "was installed, but its command is
+  not found".
 
 ### Installation (#58)
 
@@ -151,6 +165,21 @@ never elevated itself, on Windows on x64 and ARM64.
 - PowerShell starts faster: SSC's profile loads in about 240 ms instead of
   about 380 ms on an Apple Silicon Mac (shortcut names are checked without
   PowerShell's slow command search).
+- PowerShell 7 shows one short startup tip below the system overview, like
+  Zsh (#94): about 35 tips, each only where what it names works in that
+  PowerShell (the platform, installed tools such as zoxide or fzf, your own
+  key bindings and command names, administrator or not), in Zsh's colors and
+  layout, with Zsh's footer (`More: tips · Disable: tips off`, plus the key
+  that clears the screen when one is bound). `tips off` and `tips on` (or
+  `ssc tips off|on`) are remembered apart from Zsh's setting. No tip in
+  scripts or without a terminal, and no colors with `NO_COLOR`. `ssc tips`,
+  help and aliases use the same colors.
+- PowerShell 7's prompt has Zsh's shape: a rounded start, rounded joins and
+  a pointed end after the folder (or the Git branch). The folder shows only
+  where its path starts (`~` for home, or the drive) and its last part
+  (`~\…\my-project`, `C:\…\System32`), so the prompt stays short in narrow
+  windows; `pwd` still shows the full path. An empty line separates the prompt from the output before it, as in
+  Zsh.
 
 ### Dependencies (#74)
 
@@ -351,6 +380,13 @@ without being asked, and nothing about you or your computer is sent.
 
 ### Fixes
 
+- The system overview (the greeting and `status`) fits the window on every
+  platform, read again each time it shows: the full layout from 100 columns,
+  the compact one with the system's small logo from 80, and below 80 the
+  compact lines without a logo. Before, only the Mac's greeting adapted;
+  Linux, WSL and PowerShell always used the full layout, which ran past
+  narrow windows. Written to a file or a pipe, `status` keeps the full
+  layout.
 - Ctrl+C while APT runs through `sudo` on Ubuntu or Debian (also in WSL) now
   ends with "Canceled. Installed or updated packages may remain." and exit
   status 130, as documented, instead of an error about `apt-get`. sudo gives

@@ -73,6 +73,12 @@ short startup tip. `status off` / `status on` and `tips off` / `tips on` turn
 them off and on, independently. Your choice is kept across sessions and
 updates. `status` shows the overview at any time, and Ctrl+L clears the screen.
 
+The overview fits the window, on every platform: from 100 columns the full
+layout, from 80 a compact one with your system's small logo, and in narrower
+windows the compact lines without a logo. The width is read each time, so
+`status` after you resize the window fits the new size. Written to a file or
+a pipe (`status --format json > file`), `status` shows the full layout.
+
 ### Prompt logo
 
 On Ubuntu and Debian (also in WSL and over SSH) the operating system logo at
@@ -165,12 +171,18 @@ once to make the change.
 If you set up PowerShell 7 with SSC (see
 [Installation](INSTALLATION.md#powershell-7-macos-and-linux)), `pwsh` gets
 SSC's prompt, the shortcuts `ll`, `la`, `l`, `o` and `docs`, zoxide's `z`,
-fzf's Ctrl+R (with the PSFzf module) and the system overview on a plain
-start. Each part is used only when its tool is installed, and a shortcut only
+fzf's Ctrl+R (with the PSFzf module) and, on a plain start, the system
+overview and one short startup tip, as in Zsh. Each part is used only when its tool is installed, and a shortcut only
 where its name is free; starting PowerShell downloads nothing.
 
 - `status off` and `logo color off` work in PowerShell too, and are shared
   with SSC's Zsh on the same computer.
+- The startup tip names only what works in this PowerShell: the commands
+  and shortcuts it can use, your own key bindings, the tools installed. Its
+  last line says where to see more (`tips`) and how to turn it off. `tips
+  off` / `tips on` (or `ssc tips off|on`) are PowerShell's own setting,
+  separate from Zsh's, and kept across updates. With `NO_COLOR` set, the
+  tip, `ssc tips` and `ssc help` have no colors.
 - Your own settings go in `~/.local/share/ssc/powershell/profile.local.ps1`.
   It loads before SSC's shortcuts, so your definitions win; to skip some of
   SSC's shortcuts, set `$SscSkipShortcuts = @('ll', 'o')` there.
@@ -179,6 +191,10 @@ where its name is free; starting PowerShell downloads nothing.
 - The prompt starts with **PS**, in letters, so you can tell PowerShell from
   Zsh at a glance, also without colors. A `prompt` function of your own in
   `profile.local.ps1` (or after SSC's block in your profile) still wins.
+- The folder in the prompt shows only where its path starts (`~` for your
+  home folder, or the drive) and its last part, for example `~`,
+  `~\…\my-project` or `C:\…\System32`, so the prompt stays short in narrow
+  windows. `pwd` shows the full path.
 - `ssc help` lists the commands that work in this PowerShell, and `ssc tips`
   (or `tips`) the shortcuts and keys that work here: what your own commands
   already use, or what a missing tool would need, is left out. Most `ssc`

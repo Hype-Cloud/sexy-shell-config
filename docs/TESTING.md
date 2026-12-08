@@ -119,6 +119,50 @@ Still to test on a physical Windows PC, with Windows Terminal installed:
    the Terminal's settings, it is kept.
 4. Adding the other environment later by running `get.ps1` again.
 
+## PowerShell tips, the overview's width and the Windows prompt (issue #94)
+
+Automated:
+
+- Pester on Linux, macOS and Windows: the startup tip (shown once, `tips
+  off` / `on` kept apart from Zsh's setting, tips for missing tools or keys
+  and for names you use left out, your own key bindings shown as bound, the
+  footer at 30 to 120 columns, `NO_COLOR`, nothing without a terminal, one
+  handler after `ssc reload`); the overview's layout at 120, 100, 99, 80, 79
+  and 40 columns and without a terminal; the prompt rendered by Oh My Posh
+  v33.4.2 (rounded start, pointed end, short paths for home, a project
+  folder, `C:\Windows\System32`, `C:\`, another drive, Linux paths, a narrow
+  window).
+- Python: Zsh's layout for each width, for the greeting and `status`, read
+  again in the same shell; `tests/startup_check.py` on real terminals at
+  120, 90 and 70 columns and after narrowing the window.
+- CI prints the PowerShell profile's load and startup-tip times next to the
+  previous commit's (`tests/powershell/Measure-Startup.ps1`).
+
+Still to test on a physical Windows PC, in Windows Terminal:
+
+1. Prompt: open **SSC - PowerShell 7**; it starts in your home folder (`~`).
+   The prompt has a rounded start, the **PS** segment, rounded joins and a
+   pointed end after the folder, with an empty line above it after a
+   command's output. Then `cd ~\Documents`, a project folder in a Git
+   repository (the pointed end follows the branch), `cd C:\Windows\System32`
+   (shows `C:\…\System32`), `cd C:\`, and another drive such as `D:\`.
+   `pwd` shows the full path each time.
+2. Narrow the window to about 60 and 40 columns: the prompt stays on one
+   line and short, and nothing is cut off at the right.
+3. Overview: `status` at about 120, 90 and 70 columns shows the full layout
+   with the large Windows logo, the compact one with a small logo, and the
+   compact lines without a logo; no line wraps. The same in WSL's Zsh
+   (`status` and a new tab). Narrow the window, then `status` again.
+4. Startup tip: a new tab shows the overview, an empty line, one tip and its
+   footer, then an empty line and the prompt. `tips off` (no tip in the next
+   tab, Zsh's tip in WSL unchanged), `tips on`. With `$env:NO_COLOR = 1`,
+   `ssc reload` shows no colors. A key bound with `Set-PSReadLineKeyHandler`
+   in `profile.local.ps1` shows as bound in `tips`.
+5. Installer wording: the profile names **SSC - PowerShell 7** and
+   **SSC - Ubuntu**; an existing *Sexy Shell Config - …* profile is renamed
+   when you run SSC again. The last lines name the profile to choose and a
+   restore command that works when pasted into PowerShell.
+
 ## Virtualization off: UEFI guidance and restart (issues #89 and #90)
 
 Automated: Pester (simulated) for the virtualization state (enabled,
@@ -214,6 +258,9 @@ test is in the sections above, and open defects are in the issues.
   `gsudo.exe` you installed stays usable (#94).
 - Windows: `ssc update`, `ssc restore` and `ssc default-shell` need a
   release that publishes `get.ps1` (v1.2.0 and later).
+- Windows: PowerShell's full overview lists every fixed drive, not only the
+  system drive as on Linux and WSL: Windows has no layout file of SSC's, and
+  Fastfetch's command line no longer limits its modules (#94).
 
 ## Automated tests
 
