@@ -328,6 +328,33 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         $result.Problems -join ' ' | Should -Match 'is PowerShell 6\.2\.7, and SSC''s profile needs PowerShell 7 or later'
         Test-Path $profilePath | Should -BeFalse
     }
+    It 'preserves Preview and stops before optional installs when only Preview is usable' {
+        Mock Get-SscToolPlan { New-Plan @('fzf') }
+        Mock Get-PwshDetails { @{ Architecture = 'arm64'; Profile = $script:profilePath; Policy = 'RemoteSigned'; Version = '7.7.0-preview.4' } }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Configured | Should -BeFalse
+        $result.Problems -join ' ' | Should -Match 'Preview.*not stable'
+        Should -Invoke Install-WinGetPackage -Times 0
+        Test-Path $profilePath | Should -BeFalse
+    }
+    It 'stops after successful registration if the prerequisite does not launch' {
+        Mock Get-SscToolPlan { New-Plan @('pwsh', 'fzf') }
+        Mock Get-PwshDetails { $null }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Configured | Should -BeFalse
+        Should -Invoke Install-WinGetPackage -Times 1 -Exactly
+        $result.Problems -join ' ' | Should -Match 'does not start'
+        Test-Path $profilePath | Should -BeFalse
+    }
+    It 'does not configure a non-native PowerShell or install optional tools for it' {
+        Mock Get-SscToolPlan { New-Plan @('fzf') }
+        Mock Get-PwshDetails { @{ Architecture = 'x64'; Profile = $script:profilePath; Policy = 'RemoteSigned'; Version = '7.5.4' } }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Configured | Should -BeFalse
+        $result.Problems -join ' ' | Should -Match 'not native arm64'
+        Should -Invoke Install-WinGetPackage -Times 0
+        Test-Path $profilePath | Should -BeFalse
+    }
     It 'says what to do when WinGet installed a package whose command is not found yet' {
         Mock Get-SscToolPlan { New-Plan @('fzf') }
         Mock Find-SscTool { if ($Package.Command -eq 'fzf') { $null } else { [pscustomobject]@{ Path = "C:\tools\$($Package.Command).exe"; Architecture = 'arm64' } } }

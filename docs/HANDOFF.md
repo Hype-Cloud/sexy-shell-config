@@ -31,7 +31,8 @@ candidate CI is running at `88b24b7` (48187596434); the consolidated hardware
 artifact is pending. #109 now has the small Zsh background preference, with
 standard-palette contrast and persistence/ownership tests; physical visual
 review is still needed.
-#107/#108/#111 remain open; physical tests and #111 maintainer sign-off remain
+Validation of #108 additionally found Preview/non-native pwsh must stop before
+optional installations; checks and focused cases now cover that. #107/#108/#111 remain open; physical tests and #111 maintainer sign-off remain
 release gates. No merge, tag or release authorized.
 
 ## Branches and pull requests

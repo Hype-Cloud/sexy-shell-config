@@ -155,6 +155,10 @@ Windows PowerShell or PowerShell 7 as yourself, not as administrator:
 irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.ps1 | iex
 ```
 
+- SSC validates a native, launchable stable PowerShell 7 before deploying
+  its profile. Preview remains separate and unchanged. A broken or stale
+  registration gets native repair advice; optional tools are skipped when
+  PowerShell cannot be used.
 - Every change asks first. Only installing WSL itself needs administrator
   rights: `wsl.exe` asks Windows for them, and `get.ps1` never runs elevated.
   The WinGet packages for PowerShell 7 (PowerShell 7, Oh My Posh, Git,

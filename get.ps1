@@ -1514,9 +1514,19 @@ param(
 
     # The package's command on PATH and the CPU it is built for.
     function Find-SscTool($Package) {
-        $command = Get-Command $Package.Command -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        if (-not $command) { return $null }
-        $path = $command.Source
+        $candidates = @(Get-Command $Package.Command -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
+        if ($Package.Id -eq 'Microsoft.PowerShell') {
+            # Preview has a separate package and must never be selected as
+            # stable merely because it comes first on PATH.
+            if ($env:ProgramFiles) { $candidates += Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe' }
+            $candidates += Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'
+        }
+        $path = ''
+        foreach ($candidate in $candidates) {
+            if ($Package.Id -eq 'Microsoft.PowerShell' -and $candidate -match '(?i)[\\/]7-preview[\\/]|pwsh-preview\.exe$') { continue }
+            if (Test-Path -LiteralPath $candidate) { $path = $candidate; break }
+        }
+        if (-not $path) { return $null }
         $architecture = $null
         if ($Package.Family -and (Split-Path $path -Parent) -like '*\Microsoft\WindowsApps') {
             $architecture = Get-MsixArchitecture $Package.Family
@@ -1854,6 +1864,18 @@ param(
         return @{ Architecture = $lines[0].Trim().ToLowerInvariant(); Profile = $lines[1].Trim(); Policy = $lines[2].Trim(); Version = $lines[3].Trim() }
     }
 
+    function Get-PwshProblem($Found, $Details, [string]$Architecture) {
+        if (-not $Details) { return "PowerShell 7 ($($Found.Path)) does not start, so SSC did not set up its profile." }
+        if (-not ($Details.Version -match '^(\d+)\.') -or [int]$Matches[1] -lt 7) {
+            return "$($Found.Path) is PowerShell $($Details.Version), and SSC's profile needs PowerShell 7 or later, so SSC did not set it up."
+        }
+        if ($Details.Version -match '-') {
+            return "$($Found.Path) is PowerShell Preview ($($Details.Version)), not stable PowerShell 7. SSC left it unchanged; install or repair stable PowerShell, then run SSC again."
+        }
+        if ($Details.Architecture -ne $Architecture) { return "PowerShell 7 runs as $($Details.Architecture), not native $Architecture." }
+        return ''
+    }
+
     # The PowerShell 7 target: the missing native tools with WinGet (after one
     # question), then SSC's profile from the release archive. Returns
     # @{ Ok; Configured; Problems; Notes }: Configured once PowerShell 7 loads
@@ -1881,6 +1903,12 @@ param(
             Say "  then put SSC's profile in $(Join-Path $stateFolder 'powershell') and load it from PowerShell 7's profile"
             $result.Ok = $true
             return $result
+        }
+        $pwshPlan = @($plan | Where-Object { $_.Package.Id -eq 'Microsoft.PowerShell' })
+        if ($pwshPlan.Count -and $pwshPlan[0].State -ne 'missing') {
+            $found = Find-SscTool $pwshPlan[0].Package
+            $problem = if ($found) { Get-PwshProblem $found (Get-PwshDetails $found.Path) $Architecture } else { 'SSC finds no stable PowerShell 7 (pwsh). Repair or install it, then run SSC again.' }
+            if ($problem) { $result.Problems += $problem; return $result }
         }
         # With only optional tools missing, no WinGet or a no leaves them out
         # and SSC's profile is still set up.
@@ -1934,9 +1962,11 @@ param(
                 }
                 # PowerShell 7 comes first. Without it SSC's profile cannot be
                 # set up, so the other tools are not installed for nothing (#108).
-                if ($item.Package.Id -eq 'Microsoft.PowerShell' -and $code -ne 0) {
+                if ($item.Package.Id -eq 'Microsoft.PowerShell') {
                     Update-SscPath
-                    $stop = -not (Find-SscTool $item.Package)
+                    $found = Find-SscTool $item.Package
+                    $stop = -not $found
+                    if ($found) { $stop = [bool](Get-PwshProblem $found (Get-PwshDetails $found.Path) $Architecture) }
                 }
             }
             # New commands work in this session at once, without a new window.
@@ -1974,18 +2004,8 @@ param(
             return $result
         }
         $details = Get-PwshDetails $pwsh.Path
-        if (-not $details) {
-            $result.Problems += "PowerShell 7 ($($pwsh.Path)) does not start, so SSC did not set up its profile."
-            return $result
-        }
-        # pwsh is PowerShell 6 too, which cannot run SSC's profile.
-        if (-not ($details.Version -match '^(\d+)\.') -or [int]$Matches[1] -lt 7) {
-            $result.Problems += "$($pwsh.Path) is PowerShell $($details.Version), and SSC's profile needs PowerShell 7 or later, so SSC did not set it up."
-            return $result
-        }
-        if ($details.Architecture -ne $Architecture) {
-            $result.Problems += "PowerShell 7 runs as $($details.Architecture), not native $Architecture."
-        }
+        $problem = Get-PwshProblem $pwsh $details $Architecture
+        if ($problem) { $result.Problems += $problem; return $result }
         $folder = Join-Path $stateFolder 'powershell'
         $source = Join-Path (Get-SscArchive) 'config\powershell'
         # PowerShell may now read another profile than the one recorded (say,
