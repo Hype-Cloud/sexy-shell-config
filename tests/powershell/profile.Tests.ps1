@@ -92,6 +92,20 @@ BeforeAll {
         }
     }
 
+    # A stand-in for PSReadLine with these key bindings (KEY=FUNCTION) and
+    # prediction source, loaded before the profile (Invoke-Profile -Before).
+    function New-FakeReadLine([string[]]$Bindings, [string]$Prediction = 'None') {
+        $handlers = ($Bindings | ForEach-Object {
+            $key, $function = $_ -split '='
+            "[pscustomobject]@{ Key = '$key'; Function = '$function'; Description = '' }"
+        }) -join ', '
+        "New-Module -Name PSReadLine -ScriptBlock { function Get-PSReadLineKeyHandler { [CmdletBinding()] param([switch]`$Bound) @($handlers) }; " +
+            "function Get-PSReadLineOption { [pscustomobject]@{ PredictionSource = '$Prediction' } } } | Import-Module"
+    }
+
+    # Text without SSC's color sequences.
+    function Remove-Escape([string]$Text) { $Text -replace "$([char]27)\[[0-9;]*m", '' }
+
     # gp is not among them: PowerShell's own alias gp (Get-ItemProperty) keeps its name.
     $script:Shortcuts = @('ssc', 'tips', 'reload', 'status', 'logo', 'll', 'la', 'l', 'docs', 'o', 'sexy-shell-config', 'ec', 'myip') +
         @(if ($IsWindows) { 'admin' })
@@ -135,9 +149,9 @@ Describe 'Files' {
         $theme.version | Should -Be 4
         $theme.upgrade.auto | Should -BeFalse
         $theme.upgrade.notice | Should -BeFalse
-        @($theme.blocks[0].segments.type) | Should -Be @('os', 'text', 'root', 'path', 'git')
+        @($theme.blocks[0].segments.type) | Should -Be @('os', 'text', 'root', 'path', 'git', 'text')
         # PS marks a PowerShell prompt, in letters, so also without colors (#88).
-        $theme.blocks[0].segments[1].template | Should -Be ' PS '
+        $theme.blocks[0].segments[1].template | Should -BeLike '* PS '
         $theme.blocks[0].segments[1].foreground_templates[0] | Should -Match 'SSC_LOGO_MONO'
         @($theme.blocks[1].segments.type) | Should -Be @('status', 'executiontime')
         # The logo in its system's color, monochrome with NO_COLOR or logo color off.
@@ -407,6 +421,7 @@ Describe 'status' {
         New-Item -ItemType Directory -Force -Path (Split-Path $linux) | Out-Null
         Set-Content -LiteralPath $linux -Value '{}'
         $run = Invoke-Profile $setup -After @'
+function global:Get-SscColumns { 120 }
 status
 $SscTestResult.Off = ssc status off
 $SscTestResult.Marker = Test-Path -LiteralPath (Join-Path $SscData 'status-off')
@@ -415,8 +430,8 @@ $SscTestResult.On = status on
         $run.Errors | Should -BeNullOrEmpty
         $call = (Get-Content -Raw -LiteralPath $fastfetch).Trim()
         if ($IsLinux) { $call | Should -Be "--config $linux" }
-        elseif ($IsWindows) { $call | Should -BeLike '--config none --logo-type small --structure *' }
-        else { $call | Should -Be '' }
+        elseif ($IsWindows) { $call | Should -Be '--config none --structure title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk' }
+        else { $call | Should -Be '--logo macos' }
         $run.Result.Off | Should -Match 'no longer shows'
         $run.Result.Marker | Should -BeTrue
         $run.Result.On | Should -Match 'shows again'
@@ -651,18 +666,6 @@ Set-StrictMode -Off
 }
 
 Describe 'Everyday shortcuts, myip, admin and live tips (#94)' {
-    BeforeAll {
-        # A stand-in for PSReadLine with these key bindings and prediction source.
-        function New-FakeReadLine([string[]]$Bindings, [string]$Prediction = 'None') {
-            $handlers = ($Bindings | ForEach-Object {
-                $key, $function = $_ -split '='
-                "[pscustomobject]@{ Key = '$key'; Function = '$function'; Description = '' }"
-            }) -join ', '
-            "New-Module -Name PSReadLine -ScriptBlock { function Get-PSReadLineKeyHandler { [CmdletBinding()] param([switch]`$Bound) @($handlers) }; " +
-                "function Get-PSReadLineOption { [pscustomobject]@{ PredictionSource = '$Prediction' } } } | Import-Module"
-        }
-    }
-
     It 'keeps PowerShell''s own gp, and pushes with git where the name is free' {
         $setup = New-TestSetup
         $log = New-FakeTool $setup 'git'
@@ -791,5 +794,322 @@ $SscTestResult.Already = @(admin) -join ' '
         $root.Count | Should -Be 1
         $root[0].template | Should -Match 'ADMIN'
         ($root[0].background_templates -join ' ') | Should -Match 'SSC_LOGO_MONO'
+    }
+}
+
+Describe 'The overview adapts to the window (status and the greeting)' {
+    It 'picks the full, the compact or the compact layout without a logo for the width each time' {
+        $setup = New-TestSetup
+        $fastfetch = New-FakeTool $setup 'fastfetch'
+        $folder = Join-Path $setup.Home '.config/fastfetch'
+        New-Item -ItemType Directory -Force -Path $folder | Out-Null
+        $linux = Join-Path $folder 'linux.jsonc'
+        $compact = Join-Path $folder 'compact.jsonc'
+        # SSC puts these files on macOS and Linux; Windows has none.
+        if (-not $IsWindows) { Set-Content -LiteralPath $linux, $compact -Value '{}' }
+        $run = Invoke-Profile $setup -After @'
+# Here output goes to a pipe: without a terminal, the full layout at any width.
+$global:SscTestWidth = 40
+function global:Get-SscColumns { $global:SscTestWidth }
+status
+# On a terminal, the layout for the width each time.
+function global:Test-SscTerminal { $true }
+foreach ($width in 120, 100, 99, 80, 79, 40) {
+    $global:SscTestWidth = $width
+    status
+}
+$global:SscTestWidth = 70
+Show-SscStatus -Greeting
+$SscTestResult.Done = $true
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $calls = @(Get-Content -LiteralPath $fastfetch | ForEach-Object { $_.Trim() })
+        if ($IsWindows) {
+            $full = '--config none --structure title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk'
+            $small = '--config none --logo-type small --structure title:separator:os:kernel:uptime:shell:cpu:memory:battery'
+        } elseif ($IsMacOS) {
+            $full = '--logo macos'
+            $small = "--config $compact --logo macos_small"
+        } else {
+            $full = "--config $linux"
+            $small = "--config $compact"
+        }
+        $bare = ($small -replace ' --logo macos_small$', '') + ' --logo none'
+        $calls | Should -Be @($full, $full, $full, $small, $small, $bare, $bare, "$bare --pipe false")
+    }
+
+    It 'reads the window width without a console, as 80 columns' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After '$SscTestResult.Width = Get-SscColumns'
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Width | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Startup tips in PowerShell (#94)' {
+    It 'shows one tip, and remembers tips off and on apart from Zsh' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+function global:Get-SscColumns { 120 }
+$global:SscTipList = @('|Type cd - to go back to the folder you were in before.')
+$SscTestResult.Tip = @(Show-SscStartupTip)
+$SscTestResult.Off = @(tips off)
+$SscTestResult.Marker = Test-Path -LiteralPath (Join-Path $SscData 'powershell-tips-off')
+$SscTestResult.ZshMarker = Test-Path -LiteralPath (Join-Path $SscData 'tips-off')
+$SscTestResult.Hidden = @(Show-SscStartupTip).Count
+$SscTestResult.TipsWhileOff = @(ssc tips) -join "`n"
+$SscTestResult.On = @(ssc tips on)
+$SscTestResult.Again = @(Show-SscStartupTip)
+$SscTestResult.TipsWhileOn = @(ssc tips) -join "`n"
+$SscTestResult.Usage = try { tips sometimes; 'no error' } catch { "$_" }
+$SscTestResult.Help = @(ssc help) -join "`n"
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        @($run.Result.Tip)[0] | Should -Be 'SSC Tip: Type cd - to go back to the folder you were in before.'
+        # No PSReadLine here: no key to clear the screen with, so the footer names none.
+        @($run.Result.Tip)[-1] | Should -Be "   More: tips $([char]0xB7) Disable: tips off"
+        $run.Result.Off | Should -Be 'Startup tips are off. Turn them back on with: tips on'
+        $run.Result.Marker | Should -BeTrue
+        $run.Result.ZshMarker | Should -BeFalse
+        $run.Result.Hidden | Should -Be 0
+        $run.Result.TipsWhileOff | Should -Match 'tips on +Show a short tip again when PowerShell starts'
+        $run.Result.On | Should -Be 'Startup tips are on. A new PowerShell shows one tip.'
+        @($run.Result.Again).Count | Should -Be 2
+        $run.Result.TipsWhileOn | Should -Match 'tips off +Skip the short tip when PowerShell starts'
+        $run.Result.TipsWhileOn | Should -Match 'status off +Skip the system overview'
+        $run.Result.Usage | Should -Match 'Usage: tips, tips on, or tips off'
+        $run.Result.Help | Should -Match 'ssc tips \[on\|off\] .*startup tip'
+        # Zsh's choice is its own file: it does not turn PowerShell's tip off.
+        New-Item -ItemType File -Force -Path (Join-Path $setup.Data 'tips-off') | Out-Null
+        $run = Invoke-Profile $setup -After '$SscTestResult.Count = @(Show-SscStartupTip).Count'
+        $run.Result.Count | Should -BeGreaterThan 0
+    }
+
+    It 'names only what works here: platform, integrations and SSC''s own shortcuts' {
+        $setup = New-TestSetup
+        Set-Content -LiteralPath (Join-Path $setup.Profile 'profile.local.ps1') -Value 'function status { ''mine'' }'
+        $run = Invoke-Profile $setup -After @'
+function global:Get-SscColumns { 400 }
+$SscTestResult.Tips = @(foreach ($i in 1..80) { @(Show-SscStartupTip) -join ' ' }) | Sort-Object -Unique
+$SscTestResult.Elevated = Test-SscElevated
+$SscTestResult.Need = [ordered]@{}
+foreach ($need in 'windows', 'macos', 'unix', 'standard', 'psfzf', 'prediction', 'zoxide', 'zi', 'wsl', 'cmd:status', 'cmd:docs', 'tool:winget', 'unknown') {
+    $SscTestResult.Need[$need] = Test-SscTipNeed $need
+}
+function global:__zoxide_z { }
+function global:__zoxide_zi { }
+Set-Alias -Name z -Value __zoxide_z -Scope Global
+Set-Alias -Name zi -Value __zoxide_zi -Scope Global
+$SscTestResult.Zoxide = Test-SscTipNeed 'zoxide'
+$SscTestResult.Zi = Test-SscTipNeed 'zi'
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $tips = @($run.Result.Tips) -join "`n"
+        $tips | Should -Match 'SSC Tip: '
+        # No PSReadLine, PSFzf or zoxide here, and status is yours.
+        $tips | Should -Not -Match 'Press |fzf|faded|z remembers|zi |status off'
+        if ($IsWindows) { $tips | Should -Not -Match 'Finder|switch this tab to Zsh' }
+        else { $tips | Should -Not -Match 'File Explorer|sfc|winget|admin|from WSL' }
+        $need = $run.Result.Need
+        $need.windows | Should -Be ([bool]$IsWindows)
+        $need.macos | Should -Be ([bool]$IsMacOS)
+        $need.unix | Should -Be (-not $IsWindows)
+        # GitHub's Windows runners run as administrator.
+        $need.standard | Should -Be (-not $run.Result.Elevated)
+        foreach ($name in 'psfzf', 'prediction', 'zoxide', 'zi', 'wsl', 'cmd:status', 'tool:winget', 'unknown') { $need[$name] | Should -BeFalse -Because $name }
+        $need.'cmd:docs' | Should -BeTrue
+        $run.Result.Zoxide | Should -BeTrue
+        # zi needs fzf as well.
+        $run.Result.Zi | Should -BeFalse
+    }
+
+    It 'shows the keys PSReadLine binds now, remapped ones included, and skips unbound ones' {
+        $setup = New-TestSetup
+        $readLine = New-FakeReadLine @('Ctrl+k=ClearScreen', 'Tab=MenuComplete', 'UpArrow=HistorySearchBackward', 'RightArrow=ForwardChar') 'History'
+        $run = Invoke-Profile $setup -Before $readLine -After @'
+function global:Get-SscColumns { 120 }
+$global:SscTipList = @('|Press {ClearScreen} to clear the screen.')
+$SscTestResult.Clear = @(Show-SscStartupTip)
+$global:SscTipList = @('|Press {Undo} to undo your last change to the line you are typing.')
+$SscTestResult.Unbound = @(Show-SscStartupTip).Count
+$global:SscTipList = @('prediction|Faded text after the cursor is a suggestion from your history. Press {ForwardChar} to accept it.')
+$SscTestResult.Suggestion = @(Show-SscStartupTip)[0]
+$global:SscTipList = @('|Press {MenuComplete} to pick a command, file name or option to complete from a menu.')
+$SscTestResult.Wide = @(Show-SscStartupTip)
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        @($run.Result.Clear)[0] | Should -Be 'SSC Tip: Press Ctrl+K to clear the screen.'
+        (@($run.Result.Clear) -join "`n") | Should -Match 'Clear screen: Ctrl\+K'
+        $run.Result.Unbound | Should -Be 0
+        $run.Result.Suggestion | Should -Match 'Press RightArrow to accept it'
+        @($run.Result.Wide).Count | Should -Be 2
+        @($run.Result.Wide)[0] | Should -Be 'SSC Tip: Press Tab to pick a command, file name or option to complete from a menu.'
+        @($run.Result.Wide)[1] | Should -Be "   More: tips $([char]0xB7) Disable: tips off $([char]0xB7) Clear screen: Ctrl+K"
+    }
+
+    It 'names ssc tips where the name tips is yours' {
+        $setup = New-TestSetup
+        Set-Content -LiteralPath (Join-Path $setup.Profile 'profile.local.ps1') -Value 'function tips { ''mine'' }'
+        $run = Invoke-Profile $setup -After @'
+function global:Get-SscColumns { 120 }
+$global:SscTipList = @('|Type cd - to go back to the folder you were in before.')
+$SscTestResult.Footer = @(Show-SscStartupTip)[-1]
+$SscTestResult.Off = @(ssc tips off)
+$SscTestResult.Mine = tips
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Footer | Should -Be "   More: ssc tips $([char]0xB7) Disable: ssc tips off"
+        $run.Result.Off | Should -Be 'Startup tips are off. Turn them back on with: ssc tips on'
+        $run.Result.Mine | Should -Be 'mine'
+    }
+
+    It 'fits narrow windows' {
+        $setup = New-TestSetup
+        $readLine = New-FakeReadLine @('Ctrl+l=ClearScreen')
+        $run = Invoke-Profile $setup -Before $readLine -After @'
+$SscTestResult.Lines = @(foreach ($width in 30, 40, 60, 120) {
+    $global:SscTestWidth = $width
+    function global:Get-SscColumns { $global:SscTestWidth }
+    foreach ($i in 1..15) { foreach ($line in @(Show-SscStartupTip)) { "$width $line" } }
+})
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        @($run.Result.Lines).Count | Should -BeGreaterThan 60
+        foreach ($entry in @($run.Result.Lines)) {
+            $width, $line = $entry -split ' ', 2
+            (Remove-Escape $line).Length | Should -BeLessOrEqual ([int]$width) -Because $line
+        }
+        $all = @($run.Result.Lines) -join "`n"
+        $all | Should -Match '(?m)^30 SSC Tip: '
+        # The footer as in Zsh: one line from 60 columns, two from 36, short below.
+        $all | Should -Match "(?m)^120    More: tips $([char]0xB7) Disable: tips off $([char]0xB7) Clear screen: Ctrl\+L$"
+        $all | Should -Match "(?m)^40    Clear screen: Ctrl\+L$"
+        $all | Should -Match "(?m)^30    tips $([char]0xB7) tips off $([char]0xB7) Ctrl\+L$"
+    }
+
+    It 'uses SSC''s colors on a terminal, and none with NO_COLOR' {
+        $setup = New-TestSetup
+        $readLine = New-FakeReadLine @('Ctrl+l=ClearScreen')
+        $after = @'
+function global:Test-SscTerminal { $true }
+function global:Get-SscColumns { 120 }
+$global:SscTipList = @('|Type cd - to go back to the folder you were in before.')
+$SscTestResult.Tip = @(Show-SscStartupTip) -join "`n"
+$SscTestResult.Tips = @(ssc tips) -join "`n"
+$SscTestResult.Help = @(ssc help) -join "`n"
+'@
+        $run = Invoke-Profile $setup -Before $readLine -After $after -Environment @{ TERM = 'xterm-256color' }
+        $run.Errors | Should -BeNullOrEmpty
+        $e = [char]27
+        $run.Result.Tip | Should -BeLike "$e[[]1;38;5;163mSSC Tip:$e[[]0m Type cd -*"
+        $run.Result.Tip | Should -BeLike "*$e[[]38;5;243mMore:$e[[]0m $e[[]38;5;30mtips$e[[]0m*"
+        $run.Result.Tip | Should -BeLike "*$e[[]1;38;5;30mCtrl+L$e[[]0m*"
+        $run.Result.Tips | Should -BeLike "*$e[[]1;38;5;163mSexy Shell Config for PowerShell 7$e[[]0m*"
+        $run.Result.Tips | Should -BeLike "*$e[[]1;38;5;98mKeyboard shortcuts$e[[]0m*"
+        $run.Result.Tips | Should -BeLike "*$e[[]1;38;5;30mCtrl+L*"
+        $run.Result.Help | Should -BeLike "*$e[[]1;38;5;98mCommands$e[[]0m*"
+        $run = Invoke-Profile $setup -Before $readLine -After $after -Environment @{ TERM = 'xterm-256color'; NO_COLOR = '1' }
+        $run.Errors | Should -BeNullOrEmpty
+        foreach ($text in $run.Result.Tip, $run.Result.Tips, $run.Result.Help) { $text | Should -Not -Match "$e" }
+        $run.Result.Tip | Should -BeLike 'SSC Tip: Type cd -*'
+    }
+
+    It 'shows the overview, an empty line, the tip and an empty line, only once' {
+        $setup = New-TestSetup
+        New-FakeTool $setup 'fastfetch' @('GREETING') | Out-Null
+        $run = Invoke-Profile $setup -After @'
+$global:SscTipList = @('|Type cd - to go back to the folder you were in before.')
+function global:Get-SscColumns { 120 }
+$SscTestResult.Both = @(Show-SscStartup)
+$null = status off
+$SscTestResult.TipOnly = @(Show-SscStartup)
+$null = tips off
+$SscTestResult.Nothing = @(Show-SscStartup).Count
+$null = status on
+$SscTestResult.GreetingOnly = @(Show-SscStartup)
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $tip = 'SSC Tip: Type cd - to go back to the folder you were in before.'
+        $footer = "   More: tips $([char]0xB7) Disable: tips off"
+        @($run.Result.Both) | Should -Be @('GREETING', '', $tip, $footer, '')
+        @($run.Result.TipOnly) | Should -Be @($tip, $footer, '')
+        $run.Result.Nothing | Should -Be 0
+        @($run.Result.GreetingOnly) | Should -Be @('GREETING', '')
+    }
+
+    It 'shows nothing when the profile loads for a command or script, nor after reload' {
+        $setup = New-TestSetup
+        New-FakeTool $setup 'fastfetch' @('GREETING') | Out-Null
+        $run = Invoke-Profile $setup -Before 'New-Module -Name PSReadLine -ScriptBlock { } | Import-Module' -After @'
+$SscTestResult.Reload = @(ssc reload) + @(reload)
+$SscTestResult.Checks = @(Get-EventSubscriber -ErrorAction Ignore).Count
+$SscTestResult.Tips = $SscTipList.Count
+$SscTestResult.Plain = Test-SscPlainStart -Arguments @('-NoLogo', '-Command', 'exit')
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Output | Should -BeNullOrEmpty
+        @($run.Result.Reload) | Should -Be (@('SSC reloaded in this PowerShell.') * 2)
+        $run.Result.Checks | Should -Be 1
+        $run.Result.Tips | Should -BeGreaterOrEqual 20
+        $run.Result.Tips | Should -BeLessOrEqual 40
+        $run.Result.Plain | Should -BeFalse
+    }
+}
+
+Describe 'Prompt theme rendered by Oh My Posh' -Skip:(-not (Get-Command oh-my-posh -ErrorAction Ignore)) {
+    BeforeAll {
+        $script:Theme = Join-Path $Source 'ssc.omp.json'
+        $script:Glyph = @{ Start = [char]0xE0B6; Join = [char]0xE0B4; End = [char]0xE0B0; Branch = [char]0xE0A0 }
+        $script:Elevated = if ($IsWindows) {
+            ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        } else { "$(& id -u)" -eq '0' }
+        # The left prompt for FOLDER, as Oh My Posh prints it for pwsh.
+        function Get-Prompt([string]$Folder, [int]$Width = 120, [switch]$Plain) {
+            $saved = [Console]::OutputEncoding
+            [Console]::OutputEncoding = [Text.Encoding]::UTF8
+            try {
+                $options = @('print', 'primary', '--config', $Theme, '--shell', 'pwsh', '--pwd', $Folder, '--terminal-width', "$Width")
+                if ($Plain) { $options += '--plain' }
+                (@(& oh-my-posh @options) -join "`n") -replace "$([char]27)\]7777;[^$([char]7)]*$([char]7)", ''
+            } finally { [Console]::OutputEncoding = $saved }
+        }
+    }
+
+    It 'has a rounded start, rounded joins and a pointed end, as SSC''s Zsh prompt' {
+        $prompt = Get-Prompt $HOME
+        $prompt | Should -Match "^$([char]27)\[38;5;\d+m$($Glyph.Start)"
+        # The logo, PS, ADMIN or ROOT where this runs elevated, and the path.
+        @($prompt.ToCharArray() | Where-Object { $_ -eq $Glyph.Join }).Count | Should -Be (2 + [int]$Elevated)
+        $prompt | Should -Match "$([char]27)\[38;5;4m$($Glyph.End)$([char]27)\[0m ?$"
+        # In a Git repository the Git segment comes last, after a rounded join.
+        $repo = Join-Path ([IO.Path]::GetTempPath()) ('ssc-pwsh-' + [guid]::NewGuid())
+        & git init -q $repo
+        $prompt = Get-Prompt $repo
+        $prompt | Should -Match "$($Glyph.Join)$([char]27)\[38;5;0m $($Glyph.Branch)"
+        $prompt | Should -Match "$([char]27)\[38;5;[23]m$($Glyph.End)$([char]27)\[0m ?$"
+    }
+
+    It 'shows a short path: ~ at home, the last folder, and the drive or root before it' {
+        $sep = [IO.Path]::DirectorySeparatorChar
+        $dots = [char]0x2026
+        (Get-Prompt $HOME -Plain) | Should -Match ' ~ '
+        (Get-Prompt (Join-Path $HOME 'Documents') -Plain) | Should -Match " ~$([regex]::Escape($sep))Documents "
+        (Get-Prompt (Join-Path $HOME (Join-Path 'src' 'my-project')) -Plain) | Should -Match " ~$([regex]::Escape("$sep$dots$sep"))my-project "
+        if ($IsWindows) {
+            (Get-Prompt 'C:\Windows\System32' -Plain) | Should -Match ([regex]::Escape(" C:\$dots\System32 "))
+            (Get-Prompt 'C:\Windows' -Plain) | Should -Match ([regex]::Escape(' C:\Windows '))
+            (Get-Prompt 'C:\' -Plain) | Should -Match ' C:\\? '
+            (Get-Prompt 'D:\Projects\Tools\app' -Plain) | Should -Match ([regex]::Escape(" D:\$dots\app "))
+        } else {
+            (Get-Prompt '/usr/lib/systemd' -Plain) | Should -Match " usr/$dots/systemd "
+            (Get-Prompt '/' -Plain) | Should -Match ' / '
+        }
+    }
+
+    It 'stays short in a narrow window' {
+        $folder = if ($IsWindows) { 'C:\Windows\System32\drivers\etc' } else { '/usr/share/doc' }
+        $prompt = Get-Prompt $folder -Width 40 -Plain
+        $prompt | Should -Match "$([char]0x2026)"
+        $prompt.TrimEnd().Length | Should -BeLessOrEqual (22 + 8 * [int]$Elevated)
     }
 }

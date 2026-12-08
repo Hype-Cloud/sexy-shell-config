@@ -187,6 +187,25 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: Oh My Posh for the prompt theme test (pinned, checked against its SHA-256)
+        shell: pwsh
+        run: |
+          # The release's own checksums.txt for v33.4.2, the version ssc.omp.json's schema names.
+          $assets = @{
+            'Linux-X64' = @('posh-linux-amd64', '87817a0cdc77ebb8d037784bc13544966e4a3010dd4f18ebf0ebcb306e284aa2')
+            'Linux-ARM64' = @('posh-linux-arm64', '0b7624ee34f11d616d8d0f03a3762518d379b14e89d2d34928281975eccbd0f2')
+            'macOS-ARM64' = @('posh-darwin-arm64', '821f476b1f81863cbb53eeab17a1aff682aaadcc7293c04b80bac0c0f922398c')
+            'Windows-X64' = @('posh-windows-amd64.exe', '7b1b5ad40df59c2fe39eb87edb44b335f5d006634d521ad02d17886f585c4aa4')
+          }
+          $asset = $assets["$env:RUNNER_OS-$env:RUNNER_ARCH"]
+          $folder = Join-Path $env:RUNNER_TEMP 'oh-my-posh'
+          New-Item -ItemType Directory -Force -Path $folder | Out-Null
+          $file = Join-Path $folder $(if ($IsWindows) { 'oh-my-posh.exe' } else { 'oh-my-posh' })
+          Invoke-WebRequest -Uri "https://github.com/JanDeDobbeleer/oh-my-posh/releases/download/v33.4.2/$($asset[0])" -OutFile $file
+          $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($file))).ToLowerInvariant()
+          if ($sha -ne $asset[1]) { throw "Oh My Posh $($asset[0]): unexpected SHA-256 $sha" }
+          if (-not $IsWindows) { & chmod +x $file }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $folder
       - name: Profile tests (Pester)
         shell: pwsh
         run: |
@@ -200,6 +219,20 @@ jobs:
           Import-Module Pester -MinimumVersion 5.0
           $result = Invoke-Pester -Path tests/powershell -Output Detailed -PassThru
           if ($result.Result -ne 'Passed') { throw "Pester: $($result.FailedCount) failed" }
+      - name: Profile startup time, compared with the commit before this push (informational)
+        shell: pwsh
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          $baseline = ''
+          if ("$env:BEFORE" -match '^[0-9a-f]{40}$' -and "$env:BEFORE" -notmatch '^0+$') {
+            git fetch --no-tags --depth=1 origin $env:BEFORE 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              $baseline = Join-Path $env:RUNNER_TEMP 'profile-before.ps1'
+              git show "${env:BEFORE}:config/powershell/profile.ps1" | Set-Content -LiteralPath $baseline
+            }
+          }
+          pwsh -NoProfile -File tests/powershell/Measure-Startup.ps1 -Baseline $baseline
       - name: Zsh, which the installer requires before it writes anything (#75)
         if: runner.os == 'Linux'
         run: command -v zsh || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends zsh; }

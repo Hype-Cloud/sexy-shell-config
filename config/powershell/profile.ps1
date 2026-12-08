@@ -81,6 +81,32 @@ function global:Test-SscNoColor {
     -not [string]::IsNullOrEmpty($env:NO_COLOR)
 }
 
+function global:Test-SscTerminal {
+    # Whether this PowerShell reads from and writes to a terminal, not to a
+    # script's pipe or file.
+    -not ([Console]::IsOutputRedirected -or [Console]::IsInputRedirected)
+}
+
+function global:Get-SscColumns {
+    # The window's width in columns now, or 80 without a console.
+    $width = try { $Host.UI.RawUI.WindowSize.Width } catch { 0 }
+    if ($width -gt 0) { $width } else { 80 }
+}
+
+function global:Get-SscColors {
+    # The colors of SSC's tips in Zsh (config/tips.zsh): pink, purple and cyan
+    # in 256-color shades readable on light and dark backgrounds; descriptions
+    # keep the terminal's own color. None with NO_COLOR, without a terminal
+    # or where PowerShell is set to plain text.
+    $colors = @{}
+    $style = Get-Variable -Name PSStyle -ValueOnly -ErrorAction Ignore
+    $plain = (Test-SscNoColor) -or -not (Test-SscTerminal) -or $env:TERM -eq 'dumb' -or
+        ($style -and "$($style.OutputRendering)" -eq 'PlainText')
+    $codes = @{ reset = '0'; dim = '38;5;243'; title = '1;38;5;163'; head = '1;38;5;98'; name = '38;5;30'; key = '1;38;5;30'; tip = '1;38;5;163' }
+    foreach ($name in $codes.Keys) { $colors[$name] = if ($plain) { '' } else { "$([char]27)[$($codes[$name])m" } }
+    $colors
+}
+
 function global:Test-SscMonochrome {
     # NO_COLOR and logo color off keep the prompt's logo monochrome.
     (Test-SscNoColor) -or (Test-Path -LiteralPath (Join-Path $SscData 'logo-color-off'))
@@ -135,27 +161,34 @@ $global:SscPromptText = if ($SscPromptFunction) { $SscPromptFunction.ScriptBlock
 Remove-Variable -Name SscPromptFunction -ErrorAction Ignore
 
 function global:Show-SscStatus {
-    # The system overview, with the layouts SSC's Zsh uses.
+    # The system overview with the layout SSC's Zsh picks for the window's
+    # width now (_ssc_fastfetch in config/zshrc): the full one from 100
+    # columns, the compact one with a small logo from 80, and the compact
+    # lines without a logo below that. Windows has no layout files: the same
+    # lines through options, and the large logo in the full layout. Without a
+    # terminal there is no window to fit: the full layout.
     param([switch]$Greeting)
     $fastfetch = Get-SscTool 'fastfetch'
     if (-not $fastfetch) {
         Write-Error 'status: Fastfetch is not installed.'
         return
     }
-    $options = @()
+    $width = if (Test-SscTerminal) { Get-SscColumns } else { 100 }
     $linux = Join-Path $HOME '.config/fastfetch/linux.jsonc'
     $compact = Join-Path $HOME '.config/fastfetch/compact.jsonc'
-    if ($IsMacOS) {
-        if ($Greeting -and $Host.UI.RawUI.WindowSize.Width -lt 100 -and (Test-Path -LiteralPath $compact)) {
-            $options = @('--config', $compact)
-        } elseif ($Greeting) {
-            $options = @('--logo', 'macos')
+    if ($width -lt 100) {
+        $options = if (Test-Path -LiteralPath $compact) { @('--config', $compact) } else {
+            @('--config', 'none', '--logo-type', 'small', '--structure', 'title:separator:os:kernel:uptime:shell:cpu:memory:battery')
         }
+        if ($width -lt 80) { $options += @('--logo', 'none') }
+        elseif ($IsMacOS) { $options += @('--logo', 'macos_small') }
+    } elseif ($IsMacOS) {
+        $options = @('--logo', 'macos')
     } elseif ($IsLinux -and (Test-Path -LiteralPath $linux)) {
         $options = @('--config', $linux)
     } else {
-        $options = @('--config', 'none', '--logo-type', 'small',
-            '--structure', 'title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk')
+        $options = @('--config', 'none', '--structure', 'title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk')
+        if ($IsLinux) { $options += @('--logo-type', 'small') }
     }
     # --pipe false forces colors for the greeting; with NO_COLOR, --pipe true.
     if ($Greeting) { $options += @('--pipe', 'false') }
@@ -275,11 +308,32 @@ function global:Get-SscInstaller {
     $installer
 }
 
-function global:Format-SscRows([object[]]$Rows) {
-    # Two columns, the second aligned.
+function global:Format-SscRows([object[]]$Rows, [string]$Color = '') {
+    # Two columns, the second aligned; the first in COLOR (an escape sequence).
     if (-not $Rows) { return }
     $width = ($Rows | ForEach-Object { $_[0].Length } | Measure-Object -Maximum).Maximum
-    foreach ($row in $Rows) { '  ' + $row[0].PadRight($width) + '  ' + $row[1] }
+    $reset = if ($Color) { "$([char]27)[0m" } else { '' }
+    foreach ($row in $Rows) { '  ' + $Color + $row[0].PadRight($width) + $reset + '  ' + $row[1] }
+}
+
+function global:Format-SscWrap([string]$Text, [int]$Width, [int]$Indent) {
+    # TEXT in lines of at most WIDTH characters; lines after the first start
+    # with INDENT spaces (_ssc_wrap in config/tips.zsh).
+    $line = ''
+    foreach ($word in @($Text -split ' ' | Where-Object { $_ })) {
+        if ($line -and $line.Length + 1 + $word.Length -gt $Width) {
+            $line
+            $line = (' ' * $Indent) + $word
+        } else {
+            $line = if ($line) { "$line $word" } else { $word }
+        }
+    }
+    if ($line) { $line }
+}
+
+function global:Get-SscName([string]$Command, [string]$Shortcut) {
+    # How to type an SSC command here: its shortcut where it is SSC's, else ssc COMMAND.
+    if (Test-SscOwned $Shortcut) { $Shortcut } else { "ssc $Command" }
 }
 
 function global:Get-SscCommandRows {
@@ -287,7 +341,7 @@ function global:Get-SscCommandRows {
     $unix = Test-SscUnix
     $rows = @(
         , @('ssc help', 'Show this list', '')
-        , @('ssc tips', 'Show the commands, shortcuts and keys that work here', 'tips')
+        , @('ssc tips [on|off]', 'Show the commands, shortcuts and keys that work here, or turn the startup tip on or off', 'tips')
         , @('ssc status [off|on]', 'Show the system overview, or turn it off or on at startup', 'status')
         , @('ssc logo color [off|on]', 'The prompt logo in its system''s color or monochrome', 'logo')
         , @('ssc aliases', 'List SSC''s shortcuts in PowerShell', '')
@@ -338,16 +392,17 @@ function global:Show-SscHelp {
         }
         , @($row[0], ($row[1] + '.' + $note))
     })
+    $c = Get-SscColors
     ''
-    '  Sexy Shell Config for PowerShell 7  help'
+    "  $($c.title)Sexy Shell Config for PowerShell 7$($c.reset)  $($c.dim)help$($c.reset)"
     ''
-    'Commands'
-    Format-SscRows $rows
+    "$($c.head)Commands$($c.reset)"
+    Format-SscRows $rows $c.name
     $shortcuts = @(Get-SscShortcutRows)
     if ($shortcuts) {
         ''
-        'Shortcuts'
-        Format-SscRows $shortcuts
+        "$($c.head)Shortcuts$($c.reset)"
+        Format-SscRows $shortcuts $c.name
     }
     ''
 }
@@ -357,50 +412,62 @@ function global:Show-SscShortcutList {
     $rows = @(foreach ($name in $SscShortcutText.Keys) {
         if (Test-SscOwned $name) { , @($name, $SscShortcutText[$name]) }
     })
-    Format-SscRows $rows
+    Format-SscRows $rows (Get-SscColors).name
 }
 
-function global:Get-SscBoundKeys([string[]]$Function) {
-    # The keys PSReadLine has bound to these functions now, your own
-    # remappings included; none when PSReadLine cannot be asked.
-    try {
-        @(Get-PSReadLineKeyHandler -Bound -ErrorAction Stop | Where-Object { $_.Function -in $Function } |
-            ForEach-Object { $_.Key } | Select-Object -Unique)
-    } catch { @() }
+function global:Format-SscKey([string]$Key) {
+    # A key as PSReadLine names it, written as keyboards label it: Ctrl+l is
+    # Ctrl+L, and Ctrl+L (with Shift) is Ctrl+Shift+L.
+    if ($Key -cmatch '^(.+\+)?([a-z])$') { return $Matches[1] + $Matches[2].ToUpperInvariant() }
+    if ($Key -cmatch '^(.+\+)?([A-Z])$') { return $Matches[1] + 'Shift+' + $Matches[2] }
+    $Key
 }
 
-function global:Get-SscKeyRows {
-    # The keyboard rows for tips (#94): with PSReadLine, read from its live
-    # key bindings and options, so a key you remapped shows as it is and an
+function global:Get-SscKeyMap {
+    # The keys PSReadLine binds now, your own remappings included, read once:
+    # function name -> keys. PSFzf's own handlers are FzfHistory and FzfFile.
+    # Empty without PSReadLine.
+    $map = @{}
+    if (-not (Get-Module -Name PSReadLine)) { return $map }
+    try { $handlers = @(Get-PSReadLineKeyHandler -Bound -ErrorAction Stop) } catch { return $map }
+    foreach ($handler in $handlers) {
+        $name = "$($handler.Function)"
+        if ((Get-Module -Name PSFzf) -and "$($handler.Description)$name" -match 'fzf') {
+            $name = if ($handler.Key -match '(?i)ctrl\+r$') { 'FzfHistory' } else { 'FzfFile' }
+        }
+        if (-not $map.ContainsKey($name)) { $map[$name] = [Collections.Generic.List[string]]::new() }
+        $key = Format-SscKey "$($handler.Key)"
+        if (-not $map[$name].Contains($key)) { $map[$name].Add($key) }
+    }
+    $map
+}
+
+function global:Get-SscKeyRows([hashtable]$Keys = (Get-SscKeyMap)) {
+    # The keyboard rows for tips (#94): with PSReadLine, from its live key
+    # bindings and options, so a key you remapped shows as it is and an
     # unbound one is left out; without it, the console's own keys.
     if (-not (Get-Module -Name PSReadLine)) {
         , @('Ctrl+L', 'Clear the screen')
         , @('Ctrl+C', 'Cancel the running command or clear the line')
         return
     }
+    $bound = { param([string[]]$Names) @(foreach ($name in $Names) { if ($Keys[$name]) { $Keys[$name] } }) }
     $rows = [ordered]@{
-        'Search your history for lines that start with what you typed' = @(Get-SscBoundKeys 'HistorySearchBackward', 'HistorySearchForward')
-        'Complete commands, file names and options from a menu' = @(Get-SscBoundKeys 'MenuComplete')
-        'Complete commands, file names and options' = @(Get-SscBoundKeys 'TabCompleteNext', 'Complete')
-        'Search your command history' = @(Get-SscBoundKeys 'ReverseSearchHistory')
-        'Clear the screen' = @(Get-SscBoundKeys 'ClearScreen')
-        'Cancel the running command or the line you are typing' = @(Get-SscBoundKeys 'CopyOrCancelLine', 'CancelLine')
-        'On an empty line: exit PowerShell' = @(Get-SscBoundKeys 'DeleteCharOrExit')
+        'Search your history for lines that start with what you typed' = @(& $bound 'HistorySearchBackward', 'HistorySearchForward')
+        'Complete commands, file names and options from a menu' = @(& $bound 'MenuComplete')
+        'Complete commands, file names and options' = @(& $bound 'TabCompleteNext', 'Complete')
+        'Search your command history' = @(& $bound 'ReverseSearchHistory')
+        'Clear the screen' = @(& $bound 'ClearScreen')
+        'Cancel the running command or the line you are typing' = @(& $bound 'CopyOrCancelLine', 'CancelLine')
+        'On an empty line: exit PowerShell' = @(& $bound 'DeleteCharOrExit')
     }
     if ($rows['Complete commands, file names and options from a menu'].Count) { $rows.Remove('Complete commands, file names and options') }
-    $prediction = try { "$((Get-PSReadLineOption).PredictionSource)" } catch { 'None' }
-    if ($prediction -and $prediction -ne 'None') {
-        $rows['Accept the faded suggestion from your history'] = @(Get-SscBoundKeys 'AcceptSuggestion', 'ForwardChar')
+    if (Test-SscTipNeed 'prediction') {
+        $rows['Accept the faded suggestion from your history'] = @(& $bound 'AcceptSuggestion', 'ForwardChar')
     }
     # PSFzf's keys are its own handlers: shown only where it bound them.
-    if (Get-Module -Name PSFzf) {
-        try {
-            foreach ($handler in @(Get-PSReadLineKeyHandler -Bound -ErrorAction Stop | Where-Object { "$($_.Description)$($_.Function)" -match 'fzf' })) {
-                $text = if ($handler.Key -match '(?i)ctrl\+r$') { 'Search your command history (fzf)' } else { 'Search for a file and insert its path (fzf)' }
-                $rows[$text] = @($handler.Key)
-            }
-        } catch { }
-    }
+    if ($Keys['FzfHistory']) { $rows['Search your command history (fzf)'] = @($Keys['FzfHistory']) }
+    if ($Keys['FzfFile']) { $rows['Search for a file and insert its path (fzf)'] = @($Keys['FzfFile']) }
     if (-not $rows['Cancel the running command or the line you are typing'].Count) { $rows['Cancel the running command'] = @('Ctrl+C') }
     foreach ($text in $rows.Keys) {
         if ($rows[$text].Count) { , @(($rows[$text] -join ' / '), $text) }
@@ -417,43 +484,70 @@ function global:Test-SscElevated {
 }
 
 function global:Show-SscTips {
-    # The commands, shortcuts and keys that work in this PowerShell, read at
-    # the time you ask: nothing of this runs at startup.
-    if ($args.Count) {
-        Write-Error 'Usage: ssc tips. Startup tips are a Zsh feature; PowerShell shows none.'
+    # tips: the commands, shortcuts and keys that work in this PowerShell,
+    # read at the time you ask. tips on / tips off: whether a new PowerShell
+    # shows one short tip, a choice of its own, apart from Zsh's (#94).
+    $tips = Get-SscName 'tips' 'tips'
+    if ($args.Count -eq 1 -and $args[0] -ceq 'on') {
+        if (Set-SscMarker $SscTipsOff $false) { 'Startup tips are on. A new PowerShell shows one tip.' }
         return
     }
+    if ($args.Count -eq 1 -and $args[0] -ceq 'off') {
+        if (Set-SscMarker $SscTipsOff $true) { "Startup tips are off. Turn them back on with: $tips on" }
+        return
+    }
+    if ($args.Count) {
+        Write-Error "Usage: $tips, $tips on, or $tips off"
+        return
+    }
+    $c = Get-SscColors
+    $keys = Get-SscKeyMap
     ''
-    '  Sexy Shell Config for PowerShell 7  tips'
+    "  $($c.title)Sexy Shell Config for PowerShell 7$($c.reset)  $($c.dim)tips$($c.reset)"
     ''
-    'Commands'
+    "$($c.head)Commands$($c.reset)"
     $commands = @(foreach ($name in 'ssc', 'tips', 'reload', 'status', 'logo') {
         if (Test-SscOwned $name) { , @($name, $SscShortcutText[$name]) }
     })
-    Format-SscRows ($commands + @(Get-SscShortcutRows))
+    Format-SscRows ($commands + @(Get-SscShortcutRows)) $c.name
     ''
-    'Keyboard shortcuts'
-    Format-SscRows @(Get-SscKeyRows)
+    "$($c.head)Keyboard shortcuts$($c.reset)"
+    Format-SscRows @(Get-SscKeyRows $keys) $c.key
     ''
-    'Folders'
-    Format-SscRows @(, @('cd -', 'Go back to the previous folder'))
+    "$($c.head)Folders$($c.reset)"
+    Format-SscRows @(, @('cd -', 'Go back to the previous folder')) $c.name
     ''
-    'PowerShell'
-    Format-SscRows @(
+    "$($c.head)PowerShell$($c.reset)"
+    Format-SscRows -Color $c.name @(
         , @('Get-Help Get-ChildItem -Examples', 'How a command is used, with examples')
         , @('Get-Command *process*', 'Find commands by part of their name')
         , @('Get-Process | Sort-Object CPU -Descending | Select-Object -First 5', 'Objects through a pipeline: the five busiest processes')
     )
     ''
+    "$($c.head)Startup screen$($c.reset)"
+    $status = Get-SscName 'status' 'status'
+    Format-SscRows -Color $c.name @(
+        if (Test-Path -LiteralPath (Join-Path $SscData 'status-off')) {
+            , @("$status on", 'Show the system overview again when PowerShell starts')
+        } else {
+            , @("$status off", "Skip the system overview when PowerShell starts ($status still shows it)")
+        }
+        if (Test-Path -LiteralPath (Join-Path $SscData $SscTipsOff)) {
+            , @("$tips on", 'Show a short tip again when PowerShell starts')
+        } else {
+            , @("$tips off", 'Skip the short tip when PowerShell starts')
+        }
+    )
+    ''
     if ($IsWindows) {
         # Windows only (#94): an administrator PowerShell is a separate
         # window; SSC never elevates by itself.
-        'Administrator'
+        "$($c.head)Administrator$($c.reset)"
         if (Test-SscElevated) {
             '  This PowerShell runs as administrator. Use it only for what needs it, then exit.'
         } else {
             $open = if (Test-SscOwned 'admin') { 'admin' } else { 'Start-Process pwsh -Verb RunAs' }
-            Format-SscRows @(
+            Format-SscRows -Color $c.name @(
                 , @($open, 'Open PowerShell 7 as administrator in a new window (Windows asks first); exit closes it')
                 , @('Run as administrator', 'Or right-click Windows Terminal or PowerShell 7 in the Start menu')
             )
@@ -461,7 +555,7 @@ function global:Show-SscTips {
         }
         ''
         '  These need an administrator PowerShell:'
-        Format-SscRows @(
+        Format-SscRows -Color $c.name @(
             , @('sfc /verifyonly', 'Check the protected system files (only reads)')
             , @('sfc /scannow', 'Check the protected system files and repair them')
             , @('DISM /Online /Cleanup-Image /CheckHealth', 'Check the Windows image for damage (only reads)')
@@ -474,6 +568,134 @@ function global:Show-SscTips {
         'Zsh and PowerShell: ssc shell zsh switches this tab to Zsh; its ssc shell pwsh comes back here.'
         ''
     }
+}
+
+# Startup tips (#94) as 'requirements|text', as in config/tips.zsh. The
+# requirements, joined with +, are checked with Test-SscTipNeed; a {Function}
+# in the text is the key PSReadLine binds to that function now, and a tip
+# whose key is not bound is skipped. So a tip only names what works here.
+$global:SscTipList = @(
+    '|Press {MenuComplete} to pick a command, file name or option to complete from a menu.'
+    '|Press {TabCompleteNext} to complete commands, file names and options.'
+    '|Type the start of a command you ran before, then press {HistorySearchBackward} to find it in your history.'
+    '|Press {ReverseSearchHistory} and type a few letters to search your command history.'
+    'psfzf|Press {FzfHistory} to search your command history with fzf. Type a few letters, then press Enter.'
+    'psfzf|Press {FzfFile} to search for a file and insert its path into your command.'
+    'prediction|Faded text after the cursor is a suggestion from your history. Press {ForwardChar} to accept it.'
+    'prediction|Press {SwitchPredictionView} to switch the suggestions between one faded line and a list.'
+    '|Press {Undo} to undo your last change to the line you are typing.'
+    '|Press {ClearScreen} to clear the screen.'
+    '|Press {CopyOrCancelLine} to stop a running command or clear the line you are typing.'
+    '|Press {DeleteCharOrExit} on an empty line to exit PowerShell.'
+    'zoxide|z remembers the folders you visit. After visiting a project once, type z and part of its name to jump back from anywhere.'
+    'zi|Type zi to pick one of your recent folders from a list.'
+    '|Type cd - to go back to the folder you were in before.'
+    '|Get-History lists the commands you ran in this window. Invoke-History 12 runs number 12 again.'
+    '|Type Get-Help and a command name to see how it is used, for example: Get-Help Get-ChildItem -Examples'
+    '|Not sure of a command''s name? Get-Command *service* lists every command with service in its name.'
+    '|Commands pass objects, not text: Get-Process | Sort-Object CPU -Descending | Select-Object -First 5 shows the five busiest processes.'
+    '|Add | Format-List * to a command to see every property of what it returns, for example: Get-Item . | Format-List *'
+    '|Select-String TODO *.ps1 searches files for text, like grep.'
+    'cmd:status|Type status off to skip the system overview when PowerShell starts. status on brings it back.'
+    'cmd:reload|Type reload to load SSC''s settings again after you change them.'
+    'cmd:ec|Type ec to add your own functions and aliases in profile.local.ps1. SSC updates never change that file.'
+    'cmd:ll+cmd:la|Type ll to list files with details, and la to include hidden ones.'
+    'cmd:docs|Type docs to go to your Documents folder.'
+    'windows+cmd:o|Type o . to open this folder in File Explorer.'
+    'macos+cmd:o|Type o . to open this folder in Finder.'
+    'cmd:myip|Type myip to see your local and public IP address. It asks api.ipify.org for the public one.'
+    'cmd:gp|Type gp to push your commits to your Git remote. It is short for git push.'
+    'cmd:admin+standard|Type admin to open PowerShell 7 as administrator in a new window. This window stays as it is.'
+    'windows|sfc /verifyonly in an administrator PowerShell checks the protected Windows system files without changing them.'
+    'windows+tool:winget|winget upgrade lists the apps that have updates. winget upgrade --all installs them.'
+    'wsl|Type ssc shell zsh to open SSC''s Zsh from WSL in this tab. exit comes back here.'
+    'unix+tool:zsh|Type ssc shell zsh to switch this tab to Zsh. ssc shell pwsh there comes back.'
+    'cmd:tips|Type tips to see every SSC shortcut and the keys that work in this PowerShell.'
+    'cmd:ssc|Every SSC command also works as ssc COMMAND. Type ssc help to see them all.'
+)
+$global:SscTipsOff = 'powershell-tips-off'  # tips off / tips on; Zsh's tips-off is its own.
+
+function global:Test-SscTipNeed([string]$Need) {
+    # Whether a startup tip's requirement holds here, now.
+    switch -Regex ($Need) {
+        '^$' { return $true }
+        '^cmd:(.+)$' { return Test-SscOwned $Matches[1] }
+        '^tool:(.+)$' { return [bool](Get-SscTool $Matches[1]) }
+        '^windows$' { return [bool]$IsWindows }
+        '^macos$' { return [bool]$IsMacOS }
+        '^unix$' { return Test-SscUnix }
+        '^standard$' { return -not (Test-SscElevated) }
+        '^psfzf$' { return [bool](Get-Module -Name PSFzf) }
+        '^prediction$' {
+            if (-not (Get-Module -Name PSReadLine)) { return $false }
+            $source = try { "$((Get-PSReadLineOption).PredictionSource)" } catch { 'None' }
+            return $source -and $source -ne 'None'
+        }
+        '^zoxide$' { return [bool]((Get-Command -Name __zoxide_z -CommandType Function -ErrorAction Ignore) -and (Get-Alias -Name z -ErrorAction Ignore)) }
+        '^zi$' { return [bool]((Get-Command -Name __zoxide_zi -CommandType Function -ErrorAction Ignore) -and (Get-Alias -Name zi -ErrorAction Ignore) -and (Get-SscTool 'fzf')) }
+        '^wsl$' { return $IsWindows -and @(Get-SscWslDistributions).Count -gt 0 }
+    }
+    $false
+}
+
+function global:Show-SscStartupTip {
+    # One short tip that works here, drawn at random, with SSC Tip: and the
+    # footer in the colors SSC's Zsh uses (_ssc_startup_tip in config/tips.zsh).
+    # Only the tips drawn until one fits are checked, and PSReadLine's keys
+    # are read at most once.
+    if (Test-Path -LiteralPath (Join-Path $SscData $SscTipsOff)) { return }
+    $keys = $null
+    $text = ''
+    # In random order until one fits: the rest are never checked.
+    foreach ($entry in @($SscTipList | Get-Random -Count $SscTipList.Count)) {
+        $need, $tip = $entry -split '\|', 2
+        if (@($need -split '\+' | Where-Object { -not (Test-SscTipNeed $_) }).Count) { continue }
+        foreach ($match in [regex]::Matches($tip, '\{(\w+)\}')) {
+            if ($null -eq $keys) { $keys = Get-SscKeyMap }
+            $name = $match.Groups[1].Value
+            if (-not $keys[$name]) { $tip = ''; break }
+            $tip = $tip.Replace($match.Value, $keys[$name][0])
+        }
+        $text = $tip
+        if ($text) { break }
+    }
+    if (-not $text) { return }
+    if ($null -eq $keys) { $keys = Get-SscKeyMap }
+    $c = Get-SscColors
+    $width = Get-SscColumns
+    $lines = @(Format-SscWrap "SSC Tip: $text" ($width - 2) 3)
+    if ($lines[0].StartsWith('SSC Tip:')) { $lines[0] = $c.tip + 'SSC Tip:' + $c.reset + $lines[0].Substring(8) }
+    $lines
+    # Commands in the shortcut color, keys in the key color, the rest dimmed,
+    # with the same breakpoints as in Zsh. Clear screen only where a key does it.
+    $tips = Get-SscName 'tips' 'tips'
+    $dot = [char]0x00B7
+    $d, $n, $k, $r = $c.dim, $c.name, $c.key, $c.reset
+    $clear = if ($keys['ClearScreen']) { $keys['ClearScreen'][0] } else { '' }
+    $more = "${d}More:$r $n$tips$r $d$dot Disable:$r $n$tips off$r"
+    $short = "   $n$tips$r $d$dot$r $n$tips off$r"
+    if (-not $clear) {
+        if ($width -ge $tips.Length * 2 + 28) { "   $more" } else { $short }
+    } elseif ($width -ge $tips.Length * 2 + 52) {
+        "   $more $d$dot$r ${d}Clear screen:$r $k$clear$r"
+    } elseif ($width -ge $tips.Length * 2 + 28) {
+        "   $more"
+        "   ${d}Clear screen:$r $k$clear$r"
+    } else {
+        "$short $d$dot$r $k$clear$r"
+    }
+}
+
+function global:Show-SscStartup {
+    # What a new interactive PowerShell shows: the overview, an empty line,
+    # one tip, and an empty line before the first prompt, as SSC's Zsh does
+    # (Oh My Posh adds that line itself only from the second prompt on).
+    $greeting = -not (Test-Path -LiteralPath (Join-Path $SscData 'status-off')) -and [bool](Get-SscTool 'fastfetch')
+    if ($greeting) { Show-SscStatus -Greeting }
+    $tip = @(Show-SscStartupTip)
+    if ($greeting -and $tip.Count) { '' }
+    $tip
+    if ($greeting -or $tip.Count) { '' }
 }
 
 # myip (#94). The local addresses come from .NET's own interface list, as in
@@ -951,7 +1173,6 @@ if ($SscDefined.Count -and (Get-Module -Name PSReadLine)) {
 }
 Remove-Variable -Name SscName, SscSkip, SscShortcuts, SscLocal, SscDefined, SscBefore, SscItem, SscOldIdle -ErrorAction Ignore
 
-if ((Test-SscPlainStart) -and -not ([Console]::IsOutputRedirected -or [Console]::IsInputRedirected) -and
-    -not (Test-Path -LiteralPath (Join-Path $SscData 'status-off')) -and (Get-SscTool 'fastfetch')) {
-    Show-SscStatus -Greeting
-}
+# The overview and a tip only in an interactive PowerShell: not for a command
+# or script, and not when its input or output is a pipe or file.
+if ((Test-SscPlainStart) -and (Test-SscTerminal)) { Show-SscStartup }

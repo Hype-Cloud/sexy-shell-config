@@ -2,6 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/v33.4.2/themes/schema.json",
   "version": 4,
   "final_space": true,
+  "enable_cursor_positioning": true,
   "upgrade": {
     "source": "cdn",
     "auto": false,
@@ -11,11 +12,11 @@
     {
       "type": "prompt",
       "alignment": "left",
+      "newline": true,
       "segments": [
         {
           "type": "os",
-          "style": "powerline",
-          "powerline_symbol": "\ue0b4",
+          "style": "plain",
           "foreground": "232",
           "background": "7",
           "foreground_templates": [
@@ -24,12 +25,11 @@
           "background_templates": [
             "{{ if .Env.SSC_LOGO_MONO }}7{{ else if eq .OS \"ubuntu\" }}166{{ else if eq .OS \"debian\" }}161{{ else if eq .OS \"windows\" }}25{{ end }}"
           ],
-          "template": " {{ .Icon }} "
+          "template": "<background,transparent>\ue0b6</> {{ .Icon }} "
         },
         {
           "type": "text",
-          "style": "powerline",
-          "powerline_symbol": "\ue0b4",
+          "style": "plain",
           "foreground": "231",
           "background": "25",
           "foreground_templates": [
@@ -38,12 +38,11 @@
           "background_templates": [
             "{{ if .Env.SSC_LOGO_MONO }}250{{ end }}"
           ],
-          "template": " PS "
+          "template": "<parentBackground,background>\ue0b4</> PS "
         },
         {
           "type": "root",
-          "style": "powerline",
-          "powerline_symbol": "\ue0b4",
+          "style": "plain",
           "foreground": "231",
           "background": "160",
           "foreground_templates": [
@@ -52,25 +51,24 @@
           "background_templates": [
             "{{ if .Env.SSC_LOGO_MONO }}250{{ end }}"
           ],
-          "template": " {{ if eq .OS \"windows\" }}ADMIN{{ else }}ROOT{{ end }} "
+          "template": "<parentBackground,background>\ue0b4</> {{ if eq .OS \"windows\" }}ADMIN{{ else }}ROOT{{ end }} "
         },
         {
           "type": "path",
-          "style": "powerline",
-          "powerline_symbol": "\ue0b4",
+          "style": "plain",
           "foreground": "254",
           "background": "4",
           "options": {
             "style": "agnoster_short",
-            "max_depth": 3,
+            "max_depth": 1,
+            "folder_icon": "\u2026",
             "home_icon": "~"
           },
-          "template": " {{ .Path }} "
+          "template": "<parentBackground,background>\ue0b4</> {{ .Path }} "
         },
         {
           "type": "git",
-          "style": "powerline",
-          "powerline_symbol": "\ue0b4",
+          "style": "plain",
           "foreground": "0",
           "background": "2",
           "background_templates": [
@@ -79,7 +77,14 @@
           "options": {
             "branch_icon": "\ue0a0 "
           },
-          "template": " {{ .HEAD }}{{ if .Staging.Changed }} +{{ .Staging.String }}{{ end }}{{ if .Working.Changed }} !{{ .Working.String }}{{ end }} "
+          "template": "<parentBackground,background>\ue0b4</> {{ .HEAD }}{{ if .Staging.Changed }} +{{ .Staging.String }}{{ end }}{{ if .Working.Changed }} !{{ .Working.String }}{{ end }} "
+        },
+        {
+          "type": "text",
+          "style": "plain",
+          "foreground": "parentBackground",
+          "background": "transparent",
+          "template": "\ue0b0"
         }
       ]
     },
@@ -93,7 +98,8 @@
           "invert_powerline": true,
           "foreground": "3",
           "background": "1",
-          "template": " {{ .Code }} "
+          "template": " {{ .Code }} ",
+          "leading_powerline_symbol": "\ue0b2"
         },
         {
           "type": "executiontime",
@@ -106,7 +112,8 @@
             "threshold": 3000,
             "style": "round"
           },
-          "template": " {{ .FormattedMs }} "
+          "template": " {{ .FormattedMs }} ",
+          "leading_powerline_symbol": "\ue0b2"
         }
       ]
     }
