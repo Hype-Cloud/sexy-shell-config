@@ -643,13 +643,19 @@ function global:Show-SscStartupTip {
     # footer in the colors SSC's Zsh uses (_ssc_startup_tip in config/tips.zsh).
     # Only the tips drawn until one fits are checked, and PSReadLine's keys
     # are read at most once.
-    if (Test-Path -LiteralPath (Join-Path $SscData $SscTipsOff)) { return }
+    if ((Test-Path -LiteralPath (Join-Path $SscData $SscTipsOff)) -or -not @($SscTipList).Count) { return }
     $keys = $null
     $text = ''
-    # In random order until one fits: the rest are never checked.
-    foreach ($entry in @($SscTipList | Get-Random -Count $SscTipList.Count)) {
+    # In random order until one fits: the rest are never checked, and a tip's
+    # requirements only until one fails (a program that is not there is the
+    # slowest to look up).
+    foreach ($entry in @(Get-Random -InputObject $SscTipList -Count $SscTipList.Count)) {
         $need, $tip = $entry -split '\|', 2
-        if (@($need -split '\+' | Where-Object { -not (Test-SscTipNeed $_) }).Count) { continue }
+        $fits = $true
+        foreach ($part in $need -split '\+') {
+            if (-not (Test-SscTipNeed $part)) { $fits = $false; break }
+        }
+        if (-not $fits) { continue }
         foreach ($match in [regex]::Matches($tip, '\{(\w+)\}')) {
             if ($null -eq $keys) { $keys = Get-SscKeyMap }
             $name = $match.Groups[1].Value
