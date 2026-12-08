@@ -1207,7 +1207,7 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Read-SscSetupChoice { 'powershell' }
         Invoke-GetMain
         $global:SscSteps | Should -Be @('installer-copy', 'powershell', 'fragment:PowerShell 7')
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'SSC could not keep a local copy of its installer \(no network\), so -Restore will download get\.ps1 v9\.9\.9 again\.' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'SSC could not keep a local copy of its installer \(no network\), so offline recovery for this build is unavailable\. The previous recovery copy, if any, stays\.' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^Done\. To use SSC' }
         $LASTEXITCODE | Should -Be 0
     }

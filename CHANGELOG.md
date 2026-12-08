@@ -31,6 +31,11 @@ never elevated itself, on Windows on x64 and ARM64.
   Windows Terminal profile the default for new windows and tabs: only
   `defaultProfile` changes, after a backup, and `-Restore` sets the earlier
   default back unless you changed it since.
+- Windows `ssc restore` and `ssc default-shell` use a verified local copy
+  of the installed release's `get.ps1` offline, including unpublished test
+  builds (#107). Updates stage an immutable copy, atomically promote its
+  record and preserve the predecessor through interruption. Printed manual
+  recovery commands verify bytes before execution too.
 - `get.ps1 -Restore -PowerShell` removes only the PowerShell 7 part on
   Windows and keeps what Zsh in WSL uses (#94).
 - `get.ps1 -DefaultShell show|pwsh|zsh|restore` shows or sets which of SSC's
@@ -67,8 +72,9 @@ never elevated itself, on Windows on x64 and ARM64.
   (PowerShell 7, Oh My Posh, Git, Fastfetch, zoxide, fzf, and eza where it has
   one), for your account where the package allows. It then loads SSC's profile
   from a marked block at the top of your PowerShell profile, so your own
-  settings still win. `get.ps1 -Restore` removes the block and lists the
-  packages with the command to remove each. WinGet gets `--no-upgrade`, so a
+  settings still win. `get.ps1 -Restore` removes the block and leaves all
+  WinGet programs installed, with conservative per-package notes and no
+  uninstall commands (#111). WinGet gets `--no-upgrade`, so a
   tool that is installed but not found on PATH is left as it is (#74).
 - `get.ps1 -WithTools` adds optional tools to PowerShell 7 on Windows, like
   `--with-tools` on macOS and Linux: jq, ripgrep, fd, bat and lazygit, native

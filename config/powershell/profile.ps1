@@ -825,6 +825,16 @@ function global:Get-SscInstalledVersion {
     # The release get.ps1 installed on Windows (a vX.Y.Z version), or ''.
     $file = Join-Path $SscData 'version'
     $version = if (Test-Path -LiteralPath $file) { "$(Get-Content -LiteralPath $file -TotalCount 1)".Trim() } else { '' }
+    if (-not (Test-Path -LiteralPath $file)) {
+        # A first installation can stop after its profile block but before
+        # its version marker. Its staged recovery entry is still verifiable.
+        try {
+            $record = Get-Content -Raw -LiteralPath (Join-Path $SscData 'windows.json') -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            foreach ($key in 'installer', 'installerPending') {
+                if ($record.PSObject.Properties[$key] -and $record.$key) { $version = "$($record.$key.version)"; break }
+            }
+        } catch { }
+    }
     if (ConvertTo-SscVersionKey $version) { $version } else { '' }
 }
 
@@ -864,12 +874,12 @@ function global:Get-SscWindowsInstaller([string]$Version) {
     # or nothing after an error.
     $base = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/' + $(if ($Version) { "download/$Version" } else { 'latest/download' })
     $files = Get-SscReleaseFiles $base
-    if ($files.Error -eq 'missing') {
+    if ($files.ContainsKey('Error') -and $files.Error -eq 'missing') {
         $which = if ($Version) { "SSC $Version" } else { 'the latest SSC release' }
         Write-Error "SSC: GitHub has no installer for $which (HTTP 404 Not Found): that release is not published (a test build, say) or was removed."
         return
     }
-    if ($files.Error) {
+    if ($files.ContainsKey('Error')) {
         Write-Error "SSC: Could not download the SSC installer ($($files.Error)). Check your internet connection and try again."
         return
     }
@@ -879,6 +889,10 @@ function global:Get-SscWindowsInstaller([string]$Version) {
     }
     $text = [Text.Encoding]::UTF8.GetString($files.Bytes).TrimStart([char]0xFEFF)
     $release = if ($text -match "(?m)^\s*\`$version = '(v[^']+)'") { $Matches[1] } else { '' }
+    if (-not (ConvertTo-SscVersionKey $release) -or ($Version -and $release -cne $Version)) {
+        Write-Error 'SSC: The verified installer does not identify the requested release, so it does not run.'
+        return
+    }
     @{ Text = $text; Version = $release }
 }
 
@@ -888,27 +902,35 @@ function global:Get-SscLocalInstaller([string]$Version) {
     # a release that is not published. Used only while the record names it
     # for VERSION and it has the SHA-256 that the record has. Returns
     # @{ Text; Version; Path }, or @{ Problem } with what is wrong.
-    $file = ''; $recorded = ''; $sum = ''
+    $entries = @()
     try {
-        $entry = (Get-Content -Raw -LiteralPath (Join-Path $SscData 'windows.json') -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop).installer
+        $record = Get-Content -Raw -LiteralPath (Join-Path $SscData 'windows.json') -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        foreach ($key in 'installer', 'installerPrevious', 'installerPending') {
+            if ($record.PSObject.Properties[$key] -and $record.$key) { $entries += $record.$key }
+        }
+    } catch { }
+    $problem = 'SSC has no local copy of its installer (it was set up before SSC kept one).'
+    foreach ($entry in $entries) {
         $file = "$($entry.file)"; $recorded = "$($entry.version)"; $sum = "$($entry.sha256)"
-    } catch { $file = '' }
-    if ($file -notmatch '^get-v[0-9A-Za-z.-]+\.ps1$') {
-        return @{ Problem = 'SSC has no local copy of its installer (it was set up before SSC kept one).' }
+        if ($file -notmatch '^get-v[0-9A-Za-z.-]+\.ps1$') { continue }
+        $path = Join-Path (Join-Path $SscData 'installer') $file
+        if ($recorded -cne $Version) {
+            $problem = "SSC's local copy of its installer is for SSC $recorded, not the installed $Version (an update did not finish)."
+            continue
+        }
+        try { $bytes = [IO.File]::ReadAllBytes($path) } catch {
+            $problem = "SSC's local copy of its installer is missing ($path)."
+            continue
+        }
+        $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+        $text = [Text.Encoding]::UTF8.GetString($bytes)
+        if ($sha -cne $sum -or $text -notmatch "(?m)^    \`$version = '$([regex]::Escape($Version))'\r?$") {
+            $problem = "SSC's local copy of its installer ($path) is not the file SSC wrote, so it does not run."
+            continue
+        }
+        return @{ Text = $text; Version = $Version; Path = $path }
     }
-    $path = Join-Path (Join-Path $SscData 'installer') $file
-    if ($recorded -cne $Version) {
-        return @{ Problem = "SSC's local copy of its installer is for SSC $recorded, not the installed $Version (an update did not finish)." }
-    }
-    try { $bytes = [IO.File]::ReadAllBytes($path) } catch {
-        return @{ Problem = "SSC's local copy of its installer is missing ($path)." }
-    }
-    $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-    $text = [Text.Encoding]::UTF8.GetString($bytes)
-    if ($sha -cne $sum -or $text -notmatch "(?m)^    \`$version = '$([regex]::Escape($Version))'\r?$") {
-        return @{ Problem = "SSC's local copy of its installer ($path) is not the file SSC wrote, so it does not run." }
-    }
-    @{ Text = $text; Version = $Version; Path = $path }
+    @{ Problem = $problem }
 }
 
 function global:Invoke-SscWindowsInstaller([string]$Version, [hashtable]$Options) {
@@ -921,7 +943,7 @@ function global:Invoke-SscWindowsInstaller([string]$Version, [hashtable]$Options
         return
     }
     $installer = Get-SscLocalInstaller $Version
-    if (-not $installer.Text) {
+    if (-not $installer.ContainsKey('Text')) {
         Write-Warning "SSC: $($installer.Problem) Downloading the installer of SSC $Version from GitHub instead."
         $installer = Get-SscWindowsInstaller $Version
         if (-not $installer) {

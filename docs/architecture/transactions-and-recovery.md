@@ -163,7 +163,7 @@ flowchart TD
     Note -->|"No"| Done["Report the restore"]
     Keep --> Done
     WinRestore["get.ps1 -Restore (Windows)"] --> WinParts["Recorded fonts, Terminal fragments, PowerShell profile block and files, pending RunOnce value"]
-    WinRestore -.->|"Listed with winget uninstall, not removed"| Packages["WinGet packages SSC installed"]
+    WinRestore -.->|"Kept; no removal commands"| Packages["WinGet packages SSC installed"]
     WinRestore -.->|"Never"| WSL["WSL, distributions and Linux files"]
     Off["ssc touch-id off"] --> PAM["SSC's marked line in /etc/pam.d/sudo_local"]
 ```

@@ -135,14 +135,14 @@ Check 'the Terminal fragment starts pwsh in the home folder with the font' {
 # The closing lines name the Terminal profile and a restore command one can type.
 Check 'the closing line names the Terminal profile' { $fresh.Text -match "Done\. To use SSC, choose 'SSC - PowerShell 7' in Windows Terminal" }
 # SSC's local copy of get.ps1 (#107): the release's own file, byte for byte.
-$copy = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\installer\get-v0.0.0.ps1'
+$copy = Join-Path (Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\installer') $recorded.installer.file
 Check 'SSC keeps a local copy of the release''s get.ps1' { Test-Path $copy }
 Check 'the local copy is the release''s get.ps1, byte for byte' { (Get-Sha256 $copy) -eq (Get-Sha256 $getPs1) }
 Check 'the record names the local copy with its SHA-256' {
-    $recorded.installer.file -eq 'get-v0.0.0.ps1' -and $recorded.installer.version -eq 'v0.0.0' -and $recorded.installer.sha256 -eq (Get-Sha256 $copy)
+    $recorded.installer.file -match '^get-v0\.0\.0-[0-9a-f]{12}\.ps1$' -and $recorded.installer.version -eq 'v0.0.0' -and $recorded.installer.sha256 -eq (Get-Sha256 $copy)
 }
 Check 'the closing lines give a restore command that runs the local copy' {
-    $fresh.Text -match '& \(\[scriptblock\]::Create\(\(Get-Content -Raw "\$env:LOCALAPPDATA\\Sexy Shell Config\\installer\\get-v0\.0\.0\.ps1"\)\)\) -Restore'
+    $fresh.Text.Contains($recorded.installer.sha256) -and $fresh.Text.Contains('SSC recovery installer checksum mismatch; nothing was run.')
 }
 
 # 3. Again: nothing new to install or ask.

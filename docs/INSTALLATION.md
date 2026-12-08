@@ -252,6 +252,51 @@ complete, not who made it (see
 [Review the installer](#review-the-installer-before-running-it)). Releases
 before v1.2.0 have no `get.ps1`.
 
+### Offline recovery on Windows
+
+The installer keeps the exact release's verified `get.ps1` in
+`%LOCALAPPDATA%\Sexy Shell Config\installer`. It reconstructs it from the
+checksum-pinned release archive using the same substitutions as the release
+workflow. The original bootstrap still trusts the release downloaded over
+HTTPS; local checksums detect subsequent changes, not a compromised account
+or publisher.
+
+`ssc restore` uses that copy with `-Restore -PowerShell`, and
+`ssc default-shell` uses it for Terminal settings. Both verify its SHA-256
+and installed version before running the bytes they checked. The closing
+installer message also gives a command with its checksum embedded: keep
+that whole command for recovery without a working SSC profile. It works
+without the network, including unpublished test builds.
+
+Updates stage a separate immutable copy before deployment, promote the
+record atomically, and retain the previous copy. An interruption before the
+version marker changes can still use the predecessor. A failed stage or
+record replacement does not destroy the active copy. Full restore removes
+unchanged recovery copies once there is nothing else to undo; edited copies
+stay. Older installations without a copy, or a corrupt/missing copy, need
+the same installed release online, verified against `SHA256SUMS`. There is
+no fallback to another release. HTTP 404 means assets are unavailable;
+a connection failure and a checksum mismatch have separate messages.
+`ssc update` still needs the network.
+
+### Programs SSC installed on Windows
+
+Restoring SSC leaves all WinGet programs installed and prints no removal
+commands. The inventory records successful install IDs, not exclusive
+ownership, exact current versions, scopes or instances. A missing command
+or a successful package-manager exit is not proof that removal is safe.
+Keep PowerShell, Git, unknown IDs and anything shared or uncertain.
+
+Other listed tools are optional to SSC after restore; that does not make
+them unused elsewhere. If you independently decide to remove one, first
+check its publisher, version, scope and other uses in Windows Settings >
+Apps > Installed apps, then remove only that app with its native controls.
+Check the result before considering another. There is no bulk cleanup or
+network/driver reset. Repair a registered but unusable app through its native
+repair/reinstall options before rerunning SSC; SSC does not force-uninstall
+it. See #111 for the unresolved Ethernet/DHCP incident; causation has not
+been established.
+
 ## Review the installer before running it
 
 Download `get.sh` and `SHA256SUMS` from the release, check `get.sh` against

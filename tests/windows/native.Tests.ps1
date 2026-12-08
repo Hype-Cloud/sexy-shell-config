@@ -490,32 +490,78 @@ Describe "SSC's local copy of get.ps1 (#107, simulated archive)" {
 
     It 'is the get.ps1 the release workflow makes, recorded with its version and SHA-256' {
         Save-SscInstallerCopy $record
-        $copy = Join-Path $stateFolder 'installer\get-v9.9.9.ps1'
+        Complete-SscInstallerCopy $record
+        $copy = Join-Path (Get-InstallerFolder) $record.installer.file
         $template = [IO.File]::ReadAllText((Join-Path $archive 'get.ps1'))
         $expected = Invoke-ReleaseSed $template ([ordered]@{ '@SSC_VERSION@' = 'v9.9.9'; '@SSC_GET_SHA256@' = $getSha256; '@SSC_SHA256@' = $archiveSha256 })
         [IO.File]::ReadAllText($copy) | Should -BeExactly $expected
         $saved = Get-Content -Raw $recordPath | ConvertFrom-Json
-        $saved.installer.file | Should -Be 'get-v9.9.9.ps1'
+        $saved.installer.file | Should -Match '^get-v9\.9\.9-[0-9a-f]{12}\.ps1$'
         $saved.installer.version | Should -Be 'v9.9.9'
         $saved.installer.sha256 | Should -Be (Get-Sha256 $copy)
-        $installerCopy.Name | Should -Be 'get-v9.9.9.ps1'
+        $installerCopy.Name | Should -Be $saved.installer.file
         $errors = $null
         [void][Management.Automation.Language.Parser]::ParseFile($copy, [ref]$null, [ref]$errors)
         $errors | Should -BeNullOrEmpty
     }
-    It 'writes nothing the second time, and takes the place of the previous release''s copy' {
+    It 'stages an update without replacing the active recovery copy and retains its predecessor after promotion' {
         Save-SscInstallerCopy $record
-        $first = Join-Path $stateFolder 'installer\get-v9.9.9.ps1'
+        Complete-SscInstallerCopy $record
+        $first = Join-Path (Get-InstallerFolder) $record.installer.file
+        $sum = Get-Sha256 $first
         $written = (Get-Item $first).LastWriteTimeUtc
-        Start-Sleep -Milliseconds 50
         Save-SscInstallerCopy $record
         (Get-Item $first).LastWriteTimeUtc | Should -Be $written
         $script:version = 'v9.9.10'
         Save-SscInstallerCopy $record
-        Test-Path $first | Should -BeFalse
-        Test-Path (Join-Path $stateFolder 'installer\get-v9.9.10.ps1') | Should -BeTrue
-        (Get-Content -Raw $recordPath | ConvertFrom-Json).installer.version | Should -Be 'v9.9.10'
-        @(Get-ChildItem (Get-InstallerFolder)).Count | Should -Be 1
+        (Read-SscRecord).installer.version | Should -Be 'v9.9.9'
+        (Read-SscRecord).installerPending.version | Should -Be 'v9.9.10'
+        Get-Sha256 $first | Should -Be $sum
+        Complete-SscInstallerCopy $record
+        (Read-SscRecord).installer.version | Should -Be 'v9.9.10'
+        (Read-SscRecord).installerPrevious.version | Should -Be 'v9.9.9'
+        Get-Sha256 $first | Should -Be $sum
+        @(Get-ChildItem (Get-InstallerFolder)).Count | Should -Be 2
+    }
+    It 'preserves the record and active bytes when staging or promotion fails' {
+        Save-SscInstallerCopy $record
+        Complete-SscInstallerCopy $record
+        $first = Join-Path (Get-InstallerFolder) $record.installer.file
+        $sum = Get-Sha256 $first
+        $recordSum = Get-Sha256 $recordPath
+        $script:version = 'v9.9.10'
+        Mock Save-SscRecord { throw 'interrupted record replacement' }
+        { Save-SscInstallerCopy $record } | Should -Throw '*interrupted record*'
+        Get-Sha256 $recordPath | Should -Be $recordSum
+        Get-Sha256 $first | Should -Be $sum
+        $record.installer.version | Should -Be 'v9.9.9'
+        $record.installerPending | Should -BeNullOrEmpty
+    }
+    It 'rolls back in-memory promotion when its atomic record replacement fails' {
+        Save-SscInstallerCopy $record
+        Complete-SscInstallerCopy $record
+        $script:version = 'v9.9.10'
+        Save-SscInstallerCopy $record
+        $before = Get-Sha256 $recordPath
+        Mock Save-SscRecord { throw 'interrupted promotion' }
+        { Complete-SscInstallerCopy $record } | Should -Throw '*interrupted promotion*'
+        Get-Sha256 $recordPath | Should -Be $before
+        $record.installer.version | Should -Be 'v9.9.9'
+        $record.installerPending.version | Should -Be 'v9.9.10'
+        Test-Path (Join-Path (Get-InstallerFolder) $record.installer.file) | Should -BeTrue
+    }
+    It 'keeps an earlier unpublished build with the same version and refuses tampered staging bytes' {
+        Save-SscInstallerCopy $record
+        Complete-SscInstallerCopy $record
+        $first = Join-Path (Get-InstallerFolder) $record.installer.file
+        Add-Content (Join-Path $archive 'get.ps1') '# another unpublished build'
+        Save-SscInstallerCopy $record
+        $next = Join-Path (Get-InstallerFolder) $record.installerPending.file
+        $next | Should -Not -Be $first
+        Add-Content $next '# tampered'
+        { Complete-SscInstallerCopy $record } | Should -Throw '*checksum*'
+        (Read-SscRecord).installer.file | Should -Be ([IO.Path]::GetFileName($first))
+        Test-Path $first | Should -BeTrue
     }
     It 'keeps nothing when the archive''s get.ps1 is not the one this release pins' {
         Set-Content (Join-Path $archive 'get.ps1') 'Write-Host "something else"'
@@ -524,17 +570,24 @@ Describe "SSC's local copy of get.ps1 (#107, simulated archive)" {
         Test-Path $recordPath | Should -BeFalse
         $installerCopy.Name | Should -Be ''
     }
-    It 'gives a restore command that runs the copy, offline' {
+    It 'gives a pinned restore command that works offline and refuses changed bytes before execution' {
         Save-SscInstallerCopy $record
         $command = Get-SscCommand '-Restore'
-        $command | Should -BeExactly '& ([scriptblock]::Create((Get-Content -Raw "$env:LOCALAPPDATA\Sexy Shell Config\installer\get-v9.9.9.ps1"))) -Restore'
-        # As typed, with -DryRun: it reads the copy and runs it, changing nothing.
+        $command | Should -Match ([regex]::Escape($installerCopy.Sha256))
+        $command | Should -Not -Match 'irm|DownloadData'
         $global:LASTEXITCODE = 9
-        Invoke-Expression "$command -DryRun"
+        # Additional options are inside the command's scriptblock, just as a
+        # user would edit the displayed -Restore command.
+        Invoke-Expression ($command.Replace(' -Restore }', ' -Restore -DryRun }'))
         $LASTEXITCODE | Should -Be 0
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Sexy Shell Config for Windows' }
-        Test-Path (Join-Path $stateFolder 'installer\get-v9.9.9.ps1') | Should -BeTrue
+        $copy = Join-Path (Get-InstallerFolder) $installerCopy.Name
+        Add-Content $copy '$global:SscTamperedRan = $true'
+        $global:SscTamperedRan = $false
+        { Invoke-Expression $command } | Should -Throw '*checksum mismatch*'
+        $global:SscTamperedRan | Should -BeFalse
     }
+
 }
 
 Describe 'What -Restore says about the WinGet packages (#111)' {
@@ -547,7 +600,7 @@ Describe 'What -Restore says about the WinGet packages (#111)' {
         $lines | Should -Contain "  bat (sharkdp.bat): optional. SSC's profile used it; you or other programs may use it too."
         $lines | Should -Contain "  Contoso.Other: keep it. It is not one of SSC's packages."
         $lines[-1] | Should -Match 'INSTALLATION\.md, "Programs SSC installed": one at a time'
-        ($lines -join "`n") | Should -Not -Match 'winget|uninstall'
+        ($lines -join "`n") | Should -Not -Match 'winget\s+uninstall|--id|Remove-AppxPackage|msiexec'
     }
     It 'never calls PowerShell 7 or Git optional' {
         foreach ($id in 'Microsoft.PowerShell', 'Git.Git') {
@@ -582,13 +635,16 @@ Describe 'The closing lines' {
     }
     It 'gives a restore command one can type after irm | iex, for this release' {
         $command = Get-SscCommand '-Restore'
-        $command | Should -BeExactly '& ([scriptblock]::Create((irm https://github.com/Hype-Cloud/sexy-shell-config/releases/download/v9.9.9/get.ps1))) -Restore'
+        $command | Should -Match 'download/v9\.9\.9/get\.ps1'
+        $command | Should -Match 'SHA256SUMS'
+        $command | Should -Match 'ComputeHash'
+        $command | Should -Match 'checksum mismatch'
         # It parses as one command with the option.
         $errors = $null
         $ast = [Management.Automation.Language.Parser]::ParseInput($command, [ref]$null, [ref]$errors)
         $errors | Should -BeNullOrEmpty
         @($ast.EndBlock.Statements).Count | Should -Be 1
-        $ast.Extent.Text | Should -Match '\) -Restore$'
+        $ast.Extent.Text | Should -Match ' -Restore \}$'
     }
 }
 

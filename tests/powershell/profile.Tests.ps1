@@ -650,6 +650,42 @@ Test-Case 'None'
         $run.Result.'None-warning' | Should -Match 'SSC has no local copy of its installer'
     }
 
+    It 'recovers the installed predecessor offline before and after interrupted promotion, including same-version test builds' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$folder = Join-Path $SscData 'installer'
+New-Item -ItemType Directory -Force $folder | Out-Null
+function New-Copy([string]$Name, [string]$Version, [string]$Label) {
+    $path = Join-Path $folder $Name
+    $text = "param([switch]`$Restore)`n    `$version = '$Version'`n`$global:SscRecoveryRan = '$Label'`n"
+    [IO.File]::WriteAllText($path, $text)
+    @{ file = $Name; version = $Version; sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($path))).ToLowerInvariant() }
+}
+$old = New-Copy 'get-v1.2.0-old.ps1' 'v1.2.0' 'old'
+$new = New-Copy 'get-v1.3.0-new.ps1' 'v1.3.0' 'new'
+function Save-Record($Record) { $Record | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $SscData 'windows.json') }
+function global:Get-SscWindowsInstaller { throw 'No network allowed in this test' }
+# Before promotion, then after record promotion but before the version changes.
+Save-Record @{ installer = $old; installerPending = $new }
+Invoke-SscWindowsInstaller 'v1.2.0' @{ Restore = $true }
+$SscTestResult.Staged = $global:SscRecoveryRan
+Save-Record @{ installer = $new; installerPrevious = $old }
+Invoke-SscWindowsInstaller 'v1.2.0' @{ Restore = $true }
+$SscTestResult.Interrupted = $global:SscRecoveryRan
+Invoke-SscWindowsInstaller 'v1.3.0' @{ Restore = $true }
+$SscTestResult.Completed = $global:SscRecoveryRan
+$same = New-Copy 'get-v1.2.0-other.ps1' 'v1.2.0' 'other'
+Save-Record @{ installer = $old; installerPending = $same }
+Invoke-SscWindowsInstaller 'v1.2.0' @{ Restore = $true }
+$SscTestResult.SameVersion = $global:SscRecoveryRan
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Staged | Should -Be 'old'
+        $run.Result.Interrupted | Should -Be 'old'
+        $run.Result.Completed | Should -Be 'new'
+        $run.Result.SameVersion | Should -Be 'old'
+    }
+
     It 'without a known installed release, runs and downloads nothing (#107)' {
         $setup = New-TestSetup
         $run = Invoke-Profile $setup -After @'

@@ -14,6 +14,23 @@ PowerShell startup tips).
 (#94, 2026-12-08). The goal is one verified integration candidate for the
 maintainer's real-hardware tests. Nothing is merged, tagged or released.
 
+## Takeover checkpoint (2026-12-09)
+
+GitHub branch head was `9c11d6d`; Claude's uncommitted changes are unavailable.
+All comments on #107-#111 and #72 reviewed. Run 48183706878 passed Linux and
+macOS installer jobs; Windows Pester rejected the word "WinGet" in a keep
+message, and PowerShell profile tests hit strict-mode missing properties.
+Both are corrected here. Recovery now stages digest-named immutable copies,
+promotes the record atomically, retains its predecessor, and verifies printed
+manual commands before execution. Focused failure-injection tests cover
+staging/promotion failure and interrupted/same-version updates.
+
+Local baseline: 367 Python tests, 35 skipped (platform/tool prerequisites),
+passed; ShellCheck 0.11.0 passes. No local pwsh: Pester runs on CI. Updated
+candidate CI and consolidated hardware artifact are pending this checkpoint.
+#107/#108/#111 remain open; physical tests and #111 maintainer sign-off remain
+release gates. No merge, tag or release authorized.
+
 ## Branches and pull requests
 
 The Windows stack, oldest first; each PR targets the one before it.

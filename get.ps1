@@ -436,9 +436,12 @@ param(
     # network and for a release that is not published (a test build).
     function Get-SscCommand([string]$Options) {
         if ($installerCopy.Name) {
-            return "& ([scriptblock]::Create((Get-Content -Raw `"`$env:LOCALAPPDATA\Sexy Shell Config\installer\$($installerCopy.Name)`"))) $Options"
+            # Hash the bytes that will actually run, not a second file read.
+            # The digest is pinned in the printed command, not read from a
+            # mutable sidecar. .NET SHA256 works in Windows PowerShell 5.1.
+            return "& { `$b = [IO.File]::ReadAllBytes((Join-Path `$env:LOCALAPPDATA 'Sexy Shell Config\installer\$($installerCopy.Name)')); `$h = [Security.Cryptography.SHA256]::Create(); try { `$s = ([BitConverter]::ToString(`$h.ComputeHash(`$b))).Replace('-', '').ToLowerInvariant() } finally { `$h.Dispose() }; if (`$s -cne '$($installerCopy.Sha256)') { throw 'SSC recovery installer checksum mismatch; nothing was run.' }; & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString(`$b))) $Options }"
         }
-        return "& ([scriptblock]::Create((irm $releaseUrl/get.ps1))) $Options"
+        return "& { `$b = (New-Object Net.WebClient).DownloadData('$releaseUrl/get.ps1'); `$sums = irm '$releaseUrl/SHA256SUMS'; `$h = [Security.Cryptography.SHA256]::Create(); try { `$s = ([BitConverter]::ToString(`$h.ComputeHash(`$b))).Replace('-', '').ToLowerInvariant() } finally { `$h.Dispose() }; if (`$sums -notmatch '(?m)^([0-9a-f]{64}) [ *]get\.ps1\r?$' -or `$Matches[1] -cne `$s) { throw 'SSC recovery installer checksum mismatch; nothing was run.' }; & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString(`$b))) $Options }"
     }
 
     # The command Windows runs once at the next sign-in (RunOnce: at most 260
@@ -957,15 +960,18 @@ param(
     # Windows: it goes once nothing else is recorded.
     # A record that cannot be read throws: nothing is changed then.
     function Read-SscRecord {
-        $record = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null; installer = $null }
+        $record = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null; installer = $null; installerPending = $null; installerPrevious = $null }
         if (-not (Test-Path -LiteralPath $recordPath)) { return $record }
         $saved = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($recordPath)) -ErrorAction Stop
         if ($null -eq $saved) { throw 'it is empty' }
         $record.fonts = @($saved.fonts | Where-Object { $_ })
         $record.profiles = @($saved.profiles | Where-Object { $_ })
         $record.packages = @($saved.packages | Where-Object { $_ })
-        if ($saved.PSObject.Properties['installer'] -and $saved.installer -and $saved.installer.file) {
-            $record.installer = @{ file = "$($saved.installer.file)"; version = "$($saved.installer.version)"; sha256 = "$($saved.installer.sha256)" }
+        foreach ($key in 'installer', 'installerPending', 'installerPrevious') {
+            if ($saved.PSObject.Properties[$key] -and $saved.$key -and $saved.$key.file) {
+                $entry = $saved.$key
+                $record[$key] = @{ file = "$($entry.file)"; version = "$($entry.version)"; sha256 = "$($entry.sha256)" }
+            }
         }
         # terminal: Windows Terminal's default profile as SSC set it (#6).
         if ($saved.PSObject.Properties['terminal'] -and $saved.terminal -and $saved.terminal.settings) {
@@ -1211,13 +1217,15 @@ param(
         $save = @{
             fonts = @($left.fonts) + @($stay.fonts); profiles = @($left.profiles) + @($stay.profiles); packages = @($stay.packages)
             powershell = $(if ($left.powershell) { $left.powershell } else { $stay.powershell }); terminal = $(if ($left.terminal) { $left.terminal } else { $stay.terminal })
-            installer = $record.installer
+            installer = $record.installer; installerPending = $record.installerPending; installerPrevious = $record.installerPrevious
         }
         if (Test-RecordEmpty $left) {
             if (Test-RecordEmpty $save) {
                 # Nothing of SSC is left to undo, so its copy of get.ps1 goes too.
-                $copy = Remove-InstallerCopy $record.installer
-                if ($copy) { Say "Left: $copy, SSC's copy of get.ps1 (changed since SSC wrote it, or in use). Delete it yourself if you do not need it." Yellow }
+                foreach ($entry in @($record.installer, $record.installerPending, $record.installerPrevious)) {
+                    $copy = Remove-InstallerCopy $entry
+                    if ($copy) { Say "Left: $copy, SSC's copy of get.ps1 (changed since SSC wrote it, or in use). Delete it yourself if you do not need it." Yellow }
+                }
                 Remove-Item -LiteralPath $recordPath -Force -ErrorAction SilentlyContinue
             } else {
                 try { Save-SscRecord $save } catch {
@@ -1762,20 +1770,60 @@ param(
     function Save-SscInstallerCopy($Record) {
         $bytes = (New-Object Text.UTF8Encoding $false).GetBytes((Get-InstallerCopyText))
         $sha = Get-Sha256Bytes $bytes
-        $name = "get-$version.ps1"
+        # Immutable names also distinguish two unpublished builds of v0.0.0.
+        $name = "get-$version-$($sha.Substring(0, 12)).ps1"
         $folder = Get-InstallerFolder
         $path = Join-Path $folder $name
-        $old = $Record.installer
         $current = if (Test-Path -LiteralPath $path) { Get-Sha256 $path } else { '' }
-        if (-not ($old -and $old.file -eq $name -and $old.version -eq $version -and $old.sha256 -eq $sha -and $current -eq $sha)) {
-            New-Item -ItemType Directory -Path $folder -Force | Out-Null
-            if ($current -ne $sha) { Write-SscFile $path $bytes }
-            $Record.installer = @{ file = $name; version = $version; sha256 = $sha }
-            Save-SscRecord $Record
-            # The previous copy, while it is still the file SSC wrote.
-            if ($old -and $old.file -ne $name) { [void](Remove-InstallerCopy $old) }
+        if ($current -and $current -ne $sha) { throw "SSC left $path because its recovery copy changed." }
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        if (-not $current) { Write-SscFile $path $bytes }
+        $entry = @{ file = $name; version = $version; sha256 = $sha }
+        if (-not ($Record.installer -and $Record.installer.file -eq $name)) {
+            $oldPending = $Record.installerPending
+            $Record.installerPending = $entry
+            try { Save-SscRecord $Record } catch { $Record.installerPending = $oldPending; throw }
+            # A replaced staging copy was never the active recovery copy.
+            if ($oldPending -and $oldPending.file -ne $name -and
+                    (-not $Record.installer -or $oldPending.file -ne $Record.installer.file) -and
+                    (-not $Record.installerPrevious -or $oldPending.file -ne $Record.installerPrevious.file)) {
+                [void](Remove-InstallerCopy $oldPending)
+            }
         }
         $installerCopy.Name = $name
+        $installerCopy.Sha256 = $sha
+    }
+
+    # Promote the verified staged copy with one atomic record replacement.
+    # Keep the active predecessor until a later successful promotion: if the
+    # process stops before the version file changes, the profile can still
+    # recover the release that version names. No second installer framework.
+    function Complete-SscInstallerCopy($Record) {
+        if (-not $Record.installerPending) { return }
+        $pending = $Record.installerPending
+        if ($pending.version -cne $version) { throw 'SSC recovery staging copy is for another release.' }
+        $path = Join-Path (Get-InstallerFolder) $pending.file
+        if (-not (Test-InFolder $path (Get-InstallerFolder) '.ps1') -or
+                (Get-Sha256 $path) -ne $pending.sha256) { throw 'SSC recovery staging copy does not match its checksum.' }
+        $old = $Record.installer
+        $previous = $Record.installerPrevious
+        $Record.installer = $pending
+        $Record.installerPending = $null
+        $marker = Join-Path $stateFolder 'version'
+        $installed = if (Test-Path -LiteralPath $marker) { [IO.File]::ReadAllText($marker).Trim() } else { '' }
+        if ($previous -and $previous.version -eq $installed -and $old -and $old.version -ne $installed) {
+            # Retrying after an earlier promotion stopped before its marker:
+            # retain the version still installed, even across a second update.
+            $Record.installerPrevious = $previous
+        } elseif ($old -and $old.file -ne $pending.file) { $Record.installerPrevious = $old }
+        try { Save-SscRecord $Record } catch {
+            $Record.installer = $old; $Record.installerPending = $pending; $Record.installerPrevious = $previous
+            throw
+        }
+        if ($previous -and $previous.file -ne $Record.installer.file -and
+                (-not $Record.installerPrevious -or $previous.file -ne $Record.installerPrevious.file)) {
+            [void](Remove-InstallerCopy $previous)
+        }
     }
     # Removes the copy ENTRY names, only while it is as SSC wrote it, and the
     # folder once it is empty. Returns '' when it is gone (or was never
@@ -1990,9 +2038,13 @@ param(
             Save-SscRecord $Record
             Say "Your PowerShell profile is saved as $($added.Backup)." DarkGray
         }
+        # Do not publish a new installed version when managed files could not
+        # be deployed. Its predecessor remains usable after a partial update.
+        if (-not $result.Problems.Count) {
+            Complete-SscInstallerCopy $Record
+            Write-SscFile (Join-Path $stateFolder 'version') ((New-Object Text.UTF8Encoding $false).GetBytes("$version`n"))
+        }
         $result.Configured = $true
-        # The installed release, for ssc update, restore and default-shell.
-        [IO.File]::WriteAllText((Join-Path $stateFolder 'version'), "$version`n")
         Say "PowerShell 7 loads SSC's profile from $($details.Profile)." Green
         if ($details.Policy -in @('Restricted', 'AllSigned')) {
             $result.Problems += "PowerShell 7's execution policy is $($details.Policy), so it runs no unsigned profile. SSC does not change it; see Get-Help about_Execution_Policies."
@@ -2316,9 +2368,10 @@ param(
     # The names of the Windows Terminal profiles added in this run.
     $added = @()
     try {
-        # First, so that whatever this run changes can be undone offline.
+        # Stage first so that even an interrupted first install has recovery;
+        # the previous active copy stays until deployment has completed.
         try { Save-SscInstallerCopy $record } catch {
-            Say "SSC could not keep a local copy of its installer ($($_.Exception.Message)), so -Restore will download get.ps1 $version again." Yellow
+            Say "SSC could not keep a local copy of its installer ($($_.Exception.Message)), so offline recovery for this build is unavailable. The previous recovery copy, if any, stays." Yellow
         }
         foreach ($target in @($selected | Where-Object { $_.Kind -ne 'wsl-platform' })) {
             if ($target.Kind -eq 'powershell') {
@@ -2336,6 +2389,11 @@ param(
                 $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $result.Code; Open = $open; Profile = $open; Status = $result.Status; LoginShell = $result.LoginShell }
                 if ($result.Installed) { $ready += [pscustomobject]@{ Name = $target.Choice.Name; CommandLine = ''; File = ''; Zsh = $true } }
             }
+        }
+
+        if (-not @($selected | Where-Object { $_.Kind -eq 'powershell' }).Count -and
+                -not @($outcomes | Where-Object { -not $_.Ok }).Count) {
+            Complete-SscInstallerCopy $record
         }
 
         # Optional Windows parts, each with its own question. A failure here
