@@ -6,7 +6,7 @@ decision, a test result). Facts about how things work belong in the linked
 documents; accepted decisions are in [DECISIONS.md](DECISIONS.md); this file
 says where the work stands.
 
-Last updated: 2026-12-07 (release-stabilization session).
+Last updated: 2026-12-08 (first manual Windows test on the candidate).
 
 **Phase: release stabilization.** No new product features before v1.2.0
 (DECISIONS.md). The goal is one verified integration candidate for the
@@ -58,6 +58,7 @@ Its own commits, to carry into the component PRs before they merge:
 | `7705afd` | SECURITY.md: private vulnerability reporting is the one channel | #86 |
 | `ce10e91`, then handoff-only commits | DECISIONS.md rows, this handoff | #106 |
 | `c00e2ed` | `test_shell_switch`: type only once a line editor has the terminal (test only) | #91, if the maintainer takes it |
+| this commit | `Start-GetPs1.ps1` widens the console only on CI, so it can serve the test build by hand (test only) | #95 |
 
 **#103 against #102** (source review, then the Pester test above on a real
 Windows runner): the same state folder (`%LOCALAPPDATA%\Sexy Shell
@@ -327,7 +328,39 @@ Open, need the maintainer:
 
 ## Manual tests still required
 
-None is done. Hosted runners are not hardware validation.
+Hosted runners are not hardware validation. Done so far: the first part of
+a Windows test (below); nothing on a Mac or on Ubuntu.
+
+**Windows 11 x64, maintainer's PC, 2026-12-08** (test build of `c00e2ed`,
+run by hand through `tests/windows/Start-GetPs1.ps1` from Windows
+PowerShell 5.1 in Windows Terminal). WSL with Ubuntu that has SSC v1.1.0;
+PowerShell 7 Preview (7.6.0-preview.4) in `Program Files\PowerShell\7-preview`.
+
+- PowerShell 7 target, fresh: WinGet installed Oh My Posh, Fastfetch,
+  zoxide, fzf and eza; a second run found them all. After the problem
+  below was cleared, it installed PowerShell 7.7.0, set up the profile
+  (Documents redirected to OneDrive) and added the Terminal profile.
+  Whether the prompt loads in that Terminal profile: not reported yet.
+- **Bug (get.ps1, #62's PowerShell target):** an uninstall entry
+  "PowerShell 7.6.4.0-x64" without its program made WinGet answer
+  "already installed" for `Microsoft.PowerShell`. SSC then said
+  "PowerShell 7 was installed, but its command is not found", which is
+  false, and gave no next step. It must say that WinGet lists it as
+  installed but no `pwsh` is found, and what to do. Not fixed yet.
+- **Unclear wording (get.ps1):** the closing line "Open PowerShell 7 (pwsh)
+  (or its Terminal profile) to use SSC. To undo the Windows changes, run
+  this command with -Restore." does not name the Terminal profile, and
+  "this command with -Restore" is no command a person can type after
+  `irm | iex`. Not fixed yet.
+- Ubuntu with SSC v1.1.0: the v0.0.0 test build refuses to go back
+  (correct). The v1.1.0 update in WSL needs a pre-release, not the test
+  build.
+- Typed answers appeared on other lines: `Start-GetPs1.ps1` widened the
+  console buffer to 220 columns (for CI's screen reader), wider than the
+  window. Fixed in the commit above; not a product problem.
+- The ASCII logo in a 76-column window is by design (78 needed).
+- To check: SSC's profile is in `Documents\PowerShell\profile.ps1`, which
+  PowerShell 7 Preview reads too.
 
 - Real devices from #62's gates: Mac (clean install; v1.1.0 to the
   candidate with dependencies and an offline restore; Touch ID; PowerShell
@@ -340,7 +373,8 @@ None is done. Hosted runners are not hardware validation.
   stores the archive, `get.sh`, `get.ps1` and `SHA256SUMS` as the
   `ssc-test` artifact and publishes nothing. The one from run 47808707227
   (`c00e2ed`, kept until 2027-03-07) can be used as it is: later commits
-  change only this file, which the archive leaves out.
+  change only this file and a test helper, nothing that get.ps1 installs.
+  Take `Start-GetPs1.ps1` from the branch, not from that archive.
 
 ## Next steps
 

@@ -18,7 +18,13 @@ param(
     [switch]$WithTools
 )
 $ErrorActionPreference = 'Stop'
-try { $Host.UI.RawUI.BufferSize = New-Object Management.Automation.Host.Size 220, 32000 } catch { }
+# On CI, a wide console so that ConsoleDriver.psm1 reads each line whole and
+# every line stays in the buffer. Not by hand in Windows Terminal: a buffer
+# wider than the window wraps lines differently from the window, and typed
+# answers then appear on other lines.
+if ($env:GITHUB_ACTIONS -eq 'true') {
+    try { $Host.UI.RawUI.BufferSize = New-Object Management.Automation.Host.Size 220, 32000 } catch { }
+}
 
 function global:Invoke-WebRequest {
     param([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing, [int]$TimeoutSec)
