@@ -29,6 +29,7 @@ BeforeAll {
     $script:resumeName = 'SexyShellConfigResume'
     $script:runOnce = 'HKCU:\Software\SSC-Pester-Native\RunOnce'
     $script:DryRun = $false
+    $script:installerCopy = @{ Name = '' }
 
     function New-FakeProgram([string]$Path, [int]$Machine) {
         $bytes = New-Object byte[] 256
@@ -227,7 +228,7 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         Mock Read-YesNo { $true }
         Mock Install-WinGetPackage { 0 }
         Mock Find-SscTool { [pscustomobject]@{ Path = "C:\tools\$($Package.Command).exe"; Architecture = 'arm64' } }
-        Mock Get-PwshDetails { @{ Architecture = 'arm64'; Profile = $script:profilePath; Policy = 'RemoteSigned' } }
+        Mock Get-PwshDetails { @{ Architecture = 'arm64'; Profile = $script:profilePath; Policy = 'RemoteSigned'; Version = '7.5.4' } }
     }
     AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
 
@@ -292,18 +293,40 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         $result.Problems[0] | Should -Match 'fzf could not be installed \(WinGet exit code 1603\)'
         @($record.packages) | Should -Be @('JanDeDobbeleer.OhMyPosh')
     }
-    It 'says that WinGet only lists a package as installed when its command is missing, and what to do' {
+    It 'says that WinGet only lists PowerShell 7 when pwsh is missing, suggests a repair and installs nothing else (#108)' {
         # An uninstall entry without its program: WinGet answers "already installed".
-        Mock Get-SscToolPlan { New-Plan @('pwsh', 'fzf') }
+        Mock Get-SscToolPlan { New-Plan @('pwsh', 'oh-my-posh', 'fzf') }
         Mock Install-WinGetPackage { if ($Package.Id -eq 'Microsoft.PowerShell') { -1978335189 } else { 0 } }
         Mock Find-SscTool { if ($Package.Command -eq 'pwsh') { $null } else { [pscustomobject]@{ Path = "C:\tools\$($Package.Command).exe"; Architecture = 'arm64' } } }
         $result = Install-PowerShellTarget $record 'arm64'
         $result.Ok | Should -BeFalse
+        $result.Configured | Should -BeFalse
         $text = $result.Problems -join ' '
-        $text | Should -Match 'WinGet lists PowerShell 7 \(Microsoft\.PowerShell\) as already installed, but SSC finds no pwsh command\.'
-        $text | Should -Match 'winget uninstall --id Microsoft\.PowerShell --exact\), then run SSC again'
-        $text | Should -Not -Match 'was installed'
+        $text | Should -Match 'WinGet lists PowerShell 7 \(Microsoft\.PowerShell\) as already installed, but SSC finds no pwsh command, so SSC did not install it again\.'
+        $text | Should -Match 'Repair PowerShell 7 in Settings, Apps, Installed apps .*then run SSC again\.'
+        $text | Should -Match 'SSC finds no PowerShell 7 \(pwsh\), so it did not set up its profile\.'
+        # No uninstall advice, no "installed" claim, nothing installed after it.
+        $text | Should -Not -Match 'uninstall|was installed|does not start'
+        $result.Notes -join ' ' | Should -Match 'SSC did not install Oh My Posh and fzf, because PowerShell 7 is not there to use them\.'
+        Should -Invoke Install-WinGetPackage -Times 1 -Exactly
+        @($record.packages).Count | Should -Be 0
+        Test-Path $profilePath | Should -BeFalse
+    }
+    It 'installs the other tools when PowerShell 7 is there after a WinGet failure' {
+        Mock Get-SscToolPlan { New-Plan @('pwsh', 'fzf') }
+        Mock Install-WinGetPackage { if ($Package.Id -eq 'Microsoft.PowerShell') { 1603 } else { 0 } }
+        $result = Install-PowerShellTarget $record 'arm64'
+        Should -Invoke Install-WinGetPackage -Times 2 -Exactly
         @($record.packages) | Should -Be @('junegunn.fzf')
+        $result.Configured | Should -BeTrue
+    }
+    It 'sets up nothing for a pwsh that is not PowerShell 7 (#108)' {
+        Mock Get-SscToolPlan { New-Plan @() }
+        Mock Get-PwshDetails { @{ Architecture = 'arm64'; Profile = $script:profilePath; Policy = 'RemoteSigned'; Version = '6.2.7' } }
+        $result = Install-PowerShellTarget $record 'arm64'
+        $result.Configured | Should -BeFalse
+        $result.Problems -join ' ' | Should -Match 'is PowerShell 6\.2\.7, and SSC''s profile needs PowerShell 7 or later'
+        Test-Path $profilePath | Should -BeFalse
     }
     It 'says what to do when WinGet installed a package whose command is not found yet' {
         Mock Get-SscToolPlan { New-Plan @('fzf') }
@@ -362,11 +385,12 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         Mock Get-PwshDetails { $null }
         $result = Install-PowerShellTarget $record 'x64'
         $result.Configured | Should -BeFalse
+        $result.Problems -join ' ' | Should -Match 'PowerShell 7 \(C:\\tools\\pwsh\.exe\) does not start'
         Test-Path $profilePath | Should -BeFalse
     }
     It 'reports an execution policy that blocks the profile, without changing it' {
         Mock Get-SscToolPlan { New-Plan @() }
-        Mock Get-PwshDetails { @{ Architecture = 'x64'; Profile = $script:profilePath; Policy = 'AllSigned' } }
+        Mock Get-PwshDetails { @{ Architecture = 'x64'; Profile = $script:profilePath; Policy = 'AllSigned'; Version = '7.4.6' } }
         $result = Install-PowerShellTarget $record 'x64'
         $result.Configured | Should -BeTrue
         $result.Ok | Should -BeFalse
@@ -427,7 +451,119 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
     }
 }
 
+Describe "SSC's local copy of get.ps1 (#107, simulated archive)" {
+    BeforeAll {
+        # What sed does in release.yml: on each line, the first of each placeholder.
+        function Invoke-ReleaseSed([string]$Text, $Pairs) {
+            $lines = foreach ($line in ($Text -split "`n")) {
+                foreach ($key in $Pairs.Keys) {
+                    $at = $line.IndexOf($key)
+                    if ($at -ge 0) { $line = $line.Substring(0, $at) + $Pairs[$key] + $line.Substring($at + $key.Length) }
+                }
+                $line
+            }
+            return $lines -join "`n"
+        }
+    }
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:getSha256 = 'a' * 64
+        $script:archiveSha256 = 'b' * 64
+        $script:installerCopy = @{ Name = '' }
+        # The archive holds this repository's get.ps1, before the release fills it in.
+        $script:archive = Join-Path $env:LOCALAPPDATA 'archive'
+        New-Item -ItemType Directory $archive | Out-Null
+        Copy-Item (Join-Path $PSScriptRoot '..\..\get.ps1') (Join-Path $archive 'get.ps1')
+        Mock Get-SscArchive { $script:archive }
+        Mock Write-Host { }
+        $script:record = Read-SscRecord
+    }
+    AfterEach {
+        $env:LOCALAPPDATA = $script:savedAppData
+        $script:installerCopy = @{ Name = '' }
+        $script:version = 'v9.9.9'
+    }
+
+    It 'is the get.ps1 the release workflow makes, recorded with its version and SHA-256' {
+        Save-SscInstallerCopy $record
+        $copy = Join-Path $stateFolder 'installer\get-v9.9.9.ps1'
+        $template = [IO.File]::ReadAllText((Join-Path $archive 'get.ps1'))
+        $expected = Invoke-ReleaseSed $template ([ordered]@{ '@SSC_VERSION@' = 'v9.9.9'; '@SSC_GET_SHA256@' = $getSha256; '@SSC_SHA256@' = $archiveSha256 })
+        [IO.File]::ReadAllText($copy) | Should -BeExactly $expected
+        $saved = Get-Content -Raw $recordPath | ConvertFrom-Json
+        $saved.installer.file | Should -Be 'get-v9.9.9.ps1'
+        $saved.installer.version | Should -Be 'v9.9.9'
+        $saved.installer.sha256 | Should -Be (Get-Sha256 $copy)
+        $installerCopy.Name | Should -Be 'get-v9.9.9.ps1'
+        $errors = $null
+        [void][Management.Automation.Language.Parser]::ParseFile($copy, [ref]$null, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+    }
+    It 'writes nothing the second time, and takes the place of the previous release''s copy' {
+        Save-SscInstallerCopy $record
+        $first = Join-Path $stateFolder 'installer\get-v9.9.9.ps1'
+        $written = (Get-Item $first).LastWriteTimeUtc
+        Start-Sleep -Milliseconds 50
+        Save-SscInstallerCopy $record
+        (Get-Item $first).LastWriteTimeUtc | Should -Be $written
+        $script:version = 'v9.9.10'
+        Save-SscInstallerCopy $record
+        Test-Path $first | Should -BeFalse
+        Test-Path (Join-Path $stateFolder 'installer\get-v9.9.10.ps1') | Should -BeTrue
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).installer.version | Should -Be 'v9.9.10'
+        @(Get-ChildItem (Get-InstallerFolder)).Count | Should -Be 1
+    }
+    It 'keeps nothing when the archive''s get.ps1 is not the one this release pins' {
+        Set-Content (Join-Path $archive 'get.ps1') 'Write-Host "something else"'
+        { Save-SscInstallerCopy $record } | Should -Throw '*not the one this release pins*'
+        Test-Path (Get-InstallerFolder) | Should -BeFalse
+        Test-Path $recordPath | Should -BeFalse
+        $installerCopy.Name | Should -Be ''
+    }
+    It 'gives a restore command that runs the copy, offline' {
+        Save-SscInstallerCopy $record
+        $command = Get-SscCommand '-Restore'
+        $command | Should -BeExactly '& ([scriptblock]::Create((Get-Content -Raw "$env:LOCALAPPDATA\Sexy Shell Config\installer\get-v9.9.9.ps1"))) -Restore'
+        # As typed, with -DryRun: it reads the copy and runs it, changing nothing.
+        $global:LASTEXITCODE = 9
+        Invoke-Expression "$command -DryRun"
+        $LASTEXITCODE | Should -Be 0
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Sexy Shell Config for Windows' }
+        Test-Path (Join-Path $stateFolder 'installer\get-v9.9.9.ps1') | Should -BeTrue
+    }
+}
+
+Describe 'What -Restore says about the WinGet packages (#111)' {
+    It 'marks PowerShell 7, Git and unknown packages keep, the others optional, and gives no commands' {
+        $lines = @(Get-SscPackageNotes @('Microsoft.PowerShell', 'Git.Git', 'JanDeDobbeleer.OhMyPosh', 'sharkdp.bat', 'Contoso.Other'))
+        $lines[0] | Should -Match '^The programs SSC installed with WinGet stay installed\. Undoing SSC does not need them removed'
+        $lines | Should -Contain '  PowerShell 7 (Microsoft.PowerShell): keep it. Other programs and scripts use it.'
+        $lines | Should -Contain '  Git (Git.Git): keep it. Other programs and scripts use it.'
+        $lines | Should -Contain "  Oh My Posh (JanDeDobbeleer.OhMyPosh): optional. SSC's profile used it; you or other programs may use it too."
+        $lines | Should -Contain "  bat (sharkdp.bat): optional. SSC's profile used it; you or other programs may use it too."
+        $lines | Should -Contain "  Contoso.Other: keep it. It is not one of SSC's packages."
+        $lines[-1] | Should -Match 'INSTALLATION\.md, "Programs SSC installed": one at a time'
+        ($lines -join "`n") | Should -Not -Match 'winget|uninstall'
+    }
+    It 'never calls PowerShell 7 or Git optional' {
+        foreach ($id in 'Microsoft.PowerShell', 'Git.Git') {
+            (@(Get-SscPackageNotes @($id)) -join "`n") | Should -Not -Match 'optional\.'
+        }
+    }
+    It 'says nothing without packages' {
+        @(Get-SscPackageNotes @()).Count | Should -Be 0
+    }
+}
+
 Describe 'The closing lines' {
+    It 'names what works when another environment did not finish (#108)' {
+        $outcomes = @([pscustomobject]@{ Open = 'PowerShell 7 (pwsh)'; Profile = 'PowerShell 7' })
+        Get-DoneText $outcomes @('PowerShell 7') -Partly | Should -BeExactly "To use what SSC set up, choose 'SSC - PowerShell 7' in Windows Terminal (the arrow next to the tabs)."
+    }
     It 'names <Expected>' -ForEach @(
         @{ Added = @('PowerShell 7'); Open = @('PowerShell 7');
            Expected = "Done. To use SSC, choose 'SSC - PowerShell 7' in Windows Terminal (the arrow next to the tabs)." }
@@ -651,13 +787,14 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
     }
     AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
 
-    It "removes SSC's block and files, keeps profile.local.ps1 and lists the WinGet packages without removing them" {
+    It "removes SSC's block and files, keeps profile.local.ps1 and the WinGet packages, with no uninstall commands (#111)" {
         Restore-WindowsSetup
         [IO.File]::ReadAllText($profilePath) | Should -Be "Set-Alias ll Get-ChildItem`r`n"
         Test-Path (Join-Path $stateFolder 'powershell\profile.ps1') | Should -BeFalse
         Test-Path (Join-Path $stateFolder 'powershell\ssc.omp.json') | Should -BeFalse
         Test-Path (Join-Path $stateFolder 'powershell\profile.local.ps1') | Should -BeTrue
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  winget uninstall --id junegunn.fzf --exact' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "  fzf (junegunn.fzf): optional. SSC's profile used it; you or other programs may use it too." }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'winget uninstall' }
         Should -Invoke Invoke-NativeConsole -Times 0
         Test-Path $recordPath | Should -BeFalse
         $LASTEXITCODE | Should -Be 0
@@ -725,7 +862,8 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
         $left.terminal.value | Should -Be '"{b}"'
         $left.powershell | Should -BeNullOrEmpty
         @($left.packages).Count | Should -Be 0
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  winget uninstall --id junegunn.fzf --exact' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^  fzf \(junegunn\.fzf\): optional\.' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'winget uninstall' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^Kept for Zsh in WSL' }
 
         # A later full -Restore takes the rest.
@@ -734,6 +872,46 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
         (Get-ItemProperty $runOnce -ErrorAction SilentlyContinue).$resumeName | Should -BeNullOrEmpty
         Test-Path $recordPath | Should -BeFalse
         $LASTEXITCODE | Should -Be 0
+    }
+    It 'keeps SSC''s local copy of get.ps1 while something is left to undo, and removes it with the last of SSC (#107)' {
+        $copy = Join-Path (Get-InstallerFolder) 'get-v9.9.9.ps1'
+        New-Item -ItemType Directory (Split-Path $copy) -Force | Out-Null
+        Set-Content $copy '# get.ps1 v9.9.9'
+        $record = Read-SscRecord
+        $record.installer = @{ file = 'get-v9.9.9.ps1'; version = 'v9.9.9'; sha256 = (Get-Sha256 $copy) }
+        $record.fonts = @(@{ file = 'C:\elsewhere\MesloLGS NF Regular.ttf'; name = 'MesloLGS NF Regular (TrueType)'; sha256 = '0' })
+        Save-SscRecord $record
+        # -Restore -PowerShell keeps the fonts for Zsh, so the copy stays too.
+        Restore-WindowsSetup 'powershell'
+        Test-Path $copy | Should -BeTrue
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).installer.file | Should -Be 'get-v9.9.9.ps1'
+        # A full -Restore leaves nothing, the copy and its folder included.
+        Restore-WindowsSetup
+        $LASTEXITCODE | Should -Be 0
+        Test-Path $recordPath | Should -BeFalse
+        Test-Path (Get-InstallerFolder) | Should -BeFalse
+    }
+    It 'leaves a local copy of get.ps1 that changed since SSC wrote it, and says so' {
+        $copy = Join-Path (Get-InstallerFolder) 'get-v9.9.9.ps1'
+        New-Item -ItemType Directory (Split-Path $copy) -Force | Out-Null
+        Set-Content $copy '# get.ps1 v9.9.9'
+        $record = Read-SscRecord
+        $record.installer = @{ file = 'get-v9.9.9.ps1'; version = 'v9.9.9'; sha256 = (Get-Sha256 $copy) }
+        Save-SscRecord $record
+        Add-Content $copy '# mine'
+        Restore-WindowsSetup
+        Test-Path $copy | Should -BeTrue
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "^Left: .*get-v9\.9\.9\.ps1, SSC's copy of get\.ps1" }
+        Test-Path $recordPath | Should -BeFalse
+    }
+    It 'never removes a file outside its folder that a record names as its copy' {
+        $outside = Join-Path $env:LOCALAPPDATA 'keep.ps1'
+        Set-Content $outside '# not SSC''s'
+        $record = Read-SscRecord
+        $record.installer = @{ file = '..\..\keep.ps1'; version = 'v9.9.9'; sha256 = (Get-Sha256 $outside) }
+        Save-SscRecord $record
+        Restore-WindowsSetup
+        Test-Path $outside | Should -BeTrue
     }
     It 'changes nothing in a dry run' {
         $script:DryRun = $true

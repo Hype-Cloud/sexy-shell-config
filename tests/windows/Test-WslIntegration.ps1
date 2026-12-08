@@ -194,6 +194,12 @@ Check 'the record lists four fonts and the fragment' {
     @($saved.fonts).Count -eq 4 -and @($saved.profiles).Count -eq 1 -and @($saved.profiles)[0].file -eq $fragment -and
         @($saved.fonts | Where-Object { $_.sha256 -match '^[0-9a-f]{64}$' }).Count -eq 4
 }
+# SSC's local copy of get.ps1 for -Restore without the network (#107).
+$copy = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\installer\get-v0.0.0.ps1'
+Check 'SSC keeps a local copy of the release''s get.ps1, byte for byte' {
+    $sha = { param($Path) [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($Path))).Replace('-', '').ToLowerInvariant() }
+    (Test-Path $copy) -and (& $sha $copy) -eq (& $sha $getPs1) -and (Get-Content -Raw $record | ConvertFrom-Json).installer.file -eq 'get-v0.0.0.ps1'
+}
 Check 'declining the default profile left the Terminal default alone' {
     -not (Get-Content -Raw $record | ConvertFrom-Json).terminal
 }
@@ -260,6 +266,7 @@ Check 'the fonts and their registry values are removed' {
         -not ((Get-ItemProperty $fontKey -ErrorAction Ignore).PSObject.Properties.Name -like 'MesloLGS NF*')
 }
 Check 'the record is removed' { -not (Test-Path $record) }
+Check 'the local copy of get.ps1 and its folder are removed' { -not (Test-Path (Split-Path $copy)) }
 Check "WSL and $Distribution are kept" { (Linux 'true').Code -eq 0 }
 
 if ($failures.Count) {

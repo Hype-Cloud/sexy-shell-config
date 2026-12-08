@@ -8,8 +8,11 @@
 #   2. checks: every tool resolves to a native build, a new pwsh loads SSC,
 #      the record lists what was installed;
 #   3. a second run installs and asks nothing new;
-#   4. get.ps1 -Restore removes the profile block and files and lists the
-#      WinGet packages, which stay.
+#   4. ssc restore in a new pwsh, with no way to the network: SSC's local
+#      copy of this unpublished release's get.ps1 removes the PowerShell 7
+#      part (#107);
+#   5. get.ps1 -Restore removes the rest, the local copy included; the
+#      WinGet packages stay, with a note on each and no uninstall commands (#111).
 #
 #   pwsh -File tests/windows/Test-NativePowerShell.ps1 -Artifacts DIR
 param([Parameter(Mandatory)] [string]$Artifacts)
@@ -131,7 +134,16 @@ Check 'the Terminal fragment starts pwsh in the home folder with the font' {
 }
 # The closing lines name the Terminal profile and a restore command one can type.
 Check 'the closing line names the Terminal profile' { $fresh.Text -match "Done\. To use SSC, choose 'SSC - PowerShell 7' in Windows Terminal" }
-Check 'the closing lines give a restore command' { $fresh.Text -match '& \(\[scriptblock\]::Create\(\(irm https://\S+/get\.ps1\)\)\) -Restore' }
+# SSC's local copy of get.ps1 (#107): the release's own file, byte for byte.
+$copy = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\installer\get-v0.0.0.ps1'
+Check 'SSC keeps a local copy of the release''s get.ps1' { Test-Path $copy }
+Check 'the local copy is the release''s get.ps1, byte for byte' { (Get-Sha256 $copy) -eq (Get-Sha256 $getPs1) }
+Check 'the record names the local copy with its SHA-256' {
+    $recorded.installer.file -eq 'get-v0.0.0.ps1' -and $recorded.installer.version -eq 'v0.0.0' -and $recorded.installer.sha256 -eq (Get-Sha256 $copy)
+}
+Check 'the closing lines give a restore command that runs the local copy' {
+    $fresh.Text -match '& \(\[scriptblock\]::Create\(\(Get-Content -Raw "\$env:LOCALAPPDATA\\Sexy Shell Config\\installer\\get-v0\.0\.0\.ps1"\)\)\) -Restore'
+}
 
 # 3. Again: nothing new to install or ask.
 $again = Run-GetPs1 'Second run' @(
@@ -150,14 +162,29 @@ Check 'the second run left one block in the profile' {
     ([regex]::Matches((Get-Content -Raw $profilePath), [regex]::Escape((Get-SscProfileBlock)[0]))).Count -eq 1
 }
 
-# 4. Restore.
-$restore = Run-GetPs1 'Restore' @() -Restore
+# 4. ssc restore from the profile, offline: v0.0.0 is not published, and
+# the proxy goes nowhere, so only the local copy can do it (#107).
+Write-Host "`n=== ssc restore (offline, local copy)" -ForegroundColor Magenta
+$offline = Invoke-NewPwsh ('$env:HTTPS_PROXY = ''http://127.0.0.1:9''; $env:HTTP_PROXY = ''http://127.0.0.1:9''; ' +
+    'function global:Read-Host { ''y'' }; ssc restore; "ssc-restore-exit=$LASTEXITCODE"')
+($offline -split "`n") | Where-Object { $_.Trim() } | ForEach-Object { Write-Host "  | $_" }
+Check 'ssc restore ran the local copy without the network' { $offline -match 'ssc-restore-exit=0' -and $offline -notmatch 'Downloading|404|Could not download' }
+Check 'ssc restore removed the PowerShell 7 part' { $offline -match "SSC's PowerShell 7 changes on Windows are removed\." }
 Check "the profile has no SSC block" { -not (Test-Path $profilePath) -or -not (Get-Content -Raw $profilePath).Contains((Get-SscProfileBlock)[0]) }
 Check "SSC's profile files are removed" { -not (Test-Path "$folder\profile.ps1") }
+Check 'the PowerShell 7 Terminal profile is removed' { -not (Test-Path $fragment) }
+Check 'the local copy stays while the record has more to undo' { -not (Test-Path $record) -or (Test-Path $copy) }
+
+# 5. The rest with get.ps1 -Restore.
+$restore = Run-GetPs1 'Restore' @() -Restore
 Check 'the record is removed' { -not (Test-Path $record) }
+Check 'the local copy and its folder are removed' { -not (Test-Path (Split-Path $copy)) }
+$notes = "$($offline)`n$($restore.Text)"
+Check 'no restore prints a WinGet uninstall command (#111)' { $notes -notmatch 'winget uninstall' }
 if (@($recorded.packages).Count) {
-    Check 'the WinGet packages are listed for removal, not removed' {
-        $restore.Text -match 'winget uninstall --id' -and (Find-SscTool ($packages | Where-Object Id -eq @($recorded.packages)[0]))
+    Check 'the WinGet packages stay, each with a note' {
+        $first = @($recorded.packages)[0]
+        $notes -match "\($([regex]::Escape($first))\): (keep it|optional)" -and (Find-SscTool ($packages | Where-Object Id -eq $first))
     }
 }
 

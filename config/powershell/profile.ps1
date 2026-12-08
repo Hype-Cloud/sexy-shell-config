@@ -835,34 +835,101 @@ function global:Test-SscReleaseSum([byte[]]$Bytes, [string]$Sums, [string]$Name)
     [bool]($Sums -match $line -and $Matches[1] -ceq $sha)
 }
 
-function global:Get-SscWindowsInstaller([string]$Version) {
-    # The release's get.ps1 (VERSION, else the latest release) for ssc update,
-    # restore and default-shell on Windows: the file the documented install
-    # runs, from GitHub over HTTPS, and run only if it matches the release's
-    # SHA256SUMS. Returns @{ Text; Version }, or nothing after an error.
-    $base = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/' + $(if ($Version) { "download/$Version" } else { 'latest/download' })
+function global:Get-SscReleaseFiles([string]$Base) {
+    # get.ps1 and SHA256SUMS from the release at BASE, over HTTPS. Returns
+    # @{ Bytes; Sums }, or @{ Error } that tells a release without them
+    # (HTTP 404) from a network problem.
     $client = [Net.Http.HttpClient]::new()
     $client.Timeout = [TimeSpan]::FromSeconds(60)
     try {
-        $bytes = $client.GetByteArrayAsync("$base/get.ps1").GetAwaiter().GetResult()
-        $sums = $client.GetStringAsync("$base/SHA256SUMS").GetAwaiter().GetResult()
+        $bytes = $client.GetByteArrayAsync("$Base/get.ps1").GetAwaiter().GetResult()
+        $sums = $client.GetStringAsync("$Base/SHA256SUMS").GetAwaiter().GetResult()
+        @{ Bytes = $bytes; Sums = $sums }
     } catch {
-        Write-Error "SSC: Could not download the SSC installer ($($_.Exception.InnerException.Message)). Check your internet connection and try again."
-        return
+        $problem = $_.Exception
+        while ($problem.InnerException -and $problem -isnot [Net.Http.HttpRequestException]) { $problem = $problem.InnerException }
+        if ($problem -is [Net.Http.HttpRequestException] -and $problem.StatusCode -eq [Net.HttpStatusCode]::NotFound) {
+            @{ Error = 'missing' }
+        } else {
+            @{ Error = "$($problem.Message)" }
+        }
     } finally { $client.Dispose() }
-    if (-not (Test-SscReleaseSum $bytes $sums 'get.ps1')) {
+}
+
+function global:Get-SscWindowsInstaller([string]$Version) {
+    # The release's get.ps1 (VERSION, else the latest release) for ssc update
+    # on Windows, and for restore and default-shell without SSC's local copy:
+    # the file the documented install runs, from GitHub over HTTPS, and run
+    # only if it matches the release's SHA256SUMS. Returns @{ Text; Version },
+    # or nothing after an error.
+    $base = 'https://github.com/Hype-Cloud/sexy-shell-config/releases/' + $(if ($Version) { "download/$Version" } else { 'latest/download' })
+    $files = Get-SscReleaseFiles $base
+    if ($files.Error -eq 'missing') {
+        $which = if ($Version) { "SSC $Version" } else { 'the latest SSC release' }
+        Write-Error "SSC: GitHub has no installer for $which (HTTP 404 Not Found): that release is not published (a test build, say) or was removed."
+        return
+    }
+    if ($files.Error) {
+        Write-Error "SSC: Could not download the SSC installer ($($files.Error)). Check your internet connection and try again."
+        return
+    }
+    if (-not (Test-SscReleaseSum $files.Bytes $files.Sums 'get.ps1')) {
         Write-Error 'SSC: The downloaded installer does not match the release''s SHA256SUMS, so it does not run.'
         return
     }
-    $text = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF)
+    $text = [Text.Encoding]::UTF8.GetString($files.Bytes).TrimStart([char]0xFEFF)
     $release = if ($text -match "(?m)^\s*\`$version = '(v[^']+)'") { $Matches[1] } else { '' }
     @{ Text = $text; Version = $release }
 }
 
+function global:Get-SscLocalInstaller([string]$Version) {
+    # SSC's local copy of the installed release's get.ps1, which get.ps1
+    # keeps (#107): ssc restore and default-shell work with it offline and for
+    # a release that is not published. Used only while the record names it
+    # for VERSION and it has the SHA-256 that the record has. Returns
+    # @{ Text; Version; Path }, or @{ Problem } with what is wrong.
+    $file = ''; $recorded = ''; $sum = ''
+    try {
+        $entry = (Get-Content -Raw -LiteralPath (Join-Path $SscData 'windows.json') -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop).installer
+        $file = "$($entry.file)"; $recorded = "$($entry.version)"; $sum = "$($entry.sha256)"
+    } catch { $file = '' }
+    if ($file -notmatch '^get-v[0-9A-Za-z.-]+\.ps1$') {
+        return @{ Problem = 'SSC has no local copy of its installer (it was set up before SSC kept one).' }
+    }
+    $path = Join-Path (Join-Path $SscData 'installer') $file
+    if ($recorded -cne $Version) {
+        return @{ Problem = "SSC's local copy of its installer is for SSC $recorded, not the installed $Version (an update did not finish)." }
+    }
+    try { $bytes = [IO.File]::ReadAllBytes($path) } catch {
+        return @{ Problem = "SSC's local copy of its installer is missing ($path)." }
+    }
+    $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    $text = [Text.Encoding]::UTF8.GetString($bytes)
+    if ($sha -cne $sum -or $text -notmatch "(?m)^    \`$version = '$([regex]::Escape($Version))'\r?$") {
+        return @{ Problem = "SSC's local copy of its installer ($path) is not the file SSC wrote, so it does not run." }
+    }
+    @{ Text = $text; Version = $Version; Path = $path }
+}
+
 function global:Invoke-SscWindowsInstaller([string]$Version, [hashtable]$Options) {
-    # Runs that get.ps1 with OPTIONS in this PowerShell, as irm | iex does.
-    $installer = Get-SscWindowsInstaller $Version
-    if (-not $installer) { $global:LASTEXITCODE = 1; return }
+    # Runs the installed release's get.ps1 with OPTIONS in this PowerShell,
+    # as irm | iex does: SSC's local copy, else the same release from GitHub.
+    # Never another release (#107): without a known version, nothing runs.
+    if (-not $Version) {
+        Write-Error "SSC: SSC cannot tell which release is installed ($(Join-Path $SscData 'version') is missing). Run get.ps1 as INSTALLATION.md (Windows) describes."
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $installer = Get-SscLocalInstaller $Version
+    if (-not $installer.Text) {
+        Write-Warning "SSC: $($installer.Problem) Downloading the installer of SSC $Version from GitHub instead."
+        $installer = Get-SscWindowsInstaller $Version
+        if (-not $installer) {
+            Write-Error 'SSC: Without the network or a published release, run ssc update (or get.ps1 again) once you can: SSC then keeps a local copy of its installer.'
+            $global:LASTEXITCODE = 1
+            return
+        }
+    }
     & ([scriptblock]::Create($installer.Text)) @Options
 }
 

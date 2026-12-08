@@ -975,6 +975,8 @@ Describe 'Ownership of the Windows changes (audit SSC-A02, simulated folders)' {
         # And the first-run script for new WSL distributions (#93).
         New-Item -ItemType Directory -Force (Join-Path $archiveRoot "ssc-$version\wsl") | Out-Null
         Set-Content (Join-Path $archiveRoot "ssc-$version\wsl\first-run.sh") '#!/bin/sh'
+        # And get.ps1, for SSC's local copy of it (#107).
+        Set-Content (Join-Path $archiveRoot "ssc-$version\get.ps1") '# get.ps1'
         $script:runCache = @{ Archive = $null; Temp = $null }
         $script:archive = Join-Path $archiveRoot 'ssc.tar.gz'
         & (Join-Path $env:SystemRoot 'System32\tar.exe') -czf $archive -C $archiveRoot "ssc-$version"
@@ -1148,6 +1150,7 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Get-ResumeDistribution { '' }
         Mock Get-ResumeStage { '' }
         Mock Show-SscSetupChoices { }
+        Mock Save-SscInstallerCopy { }
     }
     AfterAll { Remove-Variable -Name SscSteps, SscWslOk -Scope Global -ErrorAction Ignore }
 
@@ -1188,10 +1191,25 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         $global:SscWslOk.Ubuntu = $false
         Invoke-GetMain
         $global:SscSteps | Should -Be @('powershell', 'wsl:Ubuntu', 'fragment:PowerShell 7')
+        Should -Invoke Save-SscInstallerCopy -Times 1 -Exactly
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows): done' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2): not finished (see above)' }
         Should -Invoke Read-TerminalDefaultChoice -Times 0
+        # What works, what did not, and how to undo it (#108).
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "To use what SSC set up, choose 'SSC - PowerShell 7' in Windows Terminal (the arrow next to the tabs)." }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Not finished: Zsh (Ubuntu WSL2). Fix what is shown above, then run SSC again.' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "^To undo SSC's Windows changes later, run in PowerShell: " }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^Done\.' }
         $LASTEXITCODE | Should -Be 7
+    }
+    It 'keeps the local copy of get.ps1 before it changes anything, and goes on without it (#107)' {
+        Mock Save-SscInstallerCopy { $global:SscSteps.Add('installer-copy'); throw 'no network' }
+        Mock Read-SscSetupChoice { 'powershell' }
+        Invoke-GetMain
+        $global:SscSteps | Should -Be @('installer-copy', 'powershell', 'fragment:PowerShell 7')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'SSC could not keep a local copy of its installer \(no network\), so -Restore will download get\.ps1 v9\.9\.9 again\.' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^Done\. To use SSC' }
+        $LASTEXITCODE | Should -Be 0
     }
     It 'continues only the WSL part after a restart, with the distribution chosen before it' {
         Mock Get-ResumeDistribution { 'Debian' }
@@ -1242,5 +1260,6 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Install-WslTarget -Times 0
         Should -Invoke Read-SscRecord -Times 0
         Should -Invoke Show-WslPlan -Times 1
+        Should -Invoke Save-SscInstallerCopy -Times 0
     }
 }

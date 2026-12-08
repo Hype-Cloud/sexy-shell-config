@@ -34,9 +34,11 @@
 # -PowerShell and -Distribution NAME choose without the list (one or both).
 # -WithTools adds optional command-line tools to PowerShell 7 on Windows (jq,
 # ripgrep, fd, bat, lazygit), like --with-tools on macOS and Linux.
-# -Restore removes SSC's Windows changes; WinGet packages stay, with the
-# commands to remove them. -Restore -PowerShell removes only the PowerShell 7
-# part and keeps what Zsh in WSL uses.
+# -Restore removes SSC's Windows changes; the programs SSC installed with
+# WinGet stay (INSTALLATION.md says how to check and remove one yourself).
+# -Restore -PowerShell removes only the PowerShell 7 part and keeps what Zsh
+# in WSL uses. Each run keeps a local copy of this release's get.ps1, so
+# -Restore, ssc restore and ssc default-shell also work without the network.
 # -DefaultShell show|pwsh|zsh|restore shows or sets which of SSC's profiles
 # new Windows Terminal tabs open (ssc default-shell runs it); with zsh,
 # -Distribution NAME picks the distribution.
@@ -430,7 +432,14 @@ param(
 
     # The command that runs this release's get.ps1 with OPTIONS, to show:
     # "this command with -Restore" is nothing a person can type after irm | iex.
-    function Get-SscCommand([string]$Options) { return "& ([scriptblock]::Create((irm $releaseUrl/get.ps1))) $Options" }
+    # With SSC's local copy of it (#107), that copy: it works without the
+    # network and for a release that is not published (a test build).
+    function Get-SscCommand([string]$Options) {
+        if ($installerCopy.Name) {
+            return "& ([scriptblock]::Create((Get-Content -Raw `"`$env:LOCALAPPDATA\Sexy Shell Config\installer\$($installerCopy.Name)`"))) $Options"
+        }
+        return "& ([scriptblock]::Create((irm $releaseUrl/get.ps1))) $Options"
+    }
 
     # The command Windows runs once at the next sign-in (RunOnce: at most 260
     # characters, so the chosen distribution waits in a file instead; see
@@ -944,15 +953,20 @@ param(
     # profile. Only what was not there before is recorded, and each entry is
     # saved before its change is made, so an interrupted run can still be
     # undone; -Restore removes a file or value only while it is still SSC's.
+    # installer: SSC's local copy of get.ps1 (#107), which is not a change to
+    # Windows: it goes once nothing else is recorded.
     # A record that cannot be read throws: nothing is changed then.
     function Read-SscRecord {
-        $record = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null }
+        $record = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null; installer = $null }
         if (-not (Test-Path -LiteralPath $recordPath)) { return $record }
         $saved = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($recordPath)) -ErrorAction Stop
         if ($null -eq $saved) { throw 'it is empty' }
         $record.fonts = @($saved.fonts | Where-Object { $_ })
         $record.profiles = @($saved.profiles | Where-Object { $_ })
         $record.packages = @($saved.packages | Where-Object { $_ })
+        if ($saved.PSObject.Properties['installer'] -and $saved.installer -and $saved.installer.file) {
+            $record.installer = @{ file = "$($saved.installer.file)"; version = "$($saved.installer.version)"; sha256 = "$($saved.installer.sha256)" }
+        }
         # terminal: Windows Terminal's default profile as SSC set it (#6).
         if ($saved.PSObject.Properties['terminal'] -and $saved.terminal -and $saved.terminal.settings) {
             $record.terminal = @{ settings = "$($saved.terminal.settings)"; previous = "$($saved.terminal.previous)"; value = "$($saved.terminal.value)"; backup = "$($saved.terminal.backup)" }
@@ -1043,8 +1057,9 @@ param(
 
     # -Restore: removes only what SSC recorded (its fonts, Terminal profiles,
     # PowerShell profile block and files) and a pending automatic
-    # continuation. WinGet packages stay, with the commands to remove them;
-    # WSL, its distributions and everything inside Linux stay too. Inside
+    # continuation. The programs SSC installed with WinGet stay, with a note
+    # on each and no uninstall commands (#111; Get-SscPackageNotes); WSL,
+    # its distributions and everything inside Linux stay too. Inside
     # Linux, ssc restore undoes SSC. A file or registry value is removed only
     # while it is still what SSC wrote; one changed since is left and named.
     # What could not be removed stays in the record for the next -Restore.
@@ -1053,6 +1068,7 @@ param(
     # profile block and files, its Terminal profile and the package list.
     # The Zsh Terminal profiles, the default profile, the fonts and a pending
     # continuation stay, and stay in the record for a later -Restore.
+    # SSC's local copy of get.ps1 goes once nothing else is recorded.
     function Restore-WindowsSetup([string]$Scope = 'all') {
         $powershellOnly = $Scope -eq 'powershell'
         # terminal: only Windows Terminal's default profile (ssc default-shell restore).
@@ -1178,21 +1194,30 @@ param(
         if (-not $DryRun -and (Test-Path -LiteralPath $folder) -and -not @(Get-ChildItem -LiteralPath $folder -Force).Count) {
             Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
         }
-        if ($record.packages.Count) {
-            Say 'SSC installed these with WinGet. They stay; to remove any you do not use, run:'
-            foreach ($id in $record.packages) { Say "  winget uninstall --id $id --exact" Cyan }
-        }
         foreach ($item in $kept) { Say "Left: $item changed after SSC added it, so it is yours now." Yellow }
         if ($powershellOnly -and ($stay.profiles.Count -or $stay.fonts.Count -or $stay.terminal -or $pending)) {
             Say 'Kept for Zsh in WSL (-Restore without -PowerShell removes them): its Windows Terminal profiles, the default profile, the fonts and a pending continuation.' DarkGray
         }
-        if ($DryRun) { $global:LASTEXITCODE = 0; return }
+        # The programs SSC installed: after the restore, apart from it (#111).
+        $notes = @(Get-SscPackageNotes @($record.packages))
+        if ($DryRun) {
+            if (-not $powershellOnly -and -not $terminalOnly -and $record.installer) {
+                Say "Would remove SSC's local copy of get.ps1, $(Join-Path (Get-InstallerFolder) $record.installer.file)"
+            }
+            if ($notes.Count) { Say ''; foreach ($line in $notes) { Say $line } }
+            $global:LASTEXITCODE = 0
+            return
+        }
         $save = @{
             fonts = @($left.fonts) + @($stay.fonts); profiles = @($left.profiles) + @($stay.profiles); packages = @($stay.packages)
             powershell = $(if ($left.powershell) { $left.powershell } else { $stay.powershell }); terminal = $(if ($left.terminal) { $left.terminal } else { $stay.terminal })
+            installer = $record.installer
         }
         if (Test-RecordEmpty $left) {
             if (Test-RecordEmpty $save) {
+                # Nothing of SSC is left to undo, so its copy of get.ps1 goes too.
+                $copy = Remove-InstallerCopy $record.installer
+                if ($copy) { Say "Left: $copy, SSC's copy of get.ps1 (changed since SSC wrote it, or in use). Delete it yourself if you do not need it." Yellow }
                 Remove-Item -LiteralPath $recordPath -Force -ErrorAction SilentlyContinue
             } else {
                 try { Save-SscRecord $save } catch {
@@ -1205,15 +1230,39 @@ param(
             if ($terminalOnly) { }
             elseif ($powershellOnly) { Say "SSC's PowerShell 7 changes on Windows are removed. WSL and your Linux distributions are unchanged." Green }
             else { Say "SSC's Windows changes are removed. WSL and your Linux distributions are unchanged." Green }
+            if ($notes.Count) { Say ''; foreach ($line in $notes) { Say $line } }
             return
         }
-        if (-not (Test-RecordEmpty $left)) {
-            try { Save-SscRecord $save } catch { Say "SSC could not update $recordPath ($($_.Exception.Message))." Yellow }
-            if ($left.fonts.Count -or $left.profiles.Count) { Say 'Some files or registry values could not be removed (a font in use, say). Close Windows Terminal (or sign out), then run -Restore again.' Yellow }
-            if ($left.powershell) { Say "Some of SSC's PowerShell 7 changes are still there (see above). Once that is sorted out, run -Restore again." Yellow }
-            if ($left.terminal) { Say "Windows Terminal's default profile is still SSC's (see above). Close Windows Terminal, then run -Restore again." Yellow }
-            $global:LASTEXITCODE = 1
+        try { Save-SscRecord $save } catch { Say "SSC could not update $recordPath ($($_.Exception.Message))." Yellow }
+        if ($left.fonts.Count -or $left.profiles.Count) { Say 'Some files or registry values could not be removed (a font in use, say). Close Windows Terminal (or sign out), then run -Restore again.' Yellow }
+        if ($left.powershell) { Say "Some of SSC's PowerShell 7 changes are still there (see above). Once that is sorted out, run -Restore again." Yellow }
+        if ($left.terminal) { Say "Windows Terminal's default profile is still SSC's (see above). Close Windows Terminal, then run -Restore again." Yellow }
+        if ($notes.Count) { Say ''; foreach ($line in $notes) { Say $line } }
+        $global:LASTEXITCODE = 1
+    }
+
+    # What -Restore says about the programs SSC installed with WinGet (#111).
+    # They stay: undoing SSC never needs them removed, and SSC prints no
+    # uninstall commands. SSC recorded a package only when its command was
+    # missing and SSC's own WinGet installation of it succeeded; that does not
+    # show that nothing else uses it now. PowerShell 7 and Git are shared by
+    # other programs and scripts, so SSC suggests keeping them; so it does
+    # with an ID that is not one of SSC's packages. The others are marked
+    # optional, to remove by hand one at a time as INSTALLATION.md describes.
+    function Get-SscPackageNotes([string[]]$Ids) {
+        $Ids = @($Ids | Where-Object { $_ })
+        if (-not $Ids.Count) { return @() }
+        $known = @(Get-SscPackageList) + @(Get-SscExtraPackageList)
+        $shared = @('Microsoft.PowerShell', 'Git.Git')
+        $lines = @('The programs SSC installed with WinGet stay installed. Undoing SSC does not need them removed, and keeping them is the safe choice:')
+        foreach ($id in $Ids) {
+            $package = $known | Where-Object { $_.Id -eq $id } | Select-Object -First 1
+            if (-not $package) { $lines += "  ${id}: keep it. It is not one of SSC's packages." }
+            elseif ($shared -contains $id) { $lines += "  $($package.Name) ($id): keep it. Other programs and scripts use it." }
+            else { $lines += "  $($package.Name) ($id): optional. SSC's profile used it; you or other programs may use it too." }
         }
+        $lines += 'To remove an optional one anyway, see INSTALLATION.md, "Programs SSC installed": one at a time, after checking that nothing else needs it.'
+        return $lines
     }
 
     # The names of SSC's Windows Terminal profiles in the record: 'PowerShell 7'
@@ -1270,8 +1319,9 @@ param(
 
     # The closing line: where to use SSC now. OUTCOMES have Open (what to
     # start) and Profile (the name of its Terminal profile); ADDED are the
-    # profiles added in this run, which are named instead.
-    function Get-DoneText($Outcomes, [string[]]$Added) {
+    # profiles added in this run, which are named instead. PARTLY: another
+    # environment was not finished.
+    function Get-DoneText($Outcomes, [string[]]$Added, [switch]$Partly) {
         $profiles = @($Outcomes | Where-Object { $Added -contains $_.Profile } | ForEach-Object { "'$(Get-TerminalProfileName $_.Profile)'" })
         $others = @($Outcomes | Where-Object { $Added -notcontains $_.Profile } | ForEach-Object { $_.Open })
         $ways = @()
@@ -1279,6 +1329,7 @@ param(
             $ways += "choose $(Join-Done $profiles 'or') in Windows Terminal (the arrow next to the tabs)"
         }
         if ($others.Count) { $ways += "open $(Join-Done $others 'or')" }
+        if ($Partly) { return "To use what SSC set up, $($ways -join ', or ')." }
         return "Done. To use SSC, $($ways -join ', or ')."
     }
 
@@ -1666,8 +1717,9 @@ param(
     }
 
     # SSC's release archive, downloaded once per run, checked against its
-    # pinned SHA-256 and unpacked (fonts, the PowerShell profile and the WSL
-    # first-run script) to a temporary folder. Returns the ssc-VERSION folder inside it.
+    # pinned SHA-256 and unpacked (fonts, the PowerShell profile, the WSL
+    # first-run script and get.ps1 before the release filled in its pinned
+    # values) to a temporary folder. Returns the ssc-VERSION folder inside it.
     function Get-SscArchive {
         if ($runCache.Archive) { return $runCache.Archive }
         $temp = Join-Path ([IO.Path]::GetTempPath()) ("ssc-" + [guid]::NewGuid().ToString('N'))
@@ -1680,20 +1732,78 @@ param(
             throw 'The SSC archive does not match its checksum; nothing from it was installed.'
         }
         $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-        & $tar -xzf $archive -C $temp "ssc-$version/fonts/meslo" "ssc-$version/config/powershell" "ssc-$version/wsl"
+        & $tar -xzf $archive -C $temp "ssc-$version/fonts/meslo" "ssc-$version/config/powershell" "ssc-$version/wsl" "ssc-$version/get.ps1"
         if ($LASTEXITCODE -ne 0) { throw "tar.exe could not unpack the SSC archive (exit code $LASTEXITCODE)." }
         $runCache.Archive = Join-Path $temp "ssc-$version"
         return $runCache.Archive
     }
 
-    # PowerShell 7's own view: its architecture, its profile path and its
-    # execution policy, from pwsh itself.
+    # SSC's local copy of this release's get.ps1 (#107): ssc restore and ssc
+    # default-shell run it, and the closing lines name it, so undoing SSC
+    # needs neither the network nor a published release. It is made the way
+    # the release workflow makes get.ps1: the file from the archive above
+    # (SHA-256 pinned in this script) with this script's own pinned values
+    # filled in. So it is this release's get.ps1, and nothing unverified is
+    # kept. It is written through a new file; the record then names it with
+    # its version and SHA-256, which the profile checks before it runs it,
+    # and only after that does the previous release's copy go.
+    function Get-InstallerFolder { return Join-Path $stateFolder 'installer' }
+    function Get-InstallerCopyText {
+        $text = [IO.File]::ReadAllText((Join-Path (Get-SscArchive) 'get.ps1'))
+        # The placeholders, split so that the release workflow fills in only
+        # the three pinned values near the top of this file.
+        $text = $text.Replace('@' + 'SSC_VERSION@', $version).Replace('@' + 'SSC_GET_SHA256@', $getSha256).Replace('@' + 'SSC_SHA256@', $archiveSha256)
+        foreach ($line in @("    `$version = '$version'", "    `$getSha256 = '$getSha256'", "    `$archiveSha256 = '$archiveSha256'")) {
+            if (-not ($text -split "`r?`n" -ccontains $line)) { throw 'the get.ps1 in the SSC archive is not the one this release pins.' }
+        }
+        if ($text.Contains('@' + 'SSC_')) { throw 'the get.ps1 in the SSC archive is not the one this release pins.' }
+        return $text
+    }
+    function Save-SscInstallerCopy($Record) {
+        $bytes = (New-Object Text.UTF8Encoding $false).GetBytes((Get-InstallerCopyText))
+        $sha = Get-Sha256Bytes $bytes
+        $name = "get-$version.ps1"
+        $folder = Get-InstallerFolder
+        $path = Join-Path $folder $name
+        $old = $Record.installer
+        $current = if (Test-Path -LiteralPath $path) { Get-Sha256 $path } else { '' }
+        if (-not ($old -and $old.file -eq $name -and $old.version -eq $version -and $old.sha256 -eq $sha -and $current -eq $sha)) {
+            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            if ($current -ne $sha) { Write-SscFile $path $bytes }
+            $Record.installer = @{ file = $name; version = $version; sha256 = $sha }
+            Save-SscRecord $Record
+            # The previous copy, while it is still the file SSC wrote.
+            if ($old -and $old.file -ne $name) { [void](Remove-InstallerCopy $old) }
+        }
+        $installerCopy.Name = $name
+    }
+    # Removes the copy ENTRY names, only while it is as SSC wrote it, and the
+    # folder once it is empty. Returns '' when it is gone (or was never
+    # there), else the path SSC left: changed since, or it could not be removed.
+    function Remove-InstallerCopy($Entry) {
+        if (-not $Entry) { return '' }
+        $folder = Get-InstallerFolder
+        $path = Join-Path $folder "$($Entry.file)"
+        if (-not (Test-InFolder $path $folder '.ps1')) { return '' }
+        if (Test-Path -LiteralPath $path) {
+            if ((Get-Sha256 $path) -ne "$($Entry.sha256)") { return $path }
+            try { Remove-Item -LiteralPath $path -Force -ErrorAction Stop } catch { return $path }
+        }
+        if ((Test-Path -LiteralPath $folder) -and -not @(Get-ChildItem -LiteralPath $folder -Force).Count) {
+            Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
+        }
+        return ''
+    }
+
+    # PowerShell 7's own view: its architecture, its profile path, its
+    # execution policy and its version, from pwsh itself: a pwsh that starts
+    # and answers, not only a package WinGet lists as installed (#108).
     function Get-PwshDetails([string]$Pwsh) {
         $result = Invoke-NativeText $Pwsh @('-NoProfile', '-NonInteractive', '-Command',
-            '[Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString(); $PROFILE.CurrentUserAllHosts; (Get-ExecutionPolicy).ToString()')
+            '[Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString(); $PROFILE.CurrentUserAllHosts; (Get-ExecutionPolicy).ToString(); $PSVersionTable.PSVersion.ToString()')
         $lines = @($result.Lines | Where-Object { "$_".Trim() })
-        if ($result.Code -ne 0 -or $lines.Count -lt 3) { return $null }
-        return @{ Architecture = $lines[0].Trim().ToLowerInvariant(); Profile = $lines[1].Trim(); Policy = $lines[2].Trim() }
+        if ($result.Code -ne 0 -or $lines.Count -lt 4) { return $null }
+        return @{ Architecture = $lines[0].Trim().ToLowerInvariant(); Profile = $lines[1].Trim(); Policy = $lines[2].Trim(); Version = $lines[3].Trim() }
     }
 
     # The PowerShell 7 target: the missing native tools with WinGet (after one
@@ -1758,7 +1868,10 @@ param(
         if ($missing.Count) {
             $failed = @()
             $listed = @()
+            $skipped = @()
+            $stop = $false
             foreach ($item in $missing) {
+                if ($stop) { $skipped += $item.Package.Id; continue }
                 Say "Installing $($item.Package.Name) ($($item.Package.Id))..." Cyan
                 $code = Install-WinGetPackage $winget $item.Package $Architecture
                 if ($code -eq 0) {
@@ -1771,20 +1884,28 @@ param(
                     $message = "$($item.Package.Name) could not be installed (WinGet exit code $code)."
                     if ($item.Extra) { $result.Notes += $message } else { $result.Problems += $message }
                 }
+                # PowerShell 7 comes first. Without it SSC's profile cannot be
+                # set up, so the other tools are not installed for nothing (#108).
+                if ($item.Package.Id -eq 'Microsoft.PowerShell' -and $code -ne 0) {
+                    Update-SscPath
+                    $stop = -not (Find-SscTool $item.Package)
+                }
             }
             # New commands work in this session at once, without a new window.
             Update-SscPath
             foreach ($item in $missing) {
+                if ($skipped -contains $item.Package.Id) { continue }
                 $found = Find-SscTool $item.Package
                 $message = $null
                 if (-not $found) {
                     $id = $item.Package.Id
                     $command = $item.Package.Command
                     # WinGet goes by its list of installed apps, which can
-                    # name a program that is no longer there.
+                    # name a program that is no longer there or does not
+                    # work. SSC removes and reinstalls nothing itself (#108, #111).
                     if ($listed -contains $id) {
-                        $message = "WinGet lists $($item.Package.Name) ($id) as already installed, but SSC finds no $command command. " +
-                            "Remove that entry in Settings, Apps, Installed apps (or run: winget uninstall --id $id --exact), then run SSC again."
+                        $message = "WinGet lists $($item.Package.Name) ($id) as already installed, but SSC finds no $command command, so SSC did not install it again. " +
+                            "Repair $($item.Package.Name) in Settings, Apps, Installed apps (its menu: Modify or Advanced options), or reinstall it from its publisher, then run SSC again."
                     } elseif ($failed -notcontains $id) {
                         $message = "WinGet installed $($item.Package.Name), but SSC finds no $command command. Open a new PowerShell window and run SSC again."
                     }
@@ -1794,11 +1915,24 @@ param(
                 if (-not $message) { continue }
                 if ($item.Extra) { $result.Notes += $message } else { $result.Problems += $message }
             }
+            if ($skipped.Count) {
+                $names = @($missing | Where-Object { $skipped -contains $_.Package.Id } | ForEach-Object { $_.Package.Name })
+                $result.Notes += "SSC did not install $(Join-Done $names), because PowerShell 7 is not there to use them. Run SSC again once PowerShell 7 works."
+            }
         }
         $pwsh = Find-SscTool (Get-SscPackageList)[0]
-        $details = if ($pwsh) { Get-PwshDetails $pwsh.Path } else { $null }
+        if (-not $pwsh) {
+            $result.Problems += 'SSC finds no PowerShell 7 (pwsh), so it did not set up its profile.'
+            return $result
+        }
+        $details = Get-PwshDetails $pwsh.Path
         if (-not $details) {
-            $result.Problems += 'PowerShell 7 does not start, so SSC did not set up its profile.'
+            $result.Problems += "PowerShell 7 ($($pwsh.Path)) does not start, so SSC did not set up its profile."
+            return $result
+        }
+        # pwsh is PowerShell 6 too, which cannot run SSC's profile.
+        if (-not ($details.Version -match '^(\d+)\.') -or [int]$Matches[1] -lt 7) {
+            $result.Problems += "$($pwsh.Path) is PowerShell $($details.Version), and SSC's profile needs PowerShell 7 or later, so SSC did not set it up."
             return $result
         }
         if ($details.Architecture -ne $Architecture) {
@@ -2054,6 +2188,8 @@ param(
     }
     $stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
     $recordPath = Join-Path $stateFolder 'windows.json'
+    # Name: SSC's local copy of this get.ps1 once this run has it (#107).
+    $installerCopy = @{ Name = '' }
     # The distribution chosen before the restart (RunOnce has no room for it).
     if ($Resume -and -not $Distribution) { $Distribution = Get-ResumeDistribution }
     # Set when this run follows the restart into UEFI (#90), and when it asks for one.
@@ -2163,6 +2299,7 @@ param(
         }
         if (-not (Test-FontsPresent)) { Say '  ask to install the MesloLGS NF fonts for your Windows account' }
         if (Test-WindowsTerminal) { Say '  ask to add a Windows Terminal profile with that font for each environment' }
+        Say "  keep a copy of this release's get.ps1 in $(Get-InstallerFolder), so that -Restore also works without the network"
         $global:LASTEXITCODE = 0
         return
     }
@@ -2179,6 +2316,10 @@ param(
     # The names of the Windows Terminal profiles added in this run.
     $added = @()
     try {
+        # First, so that whatever this run changes can be undone offline.
+        try { Save-SscInstallerCopy $record } catch {
+            Say "SSC could not keep a local copy of its installer ($($_.Exception.Message)), so -Restore will download get.ps1 $version again." Yellow
+        }
         foreach ($target in @($selected | Where-Object { $_.Kind -ne 'wsl-platform' })) {
             if ($target.Kind -eq 'powershell') {
                 try {
@@ -2259,15 +2400,18 @@ param(
             if ($outcome.PSObject.Properties['LoginShell'] -and $outcome.LoginShell) { Say "    Login shell: $($outcome.LoginShell)" }
         }
     }
+    # What works now, what did not, and how to undo it (#108): also after a
+    # failure, since what worked stays.
     $failed = @($outcomes | Where-Object { -not $_.Ok })
+    $open = @($outcomes | Where-Object { $_.Ok -and $_.Open })
+    if ($open.Count) { Say (Get-DoneText $open $added -Partly:($failed.Count -gt 0)) $(if ($failed.Count) { 'Yellow' } else { 'Green' }) }
+    if ($failed.Count) { Say "Not finished: $(Join-Done @($failed | ForEach-Object { $_.Label })). Fix what is shown above, then run SSC again." Yellow }
+    if ($open.Count -or $failed.Count) {
+        Say "To undo SSC's Windows changes later, run in PowerShell: $(Get-SscCommand '-Restore')" DarkGray
+    }
     if ($failed.Count) {
         $global:LASTEXITCODE = $(if ($failed[0].Code) { $failed[0].Code } else { 1 })
         return
-    }
-    $open = @($outcomes | Where-Object { $_.Open })
-    if ($open.Count) {
-        Say (Get-DoneText $open $added) Green
-        Say "To undo SSC's Windows changes later, run in PowerShell: $(Get-SscCommand '-Restore')" DarkGray
     }
     $global:LASTEXITCODE = 0
 }

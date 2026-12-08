@@ -577,6 +577,149 @@ $SscTestResult.NewerCalls = $global:SscCalls
         $run.Result.NewerCalls | Should -Be @('get ')
     }
 
+    It 'restore and default-shell run SSC''s verified local copy of the installed release, without the network (#107)' {
+        $setup = New-TestSetup
+        $folder = Join-Path $setup.Data 'installer'
+        New-Item -ItemType Directory -Force $folder | Out-Null
+        $copy = Join-Path $folder 'get-v1.2.0.ps1'
+        # A stand-in get.ps1 with the pinned version line the real one has.
+        [IO.File]::WriteAllText($copy, "param([switch]`$Restore, [switch]`$PowerShell, [string]`$DefaultShell)`n& {`n    `$version = 'v1.2.0'`n    `$global:SscRan += ""local `$version `$Restore `$PowerShell [`$DefaultShell]""`n    `$global:LASTEXITCODE = 0`n}`n")
+        $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($copy))).ToLowerInvariant()
+        @{ installer = @{ file = 'get-v1.2.0.ps1'; version = 'v1.2.0'; sha256 = $sha } } | ConvertTo-Json -Depth 4 |
+            Set-Content -LiteralPath (Join-Path $setup.Data 'windows.json')
+        $run = Invoke-Profile $setup -After @'
+$global:SscRan = @()
+$global:SscAsked = @()
+# No network: every download fails, and is counted.
+function global:Get-SscReleaseFiles([string]$Base) { $global:SscAsked += $Base; @{ Error = 'No such host is known.' } }
+Invoke-SscWindowsInstaller 'v1.2.0' @{ Restore = $true; PowerShell = $true }
+Invoke-SscWindowsInstaller 'v1.2.0' @{ DefaultShell = 'show' }
+$SscTestResult.Ran = $global:SscRan
+$SscTestResult.Asked = @($global:SscAsked).Count
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Ran | Should -Be @('local v1.2.0 True True []', 'local v1.2.0 False False [show]')
+        $run.Result.Asked | Should -Be 0
+    }
+
+    It 'runs no local copy that is changed, missing or of another release, and downloads only the installed release instead (#107)' {
+        $setup = New-TestSetup
+        $folder = Join-Path $setup.Data 'installer'
+        New-Item -ItemType Directory -Force $folder | Out-Null
+        $before = "`$global:TestCopy = '$(Join-Path $folder 'get-v1.2.0.ps1')'; `$global:TestRecord = '$(Join-Path $setup.Data 'windows.json')'"
+        $run = Invoke-Profile $setup -Before $before -After @'
+$good = "param([switch]`$Restore)`n    `$version = 'v1.2.0'`n`$global:SscRan += 'local'`n"
+function Write-Copy([string]$Text) { [IO.File]::WriteAllText($TestCopy, $Text) }
+function Get-Sum { [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($TestCopy))).ToLowerInvariant() }
+function Write-Record([string]$Version, [string]$Sha) {
+    @{ installer = @{ file = 'get-v1.2.0.ps1'; version = $Version; sha256 = $Sha } } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $TestRecord
+}
+function global:Get-SscWindowsInstaller([string]$Version) {
+    $global:SscAsked += $Version
+    @{ Version = $Version; Text = 'param([switch]$Restore) $global:SscRan += "downloaded"' }
+}
+function Test-Case([string]$Name) {
+    $global:SscRan = @()
+    $global:SscAsked = @()
+    $warning = @(Invoke-SscWindowsInstaller 'v1.2.0' @{ Restore = $true } 3>&1 | ForEach-Object { "$_" }) -join ' '
+    $SscTestResult[$Name] = "$($global:SscRan -join ',') from $($global:SscAsked -join ',')"
+    $SscTestResult["$Name-warning"] = $warning
+}
+Write-Copy $good
+$sum = Get-Sum
+Write-Record 'v1.2.0' $sum
+Test-Case 'Good'
+Add-Content -LiteralPath $TestCopy '$global:SscRan += "tampered"'
+Test-Case 'Changed'
+Write-Copy $good
+Write-Record 'v1.3.0' $sum
+Test-Case 'Other'
+Write-Record 'v1.2.0' $sum
+Remove-Item -LiteralPath $TestCopy
+Test-Case 'Missing'
+Remove-Item -LiteralPath $TestRecord
+Test-Case 'None'
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Good | Should -Be 'local from '
+        $run.Result.'Good-warning' | Should -BeNullOrEmpty
+        foreach ($case in 'Changed', 'Other', 'Missing', 'None') { $run.Result.$case | Should -Be 'downloaded from v1.2.0' }
+        $run.Result.'Changed-warning' | Should -Match 'SSC: SSC''s local copy of its installer \(.*get-v1\.2\.0\.ps1\) is not the file SSC wrote, so it does not run\. Downloading the installer of SSC v1\.2\.0 from GitHub instead\.'
+        $run.Result.'Other-warning' | Should -Match 'is for SSC v1\.3\.0, not the installed v1\.2\.0 \(an update did not finish\)\.'
+        $run.Result.'Missing-warning' | Should -Match 'SSC''s local copy of its installer is missing'
+        $run.Result.'None-warning' | Should -Match 'SSC has no local copy of its installer'
+    }
+
+    It 'without a known installed release, runs and downloads nothing (#107)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$global:SscAsked = 0
+function global:Get-SscReleaseFiles([string]$Base) { $global:SscAsked++; @{ Error = 'missing' } }
+$ErrorActionPreference = 'Continue'
+$Error.Clear()
+Invoke-SscWindowsInstaller '' @{ Restore = $true } 2>$null
+$SscTestResult.Errors = @($Error | ForEach-Object { "$_" })
+$SscTestResult.Code = $LASTEXITCODE
+$SscTestResult.Asked = $global:SscAsked
+'@
+        $run.Result.Errors -join ' ' | Should -Match 'SSC cannot tell which release is installed'
+        $run.Result.Code | Should -Be 1
+        $run.Result.Asked | Should -Be 0
+    }
+
+    It 'tells a release that is not published from no network and from a wrong checksum (#107)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$ErrorActionPreference = 'Continue'
+foreach ($case in 'missing', 'No such host is known.', 'sum') {
+    $global:SscCase = $case
+    function global:Get-SscReleaseFiles([string]$Base) {
+        if ($global:SscCase -eq 'sum') { return @{ Bytes = [byte[]](1, 2, 3); Sums = ('0' * 64) + '  get.ps1' } }
+        @{ Error = $global:SscCase }
+    }
+    $Error.Clear()
+    Invoke-SscWindowsInstaller 'v0.0.0' @{ Restore = $true } 2>$null 3>$null
+    $SscTestResult[$case] = @($Error | ForEach-Object { "$_" }) -join ' | '
+}
+'@
+        $run.Result.missing | Should -Match 'GitHub has no installer for SSC v0\.0\.0 \(HTTP 404 Not Found\): that release is not published'
+        $run.Result.missing | Should -Match 'Without the network or a published release, run ssc update'
+        $run.Result.'No such host is known.' | Should -Match 'Could not download the SSC installer \(No such host is known\.\)\. Check your internet connection'
+        $run.Result.sum | Should -Match 'does not match the release''s SHA256SUMS, so it does not run'
+    }
+
+    It 'reads HTTP 404 as a release that is not there, and a refused connection as a network problem' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+# A one-request web server on this computer that answers 404.
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$listener.Start()
+$port = $listener.LocalEndpoint.Port
+$job = Start-ThreadJob -ArgumentList $listener -ScriptBlock {
+    param($Listener)
+    $client = $Listener.AcceptTcpClient()
+    $stream = $client.GetStream()
+    $buffer = [byte[]]::new(8192)
+    [void]$stream.Read($buffer, 0, $buffer.Length)
+    $reply = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 404 Not Found`r`nContent-Length: 0`r`nConnection: close`r`n`r`n")
+    $stream.Write($reply, 0, $reply.Length)
+    $client.Close()
+}
+try {
+    $SscTestResult.NotFound = (Get-SscReleaseFiles "http://127.0.0.1:$port").Error
+} finally {
+    $null = Wait-Job $job -Timeout 10
+    $listener.Stop()
+}
+# Nothing listens there any more: the connection is refused.
+$SscTestResult.Refused = (Get-SscReleaseFiles "http://127.0.0.1:$port").Error
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.NotFound | Should -Be 'missing'
+        $run.Result.Refused | Should -Not -BeNullOrEmpty
+        $run.Result.Refused | Should -Not -Be 'missing'
+    }
+
     It 'ssc shell zsh opens SSC''s Zsh in the WSL distribution that has it' -Skip:(-not $IsWindows) {
         $setup = New-TestSetup
         $fragment = Join-Path $setup.Data 'debian.json'
