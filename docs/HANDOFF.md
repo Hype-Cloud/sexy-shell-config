@@ -54,8 +54,9 @@ Next, in order:
 1. Read the newest CI/Windows integration on this head; fix real failures.
 2. Post the #72 startup table above (sanitized) when the WSL jobs are green.
 3. Remaining #94: re-resolving renamed WSL registrations stays explicit
-   re-selection (fail closed); ssc update target selection should reuse the
-   same identity. #90 fine-grained optional-question continuation remains a
+   re-selection (fail closed). ssc update target selection was reviewed:
+   it already uses WSL registration names checked for SSC's Zsh
+   (`Select-SscUpdateTargets`), never Terminal labels, so no change. #90 fine-grained optional-question continuation remains a
    documented limitation. #111 code side is complete (no uninstall, per-ID
    inspection); its gate needs physical review and maintainer sign-off.
 4. When all hosted jobs are green on one source, reserve beta.4 for it in
