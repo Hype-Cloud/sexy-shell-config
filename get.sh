@@ -1,7 +1,7 @@
 #!/bin/bash
 # Sexy Shell Config (SSC) installer bootstrap.
 #
-#   bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh)"
+#   bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh || echo exit 1)"
 #
 # The release workflow pins the version and the SHA-256 of its archive below.
 # This script downloads that archive, verifies it, keeps a copy of the

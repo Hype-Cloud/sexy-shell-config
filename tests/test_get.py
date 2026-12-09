@@ -1081,3 +1081,37 @@ class BootstrapTests(GetScriptBase):
         self.assertEqual(log.count("apt frontend=noninteractive"), 1)
         self.assertEqual(log.count("apt frontend=unset"), 1)
         self.assertIn(f"python={self.bin / 'python3'}", result.stdout)
+
+
+class PublishedCommandTests(unittest.TestCase):
+    """The install command exactly as the README publishes it, with its
+    download pointed at a local file (issue #58)."""
+
+    URL = "https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh"
+
+    def setUp(self):
+        readme = (ROOT / "README.md").read_text()
+        self.command = next(line for line in readme.splitlines() if line.startswith("bash -c ") and self.URL in line)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def run_command(self, url, shell="bash", stdin=""):
+        return subprocess.run([shell, "-c", self.command.replace(self.URL, url)], input=stdin,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_get_sh_shows_the_same_command(self):
+        self.assertIn(f"#   {self.command}\n", (ROOT / "get.sh").read_text())
+
+    def test_a_failed_download_ends_with_an_error_and_runs_nothing(self):
+        for shell in [name for name in ("bash", "zsh", "sh") if shutil.which(name)]:
+            with self.subTest(shell):
+                result = self.run_command((self.root / "missing" / "get.sh").as_uri(), shell)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_the_script_runs_with_the_terminal_input_and_its_own_exit_status(self):
+        script = self.root / "get.sh"
+        script.write_text('read -r answer\necho "ran with $answer"\nexit 3\n')
+        result = self.run_command(script.as_uri(), stdin="yes\n")
+        self.assertEqual((result.stdout, result.returncode), ("ran with yes\n", 3), result.stderr)
