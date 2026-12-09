@@ -5,14 +5,23 @@
 # with a scratch HOME. The first run is the cold one (a new process, as all
 # are, right after the files were copied). With -Baseline, an older
 # profile.ps1 is measured the same way, for comparison. It prints the times
-# and fails on nothing. Without a terminal; on macOS and Linux,
+# fails on invalid/timed-out samples. These are noninteractive component
+# measurements, not Windows Terminal launch latency or actual input readiness; on macOS and Linux,
 # tests/measure_startup.py times a real terminal session too.
 #
 #   pwsh -NoProfile -File tests/powershell/Measure-Startup.ps1 [-Baseline old-profile.ps1]
-param([string]$Baseline, [int]$Runs = 9)
+param([string]$Baseline, [ValidateRange(1, 1000)][int]$Runs = 10)
 $ErrorActionPreference = 'Stop'
 $pwsh = (Get-Process -Id $PID).Path
 $source = Join-Path $PSScriptRoot '../../config/powershell'
+
+function Get-StartupStatistics([double[]]$Values) {
+    if (-not $Values.Count) { throw 'No completed startup samples.' }
+    $sorted = @($Values | Sort-Object)
+    $middle = [int][Math]::Floor($sorted.Count / 2)
+    $median = if ($sorted.Count % 2) { $sorted[$middle] } else { ($sorted[$middle - 1] + $sorted[$middle]) / 2 }
+    [pscustomobject]@{ Median = $median; P95 = $sorted[[int][Math]::Ceiling(.95 * $sorted.Count) - 1]; Slowest = $sorted[-1]; Cold = $Values[0] }
+}
 
 function Measure-Profile([string]$File) {
     $base = Join-Path ([IO.Path]::GetTempPath()) ('ssc-time-' + [guid]::NewGuid())
@@ -46,7 +55,28 @@ $null = prompt
     try {
         $samples = @(foreach ($i in 1..$Runs) {
             $whole = [Diagnostics.Stopwatch]::StartNew()
-            $line = "$(& $pwsh -NoProfile -NonInteractive -Command $script)".Trim()
+            $start = [Diagnostics.ProcessStartInfo]::new($pwsh)
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            foreach ($argument in @('-NoProfile', '-NonInteractive', '-Command', $script)) { $start.ArgumentList.Add($argument) }
+            $process = [Diagnostics.Process]::new()
+            $process.StartInfo = $start
+            try {
+                [void]$process.Start()
+                $output = $process.StandardOutput.ReadToEndAsync()
+                $errors = $process.StandardError.ReadToEndAsync()
+                if (-not $process.WaitForExit(30000)) {
+                    $process.Kill($true)
+                    $process.WaitForExit()
+                    throw "Startup sample $i timed out after 30 seconds."
+                }
+                $line = $output.GetAwaiter().GetResult().Trim()
+                $errorText = $errors.GetAwaiter().GetResult()
+                if ($process.ExitCode -ne 0 -or $errorText -or $line -notmatch '^([0-9]+(?:[.][0-9]+)?[ ]){3}[0-9]+(?:[.][0-9]+)?$') {
+                    throw "Startup sample $i failed or returned invalid measurements."
+                }
+            } finally { $process.Dispose() }
             "$line $($whole.Elapsed.TotalMilliseconds.ToString('F1', [Globalization.CultureInfo]::InvariantCulture))"
         })
     } finally {
@@ -55,17 +85,16 @@ $null = prompt
     }
     $result = [ordered]@{}
     foreach ($column in 0..4) {
-        $values = @($samples | ForEach-Object { [double](($_ -split ' ')[$column]) })
-        $sorted = @($values | Sort-Object)
-        $result[$column] = [pscustomobject]@{ Median = $sorted[[int][Math]::Floor($sorted.Count / 2)]; Slowest = $sorted[-1]; Cold = $values[0] }
+        $values = @($samples | ForEach-Object { [double]::Parse((($_ -split ' ')[$column]), [Globalization.CultureInfo]::InvariantCulture) })
+        $result["$column"] = Get-StartupStatistics $values
     }
     $result
 }
 
 function Show-Times([string]$Name, $Times) {
-    $labels = 'load', 'startup tip', 'startup screen', 'first prompt', 'new pwsh until the prompt'
+    $labels = 'load', 'startup tip', 'startup screen', 'prompt function', 'new pwsh through components'
     foreach ($column in 0..4) {
-        '{0,-13} {1,-26} median {2,6:F0} ms  slowest {3,6:F0} ms  cold {4,6:F0} ms (n={5})' -f $Name, $labels[$column], $Times[$column].Median, $Times[$column].Slowest, $Times[$column].Cold, $Runs
+        '{0,-13} {1,-26} median {2,6:F0} ms  slowest {3,6:F0} ms  cold {4,6:F0} ms (n={5}) p95 {6,6:F0} ms' -f $Name, $labels[$column], $Times["$column"].Median, $Times["$column"].Slowest, $Times["$column"].Cold, $Runs, $Times["$column"].P95
         $Name = ''
     }
 }

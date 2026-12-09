@@ -904,6 +904,50 @@ param(
     # The name the Terminal shows for SSC's profile for NAME. Before v1.2.0 it
     # was 'Sexy Shell Config - NAME', which Get-SscProfileNames still reads.
     function Get-TerminalProfileName([string]$Name) { return "SSC - $Name" }
+    # Native package assets only: Terminal supports local image paths, and
+    # MSIX manifests declare logo paths (Microsoft Learn, profile-settings
+    # and app-icon-construction). No Terminal-private resource URI or download.
+    function Resolve-AppxIcon([string]$Root, [string]$Relative) {
+        try {
+            $rootPath = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+            if ([IO.Path]::IsPathRooted($Relative) -or $Relative -notmatch '(?i)\.(png|ico|jpg|jpeg)$') { return '' }
+            $path = [IO.Path]::GetFullPath((Join-Path $Root $Relative))
+            if (-not $path.StartsWith($rootPath, [StringComparison]::OrdinalIgnoreCase)) { return '' }
+            if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+            $stem = [IO.Path]::GetFileNameWithoutExtension($path)
+            $extension = [IO.Path]::GetExtension($path)
+            $pattern = '^' + [regex]::Escape($stem) + '\.scale-[0-9]+' + [regex]::Escape($extension) + '$'
+            $files = @(Get-ChildItem -LiteralPath (Split-Path $path -Parent) -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match $pattern } | Sort-Object Name)
+            if ($files.Count) { return $files[0].FullName }
+        } catch { }
+        return ''
+    }
+    function Get-SscAppxPackages {
+        if (-not (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue)) { return @() }
+        return @(Get-AppxPackage -ErrorAction Stop)
+    }
+    function Get-TerminalNativeIcon([string]$Name) {
+        try {
+            if ($Name -eq 'PowerShell 7') { $family = 'Microsoft.PowerShell_8wekyb3d8bbwe' }
+            else {
+                $registration = Get-WslRegistration $Name
+                if (-not $registration -or -not $registration.PSObject.Properties['PackageFamilyName']) { return '' }
+                $family = "$($registration.PackageFamilyName)"
+            }
+            if (-not $family) { return '' }
+            $packages = @(Get-SscAppxPackages | Where-Object { $_.PackageFamilyName -ceq $family })
+            if ($packages.Count -ne 1) { return '' }
+            $root = "$($packages[0].InstallLocation)"
+            $xml = New-Object Xml.XmlDocument
+            $xml.XmlResolver = $null
+            $xml.Load((Join-Path $root 'AppxManifest.xml'))
+            $logos = @($xml.SelectNodes("//*[local-name()='Applications']/*[local-name()='Application']/*[local-name()='VisualElements']/@Square44x44Logo"))
+            if ($logos.Count -ne 1) { return '' }
+            return Resolve-AppxIcon $root $logos[0].Value
+        } catch { return '' }
+    }
+
     function Get-TerminalFragment([string]$Name, [string]$CommandLine) {
         $item = @{
             guid = Get-TerminalProfileGuid $Name
@@ -919,6 +963,8 @@ param(
             # SSC's profile starts SSC's Zsh, also where the login shell is another one.
             $item.commandline = "wsl.exe --distribution $Name --cd ~ --exec /usr/bin/zsh -l"
         }
+        $icon = Get-TerminalNativeIcon $Name
+        if ($icon) { $item.icon = $icon }
         return ConvertTo-Json -InputObject @{ profiles = @($item) } -Depth 5
     }
     function Get-TerminalFolder { return Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\Sexy Shell Config' }

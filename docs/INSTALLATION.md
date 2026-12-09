@@ -562,3 +562,19 @@ edited a managed file and still want to restore, run
 
 Keep the installer's data directory (`~/.local/share/ssc`) for restore and
 recovery.
+
+
+### Native Terminal icon resources
+
+SSC uses a local icon declared by the exact installed MSIX package manifest
+when the PowerShell package family or WSL registration package family can be
+resolved unambiguously. Scale-qualified image assets are supported. It adds
+icons only while writing an unchanged SSC-owned fragment; user-edited
+fragments and native settings icon overrides stay untouched. There are no
+icon downloads or undocumented Windows Terminal resource paths. Imported
+WSL instances with no package identity and non-MSIX PowerShell may have no
+reliable local source and retain Terminal's fallback icon. These cases and
+actual dropdown rendering still require physical validation (#109).
+
+Implementation references: Microsoft's [Terminal profile icon setting](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-settings)
+and [MSIX icon qualifiers](https://learn.microsoft.com/en-us/windows/apps/design/style/iconography/app-icon-construction).

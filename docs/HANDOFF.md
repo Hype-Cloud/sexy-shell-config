@@ -1,5 +1,35 @@
 # Development handoff: v1.2.0
 
+## Active follow-up after ae6c3a2
+
+394 Python tests passed (35 skips, 164.710 seconds) for the preceding local
+checkpoint. edeebac profile Pester completed with 66 passes, zero failures,
+six platform skips on Ubuntu; that job then failed in Measure-Startup.ps1,
+not the profile. Its ordered dictionary used integer positional indexing
+while adding keys. Fixed with string keys and a regression-tested statistics
+helper; even medians average both middle values, p95 retains slow samples,
+child processes have a 30-second timeout, nonzero exits/invalid or stderr
+output fail measurement, parsing is locale-independent. Labels now explicitly
+say noninteractive component/prompt-function timing, not Terminal launch.
+
+Native icon implementation reads the exact current-user package family
+(PowerShell identity or WSL registration), then its declared manifest logo
+and an existing local image/scale variant. No network or Terminal-internal
+resource path. Edited fragments stay untouched under existing ownership
+rules. Unit fixtures added for identities, scaling, missing sources and
+escaping paths. Named/imported WSL without package identity and non-MSIX
+PowerShell still require a reliable source or documented fallback; physical
+dropdown/tab rendering is unverified. #109 is not cleared by emitted JSON.
+
+v1.2.0-beta.1 is permanently reserved for edeebac6120da862f74516d2be95f7ac6ac05a17
+in ae6c3a23042f7b6c5372b3d4e86a80b5e2a4b702. Release run 48228965397 was
+pending at the last inspection; the source benchmark failure prevents calling
+it verified. Do not reuse beta.1 for this follow-up. Reserve a higher number
+for the next exact source; public beta must be higher than internal numbers.
+All unresolved identity/default-shell/continuation/performance/physical gates
+remain open. No tag, release or destructive host experiment has occurred.
+
+
 ## Next checkpoint after cdf6d6f
 
 Fixes the last observed cdf6d6f fixture failures (reload alias and automatic

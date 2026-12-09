@@ -1617,3 +1617,32 @@ $global:LASTEXITCODE = 0
             Should -Throw '*must be in*SHA256SUMS*'
     }
 }
+
+
+Describe 'Native local Terminal icons (#109)' {
+    BeforeEach {
+        $script:iconRoot = Join-Path $TestDrive 'native-package'
+        New-Item -ItemType Directory -Force $iconRoot | Out-Null
+        Set-Content -LiteralPath (Join-Path $iconRoot 'AppxManifest.xml') -Value '<Package><Applications><Application><VisualElements Square44x44Logo="logo.png" /></Application></Applications></Package>'
+        Set-Content -LiteralPath (Join-Path $iconRoot 'logo.scale-200.png') -Value 'test image fixture'
+        Mock Get-SscAppxPackages { [pscustomobject]@{ PackageFamilyName = 'Microsoft.PowerShell_8wekyb3d8bbwe'; InstallLocation = $iconRoot } }
+    }
+    It 'uses the exact package identity and a manifest-declared scaled local asset' {
+        Get-TerminalNativeIcon 'PowerShell 7' | Should -Be (Join-Path $iconRoot 'logo.scale-200.png')
+        $profile = Get-TerminalFragment 'PowerShell 7' 'pwsh.exe -NoLogo' | ConvertFrom-Json
+        $profile.profiles[0].icon | Should -Be (Join-Path $iconRoot 'logo.scale-200.png')
+    }
+    It 'uses registration identity rather than the Terminal display label' {
+        Mock Get-WslRegistration { [pscustomobject]@{ PackageFamilyName = 'Microsoft.PowerShell_8wekyb3d8bbwe' } }
+        Get-TerminalNativeIcon 'Named test instance' | Should -Be (Join-Path $iconRoot 'logo.scale-200.png')
+        Mock Get-WslRegistration { [pscustomobject]@{ PackageFamilyName = 'Unknown.Family' } }
+        Get-TerminalNativeIcon 'Named test instance' | Should -BeNullOrEmpty
+    }
+    It 'falls back without an eligible package or resolvable local image' {
+        Mock Get-SscAppxPackages { @() }
+        Get-TerminalNativeIcon 'PowerShell 7' | Should -BeNullOrEmpty
+        Resolve-AppxIcon $iconRoot '..\outside.png' | Should -BeNullOrEmpty
+        Resolve-AppxIcon $iconRoot 'https://example.invalid/icon.png' | Should -BeNullOrEmpty
+        Resolve-AppxIcon $iconRoot 'missing.png' | Should -BeNullOrEmpty
+    }
+}
