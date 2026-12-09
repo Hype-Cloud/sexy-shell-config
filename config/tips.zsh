@@ -23,6 +23,7 @@ _ssc_tip_list=(
   "|Press Ctrl+W to delete the word before the cursor, or Ctrl+U to delete the whole line."
   "|Need another command first? Press Ctrl+Q, run it, and the one you were typing comes back."
   "|Press Ctrl+L to clear the screen."
+  "|Type pwd to see your full current path, even when the prompt shortens it."
   "|Press Ctrl+D on an empty line to exit the shell. Press Ctrl+C to stop a running command."
   "cmd:status|Type status off to skip the system overview when a terminal opens. status on brings it back."
   "cmd:reload|Type reload to restart the shell after you change your settings."

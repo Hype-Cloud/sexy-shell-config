@@ -660,6 +660,7 @@ $global:SscTipList = @(
     'zoxide|z remembers the folders you visit. After visiting a project once, type z and part of its name to jump back from anywhere.'
     'zi|Type zi to pick one of your recent folders from a list.'
     '|Type cd - to go back to the folder you were in before.'
+    '|Type pwd to see your full current path, even when the prompt shortens it.'
     '|Get-History lists the commands you ran in this window. Invoke-History 12 runs number 12 again.'
     '|Type Get-Help and a command name to see how it is used, for example: Get-Help Get-ChildItem -Examples'
     '|Not sure of a command''s name? Get-Command *service* lists every command with service in its name.'

@@ -831,12 +831,44 @@ param(
         Save-SscRecord $Record
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
         Write-SscFile $path $bytes
+        $rename = Update-TerminalLegacyName $Name
+        if ($rename) { Say $rename Yellow }
         foreach ($file in @(Get-TerminalSettingsFiles)) {
             try { (Get-Item -LiteralPath $file).LastWriteTime = Get-Date } catch { }
         }
         return $path
     }
 
+    # Before v1.2.0 SSC's profiles were named 'Sexy Shell Config - NAME'. The
+    # Terminal copies a fragment profile's name into its settings.json when it
+    # first shows it, and that copy wins over the fragment's new name (#109).
+    # Only that copy is renamed, in the one profile entry with SSC's GUID for
+    # NAME and exactly the old name: a name the user gave it stays, as does
+    # every other setting. Backed up first and written only while the file
+    # still has what SSC read. Returns what to do by hand, or ''.
+    function Update-TerminalLegacyName([string]$Name) {
+        $legacy = "Sexy Shell Config - $Name"
+        $guid = [regex]::Escape((Get-TerminalProfileGuid $Name))
+        $pattern = '\{(?:[^{}]|\{[^{}]*\})*"guid"\s*:\s*"' + $guid + '"(?:[^{}]|\{[^{}]*\})*\}'
+        $nameValue = '"name"\s*:\s*"' + [regex]::Escape($legacy) + '"'
+        foreach ($path in @(Get-TerminalSettingsFiles)) {
+            try { $read = Read-ProfileText $path } catch { continue }
+            $objects = @([regex]::Matches($read.Text, $pattern, 'IgnoreCase') | Where-Object { [regex]::IsMatch($_.Value, $nameValue) })
+            if (-not $objects.Count) { continue }
+            $manual = "In Windows Terminal: Settings, '$legacy', Name: $(Get-TerminalProfileName $Name)."
+            if ($objects.Count -ne 1 -or @([regex]::Matches($objects[0].Value, $nameValue)).Count -ne 1) { return "SSC did not rename its old profile name. $manual" }
+            $object = $objects[0]
+            $renamed = [regex]::Replace($object.Value, $nameValue, ('"name": "' + (Get-TerminalProfileName $Name) + '"'))
+            $backups = Join-Path $stateFolder 'terminal'
+            try {
+                New-Item -ItemType Directory -Path $backups -Force | Out-Null
+                Copy-Item -LiteralPath $path -Destination (Join-Path $backups ('settings-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-name.json')) -Force
+                $text = $read.Text.Substring(0, $object.Index) + $renamed + $read.Text.Substring($object.Index + $object.Length)
+                Write-ProfileText $path $text $read.Encoding $read.Sha256
+            } catch { return "SSC did not rename its old profile name: $($_.Exception.Message) $manual" }
+        }
+        return ''
+    }
     # Windows Terminal's settings.json files that exist: the Store version,
     # its Preview, an unpackaged install (Microsoft's documented places).
     function Get-TerminalSettingsCandidates {

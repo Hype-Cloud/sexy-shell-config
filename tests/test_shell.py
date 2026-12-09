@@ -576,6 +576,12 @@ class ShellTests(unittest.TestCase):
                                   .replace("unfunction browse", "true") + check).stdout.split(),
                          ["reload", "browse", "docs", "ec", "myip", "o"])
 
+    def test_startup_tips_can_suggest_pwd_for_the_full_path(self):
+        # #110: the prompt shortens the path; pwd, Zsh's own command, shows it whole.
+        self.install()
+        result = self.zsh('for e in $_ssc_tip_list; do [[ $e == *" pwd "* ]] && _ssc_tip_available ${e%%|*} && print -r -- ${e#*|}; done')
+        self.assertEqual(result.stdout.strip(), "Type pwd to see your full current path, even when the prompt shortens it.")
+
     def test_the_taken_names_file_is_never_written_through_a_link_or_read_from_a_fifo(self):
         self.install()
         (self.home / ".zshrc.local").write_text("alias reload='echo mine'\n")

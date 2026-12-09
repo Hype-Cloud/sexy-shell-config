@@ -1041,6 +1041,18 @@ $SscTestResult.Already = @(admin) -join ' '
         $root[0].template | Should -Match 'ADMIN'
         ($root[0].background_templates -join ' ') | Should -Match 'SSC_LOGO_MONO'
     }
+    It 'shows the status, the duration from 3 seconds and the clock on the right, as Zsh does (#109)' {
+        $theme = Get-Content -Raw -LiteralPath (Join-Path $Source 'ssc.omp.json') | ConvertFrom-Json
+        $right = @($theme.blocks | Where-Object type -eq 'rprompt')
+        $right.Count | Should -Be 1
+        @($right[0].segments.type) | Should -Be @('status', 'executiontime', 'time')
+        $duration, $clock = $right[0].segments[1], $right[0].segments[2]
+        $duration.options.threshold | Should -Be 3000
+        # p10k's time: 24-hour %H:%M:%S, black on white, the clock icon after it.
+        $clock.options.time_format | Should -BeExactly '15:04:05'
+        $clock.foreground, $clock.background | Should -Be @('0', '7')
+        $clock.template | Should -BeExactly (' {{ .CurrentDate | date .Format }} ' + [char]0xf017 + ' ')
+    }
 }
 
 Describe 'The overview adapts to the window (status and the greeting)' {
@@ -1335,6 +1347,7 @@ $SscTestResult.GreetingOnly = @(Show-SscStartup)
 $SscTestResult.Reload = @(ssc reload) + @(reload)
 $SscTestResult.Checks = @(Get-EventSubscriber -ErrorAction Ignore).Count
 $SscTestResult.Tips = $SscTipList.Count
+$SscTestResult.Pwd = @($SscTipList | Where-Object { $_ -like '|Type pwd *' -and (Test-SscTipNeed '') }).Count
 $SscTestResult.Plain = Test-SscPlainStart -Arguments @('-NoLogo', '-Command', 'exit')
 '@
         $run.Errors | Should -BeNullOrEmpty
@@ -1343,6 +1356,7 @@ $SscTestResult.Plain = Test-SscPlainStart -Arguments @('-NoLogo', '-Command', 'e
         $run.Result.Checks | Should -Be 1
         $run.Result.Tips | Should -BeGreaterOrEqual 20
         $run.Result.Tips | Should -BeLessOrEqual 40
+        $run.Result.Pwd | Should -Be 1  # #110: always eligible, for the full path the prompt shortens.
         $run.Result.Plain | Should -BeFalse
     }
 }
@@ -1395,6 +1409,18 @@ Describe 'Prompt theme rendered by Oh My Posh' -Skip:(-not (Get-Command oh-my-po
             (Get-Prompt '/usr/lib/systemd' -Plain) | Should -Match " usr/$dots/systemd "
             (Get-Prompt '/' -Plain) | Should -Match ' / '
         }
+    }
+
+    It 'shows the clock on the right after the duration of a long command (#109)' {
+        $saved = [Console]::OutputEncoding
+        [Console]::OutputEncoding = [Text.Encoding]::UTF8
+        try {
+            $right = (@(& oh-my-posh print right --config $Theme --shell pwsh --plain --status 1 --execution-time 5000) -join "`n")
+        } finally { [Console]::OutputEncoding = $saved }
+        $clock = [regex]::Match($right, '\b[0-2][0-9]:[0-5][0-9]:[0-5][0-9] ' + [char]0xf017)
+        $clock.Success | Should -BeTrue
+        $right.IndexOf('5s') | Should -BeGreaterThan -1
+        $right.IndexOf('5s') | Should -BeLessThan $clock.Index
     }
 
     It 'stays short in a narrow window' {

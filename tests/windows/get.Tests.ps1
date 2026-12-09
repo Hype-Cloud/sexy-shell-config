@@ -880,6 +880,36 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         [IO.File]::ReadAllText($settings) | Should -BeExactly $original
         (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal | Should -BeNullOrEmpty
     }
+    It 'renames the copy of an old long profile name in settings.json, and only that (#109)' {
+        $pwsh = Get-TerminalProfileGuid 'PowerShell 7'
+        $other = '{2c4de342-38b7-51cf-b940-2309a097f518}'
+        $list = "`r`n        { `"guid`": `"$pwsh`", `"hidden`": false, `"name`": `"Sexy Shell Config - PowerShell 7`", `"font`": { `"size`": 11 }, `"source`": `"Sexy Shell Config`" },`r`n" +
+            "        { `"guid`": `"$other`", `"name`": `"Sexy Shell Config - Ubuntu`" },`r`n" +
+            "        { `"guid`": `"$guid`", `"name`": `"My Ubuntu`" }`r`n    "
+        $text = $original.Replace('"list": []', "`"list`": [$list]")
+        [IO.File]::WriteAllText($settings, $text, (New-Object Text.UTF8Encoding $true))
+        $record = Read-SscRecord
+        [void](Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json')
+        [void](Install-TerminalProfile 'Ubuntu' $record)
+        # SSC's own copy gets the short name, with its other settings; another
+        # GUID and a name the user chose stay as they were.
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $text.Replace('"name": "Sexy Shell Config - PowerShell 7"', '"name": "SSC - PowerShell 7"')
+        [IO.File]::ReadAllBytes($settings)[0] | Should -Be 0xEF
+        @(Get-ChildItem (Join-Path $stateFolder 'terminal') -Filter '*-name.json').Count | Should -Be 1
+        # A second run has nothing to rename.
+        [void](Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json')
+        @(Get-ChildItem (Join-Path $stateFolder 'terminal') -Filter '*-name.json').Count | Should -Be 1
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'did not rename' }
+    }
+    It 'says how to rename by hand when the old name is there twice (#109)' {
+        $pwsh = Get-TerminalProfileGuid 'PowerShell 7'
+        $entry = "{ `"guid`": `"$pwsh`", `"name`": `"Sexy Shell Config - PowerShell 7`" }"
+        $text = $original.Replace('"list": []', "`"list`": [ $entry, $entry ]")
+        [IO.File]::WriteAllText($settings, $text)
+        [void](Install-TerminalProfile 'PowerShell 7' (Read-SscRecord) 'pwsh.exe -NoLogo' 'powershell-7.json')
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $text
+        Should -Invoke Write-Host -Times 1 -ParameterFilter { "$Object" -match "did not rename its old profile name\. In Windows Terminal: Settings, 'Sexy Shell Config - PowerShell 7', Name: SSC - PowerShell 7\." }
+    }
     It 'asks with No as the default, and offers a choice for several distributions' {
         Mock Reset-TerminalInputMode { }
         Mock Read-YesNo { $Default }

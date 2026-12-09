@@ -102,8 +102,10 @@ never elevated itself, on Windows on x64 and ARM64.
 - SSC's Windows Terminal profiles are called **SSC - PowerShell 7** and
   **SSC - Ubuntu** (or the distribution's name) instead of *Sexy Shell
   Config - …*; profiles added by earlier versions are still recognized, and
-  running SSC again renames them. The PowerShell 7 profile starts in your
-  home folder instead of `C:\Windows\System32`.
+  running SSC again renames them, also the copy of the old name that Windows
+  Terminal keeps in its own settings (a name you gave the profile stays). The
+  PowerShell 7 profile starts in your home folder instead of
+  `C:\Windows\System32`.
 - The installer's last lines name the Terminal profile to choose and give a
   restore command you can type after `irm | iex`
   (`& ([scriptblock]::Create((irm …/get.ps1))) -Restore`), instead of "run
@@ -193,8 +195,11 @@ never elevated itself, on Windows on x64 and ARM64.
   a pointed end after the folder (or the Git branch). The folder shows only
   where its path starts (`~` for home, or the drive) and its last part
   (`~\…\my-project`, `C:\…\System32`), so the prompt stays short in narrow
-  windows; `pwd` still shows the full path. An empty line separates the prompt from the output before it, as in
-  Zsh.
+  windows; `pwd` still shows the full path, and a startup tip in PowerShell
+  and Zsh says so. An empty line separates the prompt from the output before
+  it, as in Zsh. On the right, as in Zsh: the exit code of a failed command,
+  the duration of one that took 3 seconds or more, and the time (`HH:mm:ss`)
+  when the prompt appeared.
 
 ### Dependencies (#74)
 
