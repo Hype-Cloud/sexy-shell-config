@@ -822,7 +822,10 @@ class BootstrapTests(GetScriptBase):
     def test_ctrl_c_ends_the_optional_step_but_not_the_installer(self):
         self.fake_clt(search="hangs")
         script = self.root / "functions.sh"
-        script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum, self.brew))
+        # Ctrl+C must arrive while the search still waits: the shared 2-second
+        # limit can run out first on a busy machine, so this test waits longer.
+        rendered = render((ROOT / "get.sh").read_text(), VERSION, self.checksum, self.brew)
+        script.write_text(rendered.replace("SSC_CLT_SEARCH_LIMIT=2\n", "SSC_CLT_SEARCH_LIMIT=60\n"))
         process = subprocess.Popen(
             ["/bin/bash", "-c", f'source "{script}"; interactive() {{ return 0; }}; data="{self.root}/data"; '
                                 'install_command_line_tools; echo "rc=$?"'],
