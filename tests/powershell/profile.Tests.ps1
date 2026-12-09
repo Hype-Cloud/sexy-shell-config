@@ -178,6 +178,11 @@ $SscTestResult.List = @(ll | ForEach-Object { $_.GetType().Name })
         $run.Output | Should -BeNullOrEmpty
         @($run.Result.Functions | Sort-Object) | Should -Be @($Shortcuts | Sort-Object)
         $run.Result.Prompt | Should -Not -Be 'SSC-OMP'
+        # Without Oh My Posh, an elevated PowerShell (GitHub's Windows runners
+        # are) still shows ADMIN; a standard one keeps PowerShell's prompt (#94).
+        $elevated = $IsWindows -and ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if ($elevated) { $run.Result.Prompt | Should -Match "^$([char]27)\[1;31mADMIN$([char]27)\[0m PS .+> $" }
+        else { $run.Result.Prompt | Should -Match '^PS .+> $' }
         $run.Result.Zoxide | Should -BeFalse
         # Without eza, ll is Get-ChildItem: objects, not text.
         @($run.Result.List) | Should -Be @('FileInfo')

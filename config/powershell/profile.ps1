@@ -188,6 +188,21 @@ if ((Get-SscTool 'oh-my-posh') -and (Test-Path -LiteralPath $SscTheme)) {
     catch { Write-Warning "SSC: Oh My Posh did not start: $_" }
 }
 
+# Without Oh My Posh (missing, or it did not start), an elevated PowerShell
+# still says so (#94): ADMIN before PowerShell's own prompt, in the error red
+# (docs/COLORS.md), or [ADMIN] without colors. Only while the prompt is
+# PowerShell's built-in one: a prompt of your own stays as it is.
+if ($IsWindows -and (Test-SscElevated)) {
+    $SscBuiltInPrompt = (Get-Item -LiteralPath Function:prompt -ErrorAction Ignore) | ForEach-Object { $_.ScriptBlock.ToString() }
+    if ("$SscBuiltInPrompt" -match '^\s*"PS \$\(\$executionContext\.SessionState\.Path\.CurrentLocation\)') {
+        function global:prompt {
+            $label = if (Test-SscMonochrome) { '[ADMIN]' } else { "$([char]27)[1;31mADMIN$([char]27)[0m" }
+            "$label PS $($executionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1)) "
+        }
+    }
+    Remove-Variable -Name SscBuiltInPrompt -ErrorAction Ignore
+}
+
 # z and zi jump to folders by name. cd stays Set-Location.
 if (Get-SscTool 'zoxide') {
     try { Invoke-Expression (& (Get-SscTool 'zoxide').Source init powershell | Out-String) }

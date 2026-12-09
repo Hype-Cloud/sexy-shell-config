@@ -52,7 +52,9 @@ These are not message text, so the roles do not apply:
 - The prompt: Powerlevel10k (`config/p10k.zsh`), Oh My Posh
   (`config/powershell/ssc.omp.json`) and the OS logo's color pairs
   (`_ssc_logo_pairs` in `config/zshrc`), which follow each system's brand
-  color with their own contrast rules (#9).
+  color with their own contrast rules (#9). Where Oh My Posh is not
+  running, the profile's fallback for an elevated PowerShell writes ADMIN in
+  the error red (`1;31`), or `[ADMIN]` without colors (#94).
 - The line editor's suggestion text: PSReadLine's inline prediction in
   PowerShell 7 (`90`, the terminal's dim gray, like Zsh's autosuggestions).
 - The banner of get.sh (`banner`): the logo's gradient (`1;38;5;197` to
