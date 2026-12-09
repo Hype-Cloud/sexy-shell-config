@@ -979,7 +979,7 @@ $SscTestResult.Already = @(admin) -join ' '
 }
 
 Describe 'The overview adapts to the window (status and the greeting)' {
-    It 'picks the full, the compact or the compact layout without a logo for the width each time' {
+    It 'shows the layout chosen for the window each time: full, side, top or none' {
         $setup = New-TestSetup
         $fastfetch = New-FakeTool $setup 'fastfetch'
         $folder = Join-Path $setup.Home '.config/fastfetch'
@@ -989,17 +989,16 @@ Describe 'The overview adapts to the window (status and the greeting)' {
         # SSC puts these files on macOS and Linux; Windows has none.
         if (-not $IsWindows) { Set-Content -LiteralPath $linux, $compact -Value '{}' }
         $run = Invoke-Profile $setup -After @'
-# Here output goes to a pipe: without a terminal, the full layout at any width.
-$global:SscTestWidth = 40
-function global:Get-SscColumns { $global:SscTestWidth }
+# Here output goes to a pipe: without a terminal, the full layout at any size.
+$global:SscTestLayout = 'none'
+function global:Get-SscOverviewLayout { $global:SscTestLayout }
 status
-# On a terminal, the layout for the width each time.
+# On a terminal, the layout for the window each time.
 function global:Test-SscTerminal { $true }
-foreach ($width in 120, 100, 99, 80, 79, 40) {
-    $global:SscTestWidth = $width
+foreach ($layout in 'full', 'side', 'top', 'none') {
+    $global:SscTestLayout = $layout
     status
 }
-$global:SscTestWidth = 70
 Show-SscStatus -Greeting
 $SscTestResult.Done = $true
 '@
@@ -1016,7 +1015,30 @@ $SscTestResult.Done = $true
             $small = "--config $compact"
         }
         $bare = ($small -replace ' --logo macos_small$', '') + ' --logo none'
-        $calls | Should -Be @($full, $full, $full, $small, $small, $bare, $bare, "$bare --pipe false")
+        $calls | Should -Be @($full, $full, $small, "$small --logo-position top", $bare, "$bare --pipe false")
+    }
+
+    It 'keeps the large layout for spacious windows and the logo for half and three-quarter widths (#109)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$cpu = '13th Gen Intel(R) Core(TM) i7-13700H'
+$SscTestResult.Layouts = @(
+    (Get-SscOverviewLayout 213 50 $cpu),   # Full HD, maximized, 100% scaling
+    (Get-SscOverviewLayout 142 38 $cpu),   # maximized, 150% scaling
+    (Get-SscOverviewLayout 119 50 $cpu),   # three quarters, 125%
+    (Get-SscOverviewLayout 160 29 $cpu),   # wide but short: not spacious
+    (Get-SscOverviewLayout 106 38 $cpu),   # three quarters, 150%
+    (Get-SscOverviewLayout 71 38 $cpu),    # half, 150%
+    (Get-SscOverviewLayout 71 20 $cpu),    # half and short
+    (Get-SscOverviewLayout 40 50 $cpu),    # narrower than the lines
+    (Get-SscOverviewLayout 75 30 '')       # no CPU name: 46 columns of lines
+)
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        # Debian's small logo is narrow enough to stay beside the lines at half width.
+        $debian = $IsLinux -and (Test-Path /etc/os-release) -and (Get-Content /etc/os-release) -match '^ID="?debian"?$'
+        $narrow, $short = if ($debian) { 'side', 'side' } else { 'top', 'none' }
+        $run.Result.Layouts | Should -Be @('full', 'full', 'side', 'side', 'side', $narrow, $short, 'none', 'side')
     }
 
     It 'reads the window width without a console, as 80 columns' {

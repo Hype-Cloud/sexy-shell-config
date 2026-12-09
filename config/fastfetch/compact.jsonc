@@ -1,5 +1,6 @@
-// SSC's compact system overview, for terminal windows under 100 columns on
-// macOS, Linux and WSL: the system's own small logo and the shorter lines.
+// SSC's compact system overview, for terminal windows smaller than about a
+// maximized one on macOS, Linux and WSL: the system's own small logo (beside
+// or above the lines, as the window allows) and the shorter lines.
 {
   "logo": {
     "type": "small"

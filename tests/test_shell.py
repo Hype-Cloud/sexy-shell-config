@@ -69,14 +69,14 @@ class ShellTests(unittest.TestCase):
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         return result
 
-    def on_terminal(self, args, env, columns=None):
+    def on_terminal(self, args, env, columns=None, rows=40):
         """Run with a pseudo-terminal as stdout and stderr and return what it printed.
         The terminal is read while the command runs: output larger than its
         buffer (small on macOS) would otherwise block the command forever.
-        With columns, the terminal is that wide."""
+        With columns, the terminal is that wide (and ROWS high)."""
         master, slave = pty.openpty()
         if columns:
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, columns, 0, 0))
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
         output = bytearray()
         try:
             process = subprocess.Popen(args, stdout=slave, stderr=slave, stdin=subprocess.DEVNULL, env=env)
@@ -930,37 +930,76 @@ class ShellTests(unittest.TestCase):
         self.assertFalse(off.exists())
         self.assertTrue((self.home / "data/ssc/tips-off").exists())
 
-    def test_the_overview_fits_the_window_width_each_time_it_shows(self):
-        # From 100 columns the full layout, from 80 the compact one with the
-        # system's small logo, below 80 the compact lines without a logo; the
-        # width is read for the greeting and for each status.
+    def test_the_overview_fits_the_window_each_time_it_shows(self):
+        # #109: the full layout (macOS's large logo) only in a spacious
+        # window, 120 columns and 30 rows; below that the compact lines with
+        # the small logo beside them when they fit, above them when only the
+        # lines fit, and no logo as the last resort. The size is read for the
+        # greeting and for each status.
         self.install()
         self.tool("fastfetch", 'printf "%s\\n" "fastfetch $*" >> "$SSC_TEST_LOG"')
         folder = self.home / ".config/fastfetch"
         mac = platform.system() == "Darwin"
         full = "fastfetch --logo macos" if mac else f"fastfetch --config {folder}/linux.jsonc"
-        compact = f"fastfetch --config {folder}/compact.jsonc" + (" --logo macos_small" if mac else "")
         bare = f"fastfetch --config {folder}/compact.jsonc --logo none"
         env = dict(self.env, SSC_TEST_LOG=str(self.log))
-        for columns, expected in ((160, full), (100, full), (99, compact), (80, compact), (79, bare), (40, bare)):
-            with self.subTest(columns=columns):
-                self.on_terminal([*self.ZSH, "-ic", "status"], env, columns=columns)
-                # The greeting, then status: the same layout.
+        # Sizes whose layout is the same on every system: the greeting, then status.
+        for columns, rows, expected in ((213, 50, full), (120, 30, full), (30, 40, bare)):
+            with self.subTest(columns=columns, rows=rows):
+                self.on_terminal([*self.ZSH, "-ic", "status"], env, columns=columns, rows=rows)
                 self.assertEqual(self.calls()[-2:], [f"{expected} --pipe false", expected])
-        # One shell, the window narrowed between two calls.
-        self.on_terminal([*self.ZSH, "-ic", "COLUMNS=120 status; COLUMNS=70 status"], env, columns=90)
-        self.assertEqual(self.calls()[-3:], [f"{compact} --pipe false", full, bare])
+        # The tiers, with a known system: Ubuntu, Debian and macOS, and a long CPU name
+        # (13th Gen Intel(R) Core(TM) i7-13700H: a CPU line of about 58 columns).
+        release, cpuinfo = self.home / "os-release", self.home / "cpuinfo"
+        cpuinfo.write_text("processor\t: 0\nmodel name\t: 13th Gen Intel(R) Core(TM) i7-13700H\n")
+        linux_full = f"fastfetch --config {folder}/linux.jsonc"
+        compact = f"fastfetch --config {folder}/compact.jsonc"
+        mac_compact = f"{compact} --logo macos_small"
+        cases = (
+            # system, columns, rows, expected
+            ("ubuntu", 213, 50, linux_full),            # maximized, 100% scaling
+            ("ubuntu", 142, 38, linux_full),            # maximized, 150% scaling
+            ("ubuntu", 160, 29, compact),               # wide but short: not spacious
+            ("ubuntu", 119, 50, compact),               # three quarters, 125%
+            ("ubuntu", 106, 38, compact),               # three quarters, 150%
+            ("ubuntu", 83, 38, compact),                # 22 + 3 + 58 columns: beside
+            ("ubuntu", 82, 38, f"{compact} --logo-position top"),
+            ("ubuntu", 71, 38, f"{compact} --logo-position top"),  # half, 150%
+            ("ubuntu", 71, 24, bare),                   # no rows for the logo above
+            ("ubuntu", 57, 50, bare),                   # narrower than the lines
+            ("debian", 71, 20, compact),                # Debian's logo is 9 columns
+            ("darwin", 142, 38, "fastfetch --logo macos"),
+            ("darwin", 106, 38, mac_compact),
+            ("darwin", 60, 38, f"{mac_compact} --logo-position top"),
+        )
+        for system, columns, rows, expected in cases:
+            with self.subTest(system=system, columns=columns, rows=rows):
+                release.write_text(f"ID={system}\n")
+                platform_name = "Darwin" if system == "darwin" else "Linux"
+                script = (f"_ssc_platform={platform_name} _ssc_os_release={release} _ssc_cpuinfo={cpuinfo}; "
+                          f"COLUMNS={columns} LINES={rows} status")
+                self.on_terminal([*self.ZSH, "-ic", script], env, columns=columns, rows=rows)
+                self.assertEqual(self.calls()[-1], expected)
+        # No CPU name (ARM): 46 columns of lines, so Ubuntu's logo fits beside from 71.
+        cpuinfo.write_text("processor\t: 0\nBogoMIPS\t: 48.00\n")
+        release.write_text("ID=ubuntu\n")
+        self.on_terminal([*self.ZSH, "-ic", f"_ssc_platform=Linux _ssc_os_release={release} _ssc_cpuinfo={cpuinfo}; "
+                          "COLUMNS=71 LINES=38 status"], env, columns=71, rows=38)
+        self.assertEqual(self.calls()[-1], compact)
+        # One shell, the window changed between two calls.
+        self.on_terminal([*self.ZSH, "-ic", "COLUMNS=160 LINES=40 status; COLUMNS=30 status"], env, columns=90)
+        self.assertEqual(self.calls()[-2:], [full, bare])
         # Into a pipe there is no window to fit: the full layout, as before.
         self.zsh("COLUMNS=60 status --format json")
         self.assertEqual(self.calls()[-1], f"{full} --format json")
         # Without SSC's layout files, the same lines through options.
         (folder / "compact.jsonc").unlink()
         (folder / "linux.jsonc").unlink()
-        self.on_terminal([*self.ZSH, "-ic", "status"], env, columns=90)
-        self.assertEqual(self.calls()[-1], "fastfetch --config none --logo-type small --structure "
-                         "title:separator:os:kernel:uptime:shell:cpu:memory:battery" + (" --logo macos_small" if mac else ""))
+        self.on_terminal([*self.ZSH, "-ic", "status"], env, columns=100, rows=40)
+        self.assertTrue(self.calls()[-1].startswith("fastfetch --config none --logo-type small --structure "
+                        "title:separator:os:kernel:uptime:shell:cpu:memory:battery"), self.calls()[-1])
         if not mac:
-            self.on_terminal([*self.ZSH, "-ic", "status"], env, columns=120)
+            self.on_terminal([*self.ZSH, "-ic", "status"], env, columns=120, rows=40)
             self.assertEqual(self.calls()[-1], "fastfetch --config none --logo-type small --structure "
                              "title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk")
 

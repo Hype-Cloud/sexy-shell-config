@@ -251,30 +251,75 @@ _ssc_want function ssc-restore '_ssc_command restore "$@"'
 (( ! ${#_ssc_owned} )) || _ssc_release
 
 [[ ! -r ${ZDOTDIR:-$HOME}/.ssc-tips.zsh ]] || source "${ZDOTDIR:-$HOME}/.ssc-tips.zsh"
-# Fastfetch with SSC's layout for the terminal's width, read each time it shows
-# (the greeting and status). From 100 columns the full layout: Fastfetch's own
-# with the large logo on macOS, linux.jsonc on Linux and WSL. From 80 the
-# compact one (compact.jsonc) with the system's small logo, and below 80 the
-# same lines without a logo, so that no line runs past the window. Into a file
-# or a pipe there is no window to fit: the full layout. PowerShell's status
+# Fastfetch with SSC's layout for the terminal's size, read each time it shows
+# (the greeting and status): the full layout is Fastfetch's own with the large
+# logo on macOS and linux.jsonc on Linux and WSL; the compact one is
+# compact.jsonc with the system's small logo. PowerShell's status
 # (config/powershell/profile.ps1) picks the same way.
+# The overview's layout for a window of COLUMNS and ROWS (#109), in REPLY:
+#   full  only in a spacious window, at least 120 columns and 30 rows (about a
+#         maximized window): the platform's own layout and logo;
+#   side  the compact lines with the system's small logo beside them, when
+#         the logo, a gap and the longest line fit;
+#   top   the small logo above the compact lines, when only the lines fit
+#         and there are rows for both;
+#   none  the compact lines alone, the last resort.
+# The longest line is estimated without starting a process: at least 46
+# columns, or the CPU line from the name in /proc/cpuinfo (Fastfetch prints
+# "CPU: NAME (CORES) @ N.NN GHz"). Logo sizes are those of Fastfetch's
+# built-in small logos.
+_ssc_cpuinfo=/proc/cpuinfo
+_ssc_overview_layout() {
+  local -i columns=$1 rows=$2 width=46 logo_width=22 logo_height=11
+  local line id
+  if [[ $_ssc_platform == Darwin ]]; then
+    logo_width=14 logo_height=7
+  else
+    if [[ -f $_ssc_os_release && -r $_ssc_os_release ]]; then
+      while IFS= read -r line; do
+        [[ $line == ID=* ]] || continue
+        id=${${line#ID=}//[\"\']/}
+        break
+      done <"$_ssc_os_release"
+    fi
+    [[ $id == debian ]] && logo_width=9 logo_height=6
+    if [[ -f $_ssc_cpuinfo && -r $_ssc_cpuinfo ]]; then
+      while IFS= read -r line; do
+        [[ $line == 'model name'* ]] || continue
+        line=${line#*: }
+        (( ${#line} + 22 > width )) && width=$(( ${#line} + 22 ))
+        break
+      done <"$_ssc_cpuinfo"
+    fi
+  fi
+  if (( columns >= 120 && rows >= 30 )); then
+    REPLY=full
+  elif (( columns >= logo_width + 3 + width )); then
+    REPLY=side
+  elif (( columns >= width && rows >= logo_height + 14 )); then
+    REPLY=top
+  else
+    REPLY=none
+  fi
+}
 _ssc_fastfetch() {
   # --pipe false (for the greeting) forces colors; with NO_COLOR, the last
   # --pipe true keeps the layout without them.
   [[ -z ${NO_COLOR+x} ]] || set -- "$@" --pipe true
-  local folder=$HOME/.config/fastfetch
+  local folder=$HOME/.config/fastfetch REPLY=full
   local -a layout
-  local -i columns=${COLUMNS:-80}
-  [[ -t 1 ]] || columns=100
-  if (( columns < 100 )); then
+  # Into a pipe or file there is no window to fit: the full layout.
+  [[ -t 1 ]] && _ssc_overview_layout ${COLUMNS:-80} ${LINES:-24}
+  if [[ $REPLY != full ]]; then
     layout=(--config "$folder/compact.jsonc")
     [[ -r $folder/compact.jsonc ]] ||
       layout=(--config none --logo-type small --structure title:separator:os:kernel:uptime:shell:cpu:memory:battery)
-    if (( columns < 80 )); then
-      layout+=(--logo none)
-    elif [[ $_ssc_platform == Darwin ]]; then
-      layout+=(--logo macos_small)
-    fi
+    case $REPLY in
+      none) layout+=(--logo none) ;;
+      *)
+        [[ $_ssc_platform == Darwin ]] && layout+=(--logo macos_small)
+        [[ $REPLY == top ]] && layout+=(--logo-position top) ;;
+    esac
   elif [[ $_ssc_platform == Linux ]]; then
     layout=(--config "$folder/linux.jsonc")
     [[ -r $folder/linux.jsonc ]] ||

@@ -396,9 +396,11 @@ without being asked, and nothing about you or your computer is sent.
 ### Fixes
 
 - The system overview (the greeting and `status`) fits the window on every
-  platform, read again each time it shows: the full layout from 100 columns,
-  the compact one with the system's small logo from 80, and below 80 the
-  compact lines without a logo. Before, only the Mac's greeting adapted;
+  platform, read again each time it shows: the full layout (the Mac's large
+  logo) only in a spacious window of at least 120 columns and 30 rows, the
+  compact lines with the system's small logo beside them when they fit, the
+  logo above them in narrower windows, and the lines without a logo only as
+  the last resort. Before, only the Mac's greeting adapted;
   Linux, WSL and PowerShell always used the full layout, which ran past
   narrow windows. Written to a file or a pipe, `status` keeps the full
   layout.

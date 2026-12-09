@@ -74,11 +74,16 @@ short startup tip. `status off` / `status on` and `tips off` / `tips on` turn
 them off and on, independently. Your choice is kept across sessions and
 updates. `status` shows the overview at any time, and Ctrl+L clears the screen.
 
-The overview fits the window, on every platform: from 100 columns the full
-layout, from 80 a compact one with your system's small logo, and in narrower
-windows the compact lines without a logo. Windows keeps its small logo in the full layout too, so it stays balanced
-with the information block. The width is read each time, so
-`status` after you resize the window fits the new size. Written to a file or
+The overview fits the window, on every platform. The full layout (on a Mac
+with the large logo) shows only in a spacious window, about a maximized one:
+120 columns and 30 rows. Smaller windows get the compact lines with your
+system's small logo beside them; where they do not fit side by side, the
+logo goes above the lines, and only when even that does not fit do the lines
+show without a logo. How wide the lines are is estimated from your CPU's
+name, without starting any program. Windows keeps its small logo in the full
+layout too, so it stays balanced with the information block. The size is
+read each time, so `status` after you resize the window fits the new size.
+Written to a file or
 a pipe (`status --format json > file`), `status` shows the full layout.
 
 ### Prompt logo

@@ -93,6 +93,55 @@ function global:Get-SscColumns {
     if ($width -gt 0) { $width } else { 80 }
 }
 
+function global:Get-SscRows {
+    # The window's height in rows now, or 24 without a console.
+    $height = try { $Host.UI.RawUI.WindowSize.Height } catch { 0 }
+    if ($height -gt 0) { $height } else { 24 }
+}
+
+function global:Get-SscOverviewLayout([int]$Columns, [int]$Rows, [AllowNull()][string]$Cpu = $null) {
+    # The overview's layout for a window of COLUMNS and ROWS (#109), the same
+    # rule as _ssc_overview_layout in config/zshrc: full only in a spacious
+    # window (120 columns and 30 rows); side, the small logo beside the
+    # compact lines when they fit; top, the logo above them when only the
+    # lines fit and there are rows for both; none as the last resort. The
+    # longest line is at least 46 columns, or the CPU line estimated from
+    # the CPU's name (the registry on Windows, /proc/cpuinfo on Linux), read
+    # without starting a process. CPU, if given, is the name to use instead.
+    $width = 46; $logoWidth = 22; $logoHeight = 11
+    $name = ''
+    $read = $PSBoundParameters.ContainsKey('Cpu')
+    if ($read) { $name = $Cpu }
+    if ($IsMacOS) {
+        $logoWidth = 14; $logoHeight = 7
+    } elseif ($IsLinux) {
+        $id = ''
+        try {
+            foreach ($line in [IO.File]::ReadLines('/etc/os-release')) {
+                if ($line -match '^ID=["'']?([^"'']*)') { $id = $Matches[1]; break }
+            }
+        } catch { }
+        if ($id -eq 'debian') { $logoWidth = 9; $logoHeight = 6 }
+        if (-not $read) { try {
+            foreach ($line in [IO.File]::ReadLines('/proc/cpuinfo')) {
+                if ($line -match '^model name\s*:\s*(.*)$') { $name = $Matches[1]; break }
+            }
+        } catch { } }
+    } else {
+        # Windows 11's small logo; Windows keeps it in every layout.
+        $logoWidth = 16; $logoHeight = 7
+        if (-not $read) { $name = try {
+            [string](Get-ItemProperty -LiteralPath 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -Name ProcessorNameString -ErrorAction Stop).ProcessorNameString
+        } catch { '' } }
+    }
+    $name = "$name".Trim()
+    if ($name -and $name.Length + 22 -gt $width) { $width = $name.Length + 22 }
+    if ($Columns -ge 120 -and $Rows -ge 30) { return 'full' }
+    if ($Columns -ge $logoWidth + 3 + $width) { return 'side' }
+    if ($Columns -ge $width -and $Rows -ge $logoHeight + 14) { return 'top' }
+    'none'
+}
+
 function global:Get-SscColors {
     # The colors of SSC's tips in Zsh (config/tips.zsh): pink, purple and cyan
     # in 256-color shades readable on light and dark backgrounds; descriptions
@@ -161,28 +210,31 @@ $global:SscPromptText = if ($SscPromptFunction) { $SscPromptFunction.ScriptBlock
 Remove-Variable -Name SscPromptFunction -ErrorAction Ignore
 
 function global:Show-SscStatus {
-    # The system overview with the layout SSC's Zsh picks for the window's
-    # width now (_ssc_fastfetch in config/zshrc): the full one from 100
-    # columns, the compact one with a small logo from 80, and the compact
-    # lines without a logo below that. Windows has no layout files: the same
-    # lines through options. Windows keeps its small logo even in the full
-    # layout, so the logo does not dominate the information block. Without a
-    # terminal there is no window to fit: the full layout.
+    # The system overview with the layout for the window's size now
+    # (Get-SscOverviewLayout, as SSC's Zsh picks it): the full one in a
+    # spacious window, otherwise the compact lines with the small logo
+    # beside or above them, or alone. Windows has no layout files: the same
+    # lines through options, and its small logo in every layout, so the logo
+    # does not dominate the information block. Without a terminal there is
+    # no window to fit: the full layout.
     param([switch]$Greeting)
     $fastfetch = Get-SscTool 'fastfetch'
     if (-not $fastfetch) {
         Write-Error 'status: Fastfetch is not installed.'
         return
     }
-    $width = if (Test-SscTerminal) { Get-SscColumns } else { 100 }
+    $layout = if (Test-SscTerminal) { Get-SscOverviewLayout (Get-SscColumns) (Get-SscRows) } else { 'full' }
     $linux = Join-Path $HOME '.config/fastfetch/linux.jsonc'
     $compact = Join-Path $HOME '.config/fastfetch/compact.jsonc'
-    if ($width -lt 100) {
+    if ($layout -ne 'full') {
         $options = if (Test-Path -LiteralPath $compact) { @('--config', $compact) } else {
             @('--config', 'none', '--logo-type', 'small', '--structure', 'title:separator:os:kernel:uptime:shell:cpu:memory:battery')
         }
-        if ($width -lt 80) { $options += @('--logo', 'none') }
-        elseif ($IsMacOS) { $options += @('--logo', 'macos_small') }
+        if ($layout -eq 'none') { $options += @('--logo', 'none') }
+        else {
+            if ($IsMacOS) { $options += @('--logo', 'macos_small') }
+            if ($layout -eq 'top') { $options += @('--logo-position', 'top') }
+        }
     } elseif ($IsMacOS) {
         $options = @('--logo', 'macos')
     } elseif ($IsLinux -and (Test-Path -LiteralPath $linux)) {
