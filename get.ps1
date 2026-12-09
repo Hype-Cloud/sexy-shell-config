@@ -1269,6 +1269,14 @@ param(
             if ($DryRun) { Say "Would remove $preference" }
             else { Remove-Item -LiteralPath $preference -Force -ErrorAction SilentlyContinue }
         }
+        # The update notices' small files (#94), which only the profile uses;
+        # a link in their place is not followed.
+        $updates = Join-Path $stateFolder 'updates'
+        $updatesItem = Get-Item -LiteralPath $updates -Force -ErrorAction SilentlyContinue
+        if ($updatesItem -and $updatesItem.PSIsContainer -and -not ($updatesItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            if ($DryRun) { Say "Would remove $updates" }
+            else { Remove-Item -LiteralPath $updates -Recurse -Force -ErrorAction SilentlyContinue }
+        }
         if (-not $DryRun -and (Test-Path -LiteralPath $folder) -and -not @(Get-ChildItem -LiteralPath $folder -Force).Count) {
             Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
         }

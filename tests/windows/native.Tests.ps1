@@ -962,9 +962,14 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
         Save-SscRecord $record
         New-Item -Path $runOnce -Force | Out-Null
         Set-ItemProperty -Path $runOnce -Name $resumeName -Value 'powershell.exe -Command "pending"'
+        # The profile's update notice files (#94) go with it.
+        $updates = Join-Path $stateFolder 'updates'
+        New-Item -ItemType Directory -Force -Path $updates | Out-Null
+        Set-Content -LiteralPath (Join-Path $updates 'latest') -Value 'v9.9.9'
 
         Restore-WindowsSetup 'powershell'
         $LASTEXITCODE | Should -Be 0
+        Test-Path -LiteralPath $updates | Should -BeFalse
         [IO.File]::ReadAllText($profilePath) | Should -Be "Set-Alias ll Get-ChildItem`r`n"
         Test-Path (Join-Path $terminal 'powershell-7.json') | Should -BeFalse
         Test-Path (Join-Path $terminal 'ubuntu.json') | Should -BeTrue

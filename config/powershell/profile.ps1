@@ -434,6 +434,10 @@ function global:Get-SscCommandRows {
         $rows += , @('ssc update', 'Update SSC''s PowerShell 7 setup to the latest release', '')
         $rows += , @('ssc restore', 'Remove SSC''s PowerShell 7 setup; WSL and Zsh stay', '')
     }
+    if ($unix -or $IsWindows) {
+        $rows += , @('ssc update check', 'Ask GitHub now whether a newer SSC release is out', '')
+        $rows += , @('ssc update notify [on|off]', 'Show or turn off the notice of a new release at startup', '')
+    }
     if ($IsMacOS) { $rows += , @('ssc touch-id [on|off]', 'Use Touch ID for sudo, or stop using it', '') }
     $rows
 }
@@ -682,6 +686,7 @@ $global:SscTipList = @(
     'windows+tool:winget|winget upgrade lists the apps that have updates. winget upgrade --all installs them.'
     'wsl+cmd:ssc|Type ssc shell zsh to open SSC''s Zsh from WSL in this tab. exit comes back here.'
     'unix+tool:zsh+cmd:ssc|Type ssc shell zsh to switch this tab to Zsh. ssc shell pwsh there comes back.'
+    'cmd:ssc|Type ssc update check to see whether a newer SSC release is out. ssc update notify off stops the daily check.'
     'cmd:tips|Type tips to see every SSC shortcut and the keys that work in this PowerShell.'
     'cmd:ssc|Every SSC command also works as ssc COMMAND. Type ssc help to see them all.'
 )
@@ -773,7 +778,16 @@ function global:Show-SscStartup {
     $tip = @(Show-SscStartupTip)
     if ($greeting -and $tip.Count) { '' }
     $tip
-    if ($greeting -or $tip.Count) { '' }
+    # The update notice right below the tip, as in Zsh, and the check for the
+    # next shells; neither in an SSH session (ssc update check still works).
+    $notice = @()
+    if (-not ($env:SSH_CONNECTION -or $env:SSH_CLIENT -or $env:SSH_TTY)) {
+        $notice = @(Show-SscUpdateNotice)
+        if ($notice.Count -and $greeting -and -not $tip.Count) { '' }
+        $notice
+        Start-SscUpdateCheck
+    }
+    if ($greeting -or $tip.Count -or $notice.Count) { '' }
 }
 
 # myip (#94). The local addresses come from .NET's own interface list, as in
@@ -1264,9 +1278,308 @@ function global:Test-SscNewer([string]$A, [string]$B) {
     $false
 }
 
+# Update notices (#94), as SSC's Zsh shows them (#12, config/zshrc). At most
+# once a day an interactive PowerShell asks GitHub, in a separate process
+# that prints nothing, which stable release is the latest; later shells show
+# a short notice while it is newer than this installation. Nothing about this
+# computer is sent, nothing is downloaded or installed, and ssc update notify
+# off stops the requests themselves. Startup only reads small files. On macOS
+# and Linux the files are the ones SSC's Zsh uses (one installation); on
+# Windows a release counts only if it has the Windows installer (get.ps1).
+$global:SscUpdates = Join-Path $SscData 'updates'  # latest, checked, dismissed, notify-off
+$global:SscReleases = 'https://github.com/Hype-Cloud/sexy-shell-config/releases'
+
+function global:Test-SscPresent([string]$Path) {
+    # Whether PATH exists, also as a link to nothing.
+    [IO.File]::Exists($Path) -or [IO.Directory]::Exists($Path) -or [bool][IO.FileInfo]::new($Path).LinkTarget
+}
+
+function global:Get-SscLine([string]$Path) {
+    # A plain file's first line, trimmed, or ''. Never through a link.
+    try {
+        $info = [IO.FileInfo]::new($Path)
+        if (-not $info.Exists -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return '' }
+        $reader = [IO.StreamReader]::new($Path)
+        try { "$($reader.ReadLine())".Trim() } finally { $reader.Dispose() }
+    } catch { '' }
+}
+
+function global:Test-SscStableTag([string]$Version) {
+    # A stable release tag, vMAJOR.MINOR.PATCH: the only kind a check accepts.
+    $Version -cmatch '^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
+}
+
+function global:Test-SscUpdateFolder([switch]$Create) {
+    # Whether the updates folder is safe to read and write: a real folder,
+    # not a link, and on macOS and Linux yours and changeable by nobody else.
+    # With -Create, a missing one is made private first.
+    if ($Create -and -not (Test-SscPresent $SscUpdates)) {
+        try {
+            if ($IsWindows) { [void][IO.Directory]::CreateDirectory($SscUpdates) }
+            else {
+                try { [void][IO.Directory]::CreateDirectory($SscUpdates, [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute) }
+                catch [Management.Automation.RuntimeException] { [void][IO.Directory]::CreateDirectory($SscUpdates); & chmod 700 $SscUpdates }
+            }
+        } catch { }
+    }
+    $item = Get-Item -LiteralPath $SscUpdates -Force -ErrorAction Ignore
+    if (-not $item -or -not $item.PSIsContainer -or $item.LinkType -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    if ($IsWindows) { return $true }
+    $mode = "$($item.UnixMode)"
+    $mode.Length -eq 10 -and $mode[5] -ne 'w' -and $mode[8] -ne 'w' -and "$($item.User)" -eq [Environment]::UserName
+}
+
+function global:Get-SscUpdateFailures {
+    # Failed checks in a row: 0 to 99, and 0 for anything unreadable.
+    $text = Get-SscLine (Join-Path $SscUpdates 'checked')
+    if ($text -match '^[0-9]{1,2}$') { [int]$text } else { 0 }
+}
+
+function global:Test-SscUpdateStale {
+    # Whether notices are on and the last check is 24 hours old, or older
+    # after failures (48, 96, then 168 hours). Anything in the way of the
+    # record (a folder or a link) stops automatic checks.
+    if (Test-SscPresent (Join-Path $SscUpdates 'notify-off')) { return $false }
+    $stamp = [IO.FileInfo]::new((Join-Path $SscUpdates 'checked'))
+    if ($stamp.LinkTarget -or [IO.Directory]::Exists($stamp.FullName)) { return $false }
+    if (-not $stamp.Exists) { return $true }
+    $failures = Get-SscUpdateFailures
+    $hours = if ($failures -lt 1) { 24 } elseif ($failures -ge 3) { 168 } else { 24 -shl $failures }
+    $stamp.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-$hours)
+}
+
+function global:Write-SscUpdateFile([string]$Name, [string]$Text) {
+    # One small file of the updates folder, replaced in one step: a reader
+    # sees the old or the new text. The text goes into a new file with a
+    # unique name (never through an existing file or link) that then
+    # replaces the old one; a folder in the way stays.
+    $path = Join-Path $SscUpdates $Name
+    if ([IO.Directory]::Exists($path)) { return $false }
+    $temp = Join-Path $SscUpdates ".$Name.$([IO.Path]::GetRandomFileName())"
+    try {
+        $stream = [IO.FileStream]::new($temp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+        try { $bytes = [Text.Encoding]::UTF8.GetBytes("$Text`n"); $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+        [IO.File]::Move($temp, $path, $true)
+        $true
+    } catch {
+        Remove-Item -LiteralPath $temp -Force -ErrorAction Ignore
+        $false
+    }
+}
+
+function global:Get-SscLatestRelease {
+    # Asks GitHub for the latest stable release: @{ Tag } (with Incompatible
+    # on Windows when it has no get.ps1), or @{ Error } with why not.
+    # GitHub's latest-release address leaves out drafts and pre-releases and
+    # redirects to the release's tag; redirects are not followed, nothing
+    # else is sent or downloaded, and only a valid stable tag is accepted.
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $client = [Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(10)
+    $ask = {
+        param([string]$Url)
+        $response = $client.GetAsync($Url, [Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+        try {
+            $location = $response.Headers.Location
+            if ($location -and -not $location.IsAbsoluteUri) { $location = [Uri]::new([Uri]$Url, $location) }
+            @{ Code = [int]$response.StatusCode; Location = "$location" }
+        } finally { $response.Dispose() }
+    }
+    try {
+        $answer = & $ask "$SscReleases/latest"
+        $tag = if ($answer.Location.StartsWith("$SscReleases/tag/", [StringComparison]::Ordinal)) { $answer.Location.Substring("$SscReleases/tag/".Length) } else { '' }
+        if ($answer.Code -ge 300 -and $answer.Code -lt 400 -and (Test-SscStableTag $tag)) {
+            if ($IsWindows) {
+                # An older release may have only get.sh: no update for Windows.
+                $asset = & $ask "$SscReleases/download/$tag/get.ps1"
+                if ($asset.Code -eq 404) { return @{ Tag = $tag; Incompatible = $true } }
+                if ($asset.Code -ge 400) { return @{ Error = "GitHub did not answer as expected (HTTP $($asset.Code))." } }
+            }
+            return @{ Tag = $tag }
+        }
+        switch ($answer.Code) {
+            { $_ -in 403, 429 } { return @{ Error = 'GitHub is limiting requests from this network right now. Try again later.' } }
+            404 { return @{ Error = 'GitHub lists no SSC release.' } }
+            default { return @{ Error = "GitHub's answer did not name a valid SSC release (HTTP $($answer.Code))." } }
+        }
+    } catch {
+        @{ Error = 'Could not reach GitHub. Check your internet connection and try again.' }
+    } finally { $client.Dispose() }
+}
+
+function global:Invoke-SscUpdateCheckAuto {
+    # The automatic check: quiet, at most one at a time (a lock left by a
+    # check that ended early expires after 10 minutes). Runs in its own
+    # process (Start-SscUpdateCheck).
+    if (-not (Test-SscUpdateFolder -Create)) { return }
+    $lock = Join-Path $SscUpdates 'lock'
+    try { [void](New-Item -ItemType Directory -Path $lock -ErrorAction Stop) } catch {
+        $old = [IO.DirectoryInfo]::new($lock)
+        if (-not $old.Exists -or $old.LinkTarget -or $old.LastWriteTimeUtc -gt [DateTime]::UtcNow.AddMinutes(-10)) { return }
+        try { $old.Delete(); [void](New-Item -ItemType Directory -Path $lock -ErrorAction Stop) } catch { return }
+    }
+    try {
+        # Checked by another shell, or notices turned off, in the meantime.
+        if (-not (Test-SscUpdateStale)) { return }
+        $failures = Get-SscUpdateFailures
+        $latest = Get-SscLatestRelease
+        if ($latest.Tag) {
+            if (-not $latest.Incompatible) { [void](Write-SscUpdateFile 'latest' $latest.Tag) }
+            [void](Write-SscUpdateFile 'checked' 0)
+        } else {
+            [void](Write-SscUpdateFile 'checked' ([Math]::Min($failures + 1, 99)))
+        }
+    } finally { Remove-Item -LiteralPath $lock -Force -ErrorAction Ignore }
+}
+
+function global:Start-SscBackground([string]$Command) {
+    # Runs COMMAND in a separate PowerShell without a profile, without a
+    # window and with nothing shown: this one does not wait for it.
+    try {
+        $path = [Environment]::ProcessPath
+        if (-not $path -or [IO.Path]::GetFileNameWithoutExtension($path) -ne 'pwsh') { $path = (Get-Process -Id $PID).Path }
+        $start = [Diagnostics.ProcessStartInfo]::new($path)
+        foreach ($argument in '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', $Command) { $start.ArgumentList.Add($argument) }
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardInput = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $process = [Diagnostics.Process]::Start($start)
+        $process.StandardInput.Close()
+        $process.Dispose()
+    } catch { }
+}
+
+function global:Start-SscUpdateCheck {
+    # The check for the next shells, when one is due and the installed
+    # release is known (an installation from a checkout has nothing to compare).
+    if (-not (Get-SscInstalledVersion) -or -not (Test-SscUpdateStale)) { return }
+    if ((Test-SscPresent $SscUpdates) -and -not (Test-SscUpdateFolder)) { return }
+    $text = "`$ErrorActionPreference = 'SilentlyContinue'`n`$SscUpdates = '$($SscUpdates.Replace("'", "''"))'`n`$SscReleases = '$SscReleases'`n"
+    foreach ($name in 'Test-SscPresent', 'Get-SscLine', 'Test-SscStableTag', 'Test-SscUpdateFolder', 'Get-SscUpdateFailures',
+        'Test-SscUpdateStale', 'Write-SscUpdateFile', 'Get-SscLatestRelease', 'Invoke-SscUpdateCheckAuto') {
+        $text += "function $name {`n$((Get-Item -LiteralPath "Function:$name").ScriptBlock)`n}`n"
+    }
+    Start-SscBackground ($text + 'try { Invoke-SscUpdateCheckAuto } catch { }')
+}
+
+function global:Get-SscUpdateAvailable {
+    # The release a notice is for, or '' when there is none.
+    if (-not (Test-SscUpdateFolder)) { return '' }
+    $installed = Get-SscInstalledVersion
+    $latest = Get-SscLine (Join-Path $SscUpdates 'latest')
+    if ($installed -and (Test-SscStableTag $latest) -and (Test-SscNewer $latest $installed)) { $latest } else { '' }
+}
+
+function global:Show-SscUpdateNotice {
+    # The startup notice: one line, the commands below it, as in Zsh.
+    $global:SscUpdateShown = ''
+    if (Test-SscPresent (Join-Path $SscUpdates 'notify-off')) { return }
+    $latest = Get-SscUpdateAvailable
+    if (-not $latest -or (Get-SscLine (Join-Path $SscUpdates 'dismissed')) -ceq $latest) { return }
+    $global:SscUpdateShown = $latest  # What ssc update dismiss dismisses in this shell.
+    $c = Get-SscColors
+    $d, $n, $t, $r = $c.dim, $c.name, $c.tip, $c.reset
+    $dot = [char]0x00B7
+    "$t$([char]0x2191) SSC $latest is available$r"
+    $actions = 'ssc update', 'ssc update dismiss', 'ssc update notify off'
+    $labeled = "Update: $($actions[0]) $dot Skip this version: $($actions[1]) $dot Turn off: $($actions[2])"
+    $width = Get-SscColumns
+    if ($width -ge $labeled.Length + 3) {
+        "   ${d}Update:$r $n$($actions[0])$r $d$dot Skip this version:$r $n$($actions[1])$r $d$dot Turn off:$r $n$($actions[2])$r"
+    } elseif ($width -ge ($actions -join " $dot ").Length + 3) {
+        "   $n$($actions[0])$r $d$dot$r $n$($actions[1])$r $d$dot$r $n$($actions[2])$r"
+    } else {
+        foreach ($action in $actions) { "   $n$action$r" }
+    }
+}
+
+function global:Invoke-SscUpdateCommand([string[]]$Arguments) {
+    # ssc update check | dismiss | notify [on|off]
+    $folder = $SscUpdates.Replace($HOME, '~')
+    $global:LASTEXITCODE = 0
+    switch -CaseSensitive ("$($Arguments[0])/$($Arguments.Count)") {
+        'check/1' {
+            $installed = Get-SscInstalledVersion
+            $latest = Get-SscLatestRelease
+            if ($latest.Error) {
+                Write-Error "SSC update check: $($latest.Error)"
+                $global:LASTEXITCODE = 1
+                return
+            }
+            # Saved for the notice like an automatic check; files are replaced
+            # whole, so this and a background check at the same time cannot mix.
+            $saved = (Test-SscUpdateFolder -Create) -and ($latest.Incompatible -or (Write-SscUpdateFile 'latest' $latest.Tag)) -and (Write-SscUpdateFile 'checked' 0)
+            $tag = $latest.Tag
+            if ($latest.Incompatible) {
+                "The latest SSC release, $tag, has no Windows installer (get.ps1), so there is no update for PowerShell on Windows."
+            } elseif (-not $installed) {
+                "The latest SSC release is $tag. This installation's version is unknown (installed from a folder, not a release)."
+            } elseif (Test-SscNewer $tag $installed) {
+                "SSC $tag is available; you have $installed. To update, run: ssc update"
+            } elseif (Test-SscNewer $installed $tag) {
+                "SSC $installed is newer than the latest release, $tag. There is nothing to update."
+            } else {
+                "SSC $installed is up to date."
+            }
+            if (-not $saved) { Write-Warning "SSC could not save this in ${folder}: it must be a folder of yours that nobody else can change." }
+        }
+        'dismiss/1' {
+            # The release this shell's notice showed, even if a check has
+            # saved a newer one since; otherwise the one a notice would show now.
+            $latest = Get-Variable -Name SscUpdateShown -Scope Global -ValueOnly -ErrorAction Ignore
+            if (-not $latest) { $latest = Get-SscUpdateAvailable }
+            if (-not $latest) { 'There is no SSC update to dismiss.'; return }
+            if (-not ((Test-SscUpdateFolder -Create) -and (Write-SscUpdateFile 'dismissed' $latest))) {
+                Write-Error "SSC could not save this in ${folder}: it must be a folder of yours that nobody else can change."
+                $global:LASTEXITCODE = 1
+                return
+            }
+            "SSC $latest is no longer shown at startup. A newer release will be. To update anyway, run: ssc update"
+        }
+        'notify/1' {
+            if (Test-SscPresent (Join-Path $SscUpdates 'notify-off')) { 'Update notices are off. Turn them on with: ssc update notify on' }
+            else { 'Update notices are on: SSC asks GitHub for the latest release at most once a day. Turn them off with: ssc update notify off' }
+        }
+        'notify/2' {
+            $off = Join-Path $SscUpdates 'notify-off'
+            if ($Arguments[1] -ceq 'off') {
+                if (-not ((Test-SscUpdateFolder -Create) -and (Write-SscUpdateFile 'notify-off' 'off'))) {
+                    Write-Error "SSC could not save this in ${folder}: it must be a folder of yours that nobody else can change."
+                    $global:LASTEXITCODE = 1
+                    return
+                }
+                'Update notices are off, and SSC no longer asks GitHub for new releases by itself. Check by hand with: ssc update check'
+            } elseif ($Arguments[1] -ceq 'on') {
+                Remove-Item -LiteralPath $off -Force -ErrorAction Ignore
+                if (Test-SscPresent $off) {
+                    Write-Error "SSC could not turn update notices on: remove $($off.Replace($HOME, '~')) yourself."
+                    $global:LASTEXITCODE = 1
+                    return
+                }
+                'Update notices are on. SSC asks GitHub for the latest release at most once a day.'
+            } else {
+                Write-Error 'Usage: ssc update notify [on|off]'
+                $global:LASTEXITCODE = 2
+            }
+        }
+        default {
+            Write-Error 'Usage: ssc update, ssc update check, ssc update dismiss, or ssc update notify [on|off]'
+            $global:LASTEXITCODE = 2
+        }
+    }
+}
+
 function global:Invoke-SscUpdate {
     # ssc update: the latest release's get.sh, as in Zsh; with options, the
     # installer copy changes only those settings.
+    # The update notice's commands, here as in Zsh (#94).
+    if ($args.Count -and $args[0] -cin 'check', 'dismiss', 'notify') {
+        Invoke-SscUpdateCommand -Arguments ([string[]]$args)
+        return
+    }
     if ($IsWindows) {
         # The latest release's get.ps1 for the PowerShell 7 part; Zsh in WSL
         # is updated with ssc update in Zsh, as on Linux.
@@ -1283,10 +1596,6 @@ function global:Invoke-SscUpdate {
         }
         & ([scriptblock]::Create($installer.Text)) -PowerShell
         if ($LASTEXITCODE -eq 0) { 'Open a new tab or type ssc reload to load the update. To update Zsh in WSL, run ssc update there.' }
-        return
-    }
-    if ($args.Count -and $args[0] -in 'check', 'dismiss', 'notify') {
-        Write-Error "ssc update $($args[0]) belongs to SSC's Zsh update notice: run it in Zsh."
         return
     }
     $installer = Get-SscInstaller

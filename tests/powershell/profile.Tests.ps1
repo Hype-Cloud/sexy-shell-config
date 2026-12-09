@@ -1437,3 +1437,228 @@ Describe 'Prompt theme rendered by Oh My Posh' -Skip:(-not (Get-Command oh-my-po
         $prompt.TrimEnd().Length | Should -BeLessOrEqual (22 + 8 * [int]$Elevated)
     }
 }
+
+Describe 'Update notices in PowerShell (#94, as in Zsh, #12)' {
+    BeforeAll {
+        # Run after the profile: a known installed release, GitHub answered by
+        # a stand-in, and no process started (each is recorded instead).
+        $script:Fake = @'
+Set-Content -LiteralPath (Join-Path $SscData 'version') -Value 'v1.2.0'
+$global:SscAsked = 0
+$global:SscAnswer = @{ Tag = 'v1.3.0' }
+function global:Get-SscLatestRelease { $global:SscAsked++; $global:SscAnswer }
+$global:SscStarted = @()
+function global:Start-SscBackground([string]$Command) { $global:SscStarted += $Command }
+function global:Get-SscColumns { 120 }
+'@
+    }
+
+    It 'shows a newer stable release once, with the three commands, until dismissed' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After ($Fake + @'
+$SscTestResult.None = @(Show-SscUpdateNotice).Count
+New-Item -ItemType Directory -Force -Path $SscUpdates | Out-Null
+if (-not $IsWindows) { & chmod 700 $SscUpdates }
+Set-Content -LiteralPath (Join-Path $SscUpdates 'latest') -Value 'v1.3.0'
+$SscTestResult.Notice = @(Show-SscUpdateNotice)
+$SscTestResult.Shown = $SscUpdateShown
+function global:Get-SscColumns { 50 }
+$SscTestResult.Narrow = @(Show-SscUpdateNotice)
+function global:Get-SscColumns { 30 }
+$SscTestResult.Narrowest = @(Show-SscUpdateNotice)
+# A check saves a newer release meanwhile: dismiss still means the one shown.
+Set-Content -LiteralPath (Join-Path $SscUpdates 'latest') -Value 'v1.4.0'
+$SscTestResult.Dismiss = @(ssc update dismiss)
+$SscTestResult.Dismissed = Get-Content -LiteralPath (Join-Path $SscUpdates 'dismissed')
+$SscTestResult.Newer = @(Show-SscUpdateNotice)[0]
+Set-Content -LiteralPath (Join-Path $SscUpdates 'dismissed') -Value 'v1.4.0'
+$SscTestResult.AfterDismiss = @(Show-SscUpdateNotice).Count
+foreach ($latest in 'v1.2.0', 'v1.1.0', 'v1.5.0-beta.1', 'garbage') {
+    Set-Content -LiteralPath (Join-Path $SscUpdates 'latest') -Value $latest
+    $SscTestResult["Latest $latest"] = @(Show-SscUpdateNotice).Count
+}
+# A test build of a newer version is never offered an older stable release.
+Set-Content -LiteralPath (Join-Path $SscData 'version') -Value 'v1.3.0-beta.2'
+Set-Content -LiteralPath (Join-Path $SscUpdates 'latest') -Value 'v1.2.9'
+$SscTestResult.Beta = @(Show-SscUpdateNotice).Count
+Set-Content -LiteralPath (Join-Path $SscUpdates 'latest') -Value 'v1.3.0'
+$SscTestResult.BetaRelease = @(Show-SscUpdateNotice)[0]
+'@)
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.None | Should -Be 0
+        $dot = [char]0x00B7
+        @($run.Result.Notice) | Should -Be @("$([char]0x2191) SSC v1.3.0 is available",
+            "   Update: ssc update $dot Skip this version: ssc update dismiss $dot Turn off: ssc update notify off")
+        $run.Result.Shown | Should -Be 'v1.3.0'
+        @($run.Result.Narrow)[1] | Should -Be "   ssc update $dot ssc update dismiss $dot ssc update notify off"
+        @($run.Result.Narrowest) | Should -Be @("$([char]0x2191) SSC v1.3.0 is available", '   ssc update', '   ssc update dismiss', '   ssc update notify off')
+        @($run.Result.Dismiss) | Should -Be @('SSC v1.3.0 is no longer shown at startup. A newer release will be. To update anyway, run: ssc update')
+        $run.Result.Dismissed | Should -Be 'v1.3.0'
+        $run.Result.Newer | Should -Be "$([char]0x2191) SSC v1.4.0 is available"
+        $run.Result.AfterDismiss | Should -Be 0
+        foreach ($latest in 'v1.2.0', 'v1.1.0', 'v1.5.0-beta.1', 'garbage') { $run.Result."Latest $latest" | Should -Be 0 }
+        $run.Result.Beta | Should -Be 0
+        $run.Result.BetaRelease | Should -Be "$([char]0x2191) SSC v1.3.0 is available"
+    }
+
+    It 'checks in the background at most once a day, backs off after failures and saves only stable releases' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After ($Fake + @'
+$updates = $SscUpdates
+Invoke-SscUpdateCheckAuto
+$SscTestResult.Latest = Get-Content -LiteralPath (Join-Path $updates 'latest')
+$SscTestResult.Checked = Get-Content -LiteralPath (Join-Path $updates 'checked')
+$SscTestResult.Private = if ($IsWindows) { 'ok' } else { "$((Get-Item -LiteralPath $updates).UnixMode)" }
+Invoke-SscUpdateCheckAuto
+$SscTestResult.AskedOnce = $SscAsked
+# Failures in a row: 1, then 2; each waits longer (48 hours after two).
+$global:SscAnswer = @{ Error = 'Could not reach GitHub.' }
+(Get-Item -LiteralPath (Join-Path $updates 'checked')).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-25)
+Invoke-SscUpdateCheckAuto
+Invoke-SscUpdateCheckAuto
+$SscTestResult.Failed = Get-Content -LiteralPath (Join-Path $updates 'checked')
+(Get-Item -LiteralPath (Join-Path $updates 'checked')).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-30)
+$SscTestResult.DueAfterOneFailure = Test-SscUpdateStale
+(Get-Item -LiteralPath (Join-Path $updates 'checked')).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-49)
+$SscTestResult.DueLater = Test-SscUpdateStale
+# Another check holds the lock: none starts; a lock older than 10 minutes is taken over.
+$asked = $SscAsked
+New-Item -ItemType Directory -Path (Join-Path $updates 'lock') | Out-Null
+Invoke-SscUpdateCheckAuto
+$SscTestResult.Locked = $SscAsked - $asked
+(Get-Item -LiteralPath (Join-Path $updates 'lock')).LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(-11)
+$global:SscAnswer = @{ Tag = 'v1.4.0'; Incompatible = $true }
+Invoke-SscUpdateCheckAuto
+$SscTestResult.Stale = $SscAsked - $asked
+$SscTestResult.LockGone = -not (Test-Path -LiteralPath (Join-Path $updates 'lock'))
+# A release without the Windows installer is no update: latest stays.
+$SscTestResult.Incompatible = Get-Content -LiteralPath (Join-Path $updates 'latest')
+$SscTestResult.Reset = Get-Content -LiteralPath (Join-Path $updates 'checked')
+$SscTestResult.Leftovers = @(Get-ChildItem -LiteralPath $updates -Force -Name | Where-Object { $_ -like '.*' }).Count
+'@)
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Latest | Should -Be 'v1.3.0'
+        $run.Result.Checked | Should -Be '0'
+        $run.Result.Private | Should -BeIn @('ok', 'drwx------')
+        $run.Result.AskedOnce | Should -Be 1
+        $run.Result.Failed | Should -Be '1'
+        $run.Result.DueAfterOneFailure | Should -BeFalse
+        $run.Result.DueLater | Should -BeTrue
+        $run.Result.Locked | Should -Be 0
+        $run.Result.Stale | Should -Be 1
+        $run.Result.LockGone | Should -BeTrue
+        $run.Result.Incompatible | Should -Be 'v1.3.0'
+        $run.Result.Reset | Should -Be '0'
+        $run.Result.Leftovers | Should -Be 0
+    }
+
+    It 'starts the check from an interactive start only, never with notices off, over SSH or without a known release' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After ($Fake + @'
+function global:Test-SscTerminal { $true }
+$SscTestResult.First = @(Show-SscStartup).Count
+$SscTestResult.Started = $SscStarted.Count
+# The command it runs parses, loads no profile and defines only the check.
+$errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseInput($SscStarted[0], [ref]$null, [ref]$errors)
+$SscTestResult.ParseErrors = @($errors).Count
+$SscTestResult.Defined = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $false) | ForEach-Object Name)
+$global:SscStarted = @()
+$SscTestResult.Off = @(ssc update notify off)
+Show-SscStartup | Out-Null
+$SscTestResult.StartedOff = $SscStarted.Count
+$SscTestResult.Status = @(ssc update notify)
+$SscTestResult.On = @(ssc update notify on)
+$env:SSH_CONNECTION = '192.0.2.1 22 192.0.2.2 22'
+Show-SscStartup | Out-Null
+$SscTestResult.StartedSsh = $SscStarted.Count
+$env:SSH_CONNECTION = $null
+Remove-Item -LiteralPath (Join-Path $SscData 'version')
+Show-SscStartup | Out-Null
+$SscTestResult.StartedUnknown = $SscStarted.Count
+'@)
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Started | Should -Be 1
+        $run.Result.ParseErrors | Should -Be 0
+        @($run.Result.Defined) | Should -Be @('Test-SscPresent', 'Get-SscLine', 'Test-SscStableTag', 'Test-SscUpdateFolder', 'Get-SscUpdateFailures',
+            'Test-SscUpdateStale', 'Write-SscUpdateFile', 'Get-SscLatestRelease', 'Invoke-SscUpdateCheckAuto')
+        @($run.Result.Off) | Should -Be @('Update notices are off, and SSC no longer asks GitHub for new releases by itself. Check by hand with: ssc update check')
+        $run.Result.StartedOff | Should -Be 0
+        @($run.Result.Status) | Should -Be @('Update notices are off. Turn them on with: ssc update notify on')
+        @($run.Result.On) | Should -Be @('Update notices are on. SSC asks GitHub for the latest release at most once a day.')
+        $run.Result.StartedSsh | Should -Be 0
+        $run.Result.StartedUnknown | Should -Be 0
+    }
+
+    It 'shows the notice below the tip at startup, and none over SSH' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After ($Fake + @'
+function global:Test-SscTerminal { $true }
+function global:Show-SscStartupTip { 'TIP' }
+New-Item -ItemType Directory -Force -Path $SscUpdates | Out-Null
+if (-not $IsWindows) { & chmod 700 $SscUpdates }
+Set-Content -LiteralPath (Join-Path $SscUpdates 'latest') -Value 'v1.3.0'
+Set-Content -LiteralPath (Join-Path $SscUpdates 'checked') -Value '0'
+$SscTestResult.Startup = @(Show-SscStartup)
+$env:SSH_TTY = '/dev/pts/1'
+$SscTestResult.Ssh = @(Show-SscStartup)
+'@)
+        $run.Errors | Should -BeNullOrEmpty
+        @($run.Result.Startup)[0..1] | Should -Be @('TIP', "$([char]0x2191) SSC v1.3.0 is available")
+        @($run.Result.Startup)[-1] | Should -Be ''
+        @($run.Result.Ssh) | Should -Be @('TIP', '')
+    }
+
+    It 'ssc update check says what GitHub has, and saves it for the notice' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After ($Fake + @'
+$SscTestResult.Newer = @(ssc update check)
+$SscTestResult.Saved = Get-Content -LiteralPath (Join-Path $SscUpdates 'latest')
+$global:SscAnswer = @{ Tag = 'v1.2.0' }
+$SscTestResult.Same = @(ssc update check)
+$global:SscAnswer = @{ Tag = 'v1.1.0' }
+$SscTestResult.Older = @(ssc update check)
+$global:SscAnswer = @{ Tag = 'v1.4.0'; Incompatible = $true }
+$SscTestResult.Incompatible = @(ssc update check)
+$SscTestResult.Kept = Get-Content -LiteralPath (Join-Path $SscUpdates 'latest')
+$global:SscAnswer = @{ Error = 'GitHub is limiting requests from this network right now. Try again later.' }
+$SscTestResult.Failed = try { ssc update check; 'no error' } catch { "$_" }
+$SscTestResult.Usage = try { ssc update notify maybe; 'no error' } catch { "$_" }
+'@)
+        $run.Result.Newer | Should -Be 'SSC v1.3.0 is available; you have v1.2.0. To update, run: ssc update'
+        $run.Result.Saved | Should -Be 'v1.3.0'
+        $run.Result.Same | Should -Be 'SSC v1.2.0 is up to date.'
+        $run.Result.Older | Should -Be 'SSC v1.2.0 is newer than the latest release, v1.1.0. There is nothing to update.'
+        $run.Result.Incompatible | Should -Be 'The latest SSC release, v1.4.0, has no Windows installer (get.ps1), so there is no update for PowerShell on Windows.'
+        $run.Result.Kept | Should -Be 'v1.3.0'
+        $run.Result.Failed | Should -Be 'SSC update check: GitHub is limiting requests from this network right now. Try again later.'
+        $run.Result.Usage | Should -Be 'Usage: ssc update notify [on|off]'
+    }
+
+    It 'leaves a folder that others can change, or a link, alone (macOS and Linux)' -Skip:$IsWindows {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After ($Fake + @'
+New-Item -ItemType Directory -Force -Path $SscUpdates | Out-Null
+& chmod 777 $SscUpdates
+$SscTestResult.Open = Test-SscUpdateFolder
+Set-Content -LiteralPath (Join-Path $SscUpdates 'latest') -Value 'v1.3.0'
+$SscTestResult.Notice = @(Show-SscUpdateNotice).Count
+Invoke-SscUpdateCheckAuto
+$SscTestResult.Asked = $SscAsked
+Remove-Item -LiteralPath $SscUpdates -Recurse -Force
+$target = Join-Path $HOME 'elsewhere'
+New-Item -ItemType Directory -Path $target | Out-Null
+& chmod 700 $target
+New-Item -ItemType SymbolicLink -Path $SscUpdates -Target $target | Out-Null
+$SscTestResult.Link = Test-SscUpdateFolder
+Invoke-SscUpdateCheckAuto
+$SscTestResult.AskedLink = $SscAsked
+'@)
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Open | Should -BeFalse
+        $run.Result.Notice | Should -Be 0
+        $run.Result.Asked | Should -Be 0
+        $run.Result.Link | Should -BeFalse
+        $run.Result.AskedLink | Should -Be 0
+    }
+}

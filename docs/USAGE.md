@@ -109,8 +109,9 @@ Powerlevel10k colors and separators stay yours. This preference is Zsh-only.
 
 ### Update notices
 
-When a newer SSC release is out, the startup screen shows one more line below
-the tip, with the commands that act on it:
+When a newer SSC release is out, the startup screen of Zsh and of PowerShell 7
+(new in v1.2.0 for PowerShell, #94) shows one more line below the tip, with
+the commands that act on it:
 
 ```text
 ↑ SSC v1.3.0 is available
@@ -150,6 +151,15 @@ the tip, with the commands that act on it:
   SSH sessions and installations from a folder (with `./install.sh`, which
   have no release version) never check by themselves and never show a
   notice. `ssc update check` works everywhere.
+- **PowerShell 7** shows the same notice and offers the same commands. On
+  macOS and Linux it shares `~/.local/share/ssc/updates` with Zsh, so a
+  dismissed release or `notify off` applies to both. On Windows the folder is
+  `%LOCALAPPDATA%\Sexy Shell Config\updates`, separate from Zsh in WSL, and
+  a release is offered only if it has the Windows installer (`get.ps1`): the
+  check then also asks GitHub whether that file exists, without downloading
+  it. The check runs in a separate, windowless PowerShell process that
+  startup does not wait for. `get.ps1 -Restore` removes the Windows folder
+  with the profile.
 
 ### Touch ID for sudo (macOS)
 
@@ -422,5 +432,6 @@ Update notices are the only requests SSC makes by itself: at most once a day,
 a request to github.com for the address of SSC's latest release
 ([details](#update-notices)). It carries no SSC identifier, installed
 version, system or architecture information and no curl settings of yours;
-like any web request, it shows GitHub your IP address and that curl made it.
-`ssc update notify off` stops it.
+like any web request, it shows GitHub your IP address and that curl made it
+(in PowerShell, .NET; on Windows, a second request asks whether the
+release has `get.ps1`). `ssc update notify off` stops it.

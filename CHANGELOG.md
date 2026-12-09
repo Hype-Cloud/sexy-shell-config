@@ -324,6 +324,12 @@ without being asked, and nothing about you or your computer is sent.
   are quiet and back off; turning notices off stops the requests. Scripts,
   non-interactive shells, SSH sessions and installations from a folder never
   check by themselves.
+- PowerShell 7 shows the same notice and has the same `ssc update check`,
+  `dismiss` and `notify on|off` commands (#94). On macOS and Linux it shares
+  its settings with Zsh. On Windows it offers only a release that has the
+  Windows installer, runs the check in a separate background process and
+  keeps its files in `%LOCALAPPDATA%\Sexy Shell Config\updates`, which
+  `get.ps1 -Restore` removes.
 
 ### Keep your aliases (#10)
 
