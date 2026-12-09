@@ -1,0 +1,216 @@
+Command under test:
+
+    ${1+'}; irm BASE/NAME.ps1 | iex #'}; bash -c "$(curl -fsSL BASE/NAME.sh)"
+
+bash on PATH: C:\Program Files\Git\bin\bash.exe
+Windows: Microsoft Windows NT 10.0.26100.0, AMD64
+
+## powershell 5.1 / detect: status=True shell-alive=True
+    SSC universal command PoC (nothing is installed)
+      shell:        PowerShell 5.1.26100.33822 (Desktop)
+      system:       Windows 10.0.26100.0
+      architecture: X64
+      installer:    https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.ps1
+    status=True
+    ALIVE-42
+
+## powershell 5.1 / ask-yes: status=True shell-alive=True
+    answered yes
+    status=True
+    ALIVE-42
+
+## powershell 5.1 / ask-no: status=False shell-alive=True
+    status=False
+    ALIVE-42
+    answered no
+    At line:8 char:63
+    + ... r -eq 'y') { Write-Host 'answered yes' } else { throw 'answered no' }
+    +                                                     ~~~~~~~~~~~~~~~~~~~
+        + CategoryInfo          : OperationStopped: (answered no:String) [], RuntimeException
+        + FullyQualifiedErrorId : answered no
+
+## powershell 5.1 / ask-eof: status=? shell-alive=False
+    answered no
+    At line:8 char:63
+    + ... r -eq 'y') { Write-Host 'answered yes' } else { throw 'answered no' }
+    +                                                     ~~~~~~~~~~~~~~~~~~~
+        + CategoryInfo          : OperationStopped: (answered no:String) [], RuntimeException
+        + FullyQualifiedErrorId : answered no
+
+## powershell 5.1 / missing: status=False shell-alive=True
+    status=False
+    ALIVE-42
+    irm : 
+            Error response
+            Error response
+            Error code: 404
+            Message: File not found.
+            Error code explanation: 404 - Nothing matches the given URI.
+    At line:1 char:9
+    + ${1+'}; irm http://127.0.0.1:8765/missing.ps1 | iex #'}; bash -c "$(c ...
+    +         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        + CategoryInfo          : InvalidOperation: (System.Net.HttpWebRequest:HttpWebRequest) [Invoke-RestMethod], WebExc 
+       eption
+        + FullyQualifiedErrorId : WebCmdletWebResponseException,Microsoft.PowerShell.Commands.InvokeRestMethodCommand
+
+## powershell 5.1 / cut: status=False shell-alive=True
+    status=False
+    ALIVE-42
+    irm : Unable to read data from the transport connection: The connection was closed.
+    At line:1 char:9
+    + ${1+'}; irm http://127.0.0.1:8765/cut/ask.ps1 | iex #'}; bash -c "$(c ...
+    +         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        + CategoryInfo          : NotSpecified: (:) [Invoke-RestMethod], IOException
+        + FullyQualifiedErrorId : System.IO.IOException,Microsoft.PowerShell.Commands.InvokeRestMethodCommand
+
+## powershell 5.1 strict / detect: status=True shell-alive=True
+    SSC universal command PoC (nothing is installed)
+      shell:        PowerShell 5.1.26100.33822 (Desktop)
+      system:       Windows 10.0.26100.0
+      architecture: X64
+      installer:    https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.ps1
+    status=True
+    ALIVE-42
+    The variable '$1+'' cannot be retrieved because it has not been set.
+    At line:1 char:1
+    + ${1+'}; irm http://127.0.0.1:8765/detect.ps1 | iex #'}; bash -c "$(cu ...
+    + ~~~~~~
+        + CategoryInfo          : InvalidOperation: (1+':String) [], RuntimeException
+        + FullyQualifiedErrorId : VariableIsUndefined
+
+## powershell 5.1 strict / ask-yes: status=True shell-alive=True
+    answered yes
+    status=True
+    ALIVE-42
+    The variable '$1+'' cannot be retrieved because it has not been set.
+    At line:1 char:1
+    + ${1+'}; irm http://127.0.0.1:8765/ask.ps1 | iex #'}; bash -c "$(curl  ...
+    + ~~~~~~
+        + CategoryInfo          : InvalidOperation: (1+':String) [], RuntimeException
+        + FullyQualifiedErrorId : VariableIsUndefined
+
+## powershell 5.1 strict / ask-no: status=False shell-alive=True
+    status=False
+    ALIVE-42
+    The variable '$1+'' cannot be retrieved because it has not been set.
+    At line:1 char:1
+    + ${1+'}; irm http://127.0.0.1:8765/ask.ps1 | iex #'}; bash -c "$(curl  ...
+    + ~~~~~~
+        + CategoryInfo          : InvalidOperation: (1+':String) [], RuntimeException
+        + FullyQualifiedErrorId : VariableIsUndefined
+    answered no
+    At line:8 char:63
+    + ... r -eq 'y') { Write-Host 'answered yes' } else { throw 'answered no' }
+    +                                                     ~~~~~~~~~~~~~~~~~~~
+        + CategoryInfo          : OperationStopped: (answered no:String) [], RuntimeException
+        + FullyQualifiedErrorId : answered no
+
+## powershell 5.1 strict / ask-eof: status=? shell-alive=False
+    The variable '$1+'' cannot be retrieved because it has not been set.
+    At line:1 char:1
+    + ${1+'}; irm http://127.0.0.1:8765/ask.ps1 | iex #'}; bash -c "$(curl  ...
+    + ~~~~~~
+        + CategoryInfo          : InvalidOperation: (1+':String) [], RuntimeException
+        + FullyQualifiedErrorId : VariableIsUndefined
+    answered no
+    At line:8 char:63
+    + ... r -eq 'y') { Write-Host 'answered yes' } else { throw 'answered no' }
+    +                                                     ~~~~~~~~~~~~~~~~~~~
+        + CategoryInfo          : OperationStopped: (answered no:String) [], RuntimeException
+        + FullyQualifiedErrorId : answered no
+
+## powershell 5.1 strict / missing: status=False shell-alive=True
+    status=False
+    ALIVE-42
+    The variable '$1+'' cannot be retrieved because it has not been set.
+    At line:1 char:1
+    + ${1+'}; irm http://127.0.0.1:8765/missing.ps1 | iex #'}; bash -c "$(c ...
+    + ~~~~~~
+        + CategoryInfo          : InvalidOperation: (1+':String) [], RuntimeException
+        + FullyQualifiedErrorId : VariableIsUndefined
+    irm : 
+            Error response
+            Error response
+            Error code: 404
+            Message: File not found.
+            Error code explanation: 404 - Nothing matches the given URI.
+    At line:1 char:9
+    + ${1+'}; irm http://127.0.0.1:8765/missing.ps1 | iex #'}; bash -c "$(c ...
+    +         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        + CategoryInfo          : InvalidOperation: (System.Net.HttpWebRequest:HttpWebRequest) [Invoke-RestMethod], WebExc 
+       eption
+        + FullyQualifiedErrorId : WebCmdletWebResponseException,Microsoft.PowerShell.Commands.InvokeRestMethodCommand
+
+## powershell 5.1 strict / cut: status=False shell-alive=True
+    status=False
+    ALIVE-42
+    The variable '$1+'' cannot be retrieved because it has not been set.
+    At line:1 char:1
+    + ${1+'}; irm http://127.0.0.1:8765/cut/ask.ps1 | iex #'}; bash -c "$(c ...
+    + ~~~~~~
+        + CategoryInfo          : InvalidOperation: (1+':String) [], RuntimeException
+        + FullyQualifiedErrorId : VariableIsUndefined
+    irm : Unable to read data from the transport connection: The connection was closed.
+    At line:1 char:9
+    + ${1+'}; irm http://127.0.0.1:8765/cut/ask.ps1 | iex #'}; bash -c "$(c ...
+    +         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        + CategoryInfo          : NotSpecified: (:) [Invoke-RestMethod], IOException
+        + FullyQualifiedErrorId : System.IO.IOException,Microsoft.PowerShell.Commands.InvokeRestMethodCommand
+
+## pwsh 7 / detect: status=True shell-alive=True
+    SSC universal command PoC (nothing is installed)
+      shell:        PowerShell 7.6.10 (Core)
+      system:       Windows 10.0.26100.0
+      architecture: X64
+      installer:    https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.ps1
+    status=True
+    ALIVE-42
+
+## pwsh 7 / ask-yes: status=True shell-alive=True
+    answered yes
+    status=True
+    ALIVE-42
+
+## pwsh 7 / ask-no: status=False shell-alive=True
+    status=False
+    ALIVE-42
+    Exception: 
+    Line |
+       8 |  … r -eq 'y') { Write-Host 'answered yes' } else { throw 'answered no' }
+         |                                                    ~~~~~~~~~~~~~~~~~~~
+         | answered no
+
+## pwsh 7 / ask-eof: status=? shell-alive=False
+    Exception: 
+    Line |
+       8 |  … r -eq 'y') { Write-Host 'answered yes' } else { throw 'answered no' }
+         |                                                    ~~~~~~~~~~~~~~~~~~~
+         | answered no
+
+## pwsh 7 / missing: status=False shell-alive=True
+    status=False
+    ALIVE-42
+    Invoke-RestMethod: 
+    
+        
+            
+            Error response
+        
+        
+            Error response
+            Error code: 404
+            Message: File not found.
+            Error code explanation: 404 - Nothing matches the given URI.
+        
+    
+
+## pwsh 7 / cut: status=False shell-alive=True
+    status=False
+    ALIVE-42
+    Invoke-RestMethod: The response ended prematurely, with at least 4 additional bytes expected. (ResponseEnded)
+
+## cmd.exe / detect
+    '${1+'}' is not recognized as an internal or external command,
+    operable program or batch file.
+
+All expected results.

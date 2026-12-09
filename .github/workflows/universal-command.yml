@@ -1,0 +1,58 @@
+# Research for issue #7 only: the universal command's proof of concept on real
+# macOS, Linux and Windows runners. Runs detect.* and ask.* from
+# poc/universal-command, served on 127.0.0.1; nothing is installed. Runs on
+# this research branch and by hand, never on main or for releases.
+name: universal command (research #7)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/universal-command]
+    paths: ['poc/universal-command/**', '.github/workflows/universal-command.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Shells on this runner
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y -qq zsh >/dev/null; fi
+          for shell in bash zsh sh pwsh; do printf '%-5s %s\n' "$shell" "$(command -v "$shell" || echo missing)"; done
+          bash --version | head -1; zsh --version; pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()' || true
+      - name: The command in each interactive shell
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q pexpect==4.9.0
+          "$RUNNER_TEMP/venv/bin/python" poc/universal-command/run.py | tee "$RUNNER_TEMP/results-${{ matrix.os }}.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: results-${{ matrix.os }}
+          path: ${{ runner.temp }}/results-${{ matrix.os }}.txt
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: The command in Windows PowerShell 5.1, PowerShell 7 and cmd.exe
+        shell: pwsh
+        run: |
+          & ./poc/universal-command/run-windows.ps1 *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/results-${{ matrix.os }}.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: results-${{ matrix.os }}
+          path: ${{ runner.temp }}/results-${{ matrix.os }}.txt
