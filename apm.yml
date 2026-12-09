@@ -1,0 +1,15 @@
+# Agent configuration for contributors to Sexy Shell Config (SSC), managed with
+# APM (https://github.com/microsoft/apm). Not part of what SSC installs.
+# Edit the files in .apm/ and regenerate: see docs/DEVELOPMENT.md#agent-configuration.
+name: sexy-shell-config
+version: 1.0.0
+description: Agent instructions and skills for contributors to Sexy Shell Config (SSC)
+author: Hype-Cloud
+targets:
+- claude
+- codex
+dependencies:
+  apm: []
+  mcp: []
+includes: auto
+scripts: {}
