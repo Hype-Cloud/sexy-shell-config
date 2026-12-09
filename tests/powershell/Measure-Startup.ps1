@@ -42,7 +42,12 @@ function Add-ProfilePhaseTiming([string]$Text) {
             elseif ($code -match '^foreach.*Ssc(Name|Owned)') { 'shortcut registration' }
             elseif ($code -match '^if.*Get-Module -Name PSReadLine') { 'PSReadLine configuration' }
             elseif ($code -match 'Show-SscStartup') { 'startup display gate' }
-            else { 'other profile statements' }
+            else {
+                # Each remaining statement separately, so the largest one is
+                # visible: its line and the start of its text, quote-free.
+                $head = (($code -split "`n")[0] -replace '[^A-Za-z0-9 $._:=+-]', '').Trim()
+                'other L{0}: {1}' -f $statement.Extent.StartLineNumber, $head.Substring(0, [Math]::Min(36, $head.Length))
+            }
         $parts.Add('$sscPhaseWatch = [Diagnostics.Stopwatch]::StartNew()')
         $parts.Add($code)
         $parts.Add("`$global:SscProfilePhaseTicks['$label'] += `$sscPhaseWatch.Elapsed.TotalMilliseconds")
@@ -150,5 +155,5 @@ $labels = @($attribution | ForEach-Object { $_.PSObject.Properties.Name } | Sort
 foreach ($label in $labels) {
     $values = @($attribution | ForEach-Object { if ($_.PSObject.Properties[$label]) { [double]$_.$label } else { 0.0 } })
     $stats = Get-StartupStatistics $values
-    '  {0,-28} median {1,6:F0} ms, p95 {2,6:F0} ms, slowest {3,6:F0} ms (n={4})' -f $label, $stats.Median, $stats.P95, $stats.Slowest, $Runs
+    '  {0,-48} median {1,6:F0} ms, p95 {2,6:F0} ms, slowest {3,6:F0} ms (n={4})' -f $label, $stats.Median, $stats.P95, $stats.Slowest, $Runs
 }

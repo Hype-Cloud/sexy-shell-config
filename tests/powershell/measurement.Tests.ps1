@@ -41,7 +41,9 @@ Describe 'Scratch profile attribution' {
         $result | Should -Be 4
         $counter | Should -Be 4
         $SscProfilePhaseTicks.ContainsKey('function definitions') | Should -BeTrue
-        $SscProfilePhaseTicks.ContainsKey('other profile statements') | Should -BeTrue
+        # Each other statement is its own bucket, named by line and text.
+        $SscProfilePhaseTicks.ContainsKey('other L1: $counter = 3') | Should -BeTrue
+        $SscProfilePhaseTicks.ContainsKey('other L1: if $counter -eq 3  $counter += 1') | Should -BeTrue
     }
     It 'rejects invalid source instead of timing a partial profile' {
         { Add-ProfilePhaseTiming 'if (' } | Should -Throw '*invalid profile*'
