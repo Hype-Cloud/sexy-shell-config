@@ -61,7 +61,14 @@ function global:Test-SscOwned([string]$Name) {
 
 function global:Test-SscNameTaken([string]$Name) {
     # Whether an alias, function, cmdlet, script or program has NAME, apart
-    # from SSC's own shortcut of an earlier load (ssc reload).
+    # from SSC's own shortcut of an earlier load (ssc reload). A cmdlet's
+    # name is always Verb-Noun, so a name without a hyphen is looked up
+    # among the commands already loaded only: searching every installed
+    # module for the missing names took about 720 ms of a 1.4 s profile load
+    # on a hosted Windows runner, against 1 ms (#72). A module the profile
+    # imports (profile.local.ps1 too) is loaded by then; one that is only
+    # installed is not searched. Names with a hyphen keep the full search.
+    if (-not $Name.Contains('-')) { $PSModuleAutoLoadingPreference = 'None' }
     $found = $ExecutionContext.InvokeCommand.GetCommand($Name, 'Alias, Function, Filter, Cmdlet')
     if ($found) { return -not ($found.CommandType -eq 'Function' -and (Test-SscOwned $Name)) }
     Test-SscOnPath $Name
@@ -1870,7 +1877,8 @@ function global:Remove-SscHidingShortcut([hashtable]$Defined) {
     foreach ($name in @($Defined.Keys)) {
         $function = Get-Item -LiteralPath "Function:$name" -ErrorAction Ignore
         if (-not $function -or $function.ScriptBlock.ToString() -ne $Defined[$name]) { continue }
-        $hidden = $ExecutionContext.InvokeCommand.GetCommand($name, 'Cmdlet') -or (Test-SscOnPath $name)
+        # Only a Verb-Noun name can be a cmdlet; the search is skipped for others.
+        $hidden = ($name.Contains('-') -and $ExecutionContext.InvokeCommand.GetCommand($name, 'Cmdlet')) -or (Test-SscOnPath $name)
         # Not "Function:global:$name": Remove-Item finds a function by a
         # scope-qualified path but then removes nothing, without an error.
         # The plain name is the function found above.

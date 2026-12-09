@@ -212,7 +212,12 @@ where its name is free; starting PowerShell downloads nothing.
   tip, `ssc tips` and `ssc help` have no colors.
 - Your own settings go in `~/.local/share/ssc/powershell/profile.local.ps1`.
   It loads before SSC's shortcuts, so your definitions win; to skip some of
-  SSC's shortcuts, set `$SscSkipShortcuts = @('ll', 'o')` there.
+  SSC's shortcuts, set `$SscSkipShortcuts = @('ll', 'o')` there. A short
+  shortcut name yields to commands, programs and the modules your profile
+  imports; to keep a name for a module that is only installed (it would
+  load on first use), import it in `profile.local.ps1` or skip the name.
+  SSC does not search all installed modules at startup: on Windows that
+  took about 0.7 s.
 - `ssc update --no-powershell` or `ssc restore` takes SSC out of PowerShell
   again.
 - The prompt starts with **PS**, in letters, so you can tell PowerShell from

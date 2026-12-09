@@ -255,6 +255,23 @@ $SscTestResult.Left = @(Get-Command -CommandType Function -Name ssc, status, log
         @($run.Result.Left | Sort-Object) | Should -Be @('la', 'logo', 'o', 'ssc', 'status')
     }
 
+    It 'searches installed modules only for Verb-Noun names at load, not for short ones (#72)' {
+        $setup = New-TestSetup
+        # Installed, not imported: its short function name no longer costs a
+        # search of every module at startup; its hyphenated one still wins.
+        $modules = Join-Path $setup.Base 'installed'
+        New-Item -ItemType Directory -Path (Join-Path $modules 'SscInstalled') | Out-Null
+        Set-Content -LiteralPath (Join-Path $modules 'SscInstalled/SscInstalled.psd1') -Value "@{ RootModule = 'SscInstalled.psm1'; ModuleVersion = '1.0'; FunctionsToExport = @('docs', 'sexy-shell-config') }"
+        Set-Content -LiteralPath (Join-Path $modules 'SscInstalled/SscInstalled.psm1') -Value "function docs { 'module docs' }; function sexy-shell-config { 'module full name' }"
+        $run = Invoke-Profile $setup -Environment @{ SSC_TEST_MODULES = $modules } -Before '$env:PSModulePath += [IO.Path]::PathSeparator + $env:SSC_TEST_MODULES' -After @'
+$SscTestResult.Docs = "$((Get-Item -LiteralPath Function:docs -ErrorAction Ignore).ScriptBlock)"
+$SscTestResult.Full = "$((Get-Item -LiteralPath Function:sexy-shell-config -ErrorAction Ignore).ScriptBlock)"
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Docs | Should -Match 'MyDocuments|Documents'
+        $run.Result.Full | Should -Not -Match 'Invoke-SscCommand'
+    }
+
     It 'keeps every shortcut when nothing came in later, also when the profile loads twice' {
         $setup = New-TestSetup
         $run = Invoke-Profile $setup -Before 'New-Module -Name PSReadLine -ScriptBlock { } | Import-Module' `
