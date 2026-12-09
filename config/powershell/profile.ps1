@@ -1050,6 +1050,11 @@ function global:Invoke-SscWindowsInstaller([string]$Version, [hashtable]$Options
     }
     $installer = Get-SscLocalInstaller $Version
     if (-not $installer.ContainsKey('Text')) {
+        if ($Options.ContainsKey('DefaultShell')) {
+            $global:LASTEXITCODE = 1
+            Write-Error "SSC default-shell: $($installer.Problem) Repair the installed local recovery copy with the matching verified build. No installer was downloaded and no Terminal setting was changed."
+            return
+        }
         Write-Warning "SSC: $($installer.Problem) Downloading the installer of SSC $Version from GitHub instead."
         $installer = Get-SscWindowsInstaller $Version
         if (-not $installer) {

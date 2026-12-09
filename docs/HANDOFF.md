@@ -1,5 +1,16 @@
 # Development handoff: v1.2.0
 
+## Native default-shell fallback policy
+
+Native PowerShell default-shell now also refuses a missing or invalid local
+recovery copy without silently downloading an installer. Update/restore retain
+their existing version-checked fallback policy. This aligns both explicit
+Terminal-selection routes with #94's latest no-automatic-download requirement.
+Pester covers refusal with a downloader that must never be reached and uses
+local lifecycle fixtures for native default selection. Hosted validation is
+required. Other identity/discovery and physical gates remain open.
+
+
 ## WSL default-shell bridge follow-up
 
 config/default-shell.sh now routes explicit WSL show/pwsh/zsh [distribution]/

@@ -9,6 +9,24 @@ BeforeAll {
     [void][Management.Automation.Language.Parser]::ParseInput($bridgePayload, [ref]$null, [ref]$errors)
     if ($errors) { throw ($errors -join '; ') }
     $script:childPowerShell = (Get-Process -Id $PID).Path
+    function Invoke-BridgeChild {
+        $info = New-Object Diagnostics.ProcessStartInfo
+        $info.FileName = $childPowerShell
+        $info.Arguments = '-NoProfile -File "' + $bridgeScript + '"'
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $process = [Diagnostics.Process]::Start($info)
+        try {
+            $out = $process.StandardOutput.ReadToEndAsync()
+            $err = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(30000)) { $process.Kill(); throw 'Bridge fixture timed out' }
+            [void]$out.GetAwaiter().GetResult()
+            [void]$err.GetAwaiter().GetResult()
+            return $process.ExitCode
+        } finally { $process.Dispose() }
+    }
     function Bridge-Hash([byte[]]$Bytes) {
         $hash = [Security.Cryptography.SHA256]::Create()
         try { ([BitConverter]::ToString($hash.ComputeHash($Bytes))).Replace('-', '').ToLowerInvariant() }
@@ -33,22 +51,19 @@ Describe 'WSL default-shell native payload' {
         [IO.File]::WriteAllText($bridgeScript, ("`$choice = 'zsh'; `$distribution = 'Debian-Test';`n" + $isolated))
     }
     It 'executes only the checksum-matched local installer with scoped arguments' {
-        & $childPowerShell -NoProfile -File $bridgeScript 2>&1 | Out-Null
-        $LASTEXITCODE | Should -Be 0
+        Invoke-BridgeChild | Should -Be 0
         [IO.File]::ReadAllText($bridgeMarker) | Should -BeExactly 'zsh:Debian-Test'
     }
     It 'fails closed on edited installer bytes' {
         Add-Content -LiteralPath $bridgeCopy '# modified'
-        & $childPowerShell -NoProfile -File $bridgeScript 2>&1 | Out-Null
-        $LASTEXITCODE | Should -Be 1
+        Invoke-BridgeChild | Should -Be 1
         Test-Path -LiteralPath $bridgeMarker | Should -BeFalse
     }
     It 'fails closed on a different installed release without downloading' {
         $record = Get-Content -Raw -LiteralPath $bridgeRecord | ConvertFrom-Json
         $record.installer.version = 'v9.9.8'
         $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $bridgeRecord
-        & $childPowerShell -NoProfile -File $bridgeScript 2>&1 | Out-Null
-        $LASTEXITCODE | Should -Be 1
+        Invoke-BridgeChild | Should -Be 1
         Test-Path -LiteralPath $bridgeMarker | Should -BeFalse
     }
 }

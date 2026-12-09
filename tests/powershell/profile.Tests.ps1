@@ -583,6 +583,10 @@ function global:Get-SscWindowsInstaller([string]$Version) {
     $global:SscCalls += "get $Version"
     @{ Version = 'v1.3.0'; Text = 'param([switch]$PowerShell, [switch]$Restore, [string]$DefaultShell, [string]$Distribution) $global:SscCalls += "run $PowerShell $Restore [$DefaultShell] [$Distribution]"; $global:LASTEXITCODE = 0' }
 }
+function global:Get-SscLocalInstaller([string]$Version) {
+    $global:SscCalls += "local $Version"
+    @{ Version = $Version; Text = 'param([switch]$PowerShell, [switch]$Restore, [string]$DefaultShell, [string]$Distribution) $global:SscCalls += "run $PowerShell $Restore [$DefaultShell] [$Distribution]"; $global:LASTEXITCODE = 0' }
+}
 function global:Read-Host { 'y' }
 $null = ssc update
 $null = ssc restore
@@ -597,11 +601,24 @@ $SscTestResult.NewerCalls = $global:SscCalls
         $run.Errors | Should -BeNullOrEmpty
         $run.Result.Calls | Should -Be @(
             'get ', 'run True False [] []',
-            'get v1.2.0', 'run True True [] []',
-            'get v1.2.0', 'run False False [zsh] [Debian]',
-            'get v1.2.0', 'run False False [show] []')
+            'local v1.2.0', 'run True True [] []',
+            'local v1.2.0', 'run False False [zsh] [Debian]',
+            'local v1.2.0', 'run False False [show] []')
         $run.Result.Newer | Should -Match 'SSC v9\.0\.0 is newer than the latest release, v1\.3\.0\. Nothing was changed\.'
         $run.Result.NewerCalls | Should -Be @('get ')
+    }
+
+    It 'default-shell refuses a missing local copy without a network fallback' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+function global:Get-SscWindowsInstaller { throw 'Unexpected network fallback' }
+try { Invoke-SscWindowsInstaller 'v1.2.0' @{ DefaultShell = 'show' } }
+catch { $SscTestResult.Refused = "$_" }
+$SscTestResult.Code = $LASTEXITCODE
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Refused | Should -Match 'No installer was downloaded and no Terminal setting was changed'
+        $run.Result.Code | Should -Be 1
     }
 
     It 'restore and default-shell run SSC''s verified local copy of the installed release, without the network (#107)' {
@@ -899,7 +916,7 @@ Set-Content -LiteralPath '$ready' 'Ubuntu'
         $record = @{ profiles = @(@{ file = $debian; sha256 = (& $sha $debian) }, @{ file = $pwsh7; sha256 = (& $sha $pwsh7) }) }
         $run = Invoke-Profile $setup -After @"
 `$global:SscAsked = @()
-function global:Get-SscWindowsInstaller([string]`$Version) {
+function global:Get-SscLocalInstaller([string]`$Version) {
     `$global:SscAsked += `$Version
     @{ Text = [IO.File]::ReadAllText('$installer'); Version = 'v1.2.0' }
 }
