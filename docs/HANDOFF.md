@@ -1,5 +1,28 @@
 # Development handoff: v1.2.0
 
+## Pending platform target preservation
+
+Pending WSL-platform targets now retain an explicitly chosen distribution even
+before registration exists. Resume derives that choice from durable state,
+not solely the legacy trigger file, and rejects distribution overrides outside
+the saved exact scope or narrowing a saved multi-target operation. No new
+registration GUID is invented for an uninstalled platform target. Pester adds
+state and main-flow scope regressions; hosted validation remains required.
+
+
+## Native integration failure visibility
+
+beta.2 reservation native integration 48229814970 had one failure: Ubuntu/pwsh
+reported the real-login-shell Fastfetch startup wrapper check failed. Native
+PowerShell x64/ARM64, both Debian jobs and Ubuntu/5.1 passed. The wrapper
+previously discarded startup_check.py output, so the exact failed assertion
+cannot be established from that run; do not infer a product cause or call
+this matrix green. The wrapper now prints only static failing assertion labels
+using a transcript-free summary mode. A later exact-source run must establish
+whether this reproduces and expose the condition without publishing machine
+information. No product behavior or assertions were weakened.
+
+
 ## Native default-shell fallback policy
 
 Native PowerShell default-shell now also refuses a missing or invalid local

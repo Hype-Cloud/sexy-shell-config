@@ -1501,6 +1501,16 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Install-PowerShellTarget -Times 0
         Should -Invoke Get-WslChoices -ParameterFilter { $Only -eq 'Debian' }
     }
+    It 'refuses a distribution override outside the recorded resume scope' {
+        Mock Read-SscPending { [pscustomobject]@{ version = 'v9.9.9'; archive = '0' * 64; get = '0' * 64
+            stage = 'wsl-restart'; tools = $false; completed = @('powershell')
+            remaining = @([pscustomobject]@{ kind = 'wsl'; name = 'Debian'; guid = '' }) } }
+        Invoke-GetMain -Resume -Distribution Ubuntu
+        $global:SscSteps.Count | Should -Be 0
+        $LASTEXITCODE | Should -Be 1
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'distribution argument differs from the recorded continuation scope' }
+        Should -Invoke Save-SscPendingTargets -Times 0
+    }
     It 'asks separately for the default profile and changes nothing without a yes' {
         Invoke-GetMain
         Should -Invoke Read-TerminalDefaultChoice -Times 1 -ParameterFilter { @($Names) -join ',' -eq 'Ubuntu' }
@@ -1700,6 +1710,16 @@ Describe 'Durable pending installation state (#90)' {
         $saved.stage | Should -Be 'wsl-restart'
         @($saved.remaining).Count | Should -Be 2
         $saved.tools | Should -BeTrue
+    }
+    It 'keeps an explicit distribution even before WSL itself is installed' {
+        $script:Distribution = 'Debian'
+        try {
+            Save-SscPendingTargets $pendingRecord @([pscustomobject]@{ Kind = 'wsl-platform'; Choice = $null })
+            $saved = Read-SscPending
+            $saved.remaining[0].kind | Should -Be 'wsl-platform'
+            $saved.remaining[0].name | Should -Be 'Debian'
+            $saved.remaining[0].guid | Should -BeNullOrEmpty
+        } finally { Remove-Variable Distribution -Scope Script -ErrorAction Ignore }
     }
     It 'records completion independently without discarding recoverable state' {
         Save-SscPendingTargets $pendingRecord $pendingTargets

@@ -180,7 +180,15 @@ Check 'a plain wsl session (the ordinary way in) starts Zsh as a login shell' {
 Check 'the backup folder exists' { (Linux 'ls ~/"SSC Backups"').Code -eq 0 }
 Check 'the Fastfetch greeting works in a real login shell' {
     $repo = (Invoke-Wsl @('--distribution', $Distribution, '--exec', 'wslpath', '-a', (Resolve-Path "$PSScriptRoot\..\..").Path) -Seconds 60).Text.Trim()
-    (Linux "cd '$repo' && python3 tests/startup_check.py").Code -eq 0
+    $greeting = Linux "cd '$repo' && python3 tests/startup_check.py --summary-only"
+    if ($greeting.Code -ne 0) {
+        # Static assertion labels only, never raw greeting/profile output or
+        # machine identifiers. Previously the wrapper hid every failing case.
+        $labels = @($greeting.Text -split "`r?`n" | Where-Object { $_ -match '^FAIL ' })
+        if ($labels.Count) { $labels | ForEach-Object { Write-Host "  Startup assertion: $_" } }
+        else { Write-Host "  Startup check ended without assertion labels (exit $($greeting.Code))." }
+    }
+    $greeting.Code -eq 0
 }
 foreach ($font in 'MesloLGS NF Regular', 'MesloLGS NF Bold', 'MesloLGS NF Italic', 'MesloLGS NF Bold Italic') {
     Check "font $font is installed for the user and registered" {

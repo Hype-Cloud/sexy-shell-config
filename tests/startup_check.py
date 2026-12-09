@@ -4,7 +4,9 @@ Run after `./install.sh install` with the same HOME. It drives real login
 shells through a pseudo-terminal, so Powerlevel10k's instant prompt, the TTY
 check and the responsive layout behave as they do in iTerm2 or Terminal.
 
-    python3 tests/startup_check.py
+    python3 tests/startup_check.py [--summary-only]
+
+--summary-only omits terminal transcripts on failure (public CI evidence).
 """
 import fcntl
 import os
@@ -138,7 +140,8 @@ def main():
         print(f"{'ok  ' if condition else 'FAIL'} {name}")
         if not condition:
             failures.append(name)
-            print(text[-3000:])
+            if "--summary-only" not in sys.argv[1:]:
+                print(text[-3000:])
 
     # The first shell writes the instant-prompt cache. Later shells source it,
     # which redirects stdout. The greeting must survive both cases.

@@ -610,7 +610,7 @@ param(
         }
         foreach ($target in @($saved.remaining)) {
             if ($target.kind -notin 'powershell', 'wsl', 'wsl-platform') { throw 'Unknown pending target.' }
-            if ($target.kind -eq 'wsl' -and $target.name -notmatch '^[A-Za-z0-9._-]+$') { throw 'Invalid pending distribution.' }
+            if (($target.kind -eq 'wsl' -or ($target.kind -eq 'wsl-platform' -and $target.name)) -and $target.name -notmatch '^[A-Za-z0-9._-]+$') { throw 'Invalid pending distribution.' }
             if ($target.kind -eq 'wsl' -and -not $target.guid) {
                 $now = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $target.name })
                 if ($now.Count) {
@@ -636,9 +636,9 @@ param(
             throw 'SSC needs a verified local recovery copy before it can record this installation.'
         }
         $remaining = @(foreach ($target in $Targets) {
-            $name = if ($target.Kind -eq 'wsl') { $target.Choice.Name } else { '' }
+            $name = if ($target.Kind -eq 'wsl') { $target.Choice.Name } elseif ($target.Kind -eq 'wsl-platform') { [string](Get-Variable -Name Distribution -ValueOnly -ErrorAction SilentlyContinue) } else { '' }
             $guid = ''
-            if ($name) {
+            if ($name -and $target.Kind -eq 'wsl') {
                 $registration = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $name })
                 if ($registration.Count -eq 1) { $guid = $registration[0].Guid }
             }
@@ -2709,8 +2709,8 @@ param(
     $createdPath = Join-Path $stateFolder 'wsl-created.json'
     # Name: SSC's local copy of this get.ps1 once this run has it (#107).
     $installerCopy = @{ Name = '' }
-    # The distribution chosen before the restart (RunOnce has no room for it).
-    if ($Resume -and -not $Distribution) { $Distribution = Get-ResumeDistribution }
+    # Durable pending scope below resolves the distribution after identity
+    # validation; stale one-shot trigger files cannot override that scope.
     # Set when this run follows the restart into UEFI (#90), and when it asks for one.
     $firmware = @{ Resumed = ($Resume -and (Get-ResumeStage) -eq 'firmware'); Restarting = $false }
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -2741,6 +2741,14 @@ param(
         Consume-SscResumeTrigger
     }
     if ($pending) {
+        # The durable target wins even if RunOnce and its legacy distribution
+        # file disappeared. An explicit override cannot broaden or silently
+        # narrow a recorded multi-target continuation.
+        $savedNames = @($pending.remaining | Where-Object { $_.kind -in 'wsl', 'wsl-platform' -and $_.name } | ForEach-Object { $_.name })
+        if ($Distribution -and ($savedNames.Count -ne 1 -or $savedNames[0] -cne $Distribution)) {
+            return Stop-Ssc 'The distribution argument differs from the recorded continuation scope. Run -Resume without a distribution override; pending work stays.'
+        }
+        $Distribution = if ($savedNames.Count -eq 1) { $savedNames[0] } else { '' }
         $WithTools = [bool]$pending.tools
         $firmware.Resumed = ($pending.stage -eq 'firmware')
     }
