@@ -1,0 +1,211 @@
+# Test-only: the Windows integration scenario on a GitHub-hosted Windows
+# runner with real WSL2. Each phase runs the CI build of get.ps1 in a console
+# of its own and answers its questions like a person (ConsoleDriver.psm1):
+#
+#   1. fresh install: get.ps1 installs the distribution from Microsoft's
+#      catalog, its first-run setup creates a non-root user, get.ps1 hands
+#      over to get.sh, which installs SSC and its packages; then the fonts
+#      and the Windows Terminal fragment;
+#   2. checks: WSL2 (not WSL1), the Linux user, SSC and its tools, Zsh, the
+#      login shell left alone, the backup, the Windows files and records;
+#   3. a second install over the first (an update of the same version);
+#   3b. a cancel at get.sh's menu, with a space in TMPDIR (audit SSC-A05):
+#      no Windows question, no temporary file left;
+#   4. restore inside Linux through get.ps1 (get.sh option 2);
+#   5. get.ps1 -Restore for the Windows parts.
+#
+#   pwsh -File tests/windows/Test-WslIntegration.ps1 -Shell powershell.exe -Distribution Debian -Artifacts DIR
+param(
+    [Parameter(Mandatory)] [ValidateSet('powershell.exe', 'pwsh')] [string]$Shell,
+    [Parameter(Mandatory)] [ValidateSet('Ubuntu', 'Debian')] [string]$Distribution,
+    [Parameter(Mandatory)] [string]$Artifacts
+)
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'ConsoleDriver.psm1') -Force
+$runner = Join-Path $PSScriptRoot 'Start-GetPs1.ps1'
+$getPs1 = Join-Path $Artifacts 'get.ps1'
+$user = 'tester'
+$password = 'Ssc-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+# sudo, and sudo-rs (Ubuntu 26.04), ask in different words.
+$sudo = @{ Expect = "\[sudo\] password for ${user}:|\[sudo: authenticate\] Password:"; Send = $password; Secret = $true }
+$env:WSL_UTF8 = '1'
+$failures = [Collections.Generic.List[string]]::new()
+
+function Check([string]$Name, [scriptblock]$Test) {
+    try {
+        if (& $Test) { Write-Host "PASS $Name" -ForegroundColor Green; return }
+        Write-Host "FAIL $Name" -ForegroundColor Red
+    } catch {
+        Write-Host "FAIL $Name ($_)" -ForegroundColor Red
+    }
+    $failures.Add($Name)
+}
+function Linux([string]$Command) {
+    # As the distribution's default user (the one get.ps1 installed for).
+    $output = & wsl.exe --distribution $Distribution --exec bash -c $Command 2>&1 | ForEach-Object { "$_" -replace "`0", '' }
+    return [pscustomobject]@{ Code = $LASTEXITCODE; Text = ($output -join "`n") }
+}
+function Run-GetPs1([string]$Phase, [hashtable[]]$Steps, [switch]$Restore) {
+    Write-Host "`n=== $Phase ($Shell)" -ForegroundColor Magenta
+    $exitFile = Join-Path $env:RUNNER_TEMP "ssc-exit-$([guid]::NewGuid().ToString('N')).txt"
+    $arguments = @('-NoProfile', '-File', "`"$runner`"", '-GetPs1', "`"$getPs1`"", '-Artifacts', "`"$Artifacts`"",
+        '-ExitFile', "`"$exitFile`"")
+    if ($Restore) { $arguments += '-Restore' } else { $arguments += @('-Distribution', $Distribution) }
+    if ($Steps.Count) {
+        $result = Invoke-ConsoleSession -FilePath $Shell -ArgumentList $arguments -Steps $Steps -Always @($sudo)
+    } else {
+        # Nothing to answer: run it directly, its output goes to the log.
+        $text = (& $Shell @($arguments | ForEach-Object { $_.Trim('"') }) 2>&1 | Out-String)
+        $result = [pscustomobject]@{ Text = $text; Missing = 0 }
+    }
+    Write-Host "--- screen of $Phase"
+    ($result.Text -split "`n") | Where-Object { $_.Trim() } | ForEach-Object { Write-Host "  | $_" }
+    Write-Host "--- end of screen"
+    $code = if (Test-Path $exitFile) { [int](Get-Content $exitFile) } else { -1 }
+    Check "$Phase`: get.ps1 exit code 0 (got $code)" { $code -eq 0 }
+    Check "$Phase`: every expected question was asked" { $result.Missing -eq 0 }
+    return $result
+}
+
+$fontFolder = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'
+$fragment = Join-Path $env:LOCALAPPDATA "Microsoft\Windows Terminal\Fragments\Sexy Shell Config\$($Distribution.ToLowerInvariant()).json"
+$record = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\windows.json'
+$fontKey = 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
+# Windows Terminal is not on the runner. Its folder makes get.ps1 offer the
+# fragment; whether the Terminal loads it is not tested here.
+New-Item -ItemType Directory -Force (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal') | Out-Null
+
+# A continuation left from an earlier run must be cleared when get.ps1 starts.
+$runOnce = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+if (-not (Test-Path $runOnce)) { New-Item -Path $runOnce -Force | Out-Null }
+Set-ItemProperty -Path $runOnce -Name SexyShellConfigResume -Value 'powershell.exe -Command "exit"'
+
+# 1. Fresh install.
+$fresh = Run-GetPs1 'Fresh install' @(
+    @{ Expect = "Install $Distribution in WSL now\?"; Send = 'y' },
+    # Ubuntu suggests the Windows user name: backspaces clear it first.
+    @{ Expect = '(Enter new UNIX username|Create a default Unix user account):'; Send = ("`b" * 40) + $user },
+    @{ Expect = 'New password:'; Send = $password; Secret = $true },
+    @{ Expect = 'Retype new password:'; Send = $password; Secret = $true },
+    # Ubuntu's optional usage reports, pre-filled with y: cleared and declined.
+    @{ Expect = '\[Y/n/e\]:'; Send = ("`b" * 5) + 'n'; Optional = $true },
+    @{ Expect = "(?m)$user@[^\n]*[$#] *$"; Send = 'exit' },
+    @{ Expect = 'Install curl in .* with apt'; Send = 'y'; Optional = $true },
+    @{ Expect = 'Your choice \[1/2/X\]'; Send = '1' },
+    @{ Expect = 'Use Nano as your default terminal editor\?'; Send = '' },
+    @{ Expect = 'Install it with APT now\?'; Send = 'y'; Optional = $true },
+    @{ Expect = 'Install the MesloLGS NF fonts'; Send = 'y' },
+    @{ Expect = 'Add a Windows Terminal profile'; Send = 'y' }
+)
+Check 'the release downloads came from the CI build' { $fresh.Text -match 'serving get\.sh from the CI build' -and $fresh.Text -match "serving ssc-v0\.0\.0\.tar\.gz" }
+
+# 2. Checks.
+$list = (& wsl.exe --list --verbose 2>&1 | ForEach-Object { "$_" -replace "`0", '' }) -join "`n"
+Write-Host $list
+Check "$Distribution runs as WSL2 in wsl --list" { $list -match "(?m)^\*?\s*$Distribution\s+\S+\s+2\s*$" }
+Check 'the kernel is the WSL2 kernel' { (Linux 'uname -r').Text -match 'microsoft-standard-WSL2' }
+Check "the default user is $user, not root" { (Linux 'id -un').Text.Trim() -eq $user -and (Linux 'id -u').Text.Trim() -ne '0' }
+$uid = (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | ForEach-Object { Get-ItemProperty $_.PSPath } |
+    Where-Object DistributionName -eq $Distribution).DefaultUid
+Check "WSL's registry has a non-root default user ($uid)" { $uid -gt 0 }
+Check 'SSC v0.0.0 is installed' { (Linux 'cat ~/.local/share/ssc/version').Text.Trim() -eq 'v0.0.0' }
+Check 'SSC state exists' { (Linux 'test -f ~/.local/share/ssc/state.json').Code -eq 0 }
+Check 'zsh, git, fzf and fastfetch are installed' { (Linux 'command -v zsh && command -v git && command -v fzf && command -v fastfetch').Code -eq 0 }
+Check 'an interactive Zsh loads p10k, tips and myip' {
+    (Linux 'TERM=xterm-256color zsh -lic ''(( $+functions[p10k] && $+functions[tips] && $+aliases[myip] ))''').Code -eq 0
+}
+Check 'the login shell is unchanged' { (Linux "getent passwd $user | cut -d: -f7").Text.Trim() -eq '/bin/bash' }
+Check 'the backup folder exists' { (Linux 'ls ~/"SSC Backups"').Code -eq 0 }
+Check 'the Fastfetch greeting works in a real login shell' {
+    $repo = (& wsl.exe --distribution $Distribution --exec wslpath -a ((Resolve-Path "$PSScriptRoot\..\..").Path) | ForEach-Object { "$_" -replace "`0", '' }).Trim()
+    (Linux "cd '$repo' && python3 tests/startup_check.py").Code -eq 0
+}
+foreach ($font in 'MesloLGS NF Regular', 'MesloLGS NF Bold', 'MesloLGS NF Italic', 'MesloLGS NF Bold Italic') {
+    Check "font $font is installed for the user and registered" {
+        (Test-Path (Join-Path $fontFolder "$font.ttf")) -and (Get-ItemProperty $fontKey)."$font (TrueType)" -eq (Join-Path $fontFolder "$font.ttf")
+    }
+}
+Check 'the font files are the ones in the SSC archive' {
+    $archived = Join-Path $env:RUNNER_TEMP 'ssc-fonts'
+    New-Item -ItemType Directory -Force $archived | Out-Null
+    & "$env:SystemRoot\System32\tar.exe" -xzf (Join-Path $Artifacts 'ssc-v0.0.0.tar.gz') -C $archived 'ssc-v0.0.0/fonts/meslo'
+    (Get-FileHash (Join-Path $fontFolder 'MesloLGS NF Regular.ttf')).Hash -eq
+        (Get-FileHash (Join-Path $archived 'ssc-v0.0.0\fonts\meslo\MesloLGS NF Regular.ttf')).Hash
+}
+Check 'the Terminal fragment is valid and complete' {
+    $json = Get-Content -Raw $fragment | ConvertFrom-Json
+    $item = @($json.profiles)[0]
+    $item.guid -match '^\{[0-9a-f-]{36}\}$' -and $item.name -eq "Sexy Shell Config - $Distribution" -and
+        $item.commandline -eq "wsl.exe --distribution $Distribution --cd ~" -and $item.font.face -eq 'MesloLGS NF'
+}
+Check 'the record lists four fonts and the fragment' {
+    $saved = Get-Content -Raw $record | ConvertFrom-Json
+    @($saved.fonts).Count -eq 4 -and @($saved.profiles).Count -eq 1 -and @($saved.profiles)[0].file -eq $fragment -and
+        @($saved.fonts | Where-Object { $_.sha256 -match '^[0-9a-f]{64}$' }).Count -eq 4
+}
+Check 'the earlier automatic continuation was cleared at start' {
+    -not (Get-ItemProperty $runOnce -ErrorAction Ignore).SexyShellConfigResume
+}
+$guid = (Get-Content -Raw $fragment | ConvertFrom-Json).profiles[0].guid
+
+# 3. The same installation again.
+$again = Run-GetPs1 'Second install' @(
+    @{ Expect = 'Your choice \[1/2/X\]'; Send = '1' },
+    @{ Expect = 'Use Nano as your default terminal editor\?'; Send = '' },
+    @{ Expect = 'Add a Windows Terminal profile'; Send = 'y' }
+)
+Check 'the second run did not ask about fonts again' { $again.Text -notmatch 'Install the MesloLGS NF fonts' }
+Check 'the second run did not reinstall the distribution' { $again.Text -notmatch "Install $Distribution in WSL now" }
+Check 'the fragment keeps its GUID' { (Get-Content -Raw $fragment | ConvertFrom-Json).profiles[0].guid -eq $guid }
+Check 'the record still lists four fonts and one fragment' {
+    $saved = Get-Content -Raw $record | ConvertFrom-Json
+    @($saved.fonts).Count -eq 4 -and @($saved.profiles).Count -eq 1
+}
+Check 'SSC is still installed' { (Linux 'test -f ~/.local/share/ssc/state.json').Code -eq 0 }
+
+# 3b. Cancel at get.sh's menu on an installed distribution, with a space in
+# TMPDIR inside Linux (passed through WSLENV): the old state.json must not
+# count as a finished installation.
+$tmp = '/tmp/ssc test dir'
+Linux "mkdir -p '$tmp'" | Out-Null
+$savedTmp = $env:TMPDIR; $savedWslEnv = $env:WSLENV
+$env:TMPDIR = $tmp
+$env:WSLENV = (@($env:WSLENV, 'TMPDIR/u') | Where-Object { $_ }) -join ':'
+try {
+    $cancel = Run-GetPs1 'Cancel on an installed distribution' @(@{ Expect = 'Your choice \[1/2/X\]'; Send = 'x' })
+} finally { $env:TMPDIR = $savedTmp; $env:WSLENV = $savedWslEnv }
+Check 'the cancel says so and offers no Windows changes' {
+    $cancel.Text -match "Canceled in $Distribution" -and $cancel.Text -notmatch 'Add a Windows Terminal profile|Install the MesloLGS NF fonts|Done\.'
+}
+Check 'the cancel left no temporary file in a TMPDIR with a space' { (Linux "ls -A '$tmp' | wc -l").Text.Trim() -eq '0' }
+Check 'SSC is still installed after the cancel' { (Linux 'test -f ~/.local/share/ssc/state.json').Code -eq 0 }
+
+# 4. Restore inside Linux, through get.ps1 and get.sh's option 2.
+$linuxRestore = Run-GetPs1 'Restore in Linux' @(
+    @{ Expect = 'Your choice \[1/2/X\]'; Send = '2' },
+    @{ Expect = 'Restore your original shell configuration\? \[y/N\]'; Send = 'y' }
+)
+Check 'the Linux restore did not offer Windows fonts or a profile' {
+    $linuxRestore.Text -match 'is restored, so no Windows fonts' -and $linuxRestore.Text -notmatch 'Add a Windows Terminal profile'
+}
+Check 'SSC state is gone after the restore' { (Linux 'test -e ~/.local/share/ssc/state.json').Code -ne 0 }
+Check 'SSC files are gone from the home folder' { (Linux 'test ! -e ~/.p10k.zsh').Code -eq 0 }
+Check 'the backups are kept' { (Linux 'ls ~/"SSC Backups"').Code -eq 0 }
+Check 'the Windows parts are untouched by the Linux restore' { (Test-Path $fragment) -and (Test-Path $record) }
+
+# 5. Restore the Windows parts.
+Run-GetPs1 'Restore in Windows' @() -Restore | Out-Null
+Check 'the fragment is removed' { -not (Test-Path $fragment) }
+Check 'the fonts and their registry values are removed' {
+    -not (Get-ChildItem $fontFolder -Filter 'MesloLGS NF*' -ErrorAction Ignore) -and
+        -not ((Get-ItemProperty $fontKey -ErrorAction Ignore).PSObject.Properties.Name -like 'MesloLGS NF*')
+}
+Check 'the record is removed' { -not (Test-Path $record) }
+Check "WSL and $Distribution are kept" { (Linux 'true').Code -eq 0 }
+
+if ($failures.Count) {
+    Write-Host "`n$($failures.Count) check(s) failed:" -ForegroundColor Red
+    $failures | ForEach-Object { Write-Host "  - $_" }
+    throw "$($failures.Count) check(s) failed."
+}
+Write-Host "`nAll checks passed ($Shell, $Distribution)." -ForegroundColor Green
