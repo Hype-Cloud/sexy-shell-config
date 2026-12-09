@@ -261,7 +261,20 @@ $terminalCandidates = @(foreach ($relative in 'Packages\Microsoft.WindowsTermina
 Check 'at most one Windows Terminal settings file exists on the runner' { $terminalCandidates.Count -le 1 }
 $terminalSettings = if ($terminalCandidates.Count) { $terminalCandidates[0] } else { Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json' }
 $terminalOriginal = if ($terminalCandidates.Count) { [IO.File]::ReadAllBytes($terminalSettings) } else { $null }
+# A running Windows Terminal rewrites a settings file that lacks its
+# generated profiles (it did so on the hosted runner, in its own format), so
+# none runs during this phase, and the fixture is the runner's own file when
+# it has one, with Windows PowerShell as its default: Terminal has nothing to
+# add to that.
+Get-Process -Name WindowsTerminal, WindowsTerminalPreview -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
 $terminalBefore = "{`r`n    // runner fixture`r`n    `"defaultProfile`": `"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}`",`r`n    `"profiles`": { `"list`": [] }`r`n}`r`n"
+if ($terminalOriginal) {
+    $ownText = (New-Object Text.UTF8Encoding $false).GetString($terminalOriginal)
+    $ownDefault = [regex]::Matches($ownText, '"defaultProfile"\s*:\s*"[^"]*"')
+    if ($ownDefault.Count -eq 1) {
+        $terminalBefore = $ownText.Substring(0, $ownDefault[0].Index) + '"defaultProfile": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"' + $ownText.Substring($ownDefault[0].Index + $ownDefault[0].Length)
+    }
+}
 [IO.File]::WriteAllText($terminalSettings, $terminalBefore)
 Write-Host "`n=== Default shell ($Shell)" -ForegroundColor Magenta
 $choose = Invoke-ConsoleSession -FilePath $Shell -ArgumentList @('-NoProfile', '-File', "`"$copy`"", '-DefaultShell', 'zsh', '-Distribution', $Distribution) -Steps @(
@@ -288,6 +301,8 @@ for ($i = 0; $i -lt [Math]::Min($restored.Length, $expected.Length); $i++) {
         break
     }
 }
+$terminalRunning = @(Get-Process -Name WindowsTerminal, WindowsTerminalPreview -ErrorAction Ignore)
+if ($terminalRunning.Count) { Write-Host "Windows Terminal ran during this phase ($($terminalRunning.Count) process(es)); it may have rewritten its settings." }
 Check 'from WSL, default-shell restore exits 0' { $back.Code -eq 0 }
 Check 'from WSL, default-shell restore sets the earlier default back byte for byte' {
     [Convert]::ToBase64String($restored) -ceq [Convert]::ToBase64String($expected)
