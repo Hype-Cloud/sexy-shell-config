@@ -790,10 +790,18 @@ _ssc_myip() {
   printf 'Public IPv4    %s\n\n' "${public_ip:-Unavailable}"
 }
 
+# The installer copy SSC keeps, in REPLY. An update stopped halfway can leave
+# only the previous copy; the next installer run puts it back in place.
+_ssc_installer() {
+  REPLY=$_ssc_data/installer
+  [[ -r $REPLY/install.py || ! -r $_ssc_data/installer.previous/install.py ]] || REPLY=$_ssc_data/installer.previous
+}
+
 # ssc update: updates SSC itself, not the system. With --extras or --no-extras
 # it only changes that setting using the installed version.
 _ssc_update() {
-  local installer="$_ssc_data/installer" script
+  local installer script
+  _ssc_installer; installer=$REPLY
   if [[ ${1-} == (check|dismiss|notify) ]]; then
     _ssc_update_command "$@"
     return
@@ -823,7 +831,8 @@ _ssc_update() {
 # The installer copy's touch_id.sh does the work; it changes only its own line
 # in /etc/pam.d/sudo_local, through sudo.
 _ssc_touch_id() {
-  local script=$_ssc_data/installer/touch_id.sh
+  local script
+  _ssc_installer; script=$REPLY/touch_id.sh
   if [[ ! -r $script ]]; then
     print -u2 "SSC touch-id: The SSC installer copy is missing. Run SSC's update to repair it."
     return 1
@@ -843,7 +852,9 @@ _ssc_touch_id() {
 #   ~/.local/share/ssc/installer/install.sh restore
 _ssc_restore() {
   local -a options=(restore --yes)
-  if [[ ! -r $_ssc_data/installer/install.sh ]]; then
+  local installer
+  _ssc_installer; installer=$REPLY
+  if [[ ! -r $installer/install.sh ]]; then
     print -u2 'SSC restore: The SSC installer copy is missing. Run ./install.sh restore in your SSC folder.'
     return 1
   fi
@@ -855,7 +866,7 @@ _ssc_restore() {
     *) print -r -- 'Canceled.'; return 1 ;;
   esac
   [[ $_ssc_platform != Darwin ]] || options+=(--macos-terminal)
-  /bin/bash "$_ssc_data/installer/install.sh" "${options[@]}" "$@"
+  /bin/bash "$installer/install.sh" "${options[@]}" "$@"
 }
 
 # fzf — fuzzy history search, files and directories

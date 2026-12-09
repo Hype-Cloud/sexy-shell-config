@@ -1,6 +1,6 @@
 import argparse
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
 import json
@@ -330,6 +330,124 @@ def lock(data, dry_run):
     with (data / ".lock").open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         yield
+
+
+# The installer copy SSC keeps next to its state, so ssc-restore and ssc update
+# with options work without a network (#48, SSC-A03). get.sh runs the verified
+# copy where it unpacked it, in SSC's data folder, with --keep-installer; the
+# swap happens under the lock. The version file always names the kept copy.
+KEPT, PREVIOUS, VERSION_MARK = "installer", "installer.previous", ".ssc-version"
+# In the new copy: state.json's SHA-256 (or "none") when it took over. A state
+# that differs since was written by that copy, which must then stay.
+STATE_MARK = ".ssc-state-before"
+
+
+def state_fingerprint(data):
+    state = snapshot(data / "state.json")
+    return digest(state[0]) if state else "none"
+
+
+def discard_copy(data, path):
+    """Removes an installer copy: renamed first, so a stop leaves no half copy."""
+    if path.is_symlink():
+        path.unlink()
+        return
+    if not path.exists():
+        return
+    trash = Path(tempfile.mkdtemp(prefix="installer.discard-", dir=data))
+    os.rename(path, trash)  # Over the new empty folder, in one step.
+    shutil.rmtree(trash)
+
+
+def copy_version(path):
+    try:
+        return (path / VERSION_MARK).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def settle_installer(data):
+    """Finishes a swap that a stop interrupted. Between its two renames only
+    the previous copy is there: it comes back. After them the new copy stays
+    if the version file already names it (written just before the previous
+    copy goes), or if it already wrote the configuration state: its recovery
+    journal waits, or state.json changed since it took over (stopped after
+    its transaction, before the version file). The state and the copy that
+    can read and restore it then agree, and the version file names it.
+    Otherwise the previous copy, which matches the unchanged state, comes back."""
+    kept, previous = data / KEPT, data / PREVIOUS
+    for trash in data.glob("installer.discard-*"):
+        if trash.is_dir() and not trash.is_symlink():
+            shutil.rmtree(trash)
+    if not previous.is_dir() or previous.is_symlink():
+        return
+    if not (kept.exists() or kept.is_symlink()):
+        os.rename(previous, kept)
+        return
+    version = snapshot(data / "version")
+    named = bool(version) and copy_version(kept) == version[0].decode("utf-8", "replace").strip()
+    try:
+        before = (kept / STATE_MARK).read_text(encoding="utf-8").strip()
+    except OSError:
+        before = None  # A copy from before this mark: the version file decides.
+    wrote = before is not None and ((data / "write-in-progress").exists() or state_fingerprint(data) != before)
+    if named or wrote:
+        discard_copy(data, previous)
+        new = copy_version(kept)
+        if wrote and not named and new and (data / "state.json").exists() and not (data / "write-in-progress").exists():
+            write(data / "version", ((new + "\n").encode(), 0o644))
+    else:
+        discard_copy(data, kept)
+        os.rename(previous, kept)
+
+
+def move_root(path):
+    """This installer's files moved: later reads and imports use the new place."""
+    global ROOT
+    old, ROOT = str(ROOT), path.resolve()
+    sys.path[:] = [str(ROOT) if entry == old else entry for entry in sys.path]
+
+
+@contextmanager
+def keep_installer(data, args):
+    """Makes this verified copy the kept installer for the run. The previous
+    copy stays in installer.previous until the run succeeds; if it fails or
+    stops, the previous copy comes back. On success the version file names
+    the new copy (not after restore), and only then the previous copy goes."""
+    kept, previous, version = data / KEPT, data / PREVIOUS, args.keep_installer
+    if not ROOT.is_relative_to(data.resolve()) or ROOT in (kept.resolve(), previous.resolve()):
+        raise ValueError("--keep-installer is for the copy get.sh unpacks in SSC's data folder.")
+    settle_installer(data)
+    (ROOT / VERSION_MARK).write_text(version + "\n", encoding="utf-8")
+    (ROOT / STATE_MARK).write_text(state_fingerprint(data) + "\n", encoding="utf-8")
+    if kept.exists() or kept.is_symlink():
+        os.rename(kept, previous)
+    try:
+        os.rename(ROOT, kept)
+    except OSError:
+        if previous.exists() and not kept.exists():
+            os.rename(previous, kept)
+        raise
+    move_root(kept)
+    succeeded = False
+    try:
+        yield
+        succeeded = True
+    except SystemExit as error:
+        succeeded = error.code in (0, None)
+        raise
+    finally:
+        try:
+            if succeeded:
+                if args.command not in ("restore", "uninstall"):  # Restore removed it.
+                    write(data / "version", ((version + "\n").encode(), 0o644))
+                discard_copy(data, previous)
+            elif previous.exists():
+                discard_copy(data, kept)
+                os.rename(previous, kept)
+        except OSError as error:
+            print(f"SSC could not finish keeping its installer copy ({error}). "
+                  "The next run of the SSC installer finishes it.", file=sys.stderr)
 
 
 BACKUPS = "SSC Backups"
@@ -950,6 +1068,8 @@ def main():
     # From get.sh: what it installed in this run before starting the installer.
     parser.add_argument("--installed-by-get", action="append", default=[], help=argparse.SUPPRESS,
                         choices=("homebrew", "command-line-tools", "python-apt", "python-brew"))
+    # From get.sh: keep this copy as the installer for later runs (#48, SSC-A03).
+    parser.add_argument("--keep-installer", metavar="VERSION", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if (args.skip_deps or args.command in ("uninstall", "restore", "recover")) and args.with_tools:
         parser.error("--with-tools requires dependency installation")
@@ -966,7 +1086,11 @@ def main():
     if not data.is_absolute():
         raise ValueError("XDG_DATA_HOME must be an absolute path.")
     os.umask(0o077)
-    with lock(data, args.dry_run):
+    if args.keep_installer is not None and not re.fullmatch(r"v[0-9][0-9A-Za-z.+-]*", args.keep_installer):
+        parser.error("--keep-installer needs a version such as v1.2.0")
+    keeping = args.keep_installer and not args.dry_run
+    with lock(data, args.dry_run), (keep_installer(data, args) if keeping
+                                    else nullcontext()):
         state = data / "state.json"
         pending = data / "write-in-progress"
         font_record = data / "terminal-fonts.json"
@@ -1140,7 +1264,7 @@ def main():
                         recover_transaction(json.loads(journal), pending, allowed, False)
                 raise
         if args.command == "uninstall":
-            (data / "version").unlink(missing_ok=True)  # get.sh writes it; SSC is no longer installed.
+            (data / "version").unlink(missing_ok=True)  # SSC is no longer installed.
         iterm2_status = None
         if mac and (args.iterm2_profile or args.command == "uninstall"):
             import terminal_setup
