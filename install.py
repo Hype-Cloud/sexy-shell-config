@@ -32,6 +32,37 @@ FILES = {
     ".ssc-tips.zsh": "tips.zsh",
     ".ssc-extras.zsh": "extras.zsh",
 }
+# An assignment to ZDOTDIR in a Zsh startup file, also after export, typeset
+# or declare and their options, or after ; && || or ( on the same line.
+ZDOTDIR_ASSIGNMENT = re.compile(r"(?:^|[\s;&|(])(?:(?:export|typeset|declare)\s+(?:-\w+\s+)*)?ZDOTDIR=(\S*)")
+
+
+def startup_folder(home, environ, zshenv=True):
+    """Where Zsh would read its startup files instead of home, and what sets
+    it: (folder, source), or None when they are read from home. SSC manages
+    ~/.zshrc and ~/.zprofile only. Runs nothing of the user's startup code:
+    it looks at the exported ZDOTDIR (not in VS Code's terminal, which
+    exports a temporary one of its own and then loads the user's files) and,
+    with zshenv, at assignments in ~/.zshenv, the file Zsh reads before
+    ZDOTDIR matters."""
+    value = None if environ.get("VSCODE_INJECTION") else environ.get("ZDOTDIR")
+    if value and Path(value).expanduser().resolve() != home:
+        return value, "the environment"
+    if not zshenv:
+        return None
+    try:
+        lines = (home / ".zshenv").read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        match = None if line.lstrip().startswith("#") else ZDOTDIR_ASSIGNMENT.search(line)
+        if match:
+            folder = match.group(1).rstrip(";").strip("\"'")
+            if folder.rstrip("/") not in ("$HOME", "${HOME}", "~", str(home)):
+                return folder or "an empty value", "~/.zshenv"
+    return None
+
+
 FORMULAE = (
     "zsh", "git", "curl", "nano", "eza", "fastfetch", "fzf", "zoxide",
     "powerlevel10k", "zsh-autosuggestions", "zsh-syntax-highlighting",
@@ -960,8 +991,12 @@ def main():
     if args.with_iterm2 and (args.skip_deps or args.command in ("uninstall", "restore", "recover")):
         parser.error("--with-iterm2 requires dependency installation")
     home = Path.home().resolve()
-    if os.environ.get("ZDOTDIR") and Path(os.environ["ZDOTDIR"]).expanduser().resolve() != home:
-        raise ValueError("Unset ZDOTDIR or use HOME as ZDOTDIR before installing.")
+    # Restore and recovery put back files in home whatever Zsh reads now.
+    elsewhere = startup_folder(home, os.environ, args.command in ("install", "update"))
+    if elsewhere:
+        raise ValueError(f"Zsh reads its startup files from {elsewhere[0]} (ZDOTDIR, set in {elsewhere[1]}), not "
+                         "from your home folder. SSC sets up ~/.zshrc and ~/.zprofile only, so it would not load "
+                         "there. Nothing was changed.")
     data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share") / "ssc"
     if not data.is_absolute():
         raise ValueError("XDG_DATA_HOME must be an absolute path.")

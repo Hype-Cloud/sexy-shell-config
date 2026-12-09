@@ -41,6 +41,35 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result
 
+    def test_zsh_startup_files_from_another_folder_are_refused(self):
+        self.env.pop("VSCODE_INJECTION", None)  # The cases set it themselves.
+        (self.home / ".zshrc").write_text("# original\n")
+        cases = (({}, 'export ZDOTDIR="${XDG_CONFIG_HOME:-$HOME/.config}/zsh"\n', "~/.zshenv"),
+                 ({"ZDOTDIR": str(self.root / "zsh")}, "", "the environment"),
+                 # In VS Code's terminal ~/.zshenv still counts.
+                 ({"ZDOTDIR": str(self.root / "vscode"), "VSCODE_INJECTION": "1"}, "ZDOTDIR=~/.zsh\n", "~/.zshenv"))
+        for env, zshenv, source in cases:
+            with self.subTest(source=source, env=env):
+                (self.home / ".zshenv").write_text(zshenv)
+                self.env.update(env)
+                result = self.execute("install", "--yes", success=False)
+                for name in env:
+                    del self.env[name]
+                self.assertIn(f"(ZDOTDIR, set in {source}), not from your home folder", result.stderr)
+                self.assertEqual(sorted(path.name for path in self.home.iterdir()), [".zshenv", ".zshrc"])
+
+    def test_zdotdir_that_is_home_is_not_another_folder(self):
+        (self.home / ".zshenv").write_text("# ZDOTDIR=~/.zsh\nZDOTDIR=$HOME; export ZDOTDIR\n")
+        self.env.update(ZDOTDIR=str(self.root / "vscode"), VSCODE_INJECTION="1")
+        self.execute("install", "--yes")
+        self.assertTrue((self.home / ".zshrc").exists())
+
+    def test_restore_is_not_refused_for_zdotdir_in_zshenv(self):
+        self.execute("install", "--yes")
+        (self.home / ".zshenv").write_text('export ZDOTDIR="$HOME/.config/zsh"\n')
+        self.execute("restore", "--yes")
+        self.assertFalse((self.home / ".zshrc").exists())
+
     def test_dry_run_writes_nothing(self):
         result = self.execute("--dry-run")
         self.assertEqual(list(self.home.iterdir()), [])
