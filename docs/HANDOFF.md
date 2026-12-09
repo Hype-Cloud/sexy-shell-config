@@ -19,35 +19,40 @@ source whose CI is green.
 | 805bfce, 649a7f0, 810ed0c, ae6ab5f | #72 diagnostic then optimization: short shortcut names are looked up among loaded commands only (cmdlets are Verb-Noun); the auto-loading preference is set globally for one lookup and restored. | Pending on ae6ab5f/337df1f |
 | 337df1f | #94 defect found by integration: the WSL bridge required the `version` marker, which only the PowerShell 7 part writes; WSL-only setups now use the record's current verified copy. Harness uses the runner's existing single Terminal settings file. | 2 bridge Pester cases; hosted pending |
 
-Startup evidence (hosted windows-2025, n=10, 805bfce): profile load 1413 ms
-median; shortcut registration 838 ms; for the 15 names, lookup with module
-auto-loading 720 ms, loaded commands only 1 ms, PATH/PATHEXT scan 177 ms.
-Earlier 29171ff: load 1870 ms, shortcut step 1088 ms, OMP 243, zoxide 151.
+| d6e3ae5 | #72: on Windows, one directory query per PATH folder (PATHEXT extensions only) instead of one existence check per name and extension. | Windows PowerShell Pester pass (14eb768) |
+| 14eb768 | Integration diagnostics for the restore check (exit code and bytes separately). | Found the harness issue, below |
+| 5090607 | Integration harness: the hosted runner's live Windows Terminal rewrote the minimal fixture in its own format after restore had set it back (restore printed success, file was 781 LF bytes with `$help`). The phase stops Terminal, uses the runner's own settings with Windows PowerShell as default, and reports a Terminal that ran. Not a product defect. | Hosted pending |
+
+Startup evidence, hosted windows-2025, n=10 medians:
+
+| Source | Profile load | Shortcut registration |
+| --- | --- | --- |
+| 29171ff (before) | 1870 ms | 1088 ms |
+| 805bfce (diagnostic) | 1413 ms | 838 ms |
+| 337df1f (loaded-only lookup) | 768 ms | 196 ms |
+| 14eb768 (plus PATH query) | 605 ms | 94 ms |
+
+805bfce diagnostic for the 15 names: lookup with module auto-loading
+720 ms, loaded commands only 1 ms, PATH/PATHEXT scan 177 ms. Remaining larger
+items: OMP init ~243 ms, zoxide ~151 ms (optimize only with new evidence).
 Behavior boundary for maintainer review: a hyphenless function of an
 installed but unimported module no longer blocks SSC's shortcut (USAGE.md
-documents the remedy). Record the after numbers from the ae6ab5f+ Windows
-PowerShell job before calling the blocker addressed; PATH scan (177 ms) is
-the next candidate.
+documents the remedy).
 
-Hosted status: 805bfce passed every non-macOS CI job, native x64/ARM64
-integration; wsl (Debian, powershell.exe) failed only in the new
-default-shell phase (fixed in 337df1f). macOS jobs stay queued for hours.
+Hosted status on 14eb768: powershell (windows-2025), windows installer
+Pester 5.1/7, native PS7 x64/ARM64 integration passed; all four WSL jobs
+(Debian/Ubuntu, powershell.exe/pwsh) failed only the restore byte check
+(harness, fixed in 5090607). 337df1f fixed the real bridge defect: show and restore
+from WSL now work on a WSL-only setup. macOS jobs stay queued for hours.
 
 Local: full Python suite 405 tests, 34 skips, 2 failures that are this
 container's tools only (ShellCheck 0.9 SC2015 in wsl/first-run.sh; Ubuntu
 fzf too old for the integrations check), as recorded before. Color tests
 pass. No local pwsh, so every PowerShell change needs hosted 5.1/7 Pester.
 
-Pending hosted runs at this checkpoint (all queued behind runner capacity;
-macOS jobs had been queued for hours): CI 48306804534 (94229ca),
-48307375103 (8c1fc73), 48307564326 (270c8e1); Windows integration
-48307375073, 48307564077. A new push supersedes them.
-
 Next, in order:
 1. Read the newest CI/Windows integration on this head; fix real failures.
-2. From the PowerShell job's attribution lines, pick the dominant statement
-   and optimize only with that evidence (zoxide/OMP init are ~100-130 ms
-   each, shortcut registration ~130 ms on Ubuntu x64).
+2. Post the #72 startup table above (sanitized) when the WSL jobs are green.
 3. Remaining #94: re-resolving renamed WSL registrations stays explicit
    re-selection (fail closed); ssc update target selection should reuse the
    same identity. #90 fine-grained optional-question continuation remains a
