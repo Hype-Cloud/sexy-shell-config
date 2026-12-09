@@ -7,10 +7,10 @@
 | System | Notes |
 | --- | --- |
 | **macOS on Apple Silicon** (M1 or later) | Primary platform. An administrator account, if Homebrew or the optional Command Line Tools are installed. |
-| **Ubuntu or Debian** (x86-64) | Uses the distribution's APT packages. `sudo` is used for APT when packages are missing. |
+| **Ubuntu or Debian** (64-bit, x86-64 or ARM64) | Uses the distribution's APT packages. `sudo` is used for APT when packages are missing. ARM64 is covered by automated tests only. |
 | **Windows with WSL2** (Ubuntu or Debian, x86-64) | As above, inside WSL. For icons, set the font in Windows Terminal ([how](USAGE.md#fonts-and-terminals)). |
 
-Intel Macs and ARM64 Linux are not supported. The one-line installer needs
+Intel Macs and 32-bit systems are not supported. The one-line installer needs
 `bash` and `curl`. macOS includes `curl`; if Ubuntu or Debian (also in
 WSL) does not have it, install it first with `sudo apt-get install curl`. Zsh does not need to be installed: SSC
 installs it with APT and never changes your login shell.
