@@ -1093,12 +1093,35 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         if (-not (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue)) { return @() }
         return @(Get-AppxPackage -ErrorAction Stop)
     }
+    # A modern (.wsl) distribution has no package. WSL itself generates its
+    # Windows Terminal profile with the icon the distribution ships
+    # (learn.microsoft.com, build-custom-distro). SSC reads that WSL-written
+    # fragment (TerminalProfilePath of the registration) and uses its icon
+    # only when the fragment is one profile that names this exact
+    # registration GUID and the icon is an existing local .ico or .png file.
+    # Anything else, an imported distribution included, gives '' (the
+    # Terminal's own default icon). Nothing is written or downloaded.
+    function Get-WslFragmentIcon($Registration) {
+        try {
+            $property = $Registration.PSObject.Properties['TerminalProfilePath']
+            $id = "$($Registration.PSChildName)"
+            if (-not $property -or -not "$($property.Value)" -or $id -notmatch '^\{[0-9A-Fa-f-]{36}\}$') { return '' }
+            $text = [IO.File]::ReadAllText([Environment]::ExpandEnvironmentVariables("$($property.Value)"))
+            $profiles = @((ConvertFrom-Json -InputObject $text).profiles)
+            if ($profiles.Count -ne 1 -or $text.IndexOf($id, [StringComparison]::OrdinalIgnoreCase) -lt 0 -or -not $profiles[0].PSObject.Properties['icon']) { return '' }
+            $icon = [Environment]::ExpandEnvironmentVariables("$($profiles[0].icon)")
+            if ($icon -notmatch '^[A-Za-z]:\\' -or $icon -notmatch '(?i)\.(ico|png)$') { return '' }
+            if (Test-Path -LiteralPath $icon -PathType Leaf) { return [IO.Path]::GetFullPath($icon) }
+        } catch { }
+        return ''
+    }
     function Get-TerminalNativeIcon([string]$Name) {
         try {
             if ($Name -eq 'PowerShell 7') { $family = 'Microsoft.PowerShell_8wekyb3d8bbwe' }
             else {
                 $registration = Get-WslRegistration $Name
-                if (-not $registration -or -not $registration.PSObject.Properties['PackageFamilyName']) { return '' }
+                if (-not $registration) { return '' }
+                if (-not $registration.PSObject.Properties['PackageFamilyName'] -or -not "$($registration.PackageFamilyName)") { return Get-WslFragmentIcon $registration }
                 $family = "$($registration.PackageFamilyName)"
             }
             if (-not $family) { return '' }

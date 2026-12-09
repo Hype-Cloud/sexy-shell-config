@@ -571,13 +571,17 @@ when the PowerShell package family or WSL registration package family can be
 resolved unambiguously. Scale-qualified image assets are supported. It adds
 icons only while writing an unchanged SSC-owned fragment; user-edited
 fragments and native settings icon overrides stay untouched. There are no
-icon downloads or undocumented Windows Terminal resource paths. Imported
-WSL instances with no package identity and non-MSIX PowerShell may have no
-reliable local source and retain Terminal's fallback icon. These cases and
-actual dropdown rendering still require physical validation (#109).
+icon downloads or undocumented Windows Terminal resource paths. A modern
+(`.wsl`) distribution has no package: WSL itself writes its Terminal
+profile with the icon the distribution ships, and SSC reads that profile
+only to reuse its local `.ico`/`.png`, and only when it names the exact WSL
+registration. Imported WSL instances with neither source and non-MSIX
+PowerShell retain Terminal's fallback icon. These cases and actual dropdown
+rendering still require physical validation (#109).
 
 Implementation references: Microsoft's [Terminal profile icon setting](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-settings)
-and [MSIX icon qualifiers](https://learn.microsoft.com/en-us/windows/apps/design/style/iconography/app-icon-construction).
+and [MSIX icon qualifiers](https://learn.microsoft.com/en-us/windows/apps/design/style/iconography/app-icon-construction);
+WSL's [custom distribution guide](https://learn.microsoft.com/windows/wsl/build-custom-distro) for the shortcut icon and generated Terminal profile.
 # Continuing an interrupted Windows installation
 
 Run the Windows installer normally to detect a recorded unfinished setup.

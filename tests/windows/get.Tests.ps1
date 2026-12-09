@@ -1839,6 +1839,31 @@ Describe 'Native local Terminal icons (#109)' {
         Resolve-AppxIcon $iconRoot 'https://example.invalid/icon.png' | Should -BeNullOrEmpty
         Resolve-AppxIcon $iconRoot 'missing.png' | Should -BeNullOrEmpty
     }
+    It 'uses the icon of the profile WSL generated for a modern distribution, bound to its registration' {
+        $id = '{0f0f0f0f-1111-2222-3333-444455556666}'
+        $base = Join-Path $TestDrive 'modern-distribution'
+        New-Item -ItemType Directory -Force $base | Out-Null
+        $ico = Join-Path $base 'shortcut.ico'
+        Set-Content -LiteralPath $ico -Value 'icon fixture'
+        $wslFragment = Join-Path $base 'wsl-profile.json'
+        $write = { param($Command, $Icon) Set-Content -LiteralPath $wslFragment -Value (ConvertTo-Json -Depth 4 @{ profiles = @(@{ name = 'Ubuntu'; commandline = $Command; icon = $Icon }) }) }
+        & $write "wsl.exe --distribution-id $id" $ico
+        $script:modernId = $id
+        $script:modernFragment = $wslFragment
+        Mock Get-WslRegistration { [pscustomobject]@{ PSChildName = $script:modernId; TerminalProfilePath = $script:modernFragment } }
+        Get-TerminalNativeIcon 'Custom instance name' | Should -Be $ico
+        (Get-TerminalFragment 'Custom instance name' | ConvertFrom-Json).profiles[0].icon | Should -Be $ico
+        # Another registration's profile, a remote or relative icon, a
+        # missing file or no WSL profile at all: the Terminal's default icon.
+        & $write 'wsl.exe --distribution-id {99999999-1111-2222-3333-444455556666}' $ico
+        Get-TerminalNativeIcon 'Custom instance name' | Should -BeNullOrEmpty
+        foreach ($bad in @('https://example.invalid/i.ico', 'shortcut.ico', (Join-Path $base 'missing.ico'), '\\server\share\i.ico')) {
+            & $write "wsl.exe --distribution-id $id" $bad
+            Get-TerminalNativeIcon 'Custom instance name' | Should -BeNullOrEmpty
+        }
+        Mock Get-WslRegistration { [pscustomobject]@{ PSChildName = $script:modernId } }
+        Get-TerminalNativeIcon 'Custom instance name' | Should -BeNullOrEmpty
+    }
 }
 
 
