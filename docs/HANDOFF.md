@@ -23,6 +23,8 @@ source whose CI is green.
 | 14eb768 | Integration diagnostics for the restore check (exit code and bytes separately). | Found the harness issue, below |
 | 5090607 | Integration harness: the hosted runner's live Windows Terminal rewrote the minimal fixture in its own format after restore had set it back (restore printed success, file was 781 LF bytes with `$help`). The phase stops Terminal, uses the runner's own settings with Windows PowerShell as default, and reports a Terminal that ran. Not a product defect. | Hosted pending |
 
+| c5e25ba | 5090607 also stopped the runner's Windows Terminal; that process hosts the hosted runner's console, so all four WSL jobs were shut down ("runner received a shutdown signal") at the phase start. The harness no longer stops it; the fixture stays the runner's own file. | Windows integration 48332668074: all 7 jobs success; restore byte-for-byte passes (2669 bytes) |
+
 Startup evidence, hosted windows-2025, n=10 medians:
 
 | Source | Profile load | Shortcut registration |
@@ -39,11 +41,13 @@ Behavior boundary for maintainer review: a hyphenless function of an
 installed but unimported module no longer blocks SSC's shortcut (USAGE.md
 documents the remedy).
 
-Hosted status on 14eb768: powershell (windows-2025), windows installer
-Pester 5.1/7, native PS7 x64/ARM64 integration passed; all four WSL jobs
-(Debian/Ubuntu, powershell.exe/pwsh) failed only the restore byte check
-(harness, fixed in 5090607). 337df1f fixed the real bridge defect: show and restore
-from WSL now work on a WSL-only setup. macOS jobs stay queued for hours.
+Hosted status on c5e25ba: every Windows integration job (native PS7
+x64/ARM64, WSL Debian/Ubuntu from powershell.exe and pwsh) and every
+non-macOS CI job passed. CI 48332668126's three macOS jobs (macos,
+startup-time macos-15, powershell macos-15) are queued for runner capacity;
+that is the only gate before reserving beta.4 for this source (or its
+successor if code changes). 337df1f fixed the real bridge defect: show and
+restore from WSL work on a WSL-only setup.
 
 Local: full Python suite 405 tests, 34 skips, 2 failures that are this
 container's tools only (ShellCheck 0.9 SC2015 in wsl/first-run.sh; Ubuntu
