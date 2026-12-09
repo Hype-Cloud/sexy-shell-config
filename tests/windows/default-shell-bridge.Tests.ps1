@@ -66,4 +66,20 @@ Describe 'WSL default-shell native payload' {
         Invoke-BridgeChild | Should -Be 1
         Test-Path -LiteralPath $bridgeMarker | Should -BeFalse
     }
+    It 'uses the current verified copy of a WSL-only setup, which has no version marker' {
+        Remove-Item -LiteralPath (Join-Path (Split-Path $bridgeRecord) 'version')
+        Invoke-BridgeChild | Should -Be 0
+        [IO.File]::ReadAllText($bridgeMarker) | Should -BeExactly 'zsh:Debian-Test'
+        # Still only with matching bytes, and never an older copy instead.
+        Add-Content -LiteralPath $bridgeCopy '# modified'
+        Remove-Item -LiteralPath $bridgeMarker
+        Invoke-BridgeChild | Should -Be 1
+        Test-Path -LiteralPath $bridgeMarker | Should -BeFalse
+    }
+    It 'fails closed without a version marker or a current copy' {
+        Remove-Item -LiteralPath (Join-Path (Split-Path $bridgeRecord) 'version')
+        @{ installerPrevious = @{ version = 'v9.9.9'; file = 'get-v9.9.9-fixture.ps1'; sha256 = Bridge-Hash ([IO.File]::ReadAllBytes($bridgeCopy)) } } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $bridgeRecord
+        Invoke-BridgeChild | Should -Be 1
+        Test-Path -LiteralPath $bridgeMarker | Should -BeFalse
+    }
 }

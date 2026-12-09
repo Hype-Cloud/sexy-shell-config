@@ -235,9 +235,12 @@ windows_terminal() {
 $ErrorActionPreference = 'Stop'
 try {
     $folder = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Sexy Shell Config'
-    $version = [IO.File]::ReadAllText((Join-Path $folder 'version')).Trim()
-    if ($version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[1-9][0-9]*)?$') { throw 'Invalid Windows SSC version.' }
     $record = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $folder 'windows.json')))
+    # The version marker exists with SSC's PowerShell 7 part; a WSL-only
+    # setup has none, and then its current promoted copy is the installed one.
+    $marker = Join-Path $folder 'version'
+    $version = if (Test-Path -LiteralPath $marker) { [IO.File]::ReadAllText($marker).Trim() } elseif ($record.PSObject.Properties['installer'] -and $record.installer) { [string]$record.installer.version } else { '' }
+    if ($version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[1-9][0-9]*)?$') { throw 'Invalid Windows SSC version.' }
     $copy = $null
     foreach ($key in 'installer', 'installerPrevious', 'installerPending') {
         if ($record.PSObject.Properties[$key] -and $record.$key -and $record.$key.version -ceq $version) { $copy = $record.$key; break }

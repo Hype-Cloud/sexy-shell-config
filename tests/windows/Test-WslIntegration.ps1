@@ -250,7 +250,17 @@ Check 'SSC is still installed' { (Linux 'test -f ~/.local/share/ssc/state.json')
 # Terminal's (comments included): chosen natively from SSC's verified local
 # copy of get.ps1, then shown and restored from Zsh's script in WSL, which
 # goes through native Windows PowerShell and the same copy, not Linux pwsh.
-$terminalSettings = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json'
+# The runner image may have a Windows Terminal settings file already: then
+# that one is used (get.ps1 refuses to guess between two) and its bytes are
+# put back afterwards; otherwise the unpackaged location gets the fixture.
+$terminalCandidates = @(foreach ($relative in 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json',
+        'Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json', 'Microsoft\Windows Terminal\settings.json') {
+    $candidate = Join-Path $env:LOCALAPPDATA $relative
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { $candidate }
+})
+Check 'at most one Windows Terminal settings file exists on the runner' { $terminalCandidates.Count -le 1 }
+$terminalSettings = if ($terminalCandidates.Count) { $terminalCandidates[0] } else { Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json' }
+$terminalOriginal = if ($terminalCandidates.Count) { [IO.File]::ReadAllBytes($terminalSettings) } else { $null }
 $terminalBefore = "{`r`n    // runner fixture`r`n    `"defaultProfile`": `"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}`",`r`n    `"profiles`": { `"list`": [] }`r`n}`r`n"
 [IO.File]::WriteAllText($terminalSettings, $terminalBefore)
 Write-Host "`n=== Default shell ($Shell)" -ForegroundColor Magenta
@@ -275,7 +285,7 @@ Check 'default-shell left the profile, its record entry and SSC in WSL in place'
     (Test-Path $fragment) -and @((Get-Content -Raw $record | ConvertFrom-Json).profiles).Count -eq 1 -and
         -not (Get-Content -Raw $record | ConvertFrom-Json).terminal -and (Linux 'test -f ~/.local/share/ssc/state.json').Code -eq 0
 }
-Remove-Item -LiteralPath $terminalSettings -Force
+if ($terminalOriginal) { [IO.File]::WriteAllBytes($terminalSettings, $terminalOriginal) } else { Remove-Item -LiteralPath $terminalSettings -Force }
 
 # 3b. Cancel at get.sh's menu on an installed distribution, with a space in
 # TMPDIR inside Linux (passed through WSLENV): the old state.json must not
