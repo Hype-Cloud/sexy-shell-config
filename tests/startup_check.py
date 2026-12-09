@@ -172,8 +172,11 @@ def main():
     expect("120 columns: the full layout with a logo", FULL_ONLY in text and logo_beside(raw), text)
     raw = session(["exit"], columns=90, raw=True)
     text = ANSI.sub("", raw)
-    expect("90 columns: the compact layout with a logo",
-           MARKER in text and FULL_ONLY not in text and logo_beside(raw), text)
+    # Beside or above: that depends on the CPU name's length (tests/test_shell.py).
+    expect("90 columns: the compact layout",
+           MARKER in text and FULL_ONLY not in text, text)
+    width = max((len(line) for line in kernel_lines(text)), default=0)
+    expect("90 columns: no overview row runs past the window", width <= 90, text)
     raw = session(["exit"], columns=70, raw=True)
     text = ANSI.sub("", raw)
     expect("70 columns: the compact layout",
