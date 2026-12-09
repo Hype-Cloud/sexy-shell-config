@@ -283,6 +283,13 @@ their usual meaning, and SSC tells you to type `exit` to go back.
   `pwsh` is not in `/etc/shells`; SSC does not edit that file, so use the
   terminal setting for PowerShell.
 
+Explicit Windows `ssc shell zsh` and `--list` validate only initialized WSL2
+registrations. Verification may start a stopped initialized distro, runs as its
+ordinary non-root default user and has a time limit. SSC checks supported
+Ubuntu/Debian and actual managed configuration/state, including custom XDG
+data paths. It does not start OOBE to discover a target. A timeout is a failed
+verification, not permission to switch to a different explicit/saved target.
+
 #### Choosing the Windows Terminal default from WSL
 
 In SSC Zsh under WSL, `ssc default-shell [show|pwsh|zsh [distribution]|restore]`

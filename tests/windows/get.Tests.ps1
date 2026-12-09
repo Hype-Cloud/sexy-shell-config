@@ -1437,6 +1437,14 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         @($global:SscSteps | Where-Object { $_ -notlike 'fragment:*' }) | Should -Be $Expected
         Should -Invoke Install-PowerShellTarget -Times 1
     }
+    It 'treats an explicit Linux menu cancel as discarding only its setup intent' {
+        Mock Read-SscSetupChoice { 'zsh' }
+        Mock Install-WslTarget { [pscustomobject]@{ Ok = $true; Installed = $false; Code = 0; Status = 'canceled'; LoginShell = '' } }
+        Invoke-GetMain
+        Should -Invoke Complete-SscPendingTarget -Times 1 -Exactly -ParameterFilter { $Kind -eq 'wsl' -and $Name -eq 'Ubuntu' -and $Discard }
+        Should -Invoke Install-TerminalProfile -Times 0
+        $LASTEXITCODE | Should -Be 0
+    }
     It 'keeps PowerShell and reports each target when WSL fails' {
         $global:SscWslOk.Ubuntu = $false
         Invoke-GetMain
@@ -1729,6 +1737,15 @@ Describe 'Durable pending installation state (#90)' {
         @($saved.remaining).Count | Should -Be 1
         $saved.remaining[0].name | Should -Be 'Debian'
         Complete-SscPendingTarget 'powershell' ''
+        Test-Path (Get-SscPendingPath) | Should -BeTrue
+    }
+    It 'discards only an explicitly canceled target without claiming an installation' {
+        Save-SscPendingTargets $pendingRecord $pendingTargets
+        Complete-SscPendingTarget 'wsl' 'Debian' -Discard
+        $saved = Read-SscPending
+        @($saved.remaining).Count | Should -Be 1
+        $saved.remaining[0].kind | Should -Be 'powershell'
+        @($saved.completed).Count | Should -Be 0
         Test-Path (Get-SscPendingPath) | Should -BeTrue
     }
     It 'refuses a replaced registration without clearing its record' {

@@ -261,6 +261,9 @@ Check 'the cancel says so and offers no Windows changes' {
 }
 Check 'the cancel left no temporary file in a TMPDIR with a space' { (Linux "ls -A '$tmp' | wc -l").Text.Trim() -eq '0' }
 Check 'SSC is still installed after the cancel' { (Linux 'test -f ~/.local/share/ssc/state.json').Code -eq 0 }
+Check 'explicit cancel discarded this setup intent without leaving unfinished pending work' {
+    -not (Test-Path (Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\pending-install.json'))
+}
 
 # 4. Restore inside Linux, through get.ps1 and get.sh's option 2.
 $linuxRestore = Run-GetPs1 'Restore in Linux' @(

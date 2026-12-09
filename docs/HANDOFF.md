@@ -1,5 +1,49 @@
 # Development handoff: v1.2.0
 
+## Native WSL cancellation regression diagnosed
+
+796620f native integration exposed a genuine pending-intent UX regression:
+a successful explicit Cancel in get.sh left that target pending, so the next
+ordinary invocation offered continuation while the restore harness expected
+the Linux menu. It was not a frozen installer or WSL failure. Explicit Cancel
+or Restore now discards only that target's pending setup intent, without
+claiming it installed SSC and without deleting distro/configuration data.
+Other failed/unfinished targets remain recoverable. A pending-state regression
+and real-WSL assertion cover this boundary. Hosted revalidation is required;
+no prompt matcher or integrity rule was weakened to hide the failure.
+
+The preceding discovery full Python run passed: 405 tests, 35 skips,
+163.172 seconds. Windows/WSL and macOS results for the latest source still
+remain required before producing a verified candidate.
+
+
+## Bounded initialized WSL discovery follow-up
+
+PowerShell switching/update eligibility now refuses unknown, ambiguous,
+root-only, OOBE-pending or non-WSL2 registrations before starting a probe.
+Registry discovery carries the actual GUID/version without starting WSL.
+The explicit read-only probe has a 15-second process deadline and one-second
+pipe bound, discards output, and validates non-root execution, Ubuntu/Debian,
+readable managed configuration and valid state JSON under the actual XDG path.
+Plain Zsh or a lone state.json file is insufficient. Candidate switching uses
+initialized registrations rather than fragment names, preserving independent
+SSC installations. No startup or help probe was added. Existing switch
+preference/default precedence remains, and destructive provenance is untouched.
+
+Four isolated Linux fixtures pass for supported/XDG setup, malformed or missing
+state/configuration, root and unsupported OS. Two Pester cases exercise real
+bounded child success/failure/timeout and no probes for unsafe registrations;
+existing switching fixtures now model registry version and mock only the
+native transport. Hosted Pester must validate them. Native default-shell still
+needs this discovery contract and complete registration-bound profile identity;
+this focused safety change does not clear #94 or the physical gate.
+
+Local full Python suite before this follow-up: 401 passed, 35 skips,
+163.655 seconds. A new complete run covers the four added fixtures. Source
+9ffc05d and later are not yet a verified versioned artifact. The queued macOS
+jobs and serialized Release backlog remain external verification blockers.
+
+
 ## Pending platform target preservation
 
 Pending WSL-platform targets now retain an explicitly chosen distribution even

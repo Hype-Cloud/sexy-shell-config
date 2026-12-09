@@ -811,10 +811,14 @@ $SscTestResult.Refused = (Get-SscReleaseFiles "http://127.0.0.1:$port").Error
         $log = Join-Path $setup.Data 'wsl.log'
         $fake = Join-Path $setup.Data 'wsl.ps1'
         # SSC's Zsh is set up only in Debian.
-        Set-Content -LiteralPath $fake "Add-Content -LiteralPath '$log' (`$args -join ' '); `$global:LASTEXITCODE = if ((`$args -join ' ') -match '--distribution (\S+) --exec /bin/sh' -and `$Matches[1] -ne 'Debian') { 1 } else { 0 }"
+        Set-Content -LiteralPath $fake "Add-Content -LiteralPath '$log' ((`$args -join ' ') -replace '[\r\n]+', ' '); `$global:LASTEXITCODE = if ((`$args -join ' ') -match '--distribution (\S+) --exec /bin/sh' -and `$Matches[1] -ne 'Debian') { 1 } else { 0 }"
         $run = Invoke-Profile $setup -After @"
 function global:Get-SscTool([string]`$Name) { if (`$Name -eq 'wsl') { [pscustomobject]@{ Source = '$fake' } } }
-function global:Get-SscWslRegistrations { }
+function global:Get-SscWslRegistrations {
+    [pscustomobject]@{ Name = 'Debian'; Default = `$false; HasUser = `$true; Version = 2 }
+    [pscustomobject]@{ Name = 'Ubuntu'; Default = `$false; HasUser = `$true; Version = 2 }
+}
+function global:Invoke-SscProbe([string]`$File, [string[]]`$Arguments) { & `$File @Arguments; `$LASTEXITCODE -eq 0 }
 `$SscTestResult.Help = @(ssc help) -join "``n"
 `$SscTestResult.Out = @(ssc shell zsh) -join ' '
 try { ssc shell zsh Ubuntu } catch { `$SscTestResult.Wrong = "`$_" }
@@ -840,14 +844,15 @@ try { ssc shell zsh Ubuntu } catch { `$SscTestResult.Wrong = "`$_" }
         # SSC's Zsh is set up in the names listed in ready.txt.
         $ready = Join-Path $setup.Data 'ready.txt'
         Set-Content -LiteralPath $ready 'Debian'
-        Set-Content -LiteralPath $fake "Add-Content -LiteralPath '$log' (`$args -join ' '); `$global:LASTEXITCODE = if ((`$args -join ' ') -match '--distribution (\S+) --exec /bin/sh' -and @(Get-Content -LiteralPath '$ready') -notcontains `$Matches[1]) { 1 } else { 0 }"
+        Set-Content -LiteralPath $fake "Add-Content -LiteralPath '$log' ((`$args -join ' ') -replace '[\r\n]+', ' '); `$global:LASTEXITCODE = if ((`$args -join ' ') -match '--distribution (\S+) --exec /bin/sh' -and @(Get-Content -LiteralPath '$ready') -notcontains `$Matches[1]) { 1 } else { 0 }"
         $run = Invoke-Profile $setup -After @"
 function global:Get-SscTool([string]`$Name) { if (`$Name -eq 'wsl') { [pscustomobject]@{ Source = '$fake' } } }
 function global:Get-SscWslRegistrations {
-    [pscustomobject]@{ Name = 'Ubuntu'; Default = `$true; HasUser = `$true }
-    [pscustomobject]@{ Name = 'Debian'; Default = `$false; HasUser = `$true }
-    [pscustomobject]@{ Name = 'Arch'; Default = `$false; HasUser = `$false }
+    [pscustomobject]@{ Name = 'Ubuntu'; Default = `$true; HasUser = `$true; Version = 2 }
+    [pscustomobject]@{ Name = 'Debian'; Default = `$false; HasUser = `$true; Version = 2 }
+    [pscustomobject]@{ Name = 'Arch'; Default = `$false; HasUser = `$false; Version = 2 }
 }
+function global:Invoke-SscProbe([string]`$File, [string[]]`$Arguments) { & `$File @Arguments; `$LASTEXITCODE -eq 0 }
 function Capture([scriptblock]`$Block) { try { (@(& `$Block 2>&1) | ForEach-Object { "`$_" }) -join ' | ' } catch { "error: `$_" } }
 # Not set up in WSL's default, one other has it, no terminal to ask in: fails and says how.
 `$SscTestResult.Ambiguous = Capture { ssc shell zsh }
@@ -1781,5 +1786,36 @@ $SscTestResult.CurrentCode = $LASTEXITCODE
         $run.Result.CurrentCalls | Should -Be @('pwsh')
         $run.Result.CurrentOutput | Should -Contain 'To update Zsh in WSL too: ssc update --all, or ssc update there.'
         $run.Result.CurrentCode | Should -Be 0
+    }
+}
+
+Describe 'Bounded initialized WSL discovery (#94)' {
+    It 'never probes unknown, root-only, WSL1, or ambiguous registrations' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+function global:Get-SscWslRegistrations {
+    [pscustomobject]@{ Name = 'RootOnly'; HasUser = $false; Version = 2 }
+    [pscustomobject]@{ Name = 'Legacy'; HasUser = $true; Version = 1 }
+    [pscustomobject]@{ Name = 'Duplicate'; HasUser = $true; Version = 2 }
+    [pscustomobject]@{ Name = 'Duplicate'; HasUser = $true; Version = 2 }
+}
+function global:Invoke-SscProbe { throw 'Uninitialized registration was probed' }
+$SscTestResult.Eligible = @('Unknown', 'RootOnly', 'Legacy', 'Duplicate' | ForEach-Object { Test-SscWslZsh $_ })
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        @($run.Result.Eligible) | Should -Be @($false, $false, $false, $false)
+    }
+    It 'bounds actual probe children and rejects nonzero exits' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$engine = (Get-Process -Id $PID).Path
+$SscTestResult.Ok = Invoke-SscProbe $engine @('-NoProfile', '-NonInteractive', '-Command', 'exit 0')
+$SscTestResult.Bad = Invoke-SscProbe $engine @('-NoProfile', '-NonInteractive', '-Command', 'exit 3')
+$SscTestResult.Timeout = Invoke-SscProbe $engine @('-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 30') 100
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Ok | Should -BeTrue
+        $run.Result.Bad | Should -BeFalse
+        $run.Result.Timeout | Should -BeFalse
     }
 }

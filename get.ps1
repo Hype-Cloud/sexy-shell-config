@@ -657,12 +657,14 @@ param(
         $saved.stage = $Stage
         Write-SscPending $saved
     }
-    function Complete-SscPendingTarget([string]$Kind, [string]$Name) {
+    function Complete-SscPendingTarget([string]$Kind, [string]$Name, [switch]$Discard) {
         $saved = Read-SscPending
         if (-not $saved) { return }
         if (-not @($saved.remaining | Where-Object { $_.kind -ceq $Kind -and $_.name -ceq $Name }).Count) { return }
         $saved.remaining = @($saved.remaining | Where-Object { $_.kind -cne $Kind -or $_.name -cne $Name })
-        $saved.completed = @($saved.completed) + $(if ($Name) { "$Kind`: $Name" } else { $Kind })
+        # Explicit cancellation/restore discards only this pending setup
+        # target; it is not reported as a successful SSC installation.
+        if (-not $Discard) { $saved.completed = @($saved.completed) + $(if ($Name) { "$Kind`: $Name" } else { $Kind }) }
         Write-SscPending $saved
     }
     function Consume-SscResumeTrigger {
@@ -2907,6 +2909,7 @@ param(
                 $open = if ($result.Installed) { $target.Choice.Name } else { '' }
                 $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $result.Code; Open = $open; Profile = $open; Status = $result.Status; LoginShell = $result.LoginShell }
                 if ($result.Ok -and $result.Installed) { Complete-SscPendingTarget 'wsl' $target.Choice.Name }
+                elseif ($result.Ok -and $result.Status -in 'canceled', 'restored') { Complete-SscPendingTarget 'wsl' $target.Choice.Name -Discard }
                 if ($result.Installed) { $ready += [pscustomobject]@{ Name = $target.Choice.Name; CommandLine = ''; File = ''; Zsh = $true } }
             }
         }

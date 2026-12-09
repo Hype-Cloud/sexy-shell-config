@@ -1090,8 +1090,10 @@ function global:Get-SscWslRegistrations {
         if (-not $entry -or -not $entry.PSObject.Properties['DistributionName']) { continue }
         [pscustomobject]@{
             Name = [string]$entry.DistributionName
+            Guid = [string]$item.PSChildName
+            Version = $(if ($entry.PSObject.Properties['Version']) { [int]$entry.Version } else { 0 })
             Default = ($item.PSChildName -eq $default)
-            HasUser = [bool]($entry.PSObject.Properties['DefaultUid'] -and [int64]$entry.DefaultUid -ne 0)
+            HasUser = [bool]($entry.PSObject.Properties['DefaultUid'] -and [int64]$entry.DefaultUid -ne 0 -and (-not $entry.PSObject.Properties['RunOOBE'] -or -not $entry.RunOOBE))
         }
     }
 }
@@ -1104,13 +1106,43 @@ function global:Get-SscZshPreference {
     if ($name -match '^[A-Za-z0-9][A-Za-z0-9._-]*$') { $name } else { '' }
 }
 
+function global:Invoke-SscProbe([string]$File, [string[]]$Arguments, [int]$Milliseconds = 15000) {
+    # Explicit read-only discovery only. No output/profile, bounded process
+    # and pipe waits; a timeout or nonzero exit never means an eligible target.
+    $process = $null
+    try {
+        $start = [Diagnostics.ProcessStartInfo]::new($File)
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardInput = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+        $process = [Diagnostics.Process]::Start($start)
+        $process.StandardInput.Close()
+        $out = $process.StandardOutput.ReadToEndAsync()
+        $err = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit($Milliseconds)) { $process.Kill($true); return $false }
+        if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($out, $err), 1000)) { return $false }
+        return $process.ExitCode -eq 0
+    } catch { return $false }
+    finally { if ($process) { $process.Dispose() } }
+}
+
 function global:Test-SscWslZsh([string]$Name) {
-    # Whether SSC's Zsh is set up in NAME for its default user. Starts the
-    # distribution if it is stopped, so only on an explicit command.
+    # Never start an unknown, root-only, WSL1 or uninitialized registration.
+    # All probes run as its ordinary default user and read configuration only.
+    $registered = @(Get-SscWslRegistrations | Where-Object { $_.Name -ceq $Name })
+    if ($registered.Count -ne 1 -or -not $registered[0].HasUser -or $registered[0].Version -ne 2) { return $false }
     $wsl = Get-SscTool 'wsl'
     if (-not $wsl) { return $false }
-    & $wsl.Source --distribution $Name --exec /bin/sh -c 'test -x /usr/bin/zsh && test -f "${XDG_DATA_HOME:-$HOME/.local/share}/ssc/state.json"' 2>$null | Out-Null
-    $LASTEXITCODE -eq 0
+    $check = @'
+test -x /usr/bin/zsh && test "$(id -u)" -ne 0 && test -r "$HOME/.zshrc" && test -r "$HOME/.ssc-brew.zsh" || exit 1
+. /etc/os-release
+case "$ID" in ubuntu|debian) ;; *) exit 1 ;; esac
+python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(os.environ.get("XDG_DATA_HOME") or h/".local/share"); s=json.loads((d/"ssc/state.json").read_text()); assert d.is_absolute() and isinstance(s, dict) and isinstance(s.get(".zshrc"), dict) and re.fullmatch("[0-9a-f]{64}", s[".zshrc"].get("sha256", "")); assert "_ssc_data=" in (h/".zshrc").read_text()'
+'@
+    Invoke-SscProbe $wsl.Source @('--distribution', $Name, '--exec', '/bin/sh', '-c', $check)
 }
 
 function global:Show-SscZshTargets {
@@ -1124,7 +1156,7 @@ function global:Show-SscZshTargets {
         $notes = @()
         if ($item.Default) { $notes += 'WSL default' }
         if ($item.Name -eq $preferred) { $notes += 'ssc shell zsh default' }
-        $state = if (-not $item.HasUser) { 'not set up yet' } elseif (Test-SscWslZsh $item.Name) { "SSC's Zsh" } else { 'no SSC' }
+        $state = if ($item.Version -ne 2) { 'not eligible (WSL2 required)' } elseif (-not $item.HasUser) { 'not set up yet' } elseif (Test-SscWslZsh $item.Name) { "SSC's Zsh" } else { 'no SSC' }
         '  {0,-24} {1}{2}' -f $item.Name, $state, $(if ($notes) { " ($($notes -join ', '))" } else { '' })
     }
     if (-not $preferred) { 'ssc shell zsh opens the WSL default when SSC is set up there. ssc shell zsh --default NAME chooses another.' }
@@ -1168,7 +1200,7 @@ function global:Enter-SscWslZsh([string]$Name) {
         if ($target) { $why = " It is the distribution chosen with ssc shell zsh --default; ssc shell zsh --reset-default goes back to WSL's default." }
     }
     if ($target) {
-        if ($registered.Count -and @($registered | Where-Object { $_.Name -eq $target }).Count -eq 0) {
+        if (@($registered | Where-Object { $_.Name -ceq $target }).Count -ne 1) {
             Write-Error "ssc shell zsh: $target is not registered in WSL.$why ssc shell zsh --list shows the distributions."
             return
         }
@@ -1182,7 +1214,7 @@ function global:Enter-SscWslZsh([string]$Name) {
             $target = $default.Name
         } else {
             # SSC's Terminal profiles and the other set-up distributions, checked now.
-            $names = @(@(Get-SscWslDistributions) + @($registered | Where-Object { $_.HasUser } | ForEach-Object { $_.Name }) |
+            $names = @(@($registered | Where-Object { $_.HasUser -and $_.Version -eq 2 } | ForEach-Object { $_.Name }) |
                 Where-Object { $_ -and (-not $default -or $_ -ne $default.Name) } | Select-Object -Unique)
             $found = @($names | Where-Object { Test-SscWslZsh $_ })
             $lead = if ($default) { "SSC's Zsh is not set up in WSL's default distribution, $($default.Name). " } else { '' }
