@@ -54,6 +54,14 @@ maintainer's explicit approval for that item.
 - Keep `shellcheck get.sh install.sh` clean. A disabled check says why in the
   same comment.
 
+## Checkpoints and handoff
+
+Use the `ssc-handoff` skill proactively, not only at the end of a session: a
+provider limit can end a session without a final turn. Keep a recoverable
+checkpoint after each coherent change and before long or expensive phases,
+and when a usage or context warning appears, stop starting new work and
+checkpoint first. The skill holds the procedure.
+
 ## PowerShell scripts
 
 - Code that Windows PowerShell 5.1 runs, such as the Windows installer,

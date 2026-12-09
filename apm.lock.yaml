@@ -40,7 +40,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:95afe2c304d1b31c49765450c5dc3ea6799adb31b80c43a8d7e8f0ed68d84a63
+  content_hash: sha256:1798eb7486c9b058b09603fe7cfaec6b84fd851f0b08c44033640cf5ea2037d6
 - kind: project-relative
   target: claude
   value: .claude/skills/ssc-platform-change
@@ -130,7 +130,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:95afe2c304d1b31c49765450c5dc3ea6799adb31b80c43a8d7e8f0ed68d84a63
+  content_hash: sha256:1798eb7486c9b058b09603fe7cfaec6b84fd851f0b08c44033640cf5ea2037d6
 - kind: project-relative
   target: codex
   value: .agents/skills/ssc-platform-change
@@ -208,12 +208,12 @@ local_deployed_files:
 - .claude/skills/ssc-review/SKILL.md
 local_deployed_file_hashes:
   .agents/skills/ssc-checks/SKILL.md: sha256:5ac90cab3134b82a5a7e6707ab0e40f311ae4915eb7efaee5190a7d78a7e49af
-  .agents/skills/ssc-handoff/SKILL.md: sha256:95afe2c304d1b31c49765450c5dc3ea6799adb31b80c43a8d7e8f0ed68d84a63
+  .agents/skills/ssc-handoff/SKILL.md: sha256:1798eb7486c9b058b09603fe7cfaec6b84fd851f0b08c44033640cf5ea2037d6
   .agents/skills/ssc-platform-change/SKILL.md: sha256:ead1565fbd2ef692aa8edef842f3b2391dd39d78e047e39664d7138d27f65c15
   .agents/skills/ssc-release-prep/SKILL.md: sha256:7bbe68397802b97c94b56d7baac5c6932ceb482820d56f9c7d47aadb0d2c7029
   .agents/skills/ssc-review/SKILL.md: sha256:ecc12d2faff094dcb5396098235f97d3022d22680e0dcaaff6dc815da0f07f12
   .claude/skills/ssc-checks/SKILL.md: sha256:5ac90cab3134b82a5a7e6707ab0e40f311ae4915eb7efaee5190a7d78a7e49af
-  .claude/skills/ssc-handoff/SKILL.md: sha256:95afe2c304d1b31c49765450c5dc3ea6799adb31b80c43a8d7e8f0ed68d84a63
+  .claude/skills/ssc-handoff/SKILL.md: sha256:1798eb7486c9b058b09603fe7cfaec6b84fd851f0b08c44033640cf5ea2037d6
   .claude/skills/ssc-platform-change/SKILL.md: sha256:ead1565fbd2ef692aa8edef842f3b2391dd39d78e047e39664d7138d27f65c15
   .claude/skills/ssc-release-prep/SKILL.md: sha256:7bbe68397802b97c94b56d7baac5c6932ceb482820d56f9c7d47aadb0d2c7029
   .claude/skills/ssc-review/SKILL.md: sha256:ecc12d2faff094dcb5396098235f97d3022d22680e0dcaaff6dc815da0f07f12

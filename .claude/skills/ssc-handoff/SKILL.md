@@ -1,6 +1,6 @@
 ---
 name: ssc-handoff
-description: Checkpoint or resume Sexy Shell Config work across agent sessions with docs/HANDOFF.md. Use when starting work that a previous session left, before a session ends or runs low on usage, or when asked for a handoff.
+description: Checkpoint or resume Sexy Shell Config work across agent sessions with docs/HANDOFF.md. Use when starting work that a previous session left, after each coherent change, before long or expensive phases (test runs, compaction, session switches), when a usage or context warning appears, before a session ends, or when asked for a handoff.
 ---
 
 # SSC handoff
@@ -21,10 +21,37 @@ never copy them.
    audits or passing tests without a reason.
 3. If another agent's handoff covers a branch, do not change that branch.
 
+## When to checkpoint
+
+A hard usage limit can end a session with no warning and no final turn, and
+repository instructions cannot change that. A checkpoint therefore happens
+throughout the work, not only at its end:
+
+- after each meaningful, coherent change;
+- before a long test run, context compaction, a session switch or another
+  expensive phase;
+- at once when a remaining-context or usage warning is visible, when a limit
+  seems near, or before the session ends: start no new expensive work
+  (implementation, research, test runs) until the checkpoint is saved.
+
+Record pending CI run IDs and the commands that reproduce a check, instead of
+waiting on every run. After the checkpoint, continue independent approved
+work if budget remains. Never estimate or invent a provider quota or usage
+telemetry that is not visible; add no runtime, polling service or provider
+hook for this.
+
 ## Checkpoint
 
-Update `docs/HANDOFF.md` on the branch it lives on, and commit and push it
-with the work. Keep each section to what a fresh session needs:
+Commit and push coherent work to the assigned branch when that is
+authorized. Never commit secrets, knowingly broken changes to a shared
+integration branch or `main`, or over another agent's work; an isolated WIP
+branch only when authorized and necessary. If the push fails, say exactly
+where the unsaved work is and what was not saved.
+
+Update the workstream's section of `docs/HANDOFF.md` on the branch it lives
+on, and commit and push it with the work. Keep it concise and sanitized; no
+redundant audits or per-message notes. Keep each section to what a fresh
+session needs:
 
 - **Branches and PRs:** a table with branch, base, PR, state and head SHA.
 - **Done:** behavior, one line per item, with the PR.
@@ -35,6 +62,9 @@ with the work. Keep each section to what a fresh session needs:
   - never claim hardware validation that did not happen.
 - **Decisions:** taken ones go to `docs/DECISIONS.md`; list the open ones
   here with the issue.
+- **State:** actual branch and head, pending CI runs by ID, changes that are
+  uncommitted or unverified and how to recover or reproduce them, and failed
+  attempts worth not repeating.
 - **Next steps:** exact and ordered; the blockers name what is missing
   (permission, hardware, a maintainer decision).
 
