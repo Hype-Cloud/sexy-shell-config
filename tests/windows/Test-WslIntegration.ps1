@@ -210,7 +210,7 @@ $copyEntry = (Get-Content -Raw $record | ConvertFrom-Json).installer
 $copy = Join-Path (Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\installer') $copyEntry.file
 Check 'SSC keeps a local copy of the release''s get.ps1, byte for byte' {
     $sha = { param($Path) [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($Path))).Replace('-', '').ToLowerInvariant() }
-    (Test-Path $copy) -and (& $sha $copy) -eq (& $sha $getPs1) -and $copyEntry.file -match '^get-v0\.0\.0-[0-9a-f]{12}\.ps1$' -and $copyEntry.version -eq 'v0.0.0' -and $copyEntry.sha256 -eq (& $sha $copy).ToLowerInvariant()
+    (Test-Path $copy) -and (& $sha $copy) -eq (& $sha (Join-Path $launchFolder 'get.ps1')) -and $copyEntry.file -match '^get-v0\.0\.0-[0-9a-f]{12}\.ps1$' -and $copyEntry.version -eq 'v0.0.0' -and $copyEntry.sha256 -eq (& $sha $copy).ToLowerInvariant()
 }
 Check 'declining the default profile left the Terminal default alone' {
     -not (Get-Content -Raw $record | ConvertFrom-Json).terminal

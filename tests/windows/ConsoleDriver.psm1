@@ -232,7 +232,9 @@ function Invoke-ConsoleSession {
             StepTimeoutMinutes = $StepTimeoutMinutes; IdleMinutes = $IdleMinutes; ResultFile = $resultFile } |
             Set-Content -LiteralPath $requestFile -Encoding utf8
         $module = Join-Path $PSScriptRoot 'ConsoleDriver.psm1'
-        & (Get-Process -Id $PID).Path -NoProfile -Command "Import-Module '$module'; Invoke-ConsoleDriverLoop $($process.Id) '$requestFile'"
+        # Single quotes in a path (a TEMP folder like Jiri's) are doubled for -Command.
+        $quoted = { param($Path) "'" + $Path.Replace("'", "''") + "'" }
+        & (Get-Process -Id $PID).Path -NoProfile -Command "Import-Module $(& $quoted $module); Invoke-ConsoleDriverLoop $($process.Id) $(& $quoted $requestFile)"
         if (-not (Test-Path -LiteralPath $resultFile)) { throw 'The console driver did not report a result.' }
         $result = Get-Content -Raw -LiteralPath $resultFile | ConvertFrom-Json
         if ($result.Error) {

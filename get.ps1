@@ -757,7 +757,7 @@ param(
             $original = $Matches[1]
             Say "Zsh is the login shell of your account in $Name, set by SSC when the account was created; before, it was $original."
             if (-not (Read-YesNo "Set $original back as its login shell?" $true)) {
-                Say "Zsh stays the login shell in $Name. Without a configuration, Zsh offers its own first-time setup when it starts (zsh-newuser-install): press q to leave it for now, or 0 for an empty ~/.zshrc. To use $original again later, in $Name: chsh -s $original" DarkGray
+                Say "Zsh stays the login shell in $Name. Without a configuration, Zsh offers its own first-time setup when it starts (zsh-newuser-install): press q to leave it for now, or 0 for an empty ~/.zshrc. To use $original again later, in ${Name}: chsh -s $original" DarkGray
                 return
             }
         }
