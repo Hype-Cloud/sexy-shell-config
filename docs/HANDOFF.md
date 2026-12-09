@@ -8,7 +8,7 @@ TESTING.md and every comment on #107-#111/#72.
 integration branch remains `claude/eager-faraday-6pa8sb`, with no PR. The
 maintainer's component branches, including #91, are unchanged.
 
-Candidate for physical testing: see the next section and #72;
+Candidate for physical testing: `375fe0a` (next section);
 previously `0d9a3388f6587cd3525a1903880fe27d9681ae4d`.
 Later checkpoint commits change documentation only. See
 [TEST_RESULTS_2026-12-09.md](TEST_RESULTS_2026-12-09.md) for the consolidated
@@ -16,9 +16,16 @@ evidence and [TEST_CANDIDATE.md](TEST_CANDIDATE.md) for the test procedure.
 
 ## Physical-test fixes (2026-12-09, resumed session)
 
-New candidate: see #72 for the exact commit on `claude/eager-faraday-6pa8sb` (the last code
-commit; later commits may touch docs only). Its CI, Windows integration and
-Release (`ssc-test` artifact) runs are linked in #72 with their results. The
+New candidate: **`375fe0a118aaaeb608d4f7835c1be8314137b236`** on
+`claude/eager-faraday-6pa8sb`; later commits touch docs only. All green on
+that commit: CI 48215430078 (12 jobs), Windows integration 48215430032 (7
+jobs: build, native x64/ARM64, Ubuntu/Debian WSL2 from 5.1 and 7) and Release
+48215430083 (12 checks and packaging; draft release skipped, nothing
+published). Artifact `ssc-test` 16242942543, ZIP sha256
+`e79b44bf0f358ddec8c0adfe8258d1179b9759711ed8560b257b0f99c4a72866`:
+downloaded, BUILD.txt = the commit, all 6 SHA256SUMS entries verify, the
+installers pin the archive and get.sh, the launcher and TEST_CANDIDATE.md are
+byte-identical to the commit's. The
 `0d9a338` artifact is superseded; do not mix its files with this build.
 Maintainer's 2026-12-09 decisions are rows in DECISIONS.md; the focused
 retest list is in TEST_CANDIDATE.md ("Focused retest of this candidate").
