@@ -893,6 +893,7 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
         $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
         $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:createdPath = Join-Path $stateFolder 'wsl-created.json'
         $script:DryRun = $false
         Mock Write-Host { }
         Mock Invoke-NativeConsole { 0 }
@@ -957,9 +958,11 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
         $terminal = Get-TerminalFolder
         New-Item -ItemType Directory $terminal -Force | Out-Null
         $fragments = @()
-        foreach ($name in 'powershell-7.json', 'ubuntu.json') {
-            $path = Join-Path $terminal $name
-            Set-Content $path "{ `"name`": `"$name`" }"
+        # Real fragments carry their target's GUID: identity, not the file
+        # name, makes one SSC's PowerShell 7 profile.
+        foreach ($pair in @(@('powershell-7.json', 'PowerShell 7'), @('ubuntu.json', 'Ubuntu'))) {
+            $path = Join-Path $terminal $pair[0]
+            Set-Content $path "{ `"profiles`": [ { `"name`": `"SSC - $($pair[1])`", `"guid`": `"$(Get-TerminalProfileGuid $pair[1])`" } ] }"
             $fragments += @{ file = $path; sha256 = (Get-Sha256 $path) }
         }
         $record = Read-SscRecord
@@ -1003,7 +1006,7 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
         $terminal = Get-TerminalFolder
         New-Item -ItemType Directory $terminal -Force | Out-Null
         $fragment = Join-Path $terminal 'powershell-7.json'
-        Set-Content $fragment '{ "name": "SSC - PowerShell 7" }'
+        Set-Content $fragment "{ `"profiles`": [ { `"name`": `"SSC - PowerShell 7`", `"guid`": `"$(Get-TerminalProfileGuid 'PowerShell 7')`" } ] }"
         $settings = @(Get-TerminalSettingsCandidates)[0]
         New-Item -ItemType Directory (Split-Path $settings) -Force | Out-Null
         $sscGuid = Get-TerminalProfileGuid 'PowerShell 7'

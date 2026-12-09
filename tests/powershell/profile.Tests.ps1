@@ -829,10 +829,13 @@ try { ssc shell zsh Ubuntu } catch { `$SscTestResult.Wrong = "`$_" }
         $run.Result.Wrong | Should -Match 'SSC''s Zsh is not set up in Ubuntu\. To install it, run get\.ps1 -Distribution Ubuntu\.'
         $run.Result.Out | Should -Match 'Zsh in Debian\. Type exit to come back to PowerShell\.'
         $calls = @(Get-Content -LiteralPath $log)
-        $calls.Count | Should -Be 3
+        # Every initialized WSL2 registration is checked, not only those with
+        # an SSC Terminal profile: SSC may be installed there independently.
+        $calls.Count | Should -Be 4
         $calls[0] | Should -Match '^--distribution Debian --exec /bin/sh -c test -x /usr/bin/zsh'
-        $calls[1] | Should -Be '--distribution Debian --cd ~ --exec /usr/bin/zsh -l'
-        $calls[2] | Should -Match '^--distribution Ubuntu --exec /bin/sh'
+        $calls[1] | Should -Match '^--distribution Ubuntu --exec /bin/sh'
+        $calls[2] | Should -Be '--distribution Debian --cd ~ --exec /usr/bin/zsh -l'
+        $calls[3] | Should -Match '^--distribution Ubuntu --exec /bin/sh'
     }
 
     It 'ssc shell zsh: a named, then a chosen, then WSL''s default distribution, never a silent switch (#94)' -Skip:(-not $IsWindows) {
