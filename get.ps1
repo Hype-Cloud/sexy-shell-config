@@ -1099,7 +1099,14 @@ param(
     # record entry is saved before the file is written.
     function Install-TerminalProfile([string]$Name, $Record, [string]$CommandLine, [string]$File) {
         $folder = Get-TerminalFolder
-        if (-not $File) { $File = "$($Name.ToLowerInvariant()).json" }
+        if (-not $File) {
+            $File = "$($Name.ToLowerInvariant()).json"
+            # A named WSL instance may be called powershell-7. Its fragment
+            # must not replace the native engine's reserved file.
+            if ($Name -ne 'PowerShell 7' -and $File -eq 'powershell-7.json') {
+                $File = 'wsl-' + (Get-TerminalProfileGuid $Name).Trim('{', '}') + '.json'
+            }
+        }
         $path = Join-Path $folder $File
         $bytes = (New-Object Text.UTF8Encoding $false).GetBytes((Get-TerminalFragment $Name $CommandLine))
         $sha = Get-Sha256Bytes $bytes
@@ -1108,6 +1115,10 @@ param(
             # Only a file the record lists is SSC's: one that was there
             # before SSC stays the user's, even with the same content.
             if (-not $entry) { return $null }
+            try {
+                $existing = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path))).profiles)
+                if ($existing.Count -ne 1 -or $existing[0].guid -ne (Get-TerminalProfileGuid $Name)) { return $null }
+            } catch { return $null }
             $current = Get-Sha256 $path
             if ($current -ne $sha -and $current -ne $entry.sha256) { return $null }
         }
@@ -1115,7 +1126,13 @@ param(
         # Identity belongs to the ownership record, not the mutable label.
         $identity = @((ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($bytes))).profiles)[0]
         if (-not $entry) { $entry = @($Record.profiles | Where-Object { $_.file -eq $path })[0] }
-        foreach ($pair in @(@('target', $Name), @('guid', "$($identity.guid)"), @('commandline', "$($identity.commandline)"))) {
+        $kind = if ($Name -eq 'PowerShell 7') { 'powershell' } else { 'wsl' }
+        $registration = ''
+        if ($kind -eq 'wsl') {
+            $matches = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $Name })
+            if ($matches.Count -eq 1) { $registration = $matches[0].Guid }
+        }
+        foreach ($pair in @(@('target', $Name), @('guid', "$($identity.guid)"), @('commandline', "$($identity.commandline)"), @('kind', $kind), @('registration', $registration))) {
             if ($entry -is [Collections.IDictionary]) { $entry[$pair[0]] = $pair[1] }
             else { $entry | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] -Force }
         }
@@ -1266,14 +1283,15 @@ param(
 
     # Asks which of SSC's Zsh profiles new Terminal windows and tabs open, if
     # any (Enter keeps the current default). Returns the name, or ''.
-    function Read-TerminalDefaultChoice([string[]]$Names) {
+    function Read-TerminalDefaultChoice([string[]]$Names, [hashtable]$Labels = @{}) {
+        $display = { param($Name) if ($Labels.ContainsKey($Name)) { $Labels[$Name] } else { Get-TerminalProfileName $Name } }
         if ($Names.Count -eq 1) {
-            $question = "Make '$(Get-TerminalProfileName $Names[0])' the default profile for new Windows Terminal windows and tabs? PowerShell stays in the Terminal's list."
+            $question = "Make '$(& $display $Names[0])' the default profile for new Windows Terminal windows and tabs? PowerShell stays in the Terminal's list."
             if (Read-YesNo $question $false) { return $Names[0] }
             return ''
         }
         Say 'Which profile should new Windows Terminal windows and tabs open? PowerShell stays in the Terminal''s list.'
-        for ($i = 0; $i -lt $Names.Count; $i++) { Say "  $($i + 1)) $(Get-TerminalProfileName $Names[$i])" }
+        for ($i = 0; $i -lt $Names.Count; $i++) { Say "  $($i + 1)) $(& $display $Names[$i])" }
         Say '  K) Keep the current default'
         while ($true) {
             Reset-TerminalInputMode
@@ -1412,11 +1430,25 @@ param(
     # The Zsh Terminal profiles, the default profile, the fonts and a pending
     # continuation stay, and stay in the record for a later -Restore.
     # SSC's local copy of get.ps1 goes once nothing else is recorded.
+    function Test-SscNativePowerShellProfile($Entry) {
+        if (-not (Test-InFolder "$($Entry.file)" (Get-TerminalFolder) '.json')) { return $false }
+        $kind = Get-SscProfileField $Entry 'kind'
+        if ($kind -and $kind -cne 'powershell') { return $false }
+        $guid = Get-SscProfileField $Entry 'guid'
+        if ($guid) { return $guid -eq (Get-TerminalProfileGuid 'PowerShell 7') }
+        # Legacy entries need actual unchanged fragment identity; a reserved
+        # filename may instead belong to a same-named WSL registration.
+        try {
+            if ((Get-Sha256 $Entry.file) -ne $Entry.sha256) { return $false }
+            $items = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Entry.file))).profiles)
+            return $items.Count -eq 1 -and $items[0].guid -eq (Get-TerminalProfileGuid 'PowerShell 7')
+        } catch { return $false }
+    }
     function Restore-WindowsSetup([string]$Scope = 'all') {
         $powershellOnly = $Scope -eq 'powershell'
         # terminal: only Windows Terminal's default profile (ssc default-shell restore).
         $terminalOnly = $Scope -eq 'terminal'
-        $pending = (Get-ItemProperty -Path $runOnce -ErrorAction SilentlyContinue).$resumeName
+        $pending = [bool]((Get-ItemProperty -Path $runOnce -ErrorAction SilentlyContinue).$resumeName -or (Test-Path -LiteralPath (Get-SscPendingPath)))
         if ($powershellOnly -or $terminalOnly) { }
         elseif ($pending -and $DryRun) { Say 'Would cancel the automatic continuation after the next sign-in' }
         elseif ($pending) { Clear-ResumeAfterReboot }
@@ -1442,10 +1474,10 @@ param(
         if ($powershellOnly) {
             $stay.fonts = @($record.fonts)
             $stay.terminal = $record.terminal
-            $stay.profiles = @($record.profiles | Where-Object { [IO.Path]::GetFileName("$($_.file)") -ne 'powershell-7.json' })
+            $stay.profiles = @($record.profiles | Where-Object { -not (Test-SscNativePowerShellProfile $_) })
             $record.fonts = @()
             $record.terminal = $null
-            $record.profiles = @($record.profiles | Where-Object { [IO.Path]::GetFileName("$($_.file)") -eq 'powershell-7.json' })
+            $record.profiles = @($record.profiles | Where-Object { Test-SscNativePowerShellProfile $_ })
         }
         # -Restore -PowerShell removes SSC's PowerShell 7 profile. While new
         # Terminal tabs open that profile, they need another one (#107): the
@@ -1594,7 +1626,7 @@ param(
             installer = $record.installer; installerPending = $record.installerPending; installerPrevious = $record.installerPrevious
         }
         if (Test-RecordEmpty $left) {
-            if (Test-RecordEmpty $save) {
+            if ((Test-RecordEmpty $save) -and -not (($powershellOnly -or $terminalOnly) -and $pending)) {
                 # Nothing of SSC is left to undo, so its copy of get.ps1 goes too.
                 foreach ($entry in @($record.installer, $record.installerPending, $record.installerPrevious)) {
                     $copy = Remove-InstallerCopy $entry
@@ -1701,24 +1733,48 @@ param(
     # The names of SSC's Windows Terminal profiles in the record: 'PowerShell 7'
     # and each WSL distribution, as in 'SSC - NAME' (or 'Sexy Shell Config -
     # NAME', from an SSC before v1.2.0 that has not updated the file yet).
-    function Get-SscProfileNames($Record) {
-        return @(foreach ($entry in @($Record.profiles)) {
+    function Get-SscProfileField($Entry, [string]$Name) {
+        if ($Entry -is [Collections.IDictionary]) { return $Entry[$Name] }
+        if ($Entry.PSObject.Properties[$Name]) { return $Entry.$Name }
+        return $null
+    }
+    function Get-SscProfileTargets($Record) {
+        $targets = @()
+        foreach ($entry in @($Record.profiles)) {
             try {
-                $item = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$($entry.file)")) -ErrorAction Stop).profiles)[0]
-                $target = if ($entry -is [Collections.IDictionary]) { $entry['target'] } elseif ($entry.PSObject.Properties['target']) { $entry.target } else { '' }
+                $items = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$($entry.file)")) -ErrorAction Stop).profiles)
+                if ($items.Count -ne 1) { continue }
+                $item = $items[0]
+                $target = Get-SscProfileField $entry 'target'
                 if ($target) {
                     if ($item.guid -ne (Get-TerminalProfileGuid $target) -or $item.guid -ne $entry.guid -or $item.commandline -cne $entry.commandline) { continue }
-                    $target
                 } else {
-                    # Legacy records: only an unchanged owned fragment and a
-                    # unique known GUID qualify. A label never grants ownership.
                     if ((Get-Sha256 $entry.file) -ne $entry.sha256) { continue }
                     $registered = @('PowerShell 7') + @(Get-WslRegistrationIds | ForEach-Object { $_.Name })
                     $matches = @($registered | Where-Object { (Get-TerminalProfileGuid $_) -eq $item.guid })
-                    if ($matches.Count -eq 1) { $matches[0] }
+                    if ($matches.Count -ne 1) { continue }
+                    $target = $matches[0]
                 }
+                $kind = if ($target -eq 'PowerShell 7') { 'powershell' } else { 'wsl' }
+                $recordedKind = Get-SscProfileField $entry 'kind'
+                if ($recordedKind -and $recordedKind -cne $kind) { continue }
+                $registration = Get-SscProfileField $entry 'registration'
+                if ($kind -eq 'wsl' -and $registration) {
+                    $actual = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $target })
+                    if ($actual.Count -ne 1 -or $actual[0].Guid -ne $registration) { continue }
+                }
+                $label = if ($item.PSObject.Properties['name'] -and "$($item.name)".Trim()) { [string]$item.name } else { Get-TerminalProfileName $target }
+                $targets += [pscustomobject]@{ Target = $target; Guid = [string]$item.guid; Kind = $kind; Registration = $registration; Label = $label }
             } catch { continue }
-        })
+        }
+        # Two ownership entries for one GUID are ambiguous, even if labels
+        # differ. Preserve record order while refusing every duplicate.
+        $counts = @{}
+        foreach ($item in $targets) { $counts[$item.Guid] += 1 }
+        return @($targets | Where-Object { $counts[$_.Guid] -eq 1 })
+    }
+    function Get-SscProfileNames($Record) {
+        return @(Get-SscProfileTargets $Record | ForEach-Object { $_.Target })
     }
 
     # -DefaultShell (ssc default-shell on Windows): shows or sets which of
@@ -1727,14 +1783,15 @@ param(
     function Invoke-DefaultShell([string]$Choice) {
         if ($Choice -eq 'restore') { return Restore-WindowsSetup 'terminal' }
         try { $record = Read-SscRecord } catch { return Stop-Ssc "SSC cannot read its record $recordPath ($($_.Exception.Message))." }
-        $names = @(Get-SscProfileNames $record)
+        $profiles = @(Get-SscProfileTargets $record)
+        $names = @($profiles | ForEach-Object { $_.Target })
         $global:LASTEXITCODE = 0
         if ($Choice -eq 'show') {
             $files = @(Get-TerminalSettingsFiles)
             if ($files.Count -ne 1) { Say 'SSC finds no single Windows Terminal settings file, so it cannot tell which profile new tabs open.'; return }
             $token = Find-JsoncTopLevelString (Read-ProfileText $files[0]).Text 'defaultProfile'
-            $current = @($names | Where-Object { $token -and $token.Raw -eq ('"' + (Get-TerminalProfileGuid $_) + '"') })
-            if ($current.Count) { Say "New Windows Terminal tabs open '$(Get-TerminalProfileName $current[0])'." }
+            $current = @($profiles | Where-Object { $token -and $token.Raw -eq ('"' + $_.Guid + '"') })
+            if ($current.Count) { Say "New Windows Terminal tabs open '$($current[0].Label)'." }
             else { Say 'New Windows Terminal tabs open a profile that is not one of SSC''s.' }
             Say 'Choose with: ssc default-shell pwsh, ssc default-shell zsh, or ssc default-shell restore' DarkGray
             return
@@ -1746,13 +1803,19 @@ param(
             $zsh = @($names | Where-Object { $_ -ne 'PowerShell 7' })
             if ($Distribution) { $zsh = @($zsh | Where-Object { $_ -eq $Distribution }) }
             if (-not $zsh.Count) { return Stop-Ssc "SSC has no Windows Terminal profile for Zsh$(if ($Distribution) { " in $Distribution" }). Install SSC in WSL with get.ps1 first." }
-            $name = Read-TerminalDefaultChoice $zsh
+            $labels = @{}
+            foreach ($item in $profiles) {
+                $labels[$item.Target] = if ($item.Label -eq (Get-TerminalProfileName $item.Target)) { $item.Label } else { "$($item.Label) [$($item.Target)]" }
+            }
+            $name = Read-TerminalDefaultChoice $zsh $labels
             if (-not $name) { Say 'Nothing was changed.'; return }
         }
-        if ($DryRun) { Say "Would make '$(Get-TerminalProfileName $name)' the default profile for new Windows Terminal windows and tabs."; return }
-        $problem = Set-TerminalDefaultProfile $record $name (Get-TerminalProfileGuid $name)
+        $chosen = @($profiles | Where-Object { $_.Target -ceq $name })[0]
+        if (-not $chosen) { return Stop-Ssc 'The selected Terminal identity is no longer available. Nothing was changed.' }
+        if ($DryRun) { Say "Would make '$($chosen.Label)' the default profile for new Windows Terminal windows and tabs."; return }
+        $problem = Set-TerminalDefaultProfile $record $name $chosen.Guid
         if ($problem) { Say $problem Yellow; $global:LASTEXITCODE = 1; return }
-        Say "New Windows Terminal windows and tabs open '$(Get-TerminalProfileName $name)'. ssc default-shell restore sets the earlier default back." Green
+        Say "New Windows Terminal windows and tabs open '$($chosen.Label)'. ssc default-shell restore sets the earlier default back." Green
     }
 
     function Join-Done([string[]]$Items, [string]$Last = 'and') {

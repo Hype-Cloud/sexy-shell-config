@@ -1,5 +1,54 @@
 # Development handoff: v1.2.0
 
+## Registration-bound owned Terminal profile follow-up
+
+Scoped restore now classifies native PowerShell fragments by verified identity
+rather than the reserved filename, preserving legacy WSL name collisions.
+Durable pending state counts independently of RunOnce: full explicit restore
+clears it, while scoped restore retains its recovery metadata/copies even when
+no fonts/fragments remain. Three state regressions cover these cases. No
+unfinished WSL continuation is dropped merely because its trigger was consumed.
+
+Source review found a concrete named-instance collision: WSL powershell-7
+used the native engine's powershell-7.json path. New such WSL fragments use a
+GUID-derived distinct filename. An existing owned fragment with a different
+actual GUID is refused, including legacy collisions, rather than overwritten
+for another engine. Two Pester regressions preserve native/WSL bytes and
+ownership counts. Existing ordinary filenames/GUIDs remain stable.
+
+New fragment ownership entries include kind and the unique actual WSL
+registration GUID when available. Discovery returns structured target/GUID/
+label records, refuses changed launch commands, replaced bound registrations,
+multi-profile owned fragments and duplicate GUID ownership, while retaining
+legacy behavior for records with no registration binding. Explicit default
+selection/show uses the verified stored GUID and fragment label independently;
+custom labels in its choice menu include the underlying target for clarity.
+No destructive provenance was relaxed, and no display-name prefix grants
+ownership. Three Pester cases cover changed registration, duplicate GUIDs and
+arbitrary fragment labels. Hosted 5.1/7 validation remains required.
+
+This is incremental: native Terminal settings.json display/command overrides,
+full legacy validation/migration, native default selection of independent WSL
+SSC installs without fragments, and the complete shared identity contract are
+still open. Do not equate fragment labels with effective GUI overrides or
+claim #94 complete. This source is newer than beta.3 and needs a fresh higher
+reservation once checked. No new artifact is verified.
+
+
+## Reserved-build source metadata clarification
+
+beta.3 permanently binds c29fafb232a65066b8adfa73a1705238b0e8192e in
+b50ab2f51d74b5b5ac8e683f6a2b00410430b64a. Its Release run 48235310145 is
+pending behind the older serialized build, not verified. TEST_CANDIDATE now
+explains that a reserved build's workflow head is the reservation-only child,
+while BUILD.txt identifies the exact pinned source parent. Verify against the
+ledger at the execution revision, not an assumed equality to the workflow
+head. The standalone checklist's handoff link now points to the repository.
+This documentation follow-up is outside beta.3's exact source; any new
+artifact including it requires a higher unused number. Keep all consumed
+reservations even if their pending jobs are cancelled before producing bytes.
+
+
 ## Native startup attribution measurement follow-up
 
 Hosted dbdd673 Windows profile Pester: 73 passed, zero failed, three skips.

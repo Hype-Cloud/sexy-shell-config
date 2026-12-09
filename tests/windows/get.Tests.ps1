@@ -1068,6 +1068,88 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         @(Get-SscProfileNames (Read-SscRecord)).Count | Should -Be 0
     }
 
+    It 'keeps a named WSL instance separate from the native PowerShell fragment' {
+        $record = Read-SscRecord
+        $native = Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json'
+        $before = [IO.File]::ReadAllBytes($native)
+        $wslFile = Install-TerminalProfile 'powershell-7' $record
+        $wslFile | Should -Not -Be $native
+        [IO.Path]::GetFileName($wslFile) | Should -Match '^wsl-[0-9a-f-]+[.]json$'
+        [IO.File]::ReadAllBytes($native) | Should -Be $before
+        @($record.profiles).Count | Should -Be 2
+    }
+    It 'refuses a legacy colliding file belonging to a different engine identity' {
+        $record = Read-SscRecord
+        $old = Install-TerminalProfile 'powershell-7' $record '' 'powershell-7.json'
+        $before = [IO.File]::ReadAllBytes($old)
+        Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json' | Should -BeNullOrEmpty
+        [IO.File]::ReadAllBytes($old) | Should -Be $before
+        @($record.profiles).Count | Should -Be 1
+    }
+
+    It 'scoped PowerShell restore keeps a same-named WSL fragment and durable continuation' {
+        $record = Read-SscRecord
+        $file = Install-TerminalProfile 'powershell-7' $record '' 'powershell-7.json'
+        $pendingFile = Get-SscPendingPath
+        [IO.File]::WriteAllText($pendingFile, '{"fixture":"durable pending intent"}')
+        Restore-WindowsSetup 'powershell'
+        Test-Path -LiteralPath $file | Should -BeTrue
+        Test-Path -LiteralPath $pendingFile | Should -BeTrue
+        @((Read-SscRecord).profiles).Count | Should -Be 1
+    }
+    It 'scoped restore retains recovery metadata for durable pending work even without fragments' {
+        $record = Read-SscRecord
+        $record.installer = @{ file = 'get-v9.9.9-fixture.ps1'; version = 'v9.9.9'; sha256 = 'a' * 64 }
+        Save-SscRecord $record
+        [IO.File]::WriteAllText((Get-SscPendingPath), '{"fixture":"durable pending intent"}')
+        Restore-WindowsSetup 'powershell'
+        Test-Path -LiteralPath $recordPath | Should -BeTrue
+        (Read-SscRecord).installer.file | Should -Be 'get-v9.9.9-fixture.ps1'
+        Test-Path -LiteralPath (Get-SscPendingPath) | Should -BeTrue
+    }
+    It 'full restore explicitly clears durable pending intent without a RunOnce trigger' {
+        Save-SscRecord (Read-SscRecord)
+        [IO.File]::WriteAllText((Get-SscPendingPath), '{"fixture":"durable pending intent"}')
+        Remove-ItemProperty -Path $runOnce -Name $resumeName -ErrorAction Ignore
+        Restore-WindowsSetup
+        Test-Path -LiteralPath (Get-SscPendingPath) | Should -BeFalse
+    }
+
+    It 'binds new WSL profile ownership to the actual registration and rejects replacement' {
+        Mock Get-WslRegistrationIds { [pscustomobject]@{ Name = 'Debian'; Guid = '{00000000-0000-0000-0000-000000000001}' } }
+        $record = Read-SscRecord
+        $file = Install-TerminalProfile 'Debian' $record
+        $saved = Read-SscRecord
+        $saved.profiles[0].kind | Should -Be 'wsl'
+        $saved.profiles[0].registration | Should -Be '{00000000-0000-0000-0000-000000000001}'
+        $profile = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file))
+        $profile.profiles[0].name = 'Custom label without a prefix'
+        [IO.File]::WriteAllText($file, (ConvertTo-Json $profile -Depth 5))
+        $target = @(Get-SscProfileTargets $saved)[0]
+        $target.Target | Should -Be 'Debian'
+        $target.Label | Should -Be 'Custom label without a prefix'
+        $target.Guid | Should -Be (Get-TerminalProfileGuid 'Debian')
+        Mock Get-WslRegistrationIds { [pscustomobject]@{ Name = 'Debian'; Guid = '{00000000-0000-0000-0000-000000000002}' } }
+        @(Get-SscProfileTargets $saved).Count | Should -Be 0
+    }
+    It 'rejects duplicate ownership GUIDs instead of choosing a coincidental label' {
+        $record = Read-SscRecord
+        [void](Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json')
+        $record.profiles += $record.profiles[0]
+        @(Get-SscProfileTargets $record).Count | Should -Be 0
+    }
+    It 'shows the edited fragment label while retaining its stable profile identity' {
+        $record = Read-SscRecord
+        $file = Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json'
+        $profile = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file))
+        $profile.profiles[0].name = 'My native shell'
+        [IO.File]::WriteAllText($file, (ConvertTo-Json $profile -Depth 5))
+        Invoke-DefaultShell 'pwsh'
+        Invoke-DefaultShell 'show'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "New Windows Terminal tabs open 'My native shell'." }
+        [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape((Get-TerminalProfileGuid 'PowerShell 7')))
+    }
+
     It 'ssc default-shell zsh without SSC in WSL changes nothing' {
         $script:Distribution = ''
         $record = Read-SscRecord

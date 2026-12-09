@@ -4,7 +4,7 @@ This is an unpublished integration test build, not a release. `BUILD.txt`
 contains its exact source commit. Use only one artifact set: do not mix
 installers, checksums or archives from different runs. CI results and remaining
 gates are tracked in [#72](https://github.com/Hype-Cloud/sexy-shell-config/issues/72)
-and [HANDOFF.md](HANDOFF.md). Hosted CI does not validate physical hardware.
+and the [repository handoff](https://github.com/Hype-Cloud/sexy-shell-config/blob/claude/eager-faraday-6pa8sb/docs/HANDOFF.md). Hosted CI does not validate physical hardware.
 
 ## Verify and start
 
@@ -12,7 +12,14 @@ Extract the `ssc-test` ZIP (version v0.0.0) or an internal build's
 `ssc-internal-v1.2.0-beta.N` ZIP (#108) from the Release workflow on
 `claude/eager-faraday-6pa8sb`. It contains the archive, rendered installers,
 `SHA256SUMS`, `BUILD.txt`, this checklist and the matching `Start-GetPs1.ps1`.
-Compare `BUILD.txt` with the Actions run's commit before testing.
+For a regular v0.0.0 build, compare `BUILD.txt` with the Actions run's
+source commit. A reserved internal build deliberately checks out the source
+bound in `.github/internal-versions.json` at the workflow execution revision:
+the Actions run's commit is the reservation-only child, while `BUILD.txt`
+names its exact source parent. Verify that the version's ledger value equals
+`BUILD.txt` and that the run used that reservation. Do not mistake this
+expected difference for a mixed artifact or assume the workflow head is the
+candidate source.
 
 In PowerShell, from the extracted folder, verify every file before running:
 
