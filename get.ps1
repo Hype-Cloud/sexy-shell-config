@@ -1211,6 +1211,13 @@ param(
                 $left.powershell = @{ profile = $record.powershell.profile; created = $record.powershell.created; backup = $record.powershell.backup; files = $files }
             }
         }
+        # The distribution chosen with ssc shell zsh --default (#94): SSC's
+        # own setting for a profile command that goes with the profile.
+        $preference = Join-Path $stateFolder 'zsh-distribution'
+        if ((Test-Path -LiteralPath $preference -PathType Leaf)) {
+            if ($DryRun) { Say "Would remove $preference" }
+            else { Remove-Item -LiteralPath $preference -Force -ErrorAction SilentlyContinue }
+        }
         if (-not $DryRun -and (Test-Path -LiteralPath $folder) -and -not @(Get-ChildItem -LiteralPath $folder -Force).Count) {
             Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
         }
