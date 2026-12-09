@@ -13,6 +13,22 @@ Later checkpoint commits change documentation only. See
 [TEST_RESULTS_2026-12-09.md](TEST_RESULTS_2026-12-09.md) for the consolidated
 evidence and [TEST_CANDIDATE.md](TEST_CANDIDATE.md) for the test procedure.
 
+## Visual follow-up (2026-12-09)
+
+Maintainer reports a substantial visual improvement on Windows, approves the
+small logo and installer/download bar, and requests that the large logo not
+outgrow its text and normal progress not be red. Windows now uses the small
+built-in logo for full layouts too, without removing information. WinGet
+gets --retro per invocation (terminal foreground, not Windows accent); no
+user settings are rewritten. Accepted width rules elsewhere are unchanged.
+Focused PowerShell/WinGet argument checks updated. Local Python: 373 tests,
+35 prerequisite/platform skips, passed (133.500 s); ShellCheck passes.
+New Pester/CI results are pending.
+The hardware checklist command now supplies the required -ExitFile, avoiding
+an unexplained parameter prompt when copied.
+The verified 0d9a338 artifact remains the previous checkpoint and does not
+contain this follow-up. Do not mix its files with a later build.
+
 ## Current work
 
 | Item | Implementation / remaining gate |

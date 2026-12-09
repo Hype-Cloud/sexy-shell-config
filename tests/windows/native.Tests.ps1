@@ -190,7 +190,7 @@ Describe 'The packages and their plan' {
         Install-WinGetPackage 'winget.exe' $fzf 'arm64' | Should -Be 0
         Should -Invoke Invoke-NativeConsole -Times 1 -ParameterFilter {
             $FilePath -eq 'winget.exe' -and ($ArgumentList -join ' ') -eq
-                'install --id junegunn.fzf --exact --source winget --architecture arm64 --installer-type portable --no-upgrade --silent --disable-interactivity --accept-package-agreements --accept-source-agreements'
+                'install --id junegunn.fzf --exact --source winget --architecture arm64 --installer-type portable --no-upgrade --silent --disable-interactivity --accept-package-agreements --accept-source-agreements --retro'
         }
         $git = Get-SscPackageList | Where-Object Id -eq 'Git.Git'
         Install-WinGetPackage 'winget.exe' $git 'x64' | Out-Null

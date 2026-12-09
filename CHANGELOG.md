@@ -16,6 +16,10 @@ computer is sent.
   default (#109). The choice persists independently of monochrome mode and
   preserves personal Powerlevel10k colors.
 
+- Windows keeps the small Fastfetch logo with the full information layout,
+  following physical visual feedback (#109). WinGet progress uses the
+  terminal foreground per invocation instead of the Windows accent color.
+
 ### Windows installer (#6, #38)
 
 `get.ps1` is attached to each release from v1.2.0 on, next to `get.sh`, and

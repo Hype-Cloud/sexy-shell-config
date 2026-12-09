@@ -76,7 +76,8 @@ updates. `status` shows the overview at any time, and Ctrl+L clears the screen.
 
 The overview fits the window, on every platform: from 100 columns the full
 layout, from 80 a compact one with your system's small logo, and in narrower
-windows the compact lines without a logo. The width is read each time, so
+windows the compact lines without a logo. Windows keeps its small logo in the full layout too, so it stays balanced
+with the information block. The width is read each time, so
 `status` after you resize the window fits the new size. Written to a file or
 a pipe (`status --format json > file`), `status` shows the full layout.
 

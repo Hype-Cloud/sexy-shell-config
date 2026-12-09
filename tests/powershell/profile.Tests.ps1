@@ -430,7 +430,7 @@ $SscTestResult.On = status on
         $run.Errors | Should -BeNullOrEmpty
         $call = (Get-Content -Raw -LiteralPath $fastfetch).Trim()
         if ($IsLinux) { $call | Should -Be "--config $linux" }
-        elseif ($IsWindows) { $call | Should -Be '--config none --structure title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk' }
+        elseif ($IsWindows) { $call | Should -Be '--config none --structure title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk --logo-type small' }
         else { $call | Should -Be '--logo macos' }
         $run.Result.Off | Should -Match 'no longer shows'
         $run.Result.Marker | Should -BeTrue
@@ -1006,7 +1006,7 @@ $SscTestResult.Done = $true
         $run.Errors | Should -BeNullOrEmpty
         $calls = @(Get-Content -LiteralPath $fastfetch | ForEach-Object { $_.Trim() })
         if ($IsWindows) {
-            $full = '--config none --structure title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk'
+            $full = '--config none --structure title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk --logo-type small'
             $small = '--config none --logo-type small --structure title:separator:os:kernel:uptime:shell:cpu:memory:battery'
         } elseif ($IsMacOS) {
             $full = '--logo macos'

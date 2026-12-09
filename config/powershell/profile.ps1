@@ -165,7 +165,8 @@ function global:Show-SscStatus {
     # width now (_ssc_fastfetch in config/zshrc): the full one from 100
     # columns, the compact one with a small logo from 80, and the compact
     # lines without a logo below that. Windows has no layout files: the same
-    # lines through options, and the large logo in the full layout. Without a
+    # lines through options. Windows keeps its small logo even in the full
+    # layout, so the logo does not dominate the information block. Without a
     # terminal there is no window to fit: the full layout.
     param([switch]$Greeting)
     $fastfetch = Get-SscTool 'fastfetch'
@@ -188,7 +189,7 @@ function global:Show-SscStatus {
         $options = @('--config', $linux)
     } else {
         $options = @('--config', 'none', '--structure', 'title:separator:os:kernel:uptime:shell:cpu:gpu:memory:disk')
-        if ($IsLinux) { $options += @('--logo-type', 'small') }
+        $options += @('--logo-type', 'small')
     }
     # --pipe false forces colors for the greeting; with NO_COLOR, --pipe true.
     if ($Greeting) { $options += @('--pipe', 'false') }

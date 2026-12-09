@@ -30,7 +30,7 @@ Get-Content .\SHA256SUMS | ForEach-Object {
 Run from ordinary Windows PowerShell 5.1, without changing execution policy:
 
 ```powershell
-.\Start-GetPs1.ps1 -GetPs1 .\get.ps1 -Artifacts .
+.\Start-GetPs1.ps1 -GetPs1 .\get.ps1 -Artifacts . -ExitFile .\ssc-test-exit.txt
 ```
 
 The helper serves this checksum-pinned build in place of its unpublished

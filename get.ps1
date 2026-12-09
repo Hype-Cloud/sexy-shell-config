@@ -1583,9 +1583,11 @@ param(
     # no prompts. Returns WinGet's exit code. Without --no-upgrade, WinGet
     # upgrades a package that is installed already but whose command SSC did
     # not find (not on this session's PATH, say); SSC only adds what is missing.
+    # --retro uses the terminal foreground for progress instead of the
+    # Windows accent color, per invocation without changing user settings.
     function Install-WinGetPackage([string]$WinGet, $Package, [string]$Architecture) {
         $arguments = @('install', '--id', $Package.Id, '--exact', '--source', 'winget', '--architecture', $Architecture) +
-            @($Package.Options) + @('--no-upgrade', '--silent', '--disable-interactivity', '--accept-package-agreements', '--accept-source-agreements')
+            @($Package.Options) + @('--no-upgrade', '--silent', '--disable-interactivity', '--accept-package-agreements', '--accept-source-agreements', '--retro')
         return Invoke-NativeConsole $WinGet $arguments
     }
 
@@ -1898,7 +1900,7 @@ param(
         $missing = @($plan | Where-Object { $_.State -eq 'missing' })
         if ($DryRun) {
             foreach ($item in $missing) {
-                Say "  would run: winget $((@('install', '--id', $item.Package.Id, '--exact', '--source', 'winget', '--architecture', $Architecture) + @($item.Package.Options) + @('--no-upgrade', '--silent', '--disable-interactivity', '--accept-package-agreements', '--accept-source-agreements')) -join ' ')" Cyan
+                Say "  would run: winget $((@('install', '--id', $item.Package.Id, '--exact', '--source', 'winget', '--architecture', $Architecture) + @($item.Package.Options) + @('--no-upgrade', '--silent', '--disable-interactivity', '--accept-package-agreements', '--accept-source-agreements', '--retro')) -join ' ')" Cyan
             }
             Say "  then put SSC's profile in $(Join-Path $stateFolder 'powershell') and load it from PowerShell 7's profile"
             $result.Ok = $true

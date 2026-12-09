@@ -155,6 +155,8 @@ Windows PowerShell or PowerShell 7 as yourself, not as administrator:
 irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.ps1 | iex
 ```
 
+- WinGet download progress uses the terminal foreground color, rather than
+  the Windows accent color; SSC changes no global WinGet setting.
 - SSC validates a native, launchable stable PowerShell 7 before deploying
   its profile. Preview remains separate and unchanged. A broken or stale
   registration gets native repair advice; optional tools are skipped when
