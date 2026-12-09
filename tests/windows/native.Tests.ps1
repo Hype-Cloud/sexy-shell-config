@@ -643,7 +643,10 @@ Describe 'What -Restore says about the WinGet packages (#111)' {
         $lines | Should -Contain "  bat (sharkdp.bat): optional. SSC's profile used it; you or other programs may use it too."
         $lines | Should -Contain "  Contoso.Other: keep it. It is not one of SSC's packages."
         $lines[-1] | Should -Match 'INSTALLATION\.md, "Programs SSC installed": one at a time'
-        ($lines -join "`n") | Should -Not -Match 'winget\s+uninstall|--id|Remove-AppxPackage|msiexec'
+        $lines | Should -Contain '  winget list --id sharkdp.bat --exact'
+        $lines | Should -Not -Contain '  winget list --id Contoso.Other --exact'
+        ($lines -join "`n") | Should -Match 'Uninstall side effects'
+        ($lines -join "`n") | Should -Not -Match 'winget\s+uninstall|Remove-AppxPackage|msiexec'
     }
     It 'never calls PowerShell 7 or Git optional' {
         foreach ($id in 'Microsoft.PowerShell', 'Git.Git') {
@@ -659,14 +662,18 @@ Describe 'What -Restore says about the WinGet packages (#111)' {
         $saved = $env:NO_COLOR
         Remove-Item Env:NO_COLOR -ErrorAction Ignore
         try { Show-SscPackageNotes @(Get-SscPackageNotes @('Git.Git', 'sharkdp.bat')) } finally { $env:NO_COLOR = $saved }
-        $shown.Count | Should -Be 5
+        $shown.Count | Should -Be 9
         $shown[0][0] | Should -BeExactly ''
         $shown[1][1] | Should -Be 'Magenta'  # title
         $shown[2][1] | Should -Be 'DarkGray'  # keep it: secondary
         $shown[3][1] | Should -BeExactly ''   # optional: plain
-        $shown[4][1] | Should -Be 'DarkGray'  # the hint
+        $shown[4][1] | Should -Be 'Yellow'  # residual risk
+        $shown[5][1] | Should -Be 'Cyan'  # read-only Git inspection
+        $shown[6][1] | Should -Be 'Cyan'  # read-only optional tool inspection
+        $shown[7][1] | Should -Be 'DarkGray'  # identity caveat
+        $shown[8][1] | Should -Be 'DarkGray'  # the hint
         Show-SscPackageNotes @()
-        $shown.Count | Should -Be 5
+        $shown.Count | Should -Be 9
     }
 }
 

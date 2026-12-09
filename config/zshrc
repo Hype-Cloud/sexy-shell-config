@@ -216,7 +216,7 @@ _ssc_command() {
     status) _ssc_status "$@" ;;
     logo) _ssc_logo "$@" ;;
     edit) _ssc_edit_local "$@" ;;
-    reload) exec zsh -l "$@" ;;
+    reload) export SSC_RELOADING=1; exec zsh -l "$@" ;;
     update) _ssc_update "$@" ;;
     restore) _ssc_restore "$@" ;;
     touch-id) _ssc_touch_id "$@" ;;
@@ -347,6 +347,7 @@ _ssc_status() {
     print -u2 'status: Fastfetch is not installed.'
     return 127
   fi
+  [[ ! -o interactive || ! -t 1 ]] || print
   _ssc_fastfetch "$@"
 }
 _ssc_alias status='_ssc_command status' # Show the system overview
@@ -731,6 +732,7 @@ _ssc_update_command() {
 if [[ -o interactive && -t 1 ]]; then
   _ssc_greeted=0 _ssc_tip_shown=0
   if [[ ! -e $_ssc_status_off ]] && (( $+commands[fastfetch] && ! ${_ssc_off[(Ie)fastfetch]} )); then
+    [[ ${SSC_RELOADING:-} != 1 ]] || print
     _ssc_fastfetch --pipe false
     _ssc_greeted=1
   fi
@@ -867,7 +869,7 @@ _ssc_alias zshconfig='_ssc_command edit' # Edit your personal shell settings
 _ssc_alias docs='cd ~/Documents' # Go to Documents
 _ssc_alias ec='_ssc_command edit' # Edit your personal shell settings
 _ssc_alias ecx='_ssc_view_extras' # View optional shortcuts (read-only)
-_ssc_alias reload='exec zsh -l' # Restart Zsh
+_ssc_alias reload='_ssc_command reload' # Restart Zsh
 _ssc_alias gp='git push' # Push commits to your Git remote (git push)
 _ssc_alias o='_ssc_open' # Open a file, folder or URL
 _ssc_alias browse='_ssc_browse' # Open a website or file in your browser
@@ -1135,3 +1137,6 @@ elif [[ -r /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; th
 fi
 unset _ssc_plugin _ssc_fzf _ssc_theme
 source "${ZDOTDIR:-$HOME}/.ssc-brew.zsh"
+
+# The reload spacing flag is one-shot, even with the overview hidden.
+unset SSC_RELOADING

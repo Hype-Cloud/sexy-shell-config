@@ -178,11 +178,12 @@ if (Get-Module -Name PSReadLine) {
     }
 }
 
+if (Test-Path -LiteralPath (Join-Path $SscData 'logo-background-on')) { $env:SSC_LOGO_BACKGROUND = '1' } else { Remove-Item Env:SSC_LOGO_BACKGROUND -ErrorAction Ignore }
+
 # The prompt: Oh My Posh with SSC's theme, matching the Zsh prompt.
 $SscTheme = Join-Path $PSScriptRoot 'ssc.omp.json'
 if ((Get-SscTool 'oh-my-posh') -and (Test-Path -LiteralPath $SscTheme)) {
     if (Test-SscMonochrome) { $env:SSC_LOGO_MONO = '1' } else { Remove-Item Env:SSC_LOGO_MONO -ErrorAction Ignore }
-    if (Test-Path -LiteralPath (Join-Path $SscData 'logo-background-on')) { $env:SSC_LOGO_BACKGROUND = '1' } else { Remove-Item Env:SSC_LOGO_BACKGROUND -ErrorAction Ignore }
     # In a scope of its own without strict mode: Oh My Posh's init script reads
     # variables it has not set yet when it runs a second time (ssc reload).
     try { & { Set-StrictMode -Off; & (Get-SscTool 'oh-my-posh').Source init pwsh --config $SscTheme | Invoke-Expression } }
@@ -263,6 +264,7 @@ function global:Show-SscStatus {
     # --pipe false forces colors for the greeting; with NO_COLOR, --pipe true.
     if ($Greeting) { $options += @('--pipe', 'false') }
     if (Test-SscNoColor) { $options += @('--pipe', 'true') }
+    if ((Test-SscTerminal) -and (-not $Greeting -or (Get-Variable -Name SscReloading -Scope Global -ValueOnly -ErrorAction Ignore))) { '' }
     & $fastfetch.Source @options
 }
 
@@ -324,7 +326,6 @@ function global:Invoke-SscLogo {
     }
     if (-not (Set-SscMarker 'logo-color-off' ($Choice -eq 'off'))) { return }
     if (Test-SscMonochrome) { $env:SSC_LOGO_MONO = '1' } else { Remove-Item Env:SSC_LOGO_MONO -ErrorAction Ignore }
-    if (Test-Path -LiteralPath (Join-Path $SscData 'logo-background-on')) { $env:SSC_LOGO_BACKGROUND = '1' } else { Remove-Item Env:SSC_LOGO_BACKGROUND -ErrorAction Ignore }
     if ($Choice -eq 'on' -and (Test-SscNoColor)) {
         'Saved. The prompt''s logo stays monochrome while NO_COLOR is set.'
     } else {
@@ -1440,7 +1441,7 @@ function global:Invoke-SscUpdateCheckAuto {
         $failures = Get-SscUpdateFailures
         $latest = Get-SscLatestRelease
         if ($latest['Tag']) {
-            if (-not $latest['Incompatible']) { [void](Write-SscUpdateFile 'latest' $latest['Tag']) }
+            [void](Write-SscUpdateFile 'latest' $(if ($latest['Incompatible']) { '' } else { $latest['Tag'] }))
             [void](Write-SscUpdateFile 'checked' 0)
         } else {
             [void](Write-SscUpdateFile 'checked' ([Math]::Min($failures + 1, 99)))
@@ -1526,7 +1527,7 @@ function global:Invoke-SscUpdateCommand([string[]]$Arguments) {
             }
             # Saved for the notice like an automatic check; files are replaced
             # whole, so this and a background check at the same time cannot mix.
-            $saved = (Test-SscUpdateFolder -Create) -and ($latest['Incompatible'] -or (Write-SscUpdateFile 'latest' $latest['Tag'])) -and (Write-SscUpdateFile 'checked' 0)
+            $saved = (Test-SscUpdateFolder -Create) -and (Write-SscUpdateFile 'latest' $(if ($latest['Incompatible']) { '' } else { $latest['Tag'] })) -and (Write-SscUpdateFile 'checked' 0)
             $tag = $latest['Tag']
             if ($latest['Incompatible']) {
                 "The latest SSC release, $tag, has no Windows installer (get.ps1), so there is no update for PowerShell on Windows."

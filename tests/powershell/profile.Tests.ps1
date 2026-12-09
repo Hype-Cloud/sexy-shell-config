@@ -152,7 +152,9 @@ Describe 'Files' {
         @($theme.blocks[0].segments.type) | Should -Be @('os', 'text', 'root', 'path', 'git', 'text')
         # PS marks a PowerShell prompt, in letters, so also without colors (#88).
         $theme.blocks[0].segments[1].template | Should -BeLike '* PS '
-        $theme.blocks[0].segments[1].foreground_templates[0] | Should -Match 'SSC_LOGO_MONO'
+        $theme.blocks[0].segments[1].foreground | Should -Be '232'
+        $theme.blocks[0].segments[1].background | Should -Be '7'
+        $theme.blocks[0].segments[1].PSObject.Properties.Name | Should -Not -Contain 'background_templates'
         @($theme.blocks[1].segments.type) | Should -Be @('status', 'executiontime')
         # The logo in its system's color, monochrome with NO_COLOR or logo color off.
         $os = $theme.blocks[0].segments[0]
@@ -589,7 +591,7 @@ ssc default-shell
 $SscTestResult.Calls = $global:SscCalls
 Set-Content -LiteralPath (Join-Path $SscData 'version') 'v9.0.0'
 $global:SscCalls = @()
-$SscTestResult.Newer = @(ssc update) -join ' '
+$SscTestResult.Newer = @(ssc update 6>&1 | ForEach-Object { "$_" }) -join ' '
 $SscTestResult.NewerCalls = $global:SscCalls
 '@
         $run.Errors | Should -BeNullOrEmpty
@@ -1651,7 +1653,7 @@ $SscTestResult.Usage = try { ssc update notify maybe; 'no error' } catch { "$_" 
         $run.Result.Same | Should -Be 'SSC v1.2.0 is up to date.'
         $run.Result.Older | Should -Be 'SSC v1.2.0 is newer than the latest release, v1.1.0. There is nothing to update.'
         $run.Result.Incompatible | Should -Be 'The latest SSC release, v1.4.0, has no Windows installer (get.ps1), so there is no update for PowerShell on Windows.'
-        $run.Result.Kept | Should -Be 'v1.3.0'
+        $run.Result.Kept | Should -BeNullOrEmpty
         $run.Result.Failed | Should -Be 'SSC update check: GitHub is limiting requests from this network right now. Try again later.'
         $run.Result.Usage | Should -Be 'Usage: ssc update notify [on|off]'
     }

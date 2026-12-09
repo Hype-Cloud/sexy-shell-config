@@ -1,5 +1,41 @@
 # Development handoff: v1.2.0
 
+## Follow-up after f58877d (2026-12-09)
+
+The final local f58877d suite finished: 392 tests, 35 skips, success
+(161.692 seconds). Hosted native x64 and ARM64 installations succeeded in
+48225095546. The full hosted candidate is not green: PowerShell profile
+jobs in 48225095471 found the remaining cases addressed in this follow-up:
+background preference was only initialized when OMP existed; the PS-segment
+test still expected the removed color templates; a version-refusal fixture
+captured success output but not Write-Host; the manual-check fixture expected
+a stale cache. No downgrade execution was observed in that fixture.
+
+Background preference now initializes independently of OMP. An incompatible
+latest release atomically empties the cached offer (automatic and manual
+checks), so an older Windows offer cannot remain advertised. Tests now check
+the independent neutral PS segment, initialization without OMP, host-stream
+refusal text and invalidated cache.
+
+Explicit status and interactive reload add one blank line before Fastfetch;
+first launch stays unchanged. Zsh uses a one-shot reload environment flag,
+removed even if status is hidden. PowerShell uses its existing reload flag.
+
+#111 now gives read-only exact-ID WinGet inventory commands for recognized
+packages only. Unknown IDs get no executable command. Every dependency stays
+installed; the warning explicitly covers sharing and unresolved uninstall
+side effects for optional tools too. Commands use the semantic command role,
+risk the warning role. No causal finding or incident reproduction is claimed.
+
+Focused local checks: Zsh shell suite, six color tests, two privacy tests,
+Bash/Zsh syntax and whitespace. No local pwsh or ShellCheck; hosted Pester
+and final integration remain required. Do not mark the new source as a
+verified versioned artifact. The remaining queue below still applies,
+especially identity/default-shell discovery, durable continuation and version
+reservations, icons, performance attribution and physical gates. Continue from
+this commit without reimplementing these fixes; inspect its new CI first.
+
+
 ## Autonomous takeover checkpoint after 6c68d56
 
 The physical baseline remains 375fe0a; later implementation is not physically

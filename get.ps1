@@ -1499,7 +1499,9 @@ param(
         for ($i = 0; $i -lt $Notes.Count; $i++) {
             $line = $Notes[$i]
             if ($i -eq 0) { Say $line Magenta }
-            elseif ($i -eq $Notes.Count - 1 -or $line -match ': keep it\.') { Say $line DarkGray }
+            elseif ($line.StartsWith('Warning:')) { Say $line Yellow }
+            elseif ($line.StartsWith('  winget list ')) { Say $line Cyan }
+            elseif ($i -eq $Notes.Count - 1 -or $line.StartsWith('These commands inspect') -or $line -match ': keep it\.') { Say $line DarkGray }
             else { Say $line }
         }
     }
@@ -1515,6 +1517,11 @@ param(
             elseif ($shared -contains $id) { $lines += "  $($package.Name) ($id): keep it. Other programs and scripts use it." }
             else { $lines += "  $($package.Name) ($id): optional. SSC's profile used it; you or other programs may use it too." }
         }
+        $lines += 'Warning: optional tools may be shared too. Uninstall side effects, including the unresolved network risk, are not ruled out for any package.'
+        foreach ($id in $Ids) {
+            if ($known.Id -contains $id) { $lines += "  winget list --id $id --exact" }
+        }
+        $lines += 'These commands inspect registrations only; they do not prove exclusive ownership or safe removal.'
         $lines += 'To remove an optional one anyway, see INSTALLATION.md, "Programs SSC installed": one at a time, after checking that nothing else needs it.'
         return $lines
     }

@@ -143,7 +143,7 @@ class ShellTests(unittest.TestCase):
         result = self.install("--extras")
         self.assertIn("extras alias 'reload' differs from the main configuration and is skipped", result.stdout)
         self.assertNotIn("'docs'", result.stdout)  # Identical definitions are no conflict.
-        self.assertEqual(self.zsh("print -r -- $aliases[reload]").stdout.strip(), "exec zsh -l")
+        self.assertEqual(self.zsh("print -r -- $aliases[reload]").stdout.strip(), "_ssc_command reload")
         # An extras alias can use a main alias: e -> ec -> zshconfig -> the editor.
         self.install("update", "--no-force-nano")
         result = self.zsh("e", env={"VISUAL": "printf %s", "EDITOR": "printf %s"})

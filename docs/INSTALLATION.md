@@ -288,7 +288,11 @@ a connection failure and a checksum mismatch have separate messages.
 ### Programs SSC installed on Windows
 
 Restoring SSC leaves all WinGet programs installed and prints no removal
-commands. The inventory records successful install IDs, not exclusive
+commands. It shows individual read-only `winget list --id ID --exact`
+inspection commands for recognized packages, including shared tools. These
+do not establish safe removal. Optional packages may be shared as well;
+uninstall side effects, including the unresolved network risk, are not ruled
+out for any package. The inventory records successful install IDs, not exclusive
 ownership, exact current versions, scopes or instances. A missing command
 or a successful package-manager exit is not proof that removal is safe.
 Keep PowerShell, Git, unknown IDs and anything shared or uncertain.
