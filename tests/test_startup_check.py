@@ -13,9 +13,10 @@ class ResizeCheckTests(unittest.TestCase):
         raw = ' logo Kernel: Darwin\nDisk (/): system\nKernel: Darwin\nDisk (/): system\n'
         self.assertFalse(resized_status_is_compact(raw))
 
-    def test_a_logo_after_resize_is_rejected(self):
+    def test_a_small_logo_beside_the_compact_overview_after_resize_is_allowed(self):
+        # #109 (2026-12-09): the compact layout keeps its small logo where it fits.
         raw = ' logo Kernel: Darwin\nDisk (/): system\n logo Kernel: Darwin\nMemory: 1 GiB\n'
-        self.assertFalse(resized_status_is_compact(raw))
+        self.assertTrue(resized_status_is_compact(raw))
 
     def test_missing_or_duplicate_overviews_and_an_initial_compact_layout_are_rejected(self):
         for raw in ('Kernel: Darwin\n', 'Kernel: Darwin\nKernel: Darwin\n',
