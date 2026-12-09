@@ -173,6 +173,49 @@ jobs:
             (( $+functions[_zsh_autosuggest_start] )) || { echo "autosuggestions did not load"; exit 1; }
             (( $+functions[_zsh_highlight] )) || { echo "syntax highlighting did not load"; exit 1; }
             [[ -r "$ZSH/oh-my-zsh.sh" ]]'
+  startup-time:
+    # The first usable prompt of Zsh and PowerShell 7 (#72), for this commit
+    # and the one before this push, each installed into its own scratch HOME
+    # on the same runner. Informational: it prints and fails on nothing.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Zsh, which the installer requires before it writes anything (#75)
+        if: runner.os == 'Linux'
+        run: command -v zsh || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends zsh; }
+      - name: Measure this commit and the one before
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          measure() {
+            test_home="$(mktemp -d)"
+            (
+              export HOME="$test_home" XDG_CONFIG_HOME="$test_home/.config" XDG_DATA_HOME="$test_home/.local/share"
+              export XDG_CACHE_HOME="$test_home/.cache" TERM=xterm-256color
+              unset ZDOTDIR
+              printf '# original\n' > "$HOME/.zshrc"
+              ./install.sh install --yes --powershell > "$RUNNER_TEMP/install.log" 2>&1 || { tail -20 "$RUNNER_TEMP/install.log"; exit 1; }
+              python3 "$GITHUB_WORKSPACE/tests/measure_startup.py" --runs 9
+            )
+            rm -rf -- "$test_home"
+          }
+          echo "This commit, $(git rev-parse --short HEAD):"
+          measure
+          if [[ $BEFORE =~ ^[0-9a-f]{40}$ && ! $BEFORE =~ ^0+$ ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git worktree add -q "$RUNNER_TEMP/before" "$BEFORE"
+            echo "The commit before this push, $(git rev-parse --short "$BEFORE"):"
+            (cd "$RUNNER_TEMP/before" && measure)
+          fi
+
   powershell:
     # The PowerShell 7 profile (config/powershell, issue #38) with each system's own pwsh.
     strategy:

@@ -1,7 +1,12 @@
-# How long SSC's PowerShell 7 profile takes to load, and to pick and format a
-# startup tip, as the median of several runs, each in a new pwsh with a
-# scratch HOME (#94). With -Baseline, an older profile.ps1 is measured the
-# same way, for comparison. It prints the times and fails on nothing.
+# How long SSC's PowerShell 7 profile takes to load, to pick and format a
+# startup tip, to show the whole startup screen (overview, tip, update
+# notice) and to draw the first prompt, and the whole new pwsh until then
+# (#72, #94): the median and the slowest of several runs, each in a new pwsh
+# with a scratch HOME. The first run is the cold one (a new process, as all
+# are, right after the files were copied). With -Baseline, an older
+# profile.ps1 is measured the same way, for comparison. It prints the times
+# and fails on nothing. Without a terminal; on macOS and Linux,
+# tests/measure_startup.py times a real terminal session too.
 #
 #   pwsh -NoProfile -File tests/powershell/Measure-Startup.ps1 [-Baseline old-profile.ps1]
 param([string]$Baseline, [int]$Runs = 9)
@@ -21,7 +26,13 @@ $watch = [Diagnostics.Stopwatch]::StartNew()
 $load = $watch.Elapsed.TotalMilliseconds
 $watch.Restart()
 if (Get-Command -Name Show-SscStartupTip -ErrorAction Ignore) { $null = @(Show-SscStartupTip) }
-[string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:F1} {1:F1}', $load, $watch.Elapsed.TotalMilliseconds)
+$tip = $watch.Elapsed.TotalMilliseconds
+$watch.Restart()
+if (Get-Command -Name Show-SscStartup -ErrorAction Ignore) { $null = @(Show-SscStartup *>&1) }
+$screen = $watch.Elapsed.TotalMilliseconds
+$watch.Restart()
+$null = prompt
+[string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:F1} {1:F1} {2:F1} {3:F1}', $load, $tip, $screen, $watch.Elapsed.TotalMilliseconds)
 '@
     $saved = @{}
     $variables = @{
@@ -33,21 +44,33 @@ if (Get-Command -Name Show-SscStartupTip -ErrorAction Ignore) { $null = @(Show-S
         [Environment]::SetEnvironmentVariable($name, $variables[$name])
     }
     try {
-        $samples = @(foreach ($i in 1..$Runs) { "$(& $pwsh -NoProfile -NonInteractive -Command $script)".Trim() })
+        $samples = @(foreach ($i in 1..$Runs) {
+            $whole = [Diagnostics.Stopwatch]::StartNew()
+            $line = "$(& $pwsh -NoProfile -NonInteractive -Command $script)".Trim()
+            "$line $($whole.Elapsed.TotalMilliseconds.ToString('F1', [Globalization.CultureInfo]::InvariantCulture))"
+        })
     } finally {
         foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
         Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction Ignore
     }
-    $median = { param([double[]]$Values) $sorted = @($Values | Sort-Object); $sorted[[int][Math]::Floor($sorted.Count / 2)] }
-    [pscustomobject]@{
-        Load = & $median @($samples | ForEach-Object { [double]($_ -split ' ')[0] })
-        Tip = & $median @($samples | ForEach-Object { [double]($_ -split ' ')[1] })
+    $result = [ordered]@{}
+    foreach ($column in 0..4) {
+        $values = @($samples | ForEach-Object { [double](($_ -split ' ')[$column]) })
+        $sorted = @($values | Sort-Object)
+        $result[$column] = [pscustomobject]@{ Median = $sorted[[int][Math]::Floor($sorted.Count / 2)]; Slowest = $sorted[-1]; Cold = $values[0] }
+    }
+    $result
+}
+
+function Show-Times([string]$Name, $Times) {
+    $labels = 'load', 'startup tip', 'startup screen', 'first prompt', 'new pwsh until the prompt'
+    foreach ($column in 0..4) {
+        '{0,-13} {1,-26} median {2,6:F0} ms  slowest {3,6:F0} ms  cold {4,6:F0} ms (n={5})' -f $Name, $labels[$column], $Times[$column].Median, $Times[$column].Slowest, $Times[$column].Cold, $Runs
+        $Name = ''
     }
 }
 
-$now = Measure-Profile (Join-Path $source 'profile.ps1')
-'This profile: load {0:F0} ms, startup tip {1:F0} ms (median of {2})' -f $now.Load, $now.Tip, $Runs
+Show-Times 'This profile:' (Measure-Profile (Join-Path $source 'profile.ps1'))
 if ($Baseline -and (Test-Path -LiteralPath $Baseline)) {
-    $before = Measure-Profile $Baseline
-    'Baseline:     load {0:F0} ms, startup tip {1:F0} ms (median of {2})' -f $before.Load, $before.Tip, $Runs
+    Show-Times 'Baseline:' (Measure-Profile $Baseline)
 }
