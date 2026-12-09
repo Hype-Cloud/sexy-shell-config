@@ -766,21 +766,81 @@ $SscTestResult.Refused = (Get-SscReleaseFiles "http://127.0.0.1:$port").Error
         @{ profiles = @(@{ file = $fragment; sha256 = '' }) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $setup.Data 'windows.json')
         $log = Join-Path $setup.Data 'wsl.log'
         $fake = Join-Path $setup.Data 'wsl.ps1'
-        Set-Content -LiteralPath $fake "Add-Content -LiteralPath '$log' (`$args -join ' '); `$global:LASTEXITCODE = 0"
+        # SSC's Zsh is set up only in Debian.
+        Set-Content -LiteralPath $fake "Add-Content -LiteralPath '$log' (`$args -join ' '); `$global:LASTEXITCODE = if ((`$args -join ' ') -match '--distribution (\S+) --exec /bin/sh' -and `$Matches[1] -ne 'Debian') { 1 } else { 0 }"
         $run = Invoke-Profile $setup -After @"
 function global:Get-SscTool([string]`$Name) { if (`$Name -eq 'wsl') { [pscustomobject]@{ Source = '$fake' } } }
+function global:Get-SscWslRegistrations { }
 `$SscTestResult.Help = @(ssc help) -join "``n"
 `$SscTestResult.Out = @(ssc shell zsh) -join ' '
 try { ssc shell zsh Ubuntu } catch { `$SscTestResult.Wrong = "`$_" }
 "@
         $run.Errors | Should -BeNullOrEmpty
         $run.Result.Help | Should -Match 'ssc shell zsh \[distribution\]'
-        $run.Result.Wrong | Should -Match 'SSC is not installed in Ubuntu\. It is in: Debian\.'
+        $run.Result.Help | Should -Match 'ssc shell zsh --list'
+        $run.Result.Wrong | Should -Match 'SSC''s Zsh is not set up in Ubuntu\. To install it, run get\.ps1 -Distribution Ubuntu\.'
         $run.Result.Out | Should -Match 'Zsh in Debian\. Type exit to come back to PowerShell\.'
         $calls = @(Get-Content -LiteralPath $log)
-        $calls.Count | Should -Be 2
+        $calls.Count | Should -Be 3
         $calls[0] | Should -Match '^--distribution Debian --exec /bin/sh -c test -x /usr/bin/zsh'
         $calls[1] | Should -Be '--distribution Debian --cd ~ --exec /usr/bin/zsh -l'
+        $calls[2] | Should -Match '^--distribution Ubuntu --exec /bin/sh'
+    }
+
+    It 'ssc shell zsh: a named, then a chosen, then WSL''s default distribution, never a silent switch (#94)' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        New-Item -ItemType Directory -Force $setup.Data | Out-Null
+        $log = Join-Path $setup.Data 'wsl.log'
+        $fake = Join-Path $setup.Data 'wsl.ps1'
+        # Registered: Ubuntu (WSL's default), Debian, and Arch whose first run has not happened.
+        # SSC's Zsh is set up in the names listed in ready.txt.
+        $ready = Join-Path $setup.Data 'ready.txt'
+        Set-Content -LiteralPath $ready 'Debian'
+        Set-Content -LiteralPath $fake "Add-Content -LiteralPath '$log' (`$args -join ' '); `$global:LASTEXITCODE = if ((`$args -join ' ') -match '--distribution (\S+) --exec /bin/sh' -and @(Get-Content -LiteralPath '$ready') -notcontains `$Matches[1]) { 1 } else { 0 }"
+        $run = Invoke-Profile $setup -After @"
+function global:Get-SscTool([string]`$Name) { if (`$Name -eq 'wsl') { [pscustomobject]@{ Source = '$fake' } } }
+function global:Get-SscWslRegistrations {
+    [pscustomobject]@{ Name = 'Ubuntu'; Default = `$true; HasUser = `$true }
+    [pscustomobject]@{ Name = 'Debian'; Default = `$false; HasUser = `$true }
+    [pscustomobject]@{ Name = 'Arch'; Default = `$false; HasUser = `$false }
+}
+function Capture([scriptblock]`$Block) { try { (@(& `$Block 2>&1) | ForEach-Object { "`$_" }) -join ' | ' } catch { "error: `$_" } }
+# Not set up in WSL's default, one other has it, no terminal to ask in: fails and says how.
+`$SscTestResult.Ambiguous = Capture { ssc shell zsh }
+`$SscTestResult.Shown = Capture { ssc shell zsh --default }
+`$SscTestResult.Unknown = Capture { ssc shell zsh --default Fedora }
+`$SscTestResult.Chosen = Capture { ssc shell zsh --default Debian }
+`$SscTestResult.File = (Get-Content -LiteralPath (Join-Path `$SscData 'zsh-distribution')).Trim()
+`$SscTestResult.Preferred = Capture { ssc shell zsh }
+# The chosen one stops working: no fallback to another distribution.
+Set-Content -LiteralPath '$ready' 'Ubuntu'
+`$SscTestResult.Broken = Capture { ssc shell zsh }
+`$SscTestResult.Named = Capture { ssc shell zsh Ubuntu }
+`$SscTestResult.Reset = Capture { ssc shell zsh --reset-default }
+`$SscTestResult.Gone = Test-Path -LiteralPath (Join-Path `$SscData 'zsh-distribution')
+`$SscTestResult.Automatic = Capture { ssc shell zsh }
+`$SscTestResult.List = Capture { ssc shell zsh --list }
+`$SscTestResult.Bad = Capture { ssc shell zsh --lst }
+"@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Ambiguous | Should -Match "error: .*not set up in WSL's default distribution, Ubuntu\. It is set up in: Debian\. .*ssc shell zsh --default Debian"
+        $run.Result.Shown | Should -Match "opens WSL's default distribution"
+        $run.Result.Unknown | Should -Match 'error: .*Fedora is not registered in WSL'
+        $run.Result.Chosen | Should -Match 'opens Debian from now on'
+        $run.Result.File | Should -Be 'Debian'
+        $run.Result.Preferred | Should -Match 'Zsh in Debian\.'
+        $run.Result.Broken | Should -Match "error: .*not set up in Debian\..*--reset-default"
+        $run.Result.Broken | Should -Not -Match 'Zsh in Ubuntu'
+        $run.Result.Named | Should -Match 'Zsh in Ubuntu\.'
+        $run.Result.Reset | Should -Match "WSL's default distribution again"
+        $run.Result.Gone | Should -BeFalse
+        $run.Result.Automatic | Should -Match 'Zsh in Ubuntu\.'
+        $run.Result.List | Should -Match "Ubuntu +SSC's Zsh \(WSL default\)"
+        $run.Result.List | Should -Match 'Debian +no SSC'
+        $run.Result.List | Should -Match 'Arch +not set up yet'
+        $run.Result.Bad | Should -Match 'error: .*Usage: ssc shell zsh'
+        # Arch, whose first run has not happened, is never started.
+        @(Get-Content -LiteralPath $log) -match 'Arch' | Should -BeNullOrEmpty
     }
 
     It 'drives this repository''s get.ps1: default-shell, and a restore that keeps Zsh in WSL' -Skip:(-not $IsWindows) {

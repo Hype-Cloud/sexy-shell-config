@@ -281,6 +281,9 @@ their usual meaning, and SSC tells you to type `exit` to go back.
 | `ssc restore` | After a yes, runs `get.ps1 -Restore -PowerShell` of the installed release. Only SSC's PowerShell 7 changes go; WSL, Zsh, the fonts, `profile.local.ps1` and the rest of your profile stay. |
 | `ssc default-shell [pwsh\|zsh [distribution]\|restore]` | Shows or chooses which of SSC's Windows Terminal profiles new tabs open (`get.ps1 -DefaultShell`). Only Windows Terminal's `defaultProfile` changes, after a backup, and `restore` sets the earlier one back unless you changed it since. |
 | `ssc shell zsh [distribution]` | Opens SSC's Zsh in that WSL distribution in this tab, after checking SSC is set up there. `exit` comes back to PowerShell. |
+| `ssc shell zsh` | Without a name: the distribution chosen with `--default`, else WSL's default distribution when SSC's Zsh is set up there, else a choice among those that have it (in a script it stops and names them). A named or chosen distribution that does not work is reported, never replaced by another. |
+| `ssc shell zsh --list` | The registered distributions, which one is WSL's default and which one `ssc shell zsh` opens, and where SSC's Zsh is set up (checking can start a stopped distribution). |
+| `ssc shell zsh --default [distribution]` / `--reset-default` | Shows or chooses the distribution `ssc shell zsh` opens, or goes back to WSL's default. Only SSC's own choice changes: WSL's default, Windows Terminal and login shells stay. |
 
 Each command downloads that release's `get.ps1` from GitHub over HTTPS (the
 file the install command runs) and runs it only if it matches the release's

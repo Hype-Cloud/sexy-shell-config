@@ -411,6 +411,8 @@ function global:Get-SscCommandRows {
     } elseif ($IsWindows) {
         if (@(Get-SscWslDistributions).Count) {
             $rows += , @('ssc shell zsh [distribution]', 'Zsh in WSL in this tab; exit comes back here', '')
+            $rows += , @('ssc shell zsh --list', 'Where SSC''s Zsh is set up, and which one opens', '')
+            $rows += , @('ssc shell zsh --default [name]', 'Show or choose the distribution it opens; --reset-default', '')
         }
         $rows += , @('ssc default-shell [pwsh|zsh|restore]', 'Show or choose SSC''s profile for new Windows Terminal tabs', '')
         $rows += , @('ssc update', 'Update SSC''s PowerShell 7 setup to the latest release', '')
@@ -1024,32 +1026,136 @@ function global:Get-SscWslDistributions {
     }
 }
 
+function global:Get-SscWslRegistrations {
+    # The WSL distributions registered for this account, from its registry:
+    # name, whether it is WSL's default, and whether its first-run account
+    # exists (DefaultUid is not root). No wsl.exe and nothing started (#94).
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+    $values = Get-ItemProperty -LiteralPath $key -ErrorAction Ignore
+    $default = if ($values -and $values.PSObject.Properties['DefaultDistribution']) { [string]$values.DefaultDistribution } else { '' }
+    foreach ($item in @(Get-ChildItem -LiteralPath $key -ErrorAction Ignore)) {
+        $entry = Get-ItemProperty -LiteralPath $item.PSPath -ErrorAction Ignore
+        if (-not $entry -or -not $entry.PSObject.Properties['DistributionName']) { continue }
+        [pscustomobject]@{
+            Name = [string]$entry.DistributionName
+            Default = ($item.PSChildName -eq $default)
+            HasUser = [bool]($entry.PSObject.Properties['DefaultUid'] -and [int64]$entry.DefaultUid -ne 0)
+        }
+    }
+}
+
+function global:Get-SscZshPreference {
+    # The distribution ssc shell zsh opens when none is named, if the user
+    # chose one (ssc shell zsh --default NAME); otherwise WSL's default.
+    $file = Join-Path $SscData 'zsh-distribution'
+    $name = try { ([IO.File]::ReadAllText($file)).Trim() } catch { '' }
+    if ($name -match '^[A-Za-z0-9][A-Za-z0-9._-]*$') { $name } else { '' }
+}
+
+function global:Test-SscWslZsh([string]$Name) {
+    # Whether SSC's Zsh is set up in NAME for its default user. Starts the
+    # distribution if it is stopped, so only on an explicit command.
+    $wsl = Get-SscTool 'wsl'
+    if (-not $wsl) { return $false }
+    & $wsl.Source --distribution $Name --exec /bin/sh -c 'test -x /usr/bin/zsh && test -f "${XDG_DATA_HOME:-$HOME/.local/share}/ssc/state.json"' 2>$null | Out-Null
+    $LASTEXITCODE -eq 0
+}
+
+function global:Show-SscZshTargets {
+    # ssc shell zsh --list: the registered distributions, which one WSL and
+    # SSC would open, and where SSC's Zsh is set up (checking can start them).
+    $registered = @(Get-SscWslRegistrations)
+    $preferred = Get-SscZshPreference
+    if (-not $registered.Count) { 'No WSL distribution is registered for your account.'; return }
+    'Checking each distribution for SSC (this can start a stopped one)...'
+    foreach ($item in $registered) {
+        $notes = @()
+        if ($item.Default) { $notes += 'WSL default' }
+        if ($item.Name -eq $preferred) { $notes += 'ssc shell zsh default' }
+        $state = if (-not $item.HasUser) { 'not set up yet' } elseif (Test-SscWslZsh $item.Name) { "SSC's Zsh" } else { 'no SSC' }
+        '  {0,-24} {1}{2}' -f $item.Name, $state, $(if ($notes) { " ($($notes -join ', '))" } else { '' })
+    }
+    if (-not $preferred) { 'ssc shell zsh opens the WSL default when SSC is set up there. ssc shell zsh --default NAME chooses another.' }
+}
+
+function global:Set-SscZshPreference([string]$Name) {
+    # ssc shell zsh --default [NAME] / --reset-default: only SSC's own
+    # preference; WSL's default, Windows Terminal and login shells stay.
+    $file = Join-Path $SscData 'zsh-distribution'
+    if (-not $Name) {
+        $preferred = Get-SscZshPreference
+        if ($preferred) { "ssc shell zsh opens $preferred. ssc shell zsh --reset-default goes back to WSL's default." }
+        else { "ssc shell zsh opens WSL's default distribution when SSC is set up there (no distribution chosen)." }
+        return
+    }
+    if ($Name -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { Write-Error "ssc shell zsh: $Name is not a WSL distribution name."; return }
+    $registered = @(Get-SscWslRegistrations)
+    if ($registered.Count -and @($registered | Where-Object { $_.Name -eq $Name }).Count -eq 0) {
+        Write-Error "ssc shell zsh: $Name is not registered in WSL. ssc shell zsh --list shows the distributions."
+        return
+    }
+    New-Item -ItemType Directory -Force -Path $SscData | Out-Null
+    [IO.File]::WriteAllText($file, "$Name`n")
+    "ssc shell zsh opens $Name from now on. ssc shell zsh --reset-default goes back to WSL's default."
+}
+
 function global:Enter-SscWslZsh([string]$Name) {
     # ssc shell zsh on Windows: SSC's Zsh in WSL in this tab, as SSC's
-    # Terminal profile starts it; exit comes back to this PowerShell.
-    $names = @(Get-SscWslDistributions)
-    if (-not $names.Count) {
-        Write-Error 'ssc shell zsh: SSC is not installed in WSL. To install it, run get.ps1 (see INSTALLATION.md, Windows).'
-        return
-    }
-    if ($Name -and $names -notcontains $Name) {
-        Write-Error "ssc shell zsh: SSC is not installed in $Name. It is in: $($names -join ', ')."
-        return
-    }
-    if (-not $Name -and $names.Count -gt 1) {
-        Write-Error "ssc shell zsh: SSC is installed in $($names -join ' and '). Choose one, for example: ssc shell zsh $($names[0])"
-        return
-    }
-    if (-not $Name) { $Name = $names[0] }
+    # Terminal profile starts it; exit comes back to this PowerShell. Which
+    # distribution (#94): the one named; else the one chosen with --default;
+    # else WSL's default when SSC's Zsh is set up there; else a choice among
+    # those that have it. A named or chosen one that does not work is never
+    # replaced by another.
     $wsl = Get-SscTool 'wsl'
     if (-not $wsl) { Write-Error 'ssc shell zsh: WSL is not available.'; return }
-    & $wsl.Source --distribution $Name --exec /bin/sh -c 'test -x /usr/bin/zsh && test -f "$HOME/.local/share/ssc/state.json"'
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "ssc shell zsh: SSC's Zsh is not set up in $Name any more. To install it again, run get.ps1 -Distribution $Name."
-        return
+    $registered = @(Get-SscWslRegistrations)
+    $target = $Name
+    $why = ''
+    if (-not $target) {
+        $target = Get-SscZshPreference
+        if ($target) { $why = " It is the distribution chosen with ssc shell zsh --default; ssc shell zsh --reset-default goes back to WSL's default." }
     }
-    "Zsh in $Name. Type exit to come back to PowerShell."
-    & $wsl.Source --distribution $Name --cd '~' --exec /usr/bin/zsh -l
+    if ($target) {
+        if ($registered.Count -and @($registered | Where-Object { $_.Name -eq $target }).Count -eq 0) {
+            Write-Error "ssc shell zsh: $target is not registered in WSL.$why ssc shell zsh --list shows the distributions."
+            return
+        }
+        if (-not (Test-SscWslZsh $target)) {
+            Write-Error "ssc shell zsh: SSC's Zsh is not set up in $target. To install it, run get.ps1 -Distribution $target.$why"
+            return
+        }
+    } else {
+        $default = $registered | Where-Object { $_.Default } | Select-Object -First 1
+        if ($default -and $default.HasUser -and (Test-SscWslZsh $default.Name)) {
+            $target = $default.Name
+        } else {
+            # SSC's Terminal profiles and the other set-up distributions, checked now.
+            $names = @(@(Get-SscWslDistributions) + @($registered | Where-Object { $_.HasUser } | ForEach-Object { $_.Name }) |
+                Where-Object { $_ -and (-not $default -or $_ -ne $default.Name) } | Select-Object -Unique)
+            $found = @($names | Where-Object { Test-SscWslZsh $_ })
+            $lead = if ($default) { "SSC's Zsh is not set up in WSL's default distribution, $($default.Name). " } else { '' }
+            if (-not $found.Count) {
+                $where = if ($default) { " -Distribution $($default.Name)" } else { '' }
+                Write-Error "ssc shell zsh: $($lead)SSC's Zsh is not set up in WSL. To install it, run get.ps1$where (see INSTALLATION.md, Windows)."
+                return
+            }
+            if (-not $default -and $found.Count -eq 1) {
+                $target = $found[0]
+            } elseif (-not (Test-SscTerminal)) {
+                Write-Error "ssc shell zsh: $($lead)It is set up in: $($found -join ', '). Name one (ssc shell zsh $($found[0])) or choose it for good: ssc shell zsh --default $($found[0])"
+                return
+            } else {
+                if ($lead) { $lead.Trim() }
+                for ($i = 0; $i -lt $found.Count; $i++) { "  $($i + 1)) $($found[$i])" }
+                $answer = "$(Read-Host "Open which one? [1-$($found.Count), Enter to cancel]")".Trim()
+                if ($answer -notmatch '^[0-9]+$' -or [int]$answer -lt 1 -or [int]$answer -gt $found.Count) { 'Canceled.'; return }
+                $target = $found[[int]$answer - 1]
+                "To open it without asking: ssc shell zsh --default $target"
+            }
+        }
+    }
+    "Zsh in $target. Type exit to come back to PowerShell."
+    & $wsl.Source --distribution $target --cd '~' --exec /usr/bin/zsh -l
 }
 
 function global:Switch-SscShell {
@@ -1057,13 +1163,28 @@ function global:Switch-SscShell {
     # stacking shells. SSC returns only to a parent that it started this shell
     # from (SSC_SHELL_PARENT names it); otherwise it starts the other shell
     # from here, and its ssc shell pwsh comes back to this PowerShell.
-    $most = if ($IsWindows -and $args.Count -and $args[0] -eq 'zsh') { 2 } else { 1 }
+    $most = if ($IsWindows -and $args.Count -and $args[0] -eq 'zsh') { if ($args.Count -gt 1 -and "$($args[1])" -eq '--default') { 3 } else { 2 } } else { 1 }
+    $usage = if ($IsWindows) { 'Usage: ssc shell zsh [distribution|--list|--default [distribution]|--reset-default] or ssc shell pwsh' } else { 'Usage: ssc shell zsh or ssc shell pwsh' }
     if ($args.Count -lt 1 -or $args.Count -gt $most -or $args[0] -notin 'pwsh', 'zsh') {
-        Write-Error $(if ($IsWindows) { 'Usage: ssc shell zsh [distribution] or ssc shell pwsh' } else { 'Usage: ssc shell zsh or ssc shell pwsh' })
+        Write-Error $usage
         return
     }
     if ($args[0] -eq 'pwsh') { 'This tab is already in PowerShell 7.'; return }
-    if ($IsWindows) { Enter-SscWslZsh $(if ($args.Count -eq 2) { [string]$args[1] }); return }
+    if ($IsWindows) {
+        $option = if ($args.Count -gt 1) { [string]$args[1] } else { '' }
+        switch -CaseSensitive ($option) {
+            '--list' { Show-SscZshTargets; return }
+            '--default' { Set-SscZshPreference $(if ($args.Count -eq 3) { [string]$args[2] }); return }
+            '--reset-default' {
+                Remove-Item -LiteralPath (Join-Path $SscData 'zsh-distribution') -ErrorAction Ignore
+                "ssc shell zsh opens WSL's default distribution again when SSC is set up there."
+                return
+            }
+        }
+        if ($option.StartsWith('-')) { Write-Error $usage; return }
+        Enter-SscWslZsh $option
+        return
+    }
     $parent = (Get-Process -Id $PID).Parent
     $parentName = if ($parent) { $parent.ProcessName -replace '^-', '' } else { '' }
     if ($parentName -eq 'zsh' -and $env:SSC_SHELL_PARENT -eq "$($parent.Id)") { exit 0 }
