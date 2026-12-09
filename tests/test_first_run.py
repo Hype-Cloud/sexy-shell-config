@@ -11,6 +11,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import contextlib
+import io
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -363,6 +365,53 @@ class LinuxRestoreNote(unittest.TestCase):
         self.write("accounts=", "account=1000", "login-shell=restored /bin/bash")
         self.assertIsNone(self.note(self.state, 1000, "/bin/bash"))
         self.assertIsNone(self.note(Path(self.state.parent, "missing"), 1000, "/usr/bin/zsh"))
+
+
+class LinuxRestoreOffer(unittest.TestCase):
+    """After a restore inside Linux, the earlier login shell is offered back (#93)."""
+
+    def setUp(self):
+        sys.path.insert(0, str(ROOT))
+        import install
+        self.offer = install.offer_wsl_login_shell
+        self.runs = []
+
+    def run_chsh(self, code):
+        def run(command):
+            self.runs.append(command)
+            return subprocess.CompletedProcess(command, code)
+        return run
+
+    def test_yes_runs_chsh_as_the_user_and_says_what_starts_now(self):
+        with contextlib.redirect_stdout(io.StringIO()) as shown:
+            lines, shell = self.offer("/bin/bash", True, False, ask=lambda *_: "y", run=self.run_chsh(0))
+        self.assertEqual(self.runs, [["chsh", "-s", "/bin/bash"]])  # chsh asks for the password itself.
+        self.assertEqual(shell, "original")
+        self.assertIn("before, it was /bin/bash", shown.getvalue())
+        self.assertEqual(lines, ["Your login shell is /bin/bash again. New terminal windows start it."])
+
+    def test_no_keeps_zsh_and_explains_its_first_time_setup(self):
+        lines, shell = self.offer("/bin/bash", True, False, ask=lambda *_: "n", run=self.run_chsh(0))
+        self.assertEqual(self.runs, [])
+        self.assertEqual(shell, "zsh")
+        self.assertIn("Zsh stays your login shell. To use /bin/bash again later: chsh -s /bin/bash", lines)
+        self.assertTrue(any("zsh-newuser-install" in line for line in lines))
+        # A cancel (Ctrl+C, X) is a no.
+        self.assertEqual(self.offer("/bin/bash", True, False, ask=lambda *_: None)[1], "zsh")
+
+    def test_a_failed_chsh_says_how_to_do_it(self):
+        lines, shell = self.offer("/bin/bash", True, False, ask=lambda *_: "y", run=self.run_chsh(1))
+        self.assertEqual(shell, "zsh")
+        self.assertIn("The login shell was not changed. To do it yourself: chsh -s /bin/bash", lines)
+
+    def test_without_a_terminal_only_says_how(self):
+        lines, shell = self.offer("/bin/bash", False, False, ask=self.fail, run=self.run_chsh(0))
+        self.assertEqual(self.runs, [])
+        self.assertIn("chsh -s /bin/bash", lines[0])
+
+    def test_through_the_windows_installer_it_asks_there(self):
+        self.assertEqual(self.offer("/bin/bash", True, True, ask=self.fail, run=self.run_chsh(0)), ([], "unchanged"))
+        self.assertEqual(self.runs, [])
 
 
 @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck is not installed")

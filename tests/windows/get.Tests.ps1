@@ -561,6 +561,7 @@ Describe 'Zsh as login shell of an account SSC set up (#93, simulated WSL)' {
         Mock Write-Host { }
         Mock Get-SscArchive { 'C:\ssc-test\ssc-v9.9.9' }
         Mock Get-WslDefaultUid { 1000 }
+        Mock Read-YesNo { $true }
     }
     It 'changes it as root for the default user, confirms it as that user and says what it was' {
         Mock Invoke-NativeConsole { 0 }
@@ -628,8 +629,24 @@ Describe 'Zsh as login shell of an account SSC set up (#93, simulated WSL)' {
     }
     It 'says nothing when there is nothing to restore' {
         Mock Invoke-NativeConsole { 6 }
+        Mock Invoke-WslText { @{ Code = 0; Lines = @('shell=/bin/bash', 'decision=restored /bin/bash') } }
         Restore-WslLoginShell 'wsl.exe' 'Ubuntu'
         Should -Invoke Write-Host -Times 0 -Exactly
+        Should -Invoke Read-YesNo -Times 0 -Exactly
+    }
+    It 'asks first, naming the earlier shell, and keeps Zsh on no (#93)' {
+        Mock Read-YesNo { $false }
+        Restore-WslLoginShell 'wsl.exe' 'Ubuntu'
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter { $Prompt -eq 'Set /bin/bash back as its login shell?' -and $Default }
+        Should -Invoke Invoke-NativeConsole -Times 0 -Exactly
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^Zsh stays the login shell in Ubuntu\..*zsh-newuser-install.*chsh -s /bin/bash$' }
+    }
+    It 'does not ask about a login shell chosen after SSC set Zsh' {
+        Mock Invoke-NativeConsole { 4 }
+        Mock Invoke-WslText { @{ Code = 0; Lines = @('shell=/usr/bin/fish', 'decision=changed /bin/bash /usr/bin/zsh') } }
+        Restore-WslLoginShell 'wsl.exe' 'Ubuntu'
+        Should -Invoke Read-YesNo -Times 0 -Exactly
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'was changed after SSC set Zsh' }
     }
 }
 

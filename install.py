@@ -705,12 +705,11 @@ def kept_installer(data):
 WSL_FIRST_RUN_STATE = Path("/var/lib/sexy-shell-config/wsl-first-run")
 
 
-def wsl_login_shell_note(state=WSL_FIRST_RUN_STATE, uid=None, shell=None):
-    """After a restore inside Linux: when the Windows installer made Zsh the
-    login shell of this account in its first run of this WSL distribution
-    (wsl/first-run.sh keeps the shell it had), and Zsh still is, say how to go
-    back. Changing it needs the account's password or root, so it is said,
-    not done; a restore through the Windows installer does it."""
+def wsl_original_shell(state=WSL_FIRST_RUN_STATE, uid=None, shell=None):
+    """The login shell this account had before the Windows installer made Zsh
+    its login shell in its first run of this WSL distribution
+    (wsl/first-run.sh keeps it), while Zsh still is; else None. A shell
+    chosen since then is the user's own and is never touched."""
     try:
         lines = state.read_text().splitlines()
     except OSError:
@@ -728,8 +727,45 @@ def wsl_login_shell_note(state=WSL_FIRST_RUN_STATE, uid=None, shell=None):
             return None
     if len(decision) != 3 or decision[0] != "changed" or decision[2] != shell:
         return None
+    return decision[1]
+
+
+def wsl_login_shell_note(state=WSL_FIRST_RUN_STATE, uid=None, shell=None):
+    """After a restore inside Linux without a terminal to ask in: how to go back."""
+    original = wsl_original_shell(state, uid, shell)
+    if not original:
+        return None
     return (f"Your login shell is still Zsh, which the Windows installer set when it created this account. "
-            f"To go back: chsh -s {shlex.quote(decision[1])}")
+            f"To go back: chsh -s {shlex.quote(original)}")
+
+
+ZSH_NEW_USER = ("Without a configuration, Zsh offers its own first-time setup when it starts "
+                "(zsh-newuser-install): press q to leave it for now, or 0 for an empty ~/.zshrc.")
+
+
+def offer_wsl_login_shell(original, interactive, from_windows, ask=None, run=subprocess.run):
+    """After a restore inside Linux (#93), when Zsh is still the login shell the
+    Windows installer set: offer ORIGINAL back. chsh asks for the account's own
+    password; nothing is elevated. Run by get.ps1 (from_windows), the Windows
+    installer asks instead, as root. Returns the lines to print and the login
+    shell new terminals start: 'original', 'zsh' or 'unchanged'."""
+    command = f"chsh -s {shlex.quote(original)}"
+    if from_windows:
+        return [], "unchanged"
+    if not interactive:
+        return [f"Your login shell is still Zsh, which the Windows installer set when it created this account. "
+                f"To go back: {command}", ZSH_NEW_USER], "zsh"
+    print(f"Your login shell is Zsh, which the Windows installer set when it created this account; before, it was {original}.")
+    answer = (ask or ask_choice)(f"Set {original} back as your login shell? [Y/n]: ", ["y", "n"])
+    if answer == "y":
+        try:
+            done = run(["chsh", "-s", original]).returncode == 0
+        except OSError:
+            done = False
+        if done:
+            return [f"Your login shell is {original} again. New terminal windows start it."], "original"
+        return [f"The login shell was not changed. To do it yourself: {command}", ZSH_NEW_USER], "zsh"
+    return [f"Zsh stays your login shell. To use {original} again later: {command}", ZSH_NEW_USER], "zsh"
 
 
 def restore_instructions(data):
@@ -1665,9 +1701,12 @@ def main():
     elif manifest:
         heading("Restore complete")
         print("Original shell configuration restored.")
-        note = wsl_login_shell_note()
-        if note:
-            print(note)
+        original = wsl_original_shell()
+        if original:
+            lines, _ = offer_wsl_login_shell(original, sys.stdin.isatty() and sys.stdout.isatty(),
+                                             bool(os.environ.get("SSC_RESULT")))
+            for line in lines:
+                print(line)
     else:
         print("Done.")
     if alias_note:

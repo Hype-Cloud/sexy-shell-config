@@ -257,7 +257,9 @@ Check 'SSC is still installed after the cancel' { (Linux 'test -f ~/.local/share
 # 4. Restore inside Linux, through get.ps1 and get.sh's option 2.
 $linuxRestore = Run-GetPs1 'Restore in Linux' @(
     @{ Expect = 'Your choice \[1/2/X\]'; Send = '2' },
-    @{ Expect = 'Restore your original shell configuration\? \[y/N\]'; Send = 'y' }
+    @{ Expect = 'Restore your original shell configuration\? \[y/N\]'; Send = 'y' },
+    # Asked by get.ps1 before it changes the login shell back (#93).
+    @{ Expect = 'Set /bin/bash back as its login shell\? \[Y/n\]'; Send = 'y' }
 )
 Check 'the Linux restore did not offer Windows fonts or a profile' {
     $linuxRestore.Text -match 'is restored, so no Windows fonts' -and $linuxRestore.Text -notmatch 'Add a Windows Terminal profile'
