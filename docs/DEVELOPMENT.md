@@ -52,6 +52,9 @@ and shell configuration.
   of concept (issue #7); see [the research notes](../research/one-command/README.md).
   `research/wsl-first-run/`: how WSL, Ubuntu and Debian run a new
   distribution's first run, with sources and test evidence (issue #93).
+- [`COLORS.md`](COLORS.md): the semantic color roles every SSC message uses,
+  with their shades per platform and the exceptions; `tests/test_colors.py`
+  keeps code and table in step (#109).
 - [`HANDOFF.md`](HANDOFF.md): the current state of the Windows installer work
   for the next session or contributor: branches, PRs, decisions, open tests.
 

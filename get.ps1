@@ -630,7 +630,7 @@ param(
                 Start-Sleep -Seconds (5 * $attempt)
             }
         }
-        Say "$Name could not be installed. Check the internet connection (a VPN, proxy or firewall can block it) and run SSC again." Red
+        Say "Error: $Name could not be installed. Check the internet connection (a VPN, proxy or firewall can block it) and run SSC again." Red
         return $false
     }
 

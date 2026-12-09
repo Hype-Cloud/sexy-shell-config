@@ -26,6 +26,14 @@ behavior. Never run the installer against your own `HOME`. On a Mac a test
 `HOME` isolates files, not settings: read that section before running the
 installer with terminal options.
 
+## Colors
+
+Color SSC's own output only by meaning, with the semantic roles in
+`docs/COLORS.md` (title, command, secondary, success, warning, error...): never
+pick a color for a new message. A new role or shade changes that table, the
+code and `tests/test_colors.py` together. Other programs' output, the prompt
+and the documented exceptions keep their own colors.
+
 ## Shell scripts
 
 - `get.sh` and `install.sh` run with the system's bash: on macOS that is bash

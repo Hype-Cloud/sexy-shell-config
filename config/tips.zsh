@@ -90,7 +90,7 @@ _ssc_tips_colors() {
     # white and on black; bold basic cyan turns bright and unreadable on white.
     # Descriptions keep the terminal's own text color, readable on any background.
     _ssc_c=(reset $'\e[0m' dim $'\e[38;5;243m' title $'\e[1;38;5;163m' head $'\e[1;38;5;98m'
-            name $'\e[38;5;30m' desc '' cmd $'\e[38;5;130m' key $'\e[1;38;5;30m' tip $'\e[1;38;5;163m')
+            name $'\e[38;5;30m' desc '' cmd $'\e[38;5;243m' key $'\e[1;38;5;30m' tip $'\e[1;38;5;163m')
   else
     _ssc_c=(reset '' dim '' title '' head '' name '' desc '' cmd '' key '' tip '')
   fi
