@@ -114,19 +114,6 @@
           },
           "template": " {{ .FormattedMs }} ",
           "leading_powerline_symbol": "\ue0b2"
-        },
-        {
-          "type": "time",
-          "style": "powerline",
-          "powerline_symbol": "\ue0b6",
-          "invert_powerline": true,
-          "foreground": "0",
-          "background": "7",
-          "options": {
-            "time_format": "15:04:05"
-          },
-          "template": " {{ .CurrentDate | date .Format }} \uf017 ",
-          "leading_powerline_symbol": "\ue0b2"
         }
       ]
     }

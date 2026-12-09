@@ -204,9 +204,10 @@ never elevated itself, on Windows on x64 and ARM64.
   (`~\…\my-project`, `C:\…\System32`), so the prompt stays short in narrow
   windows; `pwd` still shows the full path, and a startup tip in PowerShell
   and Zsh says so. An empty line separates the prompt from the output before
-  it, as in Zsh. On the right, as in Zsh: the exit code of a failed command,
-  the duration of one that took 3 seconds or more, and the time (`HH:mm:ss`)
-  when the prompt appeared.
+  it, as in Zsh. On the right, as in Zsh: the exit code of a failed command
+  and the duration of one that took 3 seconds or more. (A clock there was
+  dropped again: resizing Windows Terminal stretched it into gray bars on
+  earlier prompts, #109.)
 
 ### Dependencies (#74)
 

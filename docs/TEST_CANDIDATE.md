@@ -152,9 +152,13 @@ window's columns x rows where it matters:
   settings for it are unchanged (a backup is in
   `%LOCALAPPDATA%\Sexy Shell Config\terminal`). Rename one profile yourself
   and run again: your name stays.
-- [ ] **#109 right prompt.** PowerShell 7: the time (`HH:mm:ss`, clock icon)
-  on the right of every prompt; after `Start-Sleep 4` also `4s`; after a
-  failing command its exit code. Compare with SSC Zsh side by side.
+- [ ] **#109 right prompt (no clock again).** PowerShell 7: nothing on the
+  right after a quick command; after `Start-Sleep 4`, `4s`; after a failing
+  command its exit code. Then resize Windows Terminal (narrower, wider,
+  maximize and back, a split pane): earlier prompts get no gray or colored
+  bars and no extra lines; ordinary wrapping of long text by the terminal is
+  expected. If bars still appear after a failed or slow command, that is a
+  finding for the right prompt itself.
 - [ ] **#109 overview and colors.** The overview row of the matrix, then
   restore/cleanup output in PowerShell and Zsh: headings, commands, kept and
   optional items in the colors of `docs/COLORS.md`, with a blank line between

@@ -148,8 +148,8 @@ Automated:
   with a long CPU name) and without a terminal; the prompt rendered by Oh My Posh
   v33.4.2 (rounded start, pointed end, short paths for home, a project
   folder, `C:\Windows\System32`, `C:\`, another drive, Linux paths, a narrow
-  window; on the right the exit code, a duration from 3 seconds and the
-  clock).
+  window; on the right the exit code and a duration from 3 seconds, and no
+  clock, #109).
 - Python: Zsh's layout for each width, for the greeting and `status`, read
   again in the same shell; `tests/startup_check.py` on real terminals at
   120, 90 and 70 columns and after narrowing the window.

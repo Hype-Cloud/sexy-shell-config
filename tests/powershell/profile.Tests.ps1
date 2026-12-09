@@ -153,7 +153,7 @@ Describe 'Files' {
         # PS marks a PowerShell prompt, in letters, so also without colors (#88).
         $theme.blocks[0].segments[1].template | Should -BeLike '* PS '
         $theme.blocks[0].segments[1].foreground_templates[0] | Should -Match 'SSC_LOGO_MONO'
-        @($theme.blocks[1].segments.type) | Should -Be @('status', 'executiontime', 'time')
+        @($theme.blocks[1].segments.type) | Should -Be @('status', 'executiontime')
         # The logo in its system's color, monochrome with NO_COLOR or logo color off.
         $os = $theme.blocks[0].segments[0]
         foreach ($word in 'SSC_LOGO_MONO', 'ubuntu', 'debian', 'windows') {
@@ -1041,17 +1041,15 @@ $SscTestResult.Already = @(admin) -join ' '
         $root[0].template | Should -Match 'ADMIN'
         ($root[0].background_templates -join ' ') | Should -Match 'SSC_LOGO_MONO'
     }
-    It 'shows the status, the duration from 3 seconds and the clock on the right, as Zsh does (#109)' {
+    It 'shows only the status and a duration from 3 seconds on the right, no clock (#109)' {
+        # The clock (always there, with a background) stretched into gray
+        # bars on earlier prompts when Windows Terminal was resized; the
+        # maintainer chose the earlier right prompt over clock parity.
         $theme = Get-Content -Raw -LiteralPath (Join-Path $Source 'ssc.omp.json') | ConvertFrom-Json
         $right = @($theme.blocks | Where-Object type -eq 'rprompt')
         $right.Count | Should -Be 1
-        @($right[0].segments.type) | Should -Be @('status', 'executiontime', 'time')
-        $duration, $clock = $right[0].segments[1], $right[0].segments[2]
-        $duration.options.threshold | Should -Be 3000
-        # p10k's time: 24-hour %H:%M:%S, black on white, the clock icon after it.
-        $clock.options.time_format | Should -BeExactly '15:04:05'
-        $clock.foreground, $clock.background | Should -Be @('0', '7')
-        $clock.template | Should -BeExactly (' {{ .CurrentDate | date .Format }} ' + [char]0xf017 + ' ')
+        @($right[0].segments.type) | Should -Be @('status', 'executiontime')
+        $right[0].segments[1].options.threshold | Should -Be 3000
     }
 }
 
@@ -1365,8 +1363,8 @@ Describe 'Prompt theme rendered by Oh My Posh' -Skip:(-not (Get-Command oh-my-po
     AfterAll { Remove-Item -LiteralPath $LeftTheme -ErrorAction Ignore }
     BeforeAll {
         $script:Theme = Join-Path $Source 'ssc.omp.json'
-        # The left prompt alone: Oh My Posh prints the right one (with its
-        # clock, always there) on the same line for pwsh.
+        # The left prompt alone: Oh My Posh prints the right one on the same
+        # line for pwsh.
         $script:LeftTheme = Join-Path ([IO.Path]::GetTempPath()) ('ssc-left-' + [guid]::NewGuid() + '.omp.json')
         $left = Get-Content -Raw -LiteralPath $Theme | ConvertFrom-Json
         $left.blocks = @($left.blocks | Where-Object type -ne 'rprompt')
@@ -1418,16 +1416,17 @@ Describe 'Prompt theme rendered by Oh My Posh' -Skip:(-not (Get-Command oh-my-po
         }
     }
 
-    It 'shows the clock on the right after the duration of a long command (#109)' {
+    It 'shows the exit code and the duration of a long command on the right, and nothing after a quick one (#109)' {
         $saved = [Console]::OutputEncoding
         [Console]::OutputEncoding = [Text.Encoding]::UTF8
         try {
             $right = (@(& oh-my-posh print right --config $Theme --shell pwsh --plain --status 1 --execution-time 5000) -join "`n")
+            $quiet = (@(& oh-my-posh print right --config $Theme --shell pwsh --plain --status 0 --execution-time 100) -join "`n")
         } finally { [Console]::OutputEncoding = $saved }
-        $clock = [regex]::Match($right, '\b[0-2][0-9]:[0-5][0-9]:[0-5][0-9] ' + [char]0xf017)
-        $clock.Success | Should -BeTrue
-        $right.IndexOf('5s') | Should -BeGreaterThan -1
-        $right.IndexOf('5s') | Should -BeLessThan $clock.Index
+        $right | Should -Match '\b1\b'
+        $right | Should -Match '5s'
+        $right | Should -Not -Match '[0-2][0-9]:[0-5][0-9]:[0-5][0-9]'
+        $quiet | Should -Not -Match '[0-9]'
     }
 
     It 'stays short in a narrow window' {
