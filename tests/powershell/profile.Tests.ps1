@@ -946,7 +946,7 @@ Set-StrictMode -Off
 "@
         $run.Errors | Should -BeNullOrEmpty
         # -DefaultShell zsh with -Distribution, before SSC has any Zsh profile.
-        $run.Result.Zsh | Should -Match 'SSC has no Windows Terminal profile for Zsh in Ubuntu\.'
+        $run.Result.Zsh | Should -Match 'SSC has no Windows Terminal profile for Zsh in Ubuntu, and SSC''s Zsh was not found set up there\.'
         $run.Result.ZshCode | Should -Be 1
         $run.Result.Show | Should -Match 'SSC finds no single Windows Terminal settings file'
         $run.Result.Back | Should -Match 'SSC has not changed Windows Terminal''s default profile'

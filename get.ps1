@@ -1934,7 +1934,10 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                 foreach ($item in $missing) { $labels[$item] = "Zsh in $item [no SSC Terminal profile yet]" }
             }
             $zsh = @($zsh) + @($missing)
-            if (-not $zsh.Count) { return Stop-Ssc "SSC's Zsh is not set up in $(if ($Distribution) { $Distribution } else { 'any WSL distribution' }) that SSC can open from Windows Terminal. Install SSC in WSL with get.ps1$(if ($Distribution) { " -Distribution $Distribution" }) first." }
+            if (-not $zsh.Count) {
+                $where = if ($Distribution) { "in $Distribution" } else { 'in any WSL distribution' }
+                return Stop-Ssc "SSC has no Windows Terminal profile for Zsh $where, and SSC's Zsh was not found set up there. Install SSC in WSL with get.ps1$(if ($Distribution) { " -Distribution $Distribution" }) first."
+            }
             $name = Read-TerminalDefaultChoice $zsh $labels
             if (-not $name) { Say 'Nothing was changed.'; return }
             if ($missing -contains $name) {
