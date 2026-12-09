@@ -8,7 +8,8 @@ and [HANDOFF.md](HANDOFF.md). Hosted CI does not validate physical hardware.
 
 ## Verify and start
 
-Extract the `ssc-test` ZIP from the Release workflow on
+Extract the `ssc-test` ZIP (version v0.0.0) or an internal build's
+`ssc-internal-v1.2.0-beta.N` ZIP (#108) from the Release workflow on
 `claude/eager-faraday-6pa8sb`. It contains the archive, rendered installers,
 `SHA256SUMS`, `BUILD.txt`, this checklist and the matching `Start-GetPs1.ps1`.
 Compare `BUILD.txt` with the Actions run's commit before testing.
@@ -35,8 +36,10 @@ Run from ordinary Windows PowerShell 5.1, without changing execution policy:
 
 Relative and absolute paths both work, also with spaces, an apostrophe or
 non-English letters in the folder or user name (#108). The helper checks that
-`get.ps1`, `get.sh` and `SHA256SUMS` are in the folder before it starts, and
-puts back `BASH_ENV`, `WSLENV` and `SSC_TEST_ARTIFACTS` afterwards. A folder
+`get.ps1`, `get.sh`, `SHA256SUMS` and the archive of the version `get.ps1`
+names are in the folder before it starts, serves only that version's three
+files, and puts back `BASH_ENV`, `WSLENV`, `SSC_TEST_ARTIFACTS` and
+`SSC_TEST_VERSION` afterwards. A folder
 with `$` or a backtick in its path is refused (Bash would expand it), and a
 network path cannot serve WSL: copy the files to a local folder.
 
@@ -46,15 +49,18 @@ CI-only; a physical terminal keeps its width. If local policy prevents running
 a script, use the policy already approved for this machine; do not bypass it.
 
 On macOS/Linux, `shasum -a 256 -c SHA256SUMS` (or `sha256sum -c`) verifies
-the files. Extract `ssc-v0.0.0.tar.gz` and use its `install.sh` for a clean
+the files. Extract `ssc-v0.0.0.tar.gz` (or the internal build's archive) and use its `install.sh` for a clean
 scratch account/home; it is the real installer but this direct archive path
 is not an end-to-end `get.sh` network-bootstrap test.
 
 **Version limitation:** `v0.0.0` correctly refuses an upgrade from v1.1.0.
-Do not edit installed versions or disable downgrade checks. Test this artifact
-on a clean/disposable account or distribution. End-to-end v1.1.0 upgrade on
-hardware needs a separately approved, verified version newer than v1.1.0;
-no such release is authorized by this checklist. Automated historical-tag
+Do not edit installed versions or disable downgrade checks. Test `ssc-test`
+on a clean/disposable account or distribution. For a real upgrade from
+v1.1.0, or from one internal build to the next, use an internal build
+(`v1.2.0-beta.N`, never published): it upgrades older versions like a
+release. A stable v1.1.0 reinstall over it, or an earlier internal build over
+a later one, is correctly refused; to go back, use a verified restore and then
+the approved reinstall, or a disposable snapshot. Automated historical-tag
 upgrade tests remain part of the CI matrix.
 
 ## Physical test matrix

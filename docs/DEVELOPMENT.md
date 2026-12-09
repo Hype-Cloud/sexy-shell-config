@@ -360,6 +360,24 @@ or an explicit tagged manual run; a branch test cannot create a release.
 The artifact includes a source SHA, matching helper and hardware checklist.
 A draft is published only by hand.
 
+**Internal builds (#108).** To test real upgrades (v1.1.0, or an earlier
+internal build, to the candidate), run the release workflow by hand on the
+branch with `internal_version` set to a pre-release version, for example
+`v1.2.0-beta.3`, and no tag. It builds that branch's head with that version,
+renders and checks the installers exactly as for a release, and keeps them
+only as the workflow artifact `ssc-internal-VERSION`, whose `BUILD.txt` marks
+it as a DEV internal build: no tag, no draft, no release, and GitHub's latest
+release does not change. Before building, `tests/release_versions.py` refuses
+a version that a tag or an earlier internal build already has, one that is
+not above every earlier pre-release of its X.Y.Z (tagged or internal), and one
+whose X.Y.Z is already released; a tagged release is refused a version that
+an internal build used, so one version never names two sets of bytes. Choose
+the next number after the last one recorded in `docs/HANDOFF.md` and #72.
+`tests/windows/Start-GetPs1.ps1` serves the version that the artifact's
+`get.ps1` names, and only the three files its `SHA256SUMS` lists. Product
+version checks are unchanged: an internal build upgrades older versions and
+is refused over a newer one. Pushes to the branch still build `v0.0.0`.
+
 To release: update `CHANGELOG.md`, merge to `main` and wait for CI, tag that
 commit (`git tag -a vX.Y.Z -m "Sexy Shell Config vX.Y.Z"`), push the tag,
 check the draft release, its `SHA256SUMS`, `get.sh` and `get.ps1`, then

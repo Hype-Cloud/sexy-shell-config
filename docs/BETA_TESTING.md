@@ -6,7 +6,8 @@ Ubuntu/Debian first run, UEFI continuation, Windows offline restore/default
 shell, Preview/stale registrations, responsive overview, tips and dependency
 preservation. #107/#108 and the unresolved Ethernet/DHCP incident #111 need
 physical review; #111 requires explicit maintainer sign-off. An unpublished
-v0.0.0 build cannot upgrade v1.1.0 and must not bypass downgrade protection.
+v0.0.0 build cannot upgrade v1.1.0 and must not bypass downgrade protection;
+internal `v1.2.0-beta.N` builds (workflow artifacts only, #108) can.
 
 
 [← Back to the README](../README.md)

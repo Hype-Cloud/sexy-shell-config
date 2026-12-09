@@ -5,11 +5,17 @@ on:
     # Temporary integration branch: artifact-only testing, never a release.
     branches: ['claude/eager-faraday-6pa8sb']
   # By hand: with a tag (for example v1.0.0), a draft release from exactly that
-  # tag; without one, a test build v0.0.0 kept as a workflow artifact.
+  # tag; with internal_version (for example v1.2.0-beta.3), an internal build
+  # of the chosen branch with that version, kept only as a workflow artifact
+  # (#108); with neither, a test build v0.0.0 kept as a workflow artifact.
   workflow_dispatch:
     inputs:
       tag:
         description: Existing release tag for a draft release; empty for a test build
+        type: string
+        default: ''
+      internal_version:
+        description: Internal build only (artifact, no tag or release), vX.Y.Z-beta.N or -rc.N, above every earlier one
         type: string
         default: ''
 permissions:
@@ -24,13 +30,45 @@ jobs:
     runs-on: macos-15
     permissions:
       contents: write
+      # To check internal build versions against earlier artifacts (#108).
+      actions: read
     env:
-      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v0.0.0' }}
+      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || inputs.internal_version || 'v0.0.0' }}
+      INTERNAL: ${{ github.ref_type != 'tag' && !inputs.tag && inputs.internal_version != '' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
           persist-credentials: false
+      - name: Check the version against tags and internal builds (#108)
+        if: env.VERSION != 'v0.0.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG_INPUT: ${{ inputs.tag }}
+          INTERNAL_INPUT: ${{ inputs.internal_version }}
+        shell: bash
+        run: |
+          # A version names one set of bytes: an internal build never reuses a
+          # tag's or another internal build's version, and a release never
+          # reuses an internal build's. Internal builds go up: each is above
+          # every earlier pre-release of its X.Y.Z, internal or tagged, so
+          # testers can update from one to the next without a downgrade.
+          if [ -n "$TAG_INPUT" ] && [ -n "$INTERNAL_INPUT" ]; then
+            echo 'Give a tag or an internal version, not both.' >&2; exit 1
+          fi
+          gh api "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref' > tags.txt
+          : > artifacts.txt
+          page=1
+          while [ "$page" -le 200 ]; do
+            names="$(gh api "repos/$REPO/actions/artifacts?per_page=100&page=$page" --jq '.artifacts[].name')"
+            [ -n "$names" ] || break
+            printf '%s\n' "$names" >> artifacts.txt
+            page=$((page + 1))
+          done
+          [ "$page" -le 200 ] || { echo 'Too many artifacts to check.' >&2; exit 1; }
+          python3 tests/release_versions.py "$VERSION" "$INTERNAL" tags.txt artifacts.txt
+          rm tags.txt artifacts.txt
       - name: Build and scan the SSC archive
         shell: bash
         run: |
@@ -83,10 +121,15 @@ jobs:
           shasum -a 256 "ssc-$VERSION.tar.gz" get.sh get.ps1 > SHA256SUMS
           shasum -a 256 -c SHA256SUMS
       - name: Identify the hardware candidate
-        if: env.VERSION == 'v0.0.0'
+        if: env.VERSION == 'v0.0.0' || env.INTERNAL == 'true'
         shell: bash
         run: |
           git rev-parse HEAD > BUILD.txt
+          if [ "$INTERNAL" = true ]; then
+            # Marked as what it is: never published, for maintainer testing.
+            printf 'version %s\nDEV internal build, not a public release (#108)\nbranch %s\nrun %s\n' \
+              "$VERSION" "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> BUILD.txt
+          fi
           cp tests/windows/Start-GetPs1.ps1 Start-GetPs1.ps1
           cp docs/TEST_CANDIDATE.md TEST_CANDIDATE.md
           shasum -a 256 BUILD.txt Start-GetPs1.ps1 TEST_CANDIDATE.md >> SHA256SUMS
@@ -105,8 +148,23 @@ jobs:
             BUILD.txt
             Start-GetPs1.ps1
             TEST_CANDIDATE.md
+      - name: Save the internal build (#108)
+        if: env.INTERNAL == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          # The artifact's name reserves its version (checked above).
+          name: ssc-internal-${{ env.VERSION }}
+          if-no-files-found: error
+          path: |
+            ssc-${{ env.VERSION }}.tar.gz
+            get.sh
+            get.ps1
+            SHA256SUMS
+            BUILD.txt
+            Start-GetPs1.ps1
+            TEST_CANDIDATE.md
       - name: Create draft GitHub Release
-        if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+        if: env.INTERNAL != 'true' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != ''))
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash

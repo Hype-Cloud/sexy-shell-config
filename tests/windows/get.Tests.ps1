@@ -1343,16 +1343,23 @@ Describe 'Start-GetPs1.ps1 with relative and non-ASCII paths (#108)' {
         $script:name = 'SSC zkou' + [char]0x0161 + 'ka Ji' + [char]0x0159 + [char]0x00ED + "'s build"
         $script:folder = Join-Path $script:root $script:name
         New-Item -ItemType Directory -Path $script:folder -Force | Out-Null
-        # A stand-in get.ps1: notes what it sees and downloads one v0.0.0 file.
+        # A stand-in get.ps1 of an internal build (#108): notes what it sees
+        # and downloads files of its version, with a $version of its own.
         Set-Content -LiteralPath (Join-Path $script:folder 'get.ps1') -Encoding ascii -Value @'
 param([string]$Distribution, [switch]$Restore, [switch]$PowerShell, [switch]$WithTools)
-$out = Join-Path $env:SSC_TEST_ARTIFACTS 'seen.txt'
-Invoke-WebRequest -Uri 'https://github.com/Hype-Cloud/sexy-shell-config/releases/download/v0.0.0/get.sh' -OutFile (Join-Path $env:SSC_TEST_ARTIFACTS 'served.sh') -UseBasicParsing
-[IO.File]::WriteAllLines($out, [string[]]@($env:SSC_TEST_ARTIFACTS, $env:BASH_ENV, $env:WSLENV, $Distribution))
+& {
+    $version = 'v1.2.0-beta.7'
+    $out = Join-Path $env:SSC_TEST_ARTIFACTS 'seen.txt'
+    Invoke-WebRequest -Uri "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/get.sh" -OutFile (Join-Path $env:SSC_TEST_ARTIFACTS 'served.sh') -UseBasicParsing
+    Invoke-WebRequest -Uri "https://github.com/Hype-Cloud/sexy-shell-config/releases/download/$version/ssc-$version.tar.gz" -OutFile (Join-Path $env:SSC_TEST_ARTIFACTS 'served.tar.gz') -UseBasicParsing
+    [IO.File]::WriteAllLines($out, [string[]]@($env:SSC_TEST_ARTIFACTS, $env:BASH_ENV, $env:WSLENV, $Distribution, $env:SSC_TEST_VERSION))
+}
 $global:LASTEXITCODE = 0
 '@
         Set-Content -LiteralPath (Join-Path $script:folder 'get.sh') -Value 'echo test' -Encoding ascii
-        Set-Content -LiteralPath (Join-Path $script:folder 'SHA256SUMS') -Value '' -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $script:folder 'ssc-v1.2.0-beta.7.tar.gz') -Value 'archive' -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $script:folder 'SHA256SUMS') -Encoding ascii -Value @(
+            ('0' * 64) + '  ssc-v1.2.0-beta.7.tar.gz', ('1' * 64) + '  get.sh', ('2' * 64) + '  get.ps1')
         $script:other = Join-Path $script:root 'elsewhere'
         New-Item -ItemType Directory -Path $script:other -Force | Out-Null
     }
@@ -1378,8 +1385,15 @@ $global:LASTEXITCODE = 0
             $seen[1] | Should -Be (Join-Path $script:folder 'ssc-test-env.sh')
             $seen[2] | Should -Be 'MINE/u:SSC_TEST_ARTIFACTS/p:BASH_ENV/p'
             $seen[3] | Should -Be 'Debian'
+            $seen[4] | Should -Be 'v1.2.0-beta.7'
             Test-Path -LiteralPath $seen[1] -PathType Leaf | Should -BeTrue
             (Get-Content -LiteralPath (Join-Path $script:folder 'served.sh')).Trim() | Should -Be 'echo test'
+            (Get-Content -LiteralPath (Join-Path $script:folder 'served.tar.gz')).Trim() | Should -Be 'archive'
+            # Inside WSL, only this build's three URLs are served.
+            $shim = Get-Content -Raw -LiteralPath $seen[1]
+            $shim | Should -Match ([regex]::Escape('/download/v1.2.0-beta.7/ssc-v1.2.0-beta.7.tar.gz|'))
+            $shim | Should -Not -Match 'v0\.0\.0|download/v1\.2\.0-beta\.7/\*'
+            $env:SSC_TEST_VERSION | Should -BeNullOrEmpty
             Test-Path -LiteralPath (Join-Path $script:other 'ssc-test-env.sh') | Should -BeFalse
             # The session as it was: variables and no Invoke-WebRequest function left.
             $env:WSLENV | Should -Be 'MINE/u'
@@ -1396,5 +1410,13 @@ $global:LASTEXITCODE = 0
             { & $script:launcher -GetPs1 ".\$($script:name)\get.ps1" -Artifacts '.\elsewhere' -ExitFile '.\exit2.txt' } |
                 Should -Throw '*get.ps1 is not in*'
         } finally { Pop-Location }
+    }
+    It 'refuses a build whose archive SHA256SUMS does not list' {
+        $partial = Join-Path $script:root 'partial'
+        New-Item -ItemType Directory -Force -Path $partial | Out-Null
+        foreach ($file in 'get.ps1', 'get.sh', 'ssc-v1.2.0-beta.7.tar.gz') { Copy-Item -LiteralPath (Join-Path $script:folder $file) -Destination $partial }
+        Set-Content -LiteralPath (Join-Path $partial 'SHA256SUMS') -Encoding ascii -Value (('1' * 64) + '  get.sh')
+        { & $script:launcher -GetPs1 (Join-Path $partial 'get.ps1') -Artifacts $partial -ExitFile (Join-Path $script:root 'exit3.txt') } |
+            Should -Throw '*must be in*SHA256SUMS*'
     }
 }
