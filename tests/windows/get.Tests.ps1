@@ -1646,3 +1646,84 @@ Describe 'Native local Terminal icons (#109)' {
         Resolve-AppxIcon $iconRoot 'missing.png' | Should -BeNullOrEmpty
     }
 }
+
+
+Describe 'Durable pending installation state (#90)' {
+    BeforeEach {
+        $script:stateFolder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $script:archiveSha256 = 'a' * 64
+        $script:getSha256 = 'b' * 64
+        $script:WithTools = $true
+        $script:version = 'v9.9.9'
+        Mock Get-SscAccountSid { 'S-1-5-21-1' }
+        Mock Get-WslRegistrationIds { [pscustomobject]@{ Name = 'Debian'; Guid = '{00000000-0000-0000-0000-000000000001}' } }
+        New-Item -ItemType Directory -Force (Get-InstallerFolder) | Out-Null
+        $script:copyPath = Join-Path (Get-InstallerFolder) 'get-v9.9.9-fixture.ps1'
+        $text = "    `$version = 'v9.9.9'`n    `$getSha256 = '$getSha256'`n    `$archiveSha256 = '$archiveSha256'`n"
+        [IO.File]::WriteAllText($copyPath, $text)
+        $script:pendingRecord = @{ installer = $null; installerPending = @{ file = 'get-v9.9.9-fixture.ps1'; version = 'v9.9.9'; sha256 = Get-Sha256 $copyPath } }
+        $script:pendingTargets = @([pscustomobject]@{ Kind = 'powershell'; Choice = $null },
+            [pscustomobject]@{ Kind = 'wsl'; Choice = [pscustomobject]@{ Name = 'Debian' } })
+    }
+    It 'survives consumed or missing RunOnce and repeated stage entry' {
+        Save-SscPendingTargets $pendingRecord $pendingTargets
+        Set-SscPendingStage 'firmware'
+        Consume-SscResumeTrigger
+        (Read-SscPending).stage | Should -Be 'firmware'
+        Set-SscPendingStage 'wsl-restart'
+        Consume-SscResumeTrigger
+        $saved = Read-SscPending
+        $saved.stage | Should -Be 'wsl-restart'
+        @($saved.remaining).Count | Should -Be 2
+        $saved.tools | Should -BeTrue
+    }
+    It 'records completion independently without discarding recoverable state' {
+        Save-SscPendingTargets $pendingRecord $pendingTargets
+        Complete-SscPendingTarget 'powershell' ''
+        $saved = Read-SscPending
+        @($saved.completed) | Should -Be @('powershell')
+        @($saved.remaining).Count | Should -Be 1
+        $saved.remaining[0].name | Should -Be 'Debian'
+        Complete-SscPendingTarget 'powershell' ''
+        Test-Path (Get-SscPendingPath) | Should -BeTrue
+    }
+    It 'refuses a replaced registration without clearing its record' {
+        Save-SscPendingTargets $pendingRecord $pendingTargets
+        Mock Get-WslRegistrationIds { [pscustomobject]@{ Name = 'Debian'; Guid = '{00000000-0000-0000-0000-000000000002}' } }
+        { Read-SscPending } | Should -Throw '*registration*'
+        Test-Path (Get-SscPendingPath) | Should -BeTrue
+    }
+    It 'refuses a different account and tampered installer bytes' {
+        Save-SscPendingTargets $pendingRecord $pendingTargets
+        Mock Get-SscAccountSid { 'S-1-5-21-2' }
+        { Read-SscPending } | Should -Throw '*identity*'
+        Mock Get-SscAccountSid { 'S-1-5-21-1' }
+        Add-Content -LiteralPath $copyPath '# changed'
+        { Read-SscPending } | Should -Throw '*checksum*'
+    }
+    It 'refuses changed pins even if an unchanged copy is still available' {
+        Save-SscPendingTargets $pendingRecord $pendingTargets
+        $saved = Read-SscPending
+        $saved.archive = 'c' * 64
+        Write-SscPending $saved
+        { Read-SscPending } | Should -Throw '*release identity*'
+    }
+    It 'never erases an existing record on write failure' {
+        Save-SscPendingTargets $pendingRecord $pendingTargets
+        $before = [IO.File]::ReadAllBytes((Get-SscPendingPath))
+        Mock Write-SscFile { throw 'disk unavailable' }
+        { Set-SscPendingStage 'firmware' } | Should -Throw '*disk unavailable*'
+        [IO.File]::ReadAllBytes((Get-SscPendingPath)) | Should -Be $before
+    }
+    It 'uses a local checksum-pinned continuation without a policy bypass' {
+        Save-SscPendingTargets $pendingRecord $pendingTargets
+        $script:installerCopy = @{ Name = 'get-v9.9.9-fixture.ps1'; Sha256 = Get-Sha256 $copyPath }
+        $command = Get-ResumeCommand 'https://example.invalid/get.ps1'
+        $command | Should -Match '^powershell.exe -NoExit -NoProfile -File '
+        $command | Should -Not -Match 'ExecutionPolicy|Bypass|EncodedCommand|https:'
+        $loader = Get-ChildItem -LiteralPath $stateFolder -Filter 'resume-*.ps1'
+        [IO.File]::ReadAllText($loader.FullName) | Should -Match 'checksum mismatch'
+        [IO.File]::ReadAllText($loader.FullName) | Should -Match ([regex]::Escape($installerCopy.Sha256))
+        $script:installerCopy = @{ Name = '' }
+    }
+}

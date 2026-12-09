@@ -1,5 +1,43 @@
 # Development handoff: v1.2.0
 
+## Durable continuation implementation (after beta.2 reservation)
+
+pending-install.json is separate from the one-shot RunOnce value. It records
+the owning account, exact release/archive/get.sh identity, immutable local
+installer name/hash, remaining targets and registration GUIDs, completed
+targets, tools option and restart stage. The ordinary installer offers
+continue, explicit discard/new setup or cancel; noninteractive ordinary
+reruns do not silently broaden scope. -Resume validates and executes the
+recorded local installer, not latest, even if a different bootstrap was used.
+RunOnce consumption leaves the pending file intact. Firmware rollback also
+preserves an earlier pending file. The preferred trigger is a local immutable
+loader containing the existing checksum-pinned recovery command; it uses
+native file execution without bypassing policy. The complete manual command
+is printed before a platform restart. A policy-blocked or missing automatic
+trigger leaves manual recovery available.
+
+Progress is written after successful core targets; repeat entry skips them.
+If interruption occurs after all core targets complete but before optional
+Windows integration finishes, resume reports that boundary without starting
+another environment and directs an explicit new setup for optional Windows
+integration. Fine-grained continuation of those optional questions remains a
+limitation, not a fully satisfied #90 gate. Multiple saved WSL targets are
+filtered before retry; replaced registrations, changed pins/copies, invalid
+records and different accounts fail closed. Newly created registrations are
+bound through the existing positive creation record. Corrupt pending data
+is retained for repair; explicit Windows restore/discard removes the record.
+
+Seven isolated pending-state tests cover missing/consumed triggers, repeated
+stages, independent progress, changed registrations/accounts/bytes/pins,
+failed persistence and the local policy-respecting loader. Hosted PS5.1/PS7
+Pester and native integration are still required; no physical restart is
+claimed. This source is newer than beta.2 and needs a new reserved version.
+beta.1 and beta.2 remain consumed. Core unresolved work: WSL/native default
+shell bridge and independent-profile discovery, complete identity contract,
+full physical gates, final benchmark attribution and #111 sign-off. Do not
+call any queued artifact a verified candidate.
+
+
 ## Active follow-up after ae6c3a2
 
 394 Python tests passed (35 skips, 164.710 seconds) for the preceding local

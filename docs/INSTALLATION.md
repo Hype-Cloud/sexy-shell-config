@@ -578,3 +578,25 @@ actual dropdown rendering still require physical validation (#109).
 
 Implementation references: Microsoft's [Terminal profile icon setting](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-settings)
 and [MSIX icon qualifiers](https://learn.microsoft.com/en-us/windows/apps/design/style/iconography/app-icon-construction).
+# Continuing an interrupted Windows installation
+
+Run the Windows installer normally to detect a recorded unfinished setup.
+Choose Continue (the default), cancel without changing the saved work, or
+explicitly discard the pending record and start a new setup. Completed core
+targets stay installed. A scripted ordinary rerun asks for an interactive
+decision rather than silently continuing another scope.
+
+The pending record pins the exact local recovery installer and release bytes.
+SSC prints its complete checksum-checked `-Resume` command before a platform
+restart; keep it if automatic continuation is unavailable. The preferred
+RunOnce trigger executes a local loader under your existing execution policy;
+SSC does not bypass policy. A failed/missing trigger or interrupted resume
+does not consume pending work. Network access is not needed to execute the
+verified local copy, although unfinished dependency downloads still need it.
+Different accounts, altered copies/pins or replaced WSL registrations are
+refused. Do not delete recovery files or edit the record to bypass a refusal.
+
+If all core targets completed before an interruption of optional Windows
+integration, resume reports that boundary without installing another target;
+choose a new explicit setup to revisit optional Terminal/font questions.
+Physical clean-Windows reboot/UEFI validation remains required (#90/#72).

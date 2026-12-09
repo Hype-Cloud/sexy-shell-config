@@ -562,6 +562,19 @@ param(
     # execution policy option. It downloads the same pinned release get.ps1
     # again, like the command the user ran, and continues with -Resume.
     function Get-ResumeCommand([string]$Url) {
+        $copy = Get-Variable -Name installerCopy -ValueOnly -ErrorAction SilentlyContinue
+        if ($copy -and $copy.Name) {
+            if ($copy.Name -notmatch '^get-v[0-9A-Za-z.-]+\.ps1$' -or $copy.Sha256 -notmatch '^[0-9a-f]{64}$') { throw 'Invalid local continuation identity.' }
+            $path = Join-Path $stateFolder ("resume-$($copy.Sha256.Substring(0, 12)).ps1")
+            $bytes = [Text.Encoding]::ASCII.GetBytes((Get-SscCommand '-Resume'))
+            if (Test-Path -LiteralPath $path) {
+                if ((Get-Sha256 $path) -cne (Get-Sha256Bytes $bytes)) { throw 'SSC left an edited continuation file unchanged.' }
+            } else { Write-SscFile $path $bytes }
+            # Native file execution respects the user's execution policy. If
+            # it blocks the one-shot trigger, pending work remains available
+            # through the separately printed checksum-pinned manual command.
+            return 'powershell.exe -NoExit -NoProfile -File "' + $path + '"'
+        }
         return 'powershell.exe -NoExit -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol=3072; ' +
             "& ([scriptblock]::Create((irm $Url -UseBasicParsing))) -Resume`""
     }
@@ -572,7 +585,99 @@ param(
     # requirement, and without -ExecutionPolicy Bypass or -EncodedCommand.
     # The distribution chosen before the restart is kept in SSC's folder
     # (resume-distribution) and read back by -Resume.
+    function Get-SscAccountSid { return [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+    function Get-SscPendingPath { return Join-Path $stateFolder 'pending-install.json' }
+    function Read-SscPending {
+        if (-not (Get-Variable -Name stateFolder -ValueOnly -ErrorAction SilentlyContinue)) { return $null }
+        $path = Get-SscPendingPath
+        if (-not (Test-Path -LiteralPath $path)) { return $null }
+        $saved = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path)) -ErrorAction Stop
+        foreach ($field in 'schema', 'account', 'version', 'archive', 'get', 'installer', 'remaining', 'completed', 'stage', 'tools') {
+            if (-not $saved.PSObject.Properties[$field]) { throw 'Incomplete pending installation record.' }
+        }
+        if ($saved.stage -notin 'install', 'firmware', 'wsl-restart' -or $saved.tools -isnot [bool]) { throw 'Invalid pending options.' }
+        foreach ($done in @($saved.completed)) { if ($done -notmatch '^(powershell|wsl: [A-Za-z0-9._-]+)$') { throw 'Invalid completed target.' } }
+        if ($saved.schema -ne 1 -or $saved.account -cne (Get-SscAccountSid) -or
+                $saved.version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[1-9][0-9]*)?$' -or
+                $saved.archive -notmatch '^[0-9a-f]{64}$' -or $saved.get -notmatch '^[0-9a-f]{64}$' -or
+                $saved.installer.file -notmatch '^get-v[0-9A-Za-z.-]+\.ps1$' -or
+                $saved.installer.sha256 -notmatch '^[0-9a-f]{64}$') { throw 'Invalid pending installation identity; nothing was resumed.' }
+        $bytes = [IO.File]::ReadAllBytes((Join-Path (Get-InstallerFolder) $saved.installer.file))
+        if ((Get-Sha256Bytes $bytes) -cne $saved.installer.sha256) { throw 'Pending recovery installer checksum mismatch; nothing was resumed.' }
+        $text = [Text.Encoding]::UTF8.GetString($bytes)
+        foreach ($line in @("    `$version = '$($saved.version)'", "    `$getSha256 = '$($saved.get)'", "    `$archiveSha256 = '$($saved.archive)'")) {
+            if (-not ($text -split "`r?`n" -ccontains $line)) { throw 'Pending installer release identity mismatch.' }
+        }
+        foreach ($target in @($saved.remaining)) {
+            if ($target.kind -notin 'powershell', 'wsl', 'wsl-platform') { throw 'Unknown pending target.' }
+            if ($target.kind -eq 'wsl' -and $target.name -notmatch '^[A-Za-z0-9._-]+$') { throw 'Invalid pending distribution.' }
+            if ($target.kind -eq 'wsl' -and -not $target.guid) {
+                $now = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $target.name })
+                if ($now.Count) {
+                    $created = Get-SscCreatedMatch $target.name
+                    if (-not $created -or $now.Count -ne 1 -or $created.guid -cne $now[0].Guid) { throw 'A previously absent pending distribution appeared without verified SSC creation.' }
+                }
+            }
+            if ($target.guid) {
+                $current = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $target.name })
+                if ($current.Count -ne 1 -or $current[0].Guid -cne $target.guid) { throw 'The pending WSL registration was replaced or removed; nothing was resumed.' }
+            }
+        }
+        return $saved
+    }
+    function Write-SscPending($Pending) {
+        New-Item -ItemType Directory -Force -Path $stateFolder | Out-Null
+        Write-SscFile (Get-SscPendingPath) ((New-Object Text.UTF8Encoding $false).GetBytes((ConvertTo-Json -InputObject $Pending -Depth 8)))
+    }
+    function Save-SscPendingTargets($Record, [object[]]$Targets) {
+        $copy = if ($Record.installerPending) { $Record.installerPending } else { $Record.installer }
+        if (-not $copy -or $copy.version -cne $version -or
+                (Get-Sha256 (Join-Path (Get-InstallerFolder) $copy.file)) -cne $copy.sha256) {
+            throw 'SSC needs a verified local recovery copy before it can record this installation.'
+        }
+        $remaining = @(foreach ($target in $Targets) {
+            $name = if ($target.Kind -eq 'wsl') { $target.Choice.Name } else { '' }
+            $guid = ''
+            if ($name) {
+                $registration = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $name })
+                if ($registration.Count -eq 1) { $guid = $registration[0].Guid }
+            }
+            [pscustomobject]@{ kind = $target.Kind; name = $name; guid = $guid }
+        })
+        $previous = Read-SscPending
+        $completed = if ($previous) { @($previous.completed) } else { @() }
+        $saved = [pscustomobject]@{ schema = 1; account = Get-SscAccountSid; version = $version
+            archive = $archiveSha256; get = $getSha256; installer = $copy
+            remaining = $remaining; completed = $completed; stage = 'install'; tools = [bool](Get-Variable -Name WithTools -ValueOnly -ErrorAction SilentlyContinue) }
+        Write-SscPending $saved
+    }
+    function Set-SscPendingStage([string]$Stage) {
+        $saved = Read-SscPending
+        if (-not $saved) { return }
+        $saved.stage = $Stage
+        Write-SscPending $saved
+    }
+    function Complete-SscPendingTarget([string]$Kind, [string]$Name) {
+        $saved = Read-SscPending
+        if (-not $saved) { return }
+        if (-not @($saved.remaining | Where-Object { $_.kind -ceq $Kind -and $_.name -ceq $Name }).Count) { return }
+        $saved.remaining = @($saved.remaining | Where-Object { $_.kind -cne $Kind -or $_.name -cne $Name })
+        $saved.completed = @($saved.completed) + $(if ($Name) { "$Kind`: $Name" } else { $Kind })
+        Write-SscPending $saved
+    }
+    function Consume-SscResumeTrigger {
+        Remove-ItemProperty -Path $runOnce -Name $resumeName -ErrorAction SilentlyContinue
+    }
+    function Resume-SscPending($Saved) {
+        # Execute exactly the bytes whose digest was recorded, including an
+        # older internal build; a newer bootstrap never silently substitutes.
+        $bytes = [IO.File]::ReadAllBytes((Join-Path (Get-InstallerFolder) $Saved.installer.file))
+        if ((Get-Sha256Bytes $bytes) -cne $Saved.installer.sha256) { throw 'Pending installer checksum mismatch.' }
+        & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($bytes))) -Resume
+    }
+
     function Set-ResumeAfterReboot([string]$Command, [string]$Name) {
+        Set-SscPendingStage 'wsl-restart'
         if (-not (Test-Path -LiteralPath $runOnce)) { New-Item -Path $runOnce -Force | Out-Null }
         if ($Name) {
             New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
@@ -583,7 +688,7 @@ param(
     function Clear-ResumeAfterReboot {
         Remove-ItemProperty -Path $runOnce -Name $resumeName -ErrorAction SilentlyContinue
         if ($stateFolder) {
-            foreach ($file in @('resume-distribution', 'resume-stage')) {
+            foreach ($file in @('resume-distribution', 'resume-stage', 'pending-install.json')) {
                 Remove-Item -LiteralPath (Join-Path $stateFolder $file) -Force -ErrorAction SilentlyContinue
             }
         }
@@ -599,7 +704,7 @@ param(
     # into UEFI puts it back as it was.
     function Get-ResumeState {
         $state = @{ Command = (Get-ItemProperty -Path $runOnce -ErrorAction SilentlyContinue).$resumeName; Files = @{} }
-        foreach ($file in @('resume-distribution', 'resume-stage')) {
+        foreach ($file in @('resume-distribution', 'resume-stage', 'pending-install.json')) {
             $path = Join-Path $stateFolder $file
             if (Test-Path -LiteralPath $path) { $state.Files[$file] = [IO.File]::ReadAllText($path) }
         }
@@ -622,7 +727,7 @@ param(
     # $true when Windows is restarting; otherwise everything this attempt
     # registered is undone and the way by hand is shown.
     function Invoke-FirmwareRestart([string]$Name) {
-        $manual = "Open UEFI as shown above, enable CPU virtualization there, then run SSC again: irm $releaseUrl/get.ps1 | iex"
+        $manual = "Open UEFI as shown above, enable CPU virtualization there, then continue with the exact verified installer: $(Get-SscCommand '-Resume')"
         $command = Get-ResumeCommand "$releaseUrl/get.ps1"
         if ($command.Length -gt 260) {
             Say "SSC cannot register its continuation (Windows allows 260 characters), so it does not restart. $manual" Yellow
@@ -630,10 +735,11 @@ param(
         }
         $saved = Get-ResumeState
         try {
-            Clear-ResumeAfterReboot
+            Consume-SscResumeTrigger
             Set-ResumeAfterReboot $command $Name
             New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
             [IO.File]::WriteAllText((Join-Path $stateFolder 'resume-stage'), 'firmware')
+            Set-SscPendingStage 'firmware'
         } catch {
             Restore-ResumeState $saved
             Say "SSC could not register its continuation ($($_.Exception.Message)), so it does not restart. $manual" Yellow
@@ -714,6 +820,8 @@ param(
             return Stop-Ssc "WSL could not be installed (exit code $code). Read the messages above, then run SSC again."
         }
         Say 'WSL is installed. Windows needs a restart to finish.' Green
+        Set-SscPendingStage 'wsl-restart'
+        Say "To continue manually after restarting (also offline): $(Get-SscCommand '-Resume')" DarkGray
         # Offered only when the command fits RunOnce's 260 characters.
         $command = Get-ResumeCommand "$releaseUrl/get.ps1"
         if ($command.Length -le 260 -and (Read-YesNo 'Continue the SSC setup automatically after the restart, when you sign in?' $true)) {
@@ -741,7 +849,16 @@ param(
             Say "Installing $Name from Microsoft's WSL catalog..." Cyan
             $code = Invoke-NativeConsole $Wsl @('--install', '--distribution', $Name, '--no-launch')
             if (@(Get-WslDistributions $Wsl | Where-Object { $_.Name -eq $Name }).Count) {
-                if ($free) { Add-SscCreated $Name @($before | ForEach-Object { $_.Guid }) }
+                if ($free) {
+                    Add-SscCreated $Name @($before | ForEach-Object { $_.Guid })
+                    $pendingCreation = Read-SscPending
+                    if ($pendingCreation) {
+                        $created = Get-SscCreatedMatch $Name
+                        if (-not $created) { throw 'SSC could not bind the new registration to its pending operation.' }
+                        foreach ($target in @($pendingCreation.remaining | Where-Object { $_.kind -eq 'wsl' -and $_.name -ceq $Name })) { $target.guid = $created.guid }
+                        Write-SscPending $pendingCreation
+                    }
+                }
                 return $true
             }
             if ($attempt -lt 3) {
@@ -2605,9 +2722,29 @@ param(
         if ($Distribution) { return Stop-Ssc 'To restore SSC in a distribution, run ssc restore inside it. -Restore -PowerShell removes only the PowerShell 7 part on Windows.' }
         return Restore-WindowsSetup $(if ($PowerShell) { 'powershell' } else { 'all' })
     }
-    # A continuation after the restart, or one left from before: never twice.
-    if (-not $DryRun) { Clear-ResumeAfterReboot }
-    if ($Resume) { Say 'Continuing the SSC setup after the restart.' DarkGray }
+    $pending = $null
+    if (-not $DryRun) {
+        try { $pending = Read-SscPending } catch { return Stop-Ssc "SSC cannot safely resume pending work: $($_.Exception.Message) Keep its files and repair the exact recorded installer before retrying." }
+        if ($pending -and -not $Resume) {
+            Say "Unfinished SSC $($pending.version) installation. Completed: $(Join-Done @($pending.completed)). Pending: $(Join-Done @($pending.remaining | ForEach-Object { if ($_.name) { $_.name } else { $_.kind } }))." Cyan
+            if (-not (Test-InteractiveSession)) { return Stop-Ssc 'Run the installer interactively to continue or explicitly discard the pending operation.' }
+            Reset-TerminalInputMode
+            $answer = "$(Read-Host 'Continue where you left off? [C] Continue, N discard/new, Q cancel')".Trim()
+            if (-not $answer -or $answer -in 'c', 'C') { return Resume-SscPending $pending }
+            if ($answer -notin 'n', 'N' -or -not (Read-YesNo 'Discard only the pending installation record and begin a new setup? Existing installations and data stay.' $false)) { Say 'Canceled; pending work stays recoverable.'; return }
+            Clear-ResumeAfterReboot
+            $pending = $null
+        }
+        if ($Resume -and -not $pending) { return Stop-Ssc 'No valid pending installation is recorded; run the installer normally to choose a new setup.' }
+        if ($Resume -and -not @($pending.remaining).Count) { Say 'The recorded core targets have completed; no environment was reinstalled. Start a new explicit setup for any remaining optional Windows integration.'; Clear-ResumeAfterReboot; $global:LASTEXITCODE = 0; return }
+        if ($Resume -and ($pending.version -cne $version -or $pending.archive -cne $archiveSha256 -or $pending.get -cne $getSha256)) { return Resume-SscPending $pending }
+        Consume-SscResumeTrigger
+    }
+    if ($pending) {
+        $WithTools = [bool]$pending.tools
+        $firmware.Resumed = ($pending.stage -eq 'firmware')
+    }
+    if ($Resume) { Say 'Continuing the recorded SSC setup. Pending work stays until verified completion.' DarkGray }
     # After the restart into UEFI: virtualization is checked again before
     # anything in WSL, and this run offers no second restart into UEFI.
     if ($firmware.Resumed -and -not (Test-VirtualizationAfterFirmware)) { $global:LASTEXITCODE = 1; return }
@@ -2627,7 +2764,11 @@ param(
     # asking; after the restart that finishes a WSL installation (-Resume),
     # only the WSL part is left to do. Finding wsl.exe starts nothing.
     $wsl = Get-WslPath
-    if ($Resume) { $setup = 'zsh' }
+    if ($Resume) {
+        $hasPS = @($pending.remaining | Where-Object { $_.kind -eq 'powershell' }).Count
+        $hasWSL = @($pending.remaining | Where-Object { $_.kind -ne 'powershell' }).Count
+        $setup = if ($hasPS -and $hasWSL) { 'both' } elseif ($hasPS) { 'powershell' } else { 'zsh' }
+    }
     elseif ($PowerShell -and $Distribution) { $setup = 'both' }
     elseif ($PowerShell) { $setup = 'powershell' }
     elseif ($Distribution) { $setup = 'zsh' }
@@ -2670,7 +2811,11 @@ param(
             Say 'No WSL distribution is ready for SSC (see above), so only PowerShell 7 is configured.' Yellow
         }
         # Which distributions, when there is more than one to choose from.
-        if ($zsh.Count -gt 1 -and -not $Distribution) {
+        if ($pending -and -not @($pending.remaining | Where-Object { $_.kind -eq 'wsl-platform' }).Count) {
+            $allowed = @($pending.remaining | Where-Object { $_.kind -eq 'wsl' } | ForEach-Object { $_.name })
+            $zsh = @($zsh | Where-Object { $allowed -ccontains $_.Choice.Name })
+        }
+        if ($zsh.Count -gt 1 -and -not $Distribution -and -not $pending) {
             $labels = @($zsh | ForEach-Object { if ($_.Note) { "$($_.Label) - $($_.Note)" } else { $_.Label } })
             if ($DryRun) {
                 Say 'Which WSL distributions would you like to set up with Zsh?'
@@ -2684,6 +2829,11 @@ param(
                 $zsh = @($numbers | ForEach-Object { $zsh[$_ - 1] })
             }
         }
+    }
+    if ($pending -and -not @($pending.remaining | Where-Object { $_.kind -eq 'wsl-platform' }).Count) {
+        $allowed = @($pending.remaining | Where-Object { $_.kind -eq 'wsl' } | ForEach-Object { $_.name })
+        $zsh = @($zsh | Where-Object { $allowed -ccontains $_.Choice.Name })
+        if ($allowed.Count -ne $zsh.Count) { return Stop-Ssc 'Not every recorded WSL target can be resolved; pending work was preserved.' }
     }
     # PowerShell first: it stays usable whatever happens with WSL.
     $selected = @($targets) + @($zsh)
@@ -2723,6 +2873,7 @@ param(
         try { Save-SscInstallerCopy $record } catch {
             Say "SSC could not keep a local copy of its installer ($($_.Exception.Message)), so offline recovery for this build is unavailable. The previous recovery copy, if any, stays." Yellow
         }
+        try { Save-SscPendingTargets $record $selected } catch { return Stop-Ssc "SSC could not preserve this installation for recovery ($($_.Exception.Message)). No new target was started." }
         foreach ($target in @($selected | Where-Object { $_.Kind -ne 'wsl-platform' })) {
             if ($target.Kind -eq 'powershell') {
                 try {
@@ -2732,6 +2883,7 @@ param(
                 }
                 foreach ($problem in @($result.Problems) + @($result.Notes)) { Say "  $problem" Yellow }
                 $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $(if ($result.Ok) { 0 } else { 1 }); Open = 'PowerShell 7 (pwsh)'; Profile = 'PowerShell 7' }
+                if ($result.Ok -and $result.Configured) { Complete-SscPendingTarget 'powershell' '' }
                 if ($result.Configured) { $ready += [pscustomobject]@{ Name = 'PowerShell 7'; CommandLine = 'pwsh.exe -NoLogo'; File = 'powershell-7.json'; Zsh = $false } }
             } else {
                 # Its own boundary too (#108): an unexpected error in one
@@ -2746,6 +2898,7 @@ param(
                 }
                 $open = if ($result.Installed) { $target.Choice.Name } else { '' }
                 $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $result.Code; Open = $open; Profile = $open; Status = $result.Status; LoginShell = $result.LoginShell }
+                if ($result.Ok -and $result.Installed) { Complete-SscPendingTarget 'wsl' $target.Choice.Name }
                 if ($result.Installed) { $ready += [pscustomobject]@{ Name = $target.Choice.Name; CommandLine = ''; File = ''; Zsh = $true } }
             }
         }
@@ -2833,6 +2986,10 @@ param(
     if ($failed.Count) {
         $global:LASTEXITCODE = $(if ($failed[0].Code) { $failed[0].Code } else { 1 })
         return
+    }
+    if (-not @($selected | Where-Object { $_.Kind -eq 'wsl-platform' }).Count) {
+        $left = Read-SscPending
+        if ($left -and -not @($left.remaining).Count) { Clear-ResumeAfterReboot }
     }
     $global:LASTEXITCODE = 0
 }
