@@ -45,6 +45,19 @@ function global:Test-SscOnPath([string]$Name) {
     if ($IsWindows) { $extensions += @($env:PATHEXT -split ';' | Where-Object { $_ }) }
     foreach ($folder in ($env:PATH -split [IO.Path]::PathSeparator)) {
         if (-not $folder) { continue }
+        if ($IsWindows) {
+            # One directory query for NAME.* instead of one check per PATHEXT
+            # entry: 15 names took about 175 ms on a hosted Windows runner (#72).
+            if ([IO.File]::Exists([IO.Path]::Combine($folder, $Name))) { return $true }
+            try {
+                foreach ($file in [IO.Directory]::EnumerateFiles($folder, "$Name.*")) {
+                    if ([IO.Path]::GetFileNameWithoutExtension($file) -ne $Name) { continue }
+                    $extension = [IO.Path]::GetExtension($file)
+                    if (@($extensions | Where-Object { $_ -and $_ -eq $extension }).Count) { return $true }
+                }
+            } catch { }
+            continue
+        }
         foreach ($extension in $extensions) {
             if ([IO.File]::Exists([IO.Path]::Combine($folder, $Name + $extension))) { return $true }
         }

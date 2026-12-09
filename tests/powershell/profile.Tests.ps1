@@ -255,6 +255,21 @@ $SscTestResult.Left = @(Get-Command -CommandType Function -Name ssc, status, log
         @($run.Result.Left | Sort-Object) | Should -Be @('la', 'logo', 'o', 'ssc', 'status')
     }
 
+    It 'on Windows counts a program on PATH by its PATHEXT extension only (#72)' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        New-Item -ItemType Directory -Force $setup.Bin | Out-Null
+        foreach ($file in 'la.CMD', 'll.txt', 'docs.backup.exe') { Set-Content -LiteralPath (Join-Path $setup.Bin $file) -Value '@echo off' }
+        $run = Invoke-Profile $setup -Environment @{ PATHEXT = '.COM;.EXE;.BAT;.CMD' } -After ($ListShortcuts + @'
+
+$SscTestResult.OnPath = @('la', 'll', 'docs', 'myip' | Where-Object { Test-SscOnPath $_ })
+'@)
+        $run.Errors | Should -BeNullOrEmpty
+        @($run.Result.OnPath) | Should -Be @('la')
+        @($run.Result.Functions) | Should -Not -Contain 'la'
+        @($run.Result.Functions) | Should -Contain 'll'
+        @($run.Result.Functions) | Should -Contain 'docs'
+    }
+
     It 'searches installed modules only for Verb-Noun names at load, not for short ones (#72)' {
         $setup = New-TestSetup
         # Installed, not imported: its short function name no longer costs a
