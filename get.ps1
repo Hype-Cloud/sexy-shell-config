@@ -2756,6 +2756,10 @@ param(
     if ($open.Count -or $failed.Count) {
         Say "To undo SSC's Windows changes later, run in PowerShell: $(Get-SscCommand '-Restore')" DarkGray
     }
+    # Optional tools that exist already (#108): one line, nothing asked.
+    if (-not $WithTools -and @($open | Where-Object { $_.Profile -eq 'PowerShell 7' }).Count) {
+        Say 'Optional: jq, ripgrep, fd, bat and lazygit for PowerShell 7 come with -WithTools when you run SSC again.' DarkGray
+    }
     if ($failed.Count) {
         $global:LASTEXITCODE = $(if ($failed[0].Code) { $failed[0].Code } else { 1 })
         return

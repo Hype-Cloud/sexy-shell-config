@@ -796,6 +796,10 @@ class ShellTests(unittest.TestCase):
         self.assertIn("ssc restore", welcome)
         self.assertIn("ssc status off", welcome)
         self.assertIn("tips off", welcome)
+        # The optional parts that exist, in one line, while Extras are off (#108).
+        self.assertIn("Optional: Extras are more shortcuts, not programs (ssc-update --extras turns them on, ecx lists them)", welcome)
+        self.assertIn("--with-tools", welcome)
+        self.assertNotIn("Optional: Extras", self.zsh("_ssc_extras=yes; COLUMNS=100 _ssc_tips_welcome ssc-restore").stdout)
         # The installer from a checkout names its own install.sh, whatever the shortcuts.
         self.assertIn("/install.sh restore", self.install().stdout)
         readme = next((self.home / "SSC Backups").glob("*_pre-install")).joinpath("README.txt").read_text()

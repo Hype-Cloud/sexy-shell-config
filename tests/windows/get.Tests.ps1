@@ -1432,6 +1432,8 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Not finished: Zsh (Ubuntu WSL2). Fix what is shown above, then run SSC again.' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match "^To undo SSC's Windows changes later, run in PowerShell: " }
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^Done\.' }
+        # The optional tools that exist, in one line (#108).
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'Optional: jq, ripgrep, fd, bat and lazygit for PowerShell 7 come with -WithTools when you run SSC again.' }
         $LASTEXITCODE | Should -Be 7
     }
     It 'isolates a WSL target that throws: the next distribution still runs and PowerShell stays done (#108)' {
@@ -1542,7 +1544,7 @@ $global:LASTEXITCODE = 0
         Set-Content -LiteralPath (Join-Path $script:folder 'get.sh') -Value 'echo test' -Encoding ascii
         Set-Content -LiteralPath (Join-Path $script:folder 'ssc-v1.2.0-beta.7.tar.gz') -Value 'archive' -Encoding ascii
         Set-Content -LiteralPath (Join-Path $script:folder 'SHA256SUMS') -Encoding ascii -Value @(
-            ('0' * 64) + '  ssc-v1.2.0-beta.7.tar.gz', ('1' * 64) + '  get.sh', ('2' * 64) + '  get.ps1')
+            (('0' * 64) + '  ssc-v1.2.0-beta.7.tar.gz'), (('1' * 64) + '  get.sh'), (('2' * 64) + '  get.ps1'))
         $script:other = Join-Path $script:root 'elsewhere'
         New-Item -ItemType Directory -Path $script:other -Force | Out-Null
     }

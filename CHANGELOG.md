@@ -337,6 +337,13 @@ without being asked, and nothing about you or your computer is sent.
   Windows installer, runs the check in a separate background process and
   keeps its files in `%LOCALAPPDATA%\Sexy Shell Config\updates`, which
   `get.ps1 -Restore` removes.
+- On Windows, `ssc update` in PowerShell 7 also updates SSC's Zsh in WSL
+  (#94): it lists PowerShell 7 and each distribution where SSC's Zsh is set
+  up and updates all of them on Enter, or the ones you choose; with only
+  PowerShell it asks nothing. `--all`, `--current` and `--wsl NAME` choose
+  without asking; in a script, plain `ssc update` updates only PowerShell.
+  Each runs that environment's own update, and one failing does not stop the
+  others.
 
 ### Keep your aliases (#10)
 

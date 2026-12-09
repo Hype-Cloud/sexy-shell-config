@@ -287,7 +287,8 @@ their usual meaning, and SSC tells you to type `exit` to go back.
 
 | Command | What it does |
 |---|---|
-| `ssc update` | Runs the latest release's `get.ps1` for the PowerShell 7 part. Zsh in WSL is updated with `ssc update` in Zsh. |
+| `ssc update` | Updates SSC where it is set up (#94): PowerShell 7 (the latest release's `get.ps1` for the PowerShell 7 part) and each WSL distribution with SSC's Zsh (that distribution's own `ssc update`, with its questions, in this window). With more than one, it lists them and asks which: Enter for all, numbers such as `1 3`, or `c` to cancel; with only PowerShell, it asks nothing. Finding the distributions can start a stopped one; one without its Linux account, or without SSC, is never touched: an update never installs SSC anywhere new. Each is updated on its own, PowerShell last, and a summary says which finished. In a script, `ssc update` updates only this PowerShell. |
+| `ssc update --all` / `--current` / `--wsl NAME` | Without asking: every environment, only this PowerShell, or only SSC's Zsh in that distribution (exact name). |
 | `ssc restore` | After a yes, runs `get.ps1 -Restore -PowerShell` of the installed release. Only SSC's PowerShell 7 changes go; WSL, Zsh, the fonts, `profile.local.ps1` and the rest of your profile stay. |
 | `ssc default-shell [pwsh\|zsh [distribution]\|restore]` | Shows or chooses which of SSC's Windows Terminal profiles new tabs open (`get.ps1 -DefaultShell`). Only Windows Terminal's `defaultProfile` changes, after a backup, and `restore` sets the earlier one back unless you changed it since. |
 | `ssc shell zsh [distribution]` | Opens SSC's Zsh in that WSL distribution in this tab, after checking SSC is set up there. `exit` comes back to PowerShell. |

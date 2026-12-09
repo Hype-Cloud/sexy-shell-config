@@ -162,6 +162,59 @@ window's columns x rows where it matters:
 - [ ] **#110.** A new tab can show `Type pwd to see your full current path`
   (several tabs, or `tips` to see it listed).
 
+### New in this pass (#94, #107, #108)
+
+None physically verified yet. A disposable WSL instance is one you can lose:
+see "Disposable named WSL instances" below.
+
+- [ ] **#108 internal build upgrade.** With an internal build
+  (`ssc-internal-v1.2.0-beta.N`): on a disposable instance with SSC v1.1.0,
+  run the helper and choose that instance: it upgrades (no downgrade refusal)
+  and `cat ~/.local/share/ssc/version` shows the internal version. With a
+  later internal build, the same instance upgrades again; the earlier build
+  over the later one is refused. Never change the working stable Ubuntu for
+  this.
+- [ ] **#94 PowerShell update notice.** In SSC's PowerShell 7 on Windows:
+  `ssc update check` answers (v1.1.0 is the latest release and has no
+  `get.ps1`, so it says there is no Windows update; an internal build is
+  newer than it, so nothing is offered). `ssc update notify off`, `on`; the
+  startup screen shows no notice and opens without a delay; with the network
+  off, startup is the same and `ssc update check` says it could not reach
+  GitHub. Over SSH, no notice and no check.
+- [ ] **#107 optional removal, disposable only.** On a VM or test account
+  where SSC itself installs Debian (or Ubuntu) from scratch: after a full
+  `-Restore`, SSC asks `Delete Debian and all of its data? [y/N]`. Enter
+  keeps it. Again with y, an export to a new file (check the file is there),
+  then a wrong phrase (`delete Debian`): kept. Then `DELETE Debian`: WSL no
+  longer lists it; other distributions are unchanged. A distribution that
+  existed before SSC, or one you installed yourself, is never offered. Never
+  on the working PC's distributions.
+- [ ] **Extras line.** After a Zsh install, the welcome list ends with one
+  dim `Optional: Extras are more shortcuts, not programs ...` line; after a
+  Windows run with PowerShell 7 and without `-WithTools`, one
+  `Optional: jq, ripgrep, fd, bat and lazygit ...` line.
+
+### Disposable named WSL instances
+
+To test without touching your working distributions, make a copy under a
+new name and remove it afterwards:
+
+```powershell
+wsl --export Ubuntu "$env:TEMP\ubuntu-test.tar"
+wsl --import Ubuntu-SSC-Test "$env:LOCALAPPDATA\Ubuntu-SSC-Test" "$env:TEMP\ubuntu-test.tar"
+wsl -d Ubuntu-SSC-Test
+# afterwards:
+wsl --unregister Ubuntu-SSC-Test
+```
+
+Newer WSL versions can also install a fresh copy under its own name:
+`wsl --install Ubuntu --name Ubuntu-SSC-Test` (if `wsl --help` lists
+`--name`). An imported copy logs in as root until you set its default user
+(`/etc/wsl.conf`, `[user]` `default=NAME`). SSC lists such instances as
+existing distributions and never offers to remove them (it did not install
+them); to test removal, SSC must install the distribution itself, so use a VM
+or a test Windows account without Ubuntu or Debian.
+
 Still not physically verified: no-WSL/reboot provisioning, UEFI, ARM64
 hardware, Mac/Ubuntu real devices, offline/interrupted update and the
 versioned upgrade. Do not repeat known failures, remove optional

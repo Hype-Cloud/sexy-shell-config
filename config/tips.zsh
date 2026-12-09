@@ -303,6 +303,13 @@ _ssc_tips_welcome() {
   fi
   print -r -- "$_ssc_c[head]Make yourself at home$_ssc_c[reset]"
   _ssc_tips_rows "${rows[@]}"
+  # Optional parts that exist already (#108): one line, nothing asked.
+  if [[ ${_ssc_extras:-no} != yes ]]; then
+    local update view=''
+    _ssc_name update ssc-update; update=$REPLY
+    ! _ssc_available ecx || view=', ecx lists them'
+    print -r -- "$_ssc_c[dim]Optional: Extras are more shortcuts, not programs ($update --extras turns them on$view). Optional tools such as jq and ripgrep: the direct installer's --with-tools (INSTALLATION.md).$_ssc_c[reset]"
+  fi
   # A checkout's long restore command gets its own line instead of widening the table.
   [[ $restore == ssc-restore ]] ||
     print -rl -- "" "To restore your original shell configuration, run:" "  $_ssc_c[name]$restore$_ssc_c[reset]"

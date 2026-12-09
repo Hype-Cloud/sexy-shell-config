@@ -431,7 +431,9 @@ function global:Get-SscCommandRows {
             $rows += , @('ssc shell zsh --default [name]', 'Show or choose the distribution it opens; --reset-default', '')
         }
         $rows += , @('ssc default-shell [pwsh|zsh|restore]', 'Show or choose SSC''s profile for new Windows Terminal tabs', '')
-        $rows += , @('ssc update', 'Update SSC''s PowerShell 7 setup to the latest release', '')
+        $rows += , @('ssc update', 'Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose', '')
+        $rows += , @('ssc update --current|--all', 'Update only this PowerShell, or all without asking', '')
+        $rows += , @('ssc update --wsl NAME', 'Update only SSC''s Zsh in that distribution', '')
         $rows += , @('ssc restore', 'Remove SSC''s PowerShell 7 setup; WSL and Zsh stay', '')
     }
     if ($unix -or $IsWindows) {
@@ -1572,6 +1574,96 @@ function global:Invoke-SscUpdateCommand([string[]]$Arguments) {
     }
 }
 
+function global:Select-SscUpdateTargets {
+    # Which of SSC's environments on Windows ssc update updates (#94): the
+    # PowerShell 7 setup ('pwsh') and each WSL distribution where SSC's Zsh is
+    # set up ('wsl:NAME'). --current: this PowerShell only; --wsl NAME: that
+    # distribution only; --all: every one; no option: every one or a choice
+    # of them when a person is at the keyboard, else this PowerShell only, so
+    # a script never updates more than it names. FOUND lists the set-up
+    # distributions (only looked for when needed: it can start them). Returns
+    # @{ Targets } or @{ Error } or @{ Canceled }.
+    param([string[]]$Arguments, [scriptblock]$Found, [bool]$Interactive)
+    $usage = 'Usage: ssc update [--all|--current|--wsl DISTRIBUTION], ssc update check, ssc update dismiss, or ssc update notify [on|off]'
+    $mode = if (-not $Arguments.Count) { '' } elseif ($Arguments.Count -eq 1 -and $Arguments[0] -cin '--all', '--current') { $Arguments[0] } elseif ($Arguments.Count -eq 2 -and $Arguments[0] -ceq '--wsl') { '--wsl' } else { return @{ Error = $usage } }
+    if ($mode -eq '--current' -or (-not $mode -and -not $Interactive)) { return @{ Targets = @('pwsh') } }
+    $names = @(& $Found)
+    if ($mode -eq '--wsl') {
+        if ($names -cnotcontains $Arguments[1]) {
+            return @{ Error = "ssc update: SSC's Zsh is not set up in $($Arguments[1]) (ssc shell zsh --list shows where it is). SSC never installs into a distribution on update: to install it there, run get.ps1 -Distribution $($Arguments[1])." }
+        }
+        return @{ Targets = @("wsl:$($Arguments[1])") }
+    }
+    $all = @('pwsh') + @($names | ForEach-Object { "wsl:$_" })
+    if ($mode -eq '--all' -or $all.Count -eq 1) { return @{ Targets = $all } }
+    $labels = @($all | ForEach-Object { if ($_ -eq 'pwsh') { 'PowerShell 7 (this shell)' } else { "Zsh in $($_.Substring(4))" } })
+    # On the screen at once: this function returns only its answer.
+    Write-Host 'SSC is set up in:'
+    for ($i = 0; $i -lt $all.Count; $i++) { Write-Host "  $($i + 1)) $($labels[$i])" }
+    while ($true) {
+        $answer = "$(Read-Host "Update which? [Enter for all, numbers such as 1 3, c to cancel]")".Trim()
+        if (-not $answer) { return @{ Targets = $all } }
+        if ($answer -match '^(c|cancel)$') { return @{ Canceled = $true } }
+        $picked = @($answer -split '[\s,]+' | Where-Object { $_ })
+        if (@($picked | Where-Object { $_ -notmatch '^[0-9]{1,3}$' -or [int]$_ -lt 1 -or [int]$_ -gt $all.Count }).Count) {
+            Write-Host "  Enter numbers from 1 to $($all.Count), or c to cancel."
+            continue
+        }
+        return @{ Targets = @($picked | ForEach-Object { [int]$_ } | Sort-Object -Unique | ForEach-Object { $all[$_ - 1] }) }
+    }
+}
+
+function global:Update-SscWindowsPowerShell {
+    # The latest release's get.ps1 for the PowerShell 7 part, as before (#94).
+    $installer = Get-SscWindowsInstaller ''
+    if (-not $installer) { return $false }
+    $installed = Get-SscInstalledVersion
+    if ($installed -and (Test-SscNewer $installed $installer.Version)) {
+        Write-Host "SSC $installed is newer than the latest release, $($installer.Version). Nothing was changed."
+        return $true
+    }
+    $null = & ([scriptblock]::Create($installer.Text)) -PowerShell
+    $LASTEXITCODE -eq 0
+}
+
+function global:Update-SscWslZsh([string]$Name) {
+    # Zsh in NAME updates itself, as when you type ssc update there: its own
+    # verified update, with its own questions, in this console.
+    $wsl = Get-SscTool 'wsl'
+    if (-not $wsl) { Write-Error 'ssc update: WSL is not available.'; return $false }
+    & $wsl.Source --distribution $Name --cd '~' --exec /usr/bin/zsh -lic 'ssc update'
+    $LASTEXITCODE -eq 0
+}
+
+function global:Invoke-SscWindowsUpdate {
+    # ssc update on Windows (#94): the chosen environments one by one; a
+    # failure in one is reported and the others still run. The PowerShell 7
+    # part comes last, so this shell keeps its loaded profile meanwhile.
+    param([string[]]$Arguments)
+    $found = {
+        'Looking for SSC''s Zsh in WSL (this can start a stopped distribution)...' | Write-Host
+        @(Get-SscWslRegistrations | Where-Object { $_.HasUser -and (Test-SscWslZsh $_.Name) } | ForEach-Object { $_.Name })
+    }
+    $choice = Select-SscUpdateTargets -Arguments $Arguments -Found $found -Interactive (Test-SscTerminal)
+    if ($choice.Error) { Write-Error $choice.Error; $global:LASTEXITCODE = 2; return }
+    if ($choice.Canceled) { 'Canceled. Nothing was changed.'; $global:LASTEXITCODE = 0; return }
+    $targets = @(@($choice.Targets | Where-Object { $_ -ne 'pwsh' }) + @($choice.Targets | Where-Object { $_ -eq 'pwsh' }))
+    $results = @()
+    foreach ($target in $targets) {
+        $label = if ($target -eq 'pwsh') { 'PowerShell 7' } else { "Zsh in $($target.Substring(4))" }
+        if ($targets.Count -gt 1) { "Updating $label..." | Write-Host }
+        $ok = try { if ($target -eq 'pwsh') { Update-SscWindowsPowerShell } else { Update-SscWslZsh $target.Substring(4) } } catch { Write-Warning "$label`: $_"; $false }
+        $results += [pscustomobject]@{ Label = $label; Ok = $ok; Target = $target }
+    }
+    if ($results.Count -gt 1) {
+        'Summary:'
+        foreach ($result in $results) { "  $($result.Label): $(if ($result.Ok) { 'done' } else { 'not finished (see above)' })" }
+    }
+    if (@($results | Where-Object { $_.Target -eq 'pwsh' -and $_.Ok }).Count) { 'Open a new tab or type ssc reload to load the update.' }
+    if (-not @($choice.Targets | Where-Object { $_ -ne 'pwsh' }).Count) { 'To update Zsh in WSL too: ssc update --all, or ssc update there.' }
+    $global:LASTEXITCODE = $(if (@($results | Where-Object { -not $_.Ok }).Count) { 1 } else { 0 })
+}
+
 function global:Invoke-SscUpdate {
     # ssc update: the latest release's get.sh, as in Zsh; with options, the
     # installer copy changes only those settings.
@@ -1581,21 +1673,7 @@ function global:Invoke-SscUpdate {
         return
     }
     if ($IsWindows) {
-        # The latest release's get.ps1 for the PowerShell 7 part; Zsh in WSL
-        # is updated with ssc update in Zsh, as on Linux.
-        if ($args.Count) {
-            Write-Error 'On Windows, ssc update takes no options. For other choices, run get.ps1 with options (see INSTALLATION.md, Windows).'
-            return
-        }
-        $installer = Get-SscWindowsInstaller ''
-        if (-not $installer) { return }
-        $installed = Get-SscInstalledVersion
-        if ($installed -and (Test-SscNewer $installed $installer.Version)) {
-            "SSC $installed is newer than the latest release, $($installer.Version). Nothing was changed."
-            return
-        }
-        & ([scriptblock]::Create($installer.Text)) -PowerShell
-        if ($LASTEXITCODE -eq 0) { 'Open a new tab or type ssc reload to load the update. To update Zsh in WSL, run ssc update there.' }
+        Invoke-SscWindowsUpdate -Arguments ([string[]]$args)
         return
     }
     $installer = Get-SscInstaller

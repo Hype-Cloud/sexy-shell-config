@@ -1443,6 +1443,7 @@ Describe 'Update notices in PowerShell (#94, as in Zsh, #12)' {
         # Run after the profile: a known installed release, GitHub answered by
         # a stand-in, and no process started (each is recorded instead).
         $script:Fake = @'
+New-Item -ItemType Directory -Force -Path $SscData | Out-Null
 Set-Content -LiteralPath (Join-Path $SscData 'version') -Value 'v1.2.0'
 $global:SscAsked = 0
 $global:SscAnswer = @{ Tag = 'v1.3.0' }
@@ -1660,5 +1661,78 @@ $SscTestResult.AskedLink = $SscAsked
         $run.Result.Asked | Should -Be 0
         $run.Result.Link | Should -BeFalse
         $run.Result.AskedLink | Should -Be 0
+    }
+}
+
+# ssc update on Windows across SSC's environments (#94, P2): which ones, and
+# each on its own. The choice is the same code on every system, so it runs
+# here everywhere; the updates themselves are stand-ins.
+Describe 'ssc update across environments on Windows (#94)' {
+    It 'chooses all, some or only this PowerShell, never more than a script names' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$global:SscLooked = 0
+$two = { $global:SscLooked++; @('Ubuntu', 'Debian') }
+$none = { $global:SscLooked++; @() }
+function global:Read-Host { $global:SscAnswers[0]; $global:SscAnswers = @($global:SscAnswers | Select-Object -Skip 1) }
+function Pick([string[]]$Arguments, $Found, [bool]$Interactive, [string[]]$Answers = @()) {
+    $global:SscAnswers = $Answers
+    $answer = Select-SscUpdateTargets -Arguments $Arguments -Found $Found -Interactive $Interactive 6>$null
+    if ($answer.Error) { "error: $($answer.Error)" } elseif ($answer.Canceled) { 'canceled' } else { $answer.Targets -join ' ' }
+}
+$SscTestResult.Script = Pick @() $two $false
+$SscTestResult.ScriptLooked = $global:SscLooked
+$SscTestResult.Current = Pick @('--current') $two $true
+$SscTestResult.All = Pick @('--all') $two $false
+$SscTestResult.Enter = Pick @() $two $true @('')
+$SscTestResult.Some = Pick @() $two $true @('9', 'x', '3, 1')
+$SscTestResult.Cancel = Pick @() $two $true @('c')
+$SscTestResult.Alone = Pick @() $none $true
+$SscTestResult.Wsl = Pick @('--wsl', 'Debian') $two $false
+$SscTestResult.NotThere = Pick @('--wsl', 'Fedora') $two $true
+$SscTestResult.Case = Pick @('--wsl', 'debian') $two $true
+$SscTestResult.Usage = Pick @('--everything') $two $true
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Script | Should -Be 'pwsh'
+        $run.Result.ScriptLooked | Should -Be 0
+        $run.Result.Current | Should -Be 'pwsh'
+        $run.Result.All | Should -Be 'pwsh wsl:Ubuntu wsl:Debian'
+        $run.Result.Enter | Should -Be 'pwsh wsl:Ubuntu wsl:Debian'
+        $run.Result.Some | Should -Be 'pwsh wsl:Debian'
+        $run.Result.Cancel | Should -Be 'canceled'
+        $run.Result.Alone | Should -Be 'pwsh'
+        $run.Result.Wsl | Should -Be 'wsl:Debian'
+        $run.Result.NotThere | Should -Match "^error: ssc update: SSC's Zsh is not set up in Fedora .*never installs"
+        $run.Result.Case | Should -Match '^error: '
+        $run.Result.Usage | Should -Be 'error: Usage: ssc update [--all|--current|--wsl DISTRIBUTION], ssc update check, ssc update dismiss, or ssc update notify [on|off]'
+    }
+
+    It 'updates each chosen one, PowerShell last, and goes on after a failure' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$global:SscCalls = @()
+function global:Get-SscWslRegistrations { [pscustomobject]@{ Name = 'Ubuntu'; Default = $true; HasUser = $true }; [pscustomobject]@{ Name = 'Debian'; Default = $false; HasUser = $true }; [pscustomobject]@{ Name = 'New'; Default = $false; HasUser = $false } }
+function global:Test-SscWslZsh([string]$Name) { $global:SscCalls += "test:$Name"; $true }
+function global:Update-SscWindowsPowerShell { $global:SscCalls += 'pwsh'; $true }
+function global:Update-SscWslZsh([string]$Name) { $global:SscCalls += "wsl:$Name"; $Name -ne 'Ubuntu' }
+$SscTestResult.Output = @(Invoke-SscWindowsUpdate -Arguments @('--all') 6>$null)
+$SscTestResult.Calls = $global:SscCalls
+$SscTestResult.Code = $LASTEXITCODE
+$global:SscCalls = @()
+$SscTestResult.CurrentOutput = @(Invoke-SscWindowsUpdate -Arguments @('--current') 6>$null)
+$SscTestResult.CurrentCalls = $global:SscCalls
+$SscTestResult.CurrentCode = $LASTEXITCODE
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        # Never a distribution without its first-run account; PowerShell last.
+        $run.Result.Calls | Should -Be @('test:Ubuntu', 'test:Debian', 'wsl:Ubuntu', 'wsl:Debian', 'pwsh')
+        $run.Result.Output | Should -Contain '  Zsh in Ubuntu: not finished (see above)'
+        $run.Result.Output | Should -Contain '  Zsh in Debian: done'
+        $run.Result.Output | Should -Contain '  PowerShell 7: done'
+        $run.Result.Code | Should -Be 1
+        $run.Result.CurrentCalls | Should -Be @('pwsh')
+        $run.Result.CurrentOutput | Should -Contain 'To update Zsh in WSL too: ssc update --all, or ssc update there.'
+        $run.Result.CurrentCode | Should -Be 0
     }
 }
