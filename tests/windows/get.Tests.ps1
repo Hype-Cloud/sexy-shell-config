@@ -956,6 +956,9 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         $script:original = "{`r`n    // mine`r`n    `"defaultProfile`": `"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}`",`r`n    `"profiles`": { `"list`": [], },`r`n}`r`n"
         [IO.File]::WriteAllText($settings, $original, (New-Object Text.UTF8Encoding $true))
         $script:guid = Get-TerminalProfileGuid 'Ubuntu'
+        # No real WSL registration or distribution is read or started.
+        Mock Get-WslRegistrationIds { }
+        Mock Test-WslSscZsh { $false }
     }
     AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
 
@@ -1150,6 +1153,81 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape((Get-TerminalProfileGuid 'PowerShell 7')))
     }
 
+    It 'shows the name the user gave the profile in Windows Terminal''s settings, by GUID (#94)' {
+        $record = Read-SscRecord
+        [void](Install-TerminalProfile 'Debian' $record)
+        $debian = Get-TerminalProfileGuid 'Debian'
+        $list = "`r`n        { `"guid`": `"$debian`", `"name`": `"Work \`"shell\`"`", `"font`": { `"name`": `"x`" }, `"source`": `"Sexy Shell Config`" }`r`n    "
+        [IO.File]::WriteAllText($settings, $original.Replace('"list": []', "`"list`": [$list]"))
+        $target = @(Get-SscProfileTargets (Read-SscRecord))[0]
+        $target.Target | Should -Be 'Debian'
+        $target.Label | Should -Be 'Work "shell"'
+        $target.Guid | Should -Be $debian
+        Mock Read-YesNo { $true }
+        $script:Distribution = ''
+        Invoke-DefaultShell 'zsh'
+        Should -Invoke Read-YesNo -ParameterFilter { $Prompt -match [regex]::Escape("'Work `"shell`" [Debian]'") }
+        [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape("`"defaultProfile`": `"$debian`""))
+        Invoke-DefaultShell 'show'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "New Windows Terminal tabs open 'Work `"shell`"'." }
+    }
+    It 'reports and never chooses a profile hidden or redirected in Windows Terminal''s settings (#94)' {
+        $record = Read-SscRecord
+        [void](Install-TerminalProfile 'Debian' $record)
+        $debian = Get-TerminalProfileGuid 'Debian'
+        foreach ($entry in @("`"hidden`": true", "`"commandline`": `"cmd.exe`"")) {
+            [IO.File]::WriteAllText($settings, $original.Replace('"list": []', "`"list`": [ { `"guid`": `"$debian`", $entry } ]"))
+            $before = [IO.File]::ReadAllText($settings)
+            @(Get-SscProfileTargets (Read-SscRecord)).Count | Should -Be 0
+            @(Get-SscProfileTargets (Read-SscRecord) -All)[0].Problem | Should -Not -BeNullOrEmpty
+            $script:Distribution = ''
+            Invoke-DefaultShell 'zsh'
+            $LASTEXITCODE | Should -Be 1
+            [IO.File]::ReadAllText($settings) | Should -BeExactly $before
+        }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "^Not offered: 'SSC - Debian' \[Debian\], because it is hidden" }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'because its command line was changed' }
+        # The same GUID twice cannot be told apart: not chosen either.
+        [IO.File]::WriteAllText($settings, $original.Replace('"list": []', "`"list`": [ { `"guid`": `"$debian`" }, { `"guid`": `"$debian`" } ]"))
+        @(Get-SscProfileTargets (Read-SscRecord)).Count | Should -Be 0
+    }
+    It 'offers SSC installed in WSL without a Terminal profile, and adds one only with a yes (#94)' {
+        Mock Get-WslRegistrationIds {
+            [pscustomobject]@{ Name = 'Ubuntu'; Guid = '{00000000-0000-0000-0000-00000000000a}' }
+            [pscustomobject]@{ Name = 'Plain'; Guid = '{00000000-0000-0000-0000-00000000000b}' }
+        }
+        Mock Test-WslSscZsh { $Name -eq 'Ubuntu' }
+        $script:Distribution = ''
+        Mock Read-YesNo { $false }
+        Invoke-DefaultShell 'zsh'
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter { $Prompt -match 'Zsh in Ubuntu \[no SSC Terminal profile yet\]' }
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+        Test-Path $recordPath | Should -BeFalse
+        Mock Read-YesNo { $true }
+        Invoke-DefaultShell 'zsh'
+        Should -Invoke Read-YesNo -ParameterFilter { $Prompt -match "SSC has no Windows Terminal profile for it\. Add 'SSC - Ubuntu'" }
+        $saved = Read-SscRecord
+        @($saved.profiles).Count | Should -Be 1
+        @($saved.profiles)[0].target | Should -Be 'Ubuntu'
+        @($saved.profiles)[0].registration | Should -Be '{00000000-0000-0000-0000-00000000000a}'
+        [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape($guid))
+        Should -Invoke Test-WslSscZsh -ParameterFilter { $Name -eq 'Plain' }
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'checks no WSL installation that already has SSC''s profile, and only the named one (#94)' {
+        Mock Get-WslRegistrationIds {
+            [pscustomobject]@{ Name = 'Debian'; Guid = '{00000000-0000-0000-0000-00000000000c}' }
+            [pscustomobject]@{ Name = 'Ubuntu'; Guid = '{00000000-0000-0000-0000-00000000000a}' }
+        }
+        Mock Test-WslSscZsh { $true }
+        $record = Read-SscRecord
+        [void](Install-TerminalProfile 'Debian' $record)
+        $script:Distribution = 'Debian'
+        Mock Read-YesNo { $true }
+        Invoke-DefaultShell 'zsh'
+        Should -Invoke Test-WslSscZsh -Times 0 -Exactly
+        $script:Distribution = ''
+    }
     It 'ssc default-shell zsh without SSC in WSL changes nothing' {
         $script:Distribution = ''
         $record = Read-SscRecord

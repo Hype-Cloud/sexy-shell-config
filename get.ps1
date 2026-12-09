@@ -365,6 +365,53 @@ param(
         return $details
     }
 
+    # Whether SSC's Zsh is set up in distribution NAME (#94), also without a
+    # Terminal profile: the same read-only check as ssc shell zsh in the
+    # profile (Test-SscWslZsh). Only an initialized WSL2 registration with a
+    # user account is started (never its first-run setup); the check runs as
+    # that ordinary user, reads configuration only, and gets 15 seconds. The
+    # script goes through standard input, so Windows PowerShell 5.1 passes
+    # no quoted argument.
+    function Test-WslSscZsh([string]$Name) {
+        if ($Name -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { return $false }
+        $properties = Get-WslRegistration $Name
+        if (-not $properties -or (Get-WslDefaultUid $Name) -le 0 -or (Test-WslFirstRunPending $Name)) { return $false }
+        $version = $properties.PSObject.Properties['Version']
+        if (-not $version -or [int]$version.Value -ne 2) { return $false }
+        $wsl = Get-WslPath
+        if (-not $wsl) { return $false }
+        $check = @'
+test -x /usr/bin/zsh && test "$(id -u)" -ne 0 && test -r "$HOME/.zshrc" && test -r "$HOME/.ssc-brew.zsh" || exit 1
+. /etc/os-release
+case "$ID" in ubuntu|debian) ;; *) exit 1 ;; esac
+python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(os.environ.get("XDG_DATA_HOME") or h/".local/share"); s=json.loads((d/"ssc/state.json").read_text()); assert d.is_absolute() and isinstance(s, dict) and isinstance(s.get(".zshrc"), dict) and re.fullmatch("[0-9a-f]{64}", s[".zshrc"].get("sha256", "")); assert "_ssc_data=" in (h/".zshrc").read_text()'
+'@
+        return Invoke-BoundedProbe $wsl "--distribution $Name --exec /bin/sh -s" ($check -replace "`r", '')
+    }
+    # Runs FILE with ARGUMENTS (one command line, no user text in it) and
+    # INPUT on standard input; true only for exit code 0 within the time.
+    # Output is read and discarded; a timeout stops the process.
+    function Invoke-BoundedProbe([string]$File, [string]$Arguments, [string]$InputText, [int]$Milliseconds = 15000) {
+        $process = $null
+        try {
+            $start = New-Object Diagnostics.ProcessStartInfo $File, $Arguments
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.RedirectStandardInput = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $process = [Diagnostics.Process]::Start($start)
+            $out = $process.StandardOutput.ReadToEndAsync()
+            $err = $process.StandardError.ReadToEndAsync()
+            $process.StandardInput.Write($InputText)
+            $process.StandardInput.Close()
+            if (-not $process.WaitForExit($Milliseconds)) { try { $process.Kill() } catch { }; return $false }
+            [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($out, $err), 1000)
+            return $process.ExitCode -eq 0
+        } catch { return $false }
+        finally { if ($process) { $process.Dispose() } }
+    }
+
     # Hardware virtualization, which WSL2 needs (#90): 'enabled', 'disabled'
     # or 'unknown'. A running hypervisor proves it is on; otherwise the
     # firmware flag of every processor is read, and a missing or mixed
@@ -1177,6 +1224,34 @@ param(
         }
         return ''
     }
+    # What Windows Terminal's settings.json holds for the profile with GUID
+    # (#94): the user's own name, command line and hidden flag there win over
+    # the fragment's. Read only, from the one settings file, with the same
+    # scan as the legacy rename. $null when there is no such entry (or no
+    # single settings file); Ambiguous when SSC cannot tell, so it does not
+    # guess. Only the entry's own keys count, not those of nested objects.
+    function Get-TerminalProfileOverride([string]$Guid) {
+        $files = @(Get-TerminalSettingsFiles)
+        if ($files.Count -ne 1) { return $null }
+        try { $text = (Read-ProfileText $files[0]).Text } catch { return @{ Ambiguous = $true } }
+        $guidValue = '"guid"\s*:\s*"' + [regex]::Escape($Guid) + '"'
+        $entries = @([regex]::Matches($text, $guidValue, 'IgnoreCase')).Count
+        if (-not $entries) { return $null }
+        $pattern = '\{(?:[^{}]|\{[^{}]*\})*' + $guidValue + '(?:[^{}]|\{[^{}]*\})*\}'
+        $objects = @([regex]::Matches($text, $pattern, 'IgnoreCase'))
+        if ($entries -ne 1 -or $objects.Count -ne 1) { return @{ Ambiguous = $true } }
+        $own = [regex]::Replace($objects[0].Value.Substring(1, $objects[0].Length - 2), '\{[^{}]*\}', '{}')
+        $result = @{ Ambiguous = $false; Name = $null; CommandLine = $null; Hidden = $false }
+        foreach ($pair in @(@('name', 'Name'), @('commandline', 'CommandLine'))) {
+            $values = @([regex]::Matches($own, '"' + $pair[0] + '"\s*:\s*("(?:[^"\\]|\\.)*")'))
+            if ($values.Count -gt 1) { return @{ Ambiguous = $true } }
+            if ($values.Count) {
+                try { $result[$pair[1]] = [string](ConvertFrom-Json -InputObject $values[0].Groups[1].Value) } catch { return @{ Ambiguous = $true } }
+            }
+        }
+        $result.Hidden = [regex]::IsMatch($own, '"hidden"\s*:\s*true')
+        return $result
+    }
     # Windows Terminal's settings.json files that exist: the Store version,
     # its Preview, an unpackaged install (Microsoft's documented places).
     function Get-TerminalSettingsCandidates {
@@ -1738,7 +1813,11 @@ param(
         if ($Entry.PSObject.Properties[$Name]) { return $Entry.$Name }
         return $null
     }
-    function Get-SscProfileTargets($Record) {
+    # SSC's Terminal profiles by verified identity (#94). Each has Target,
+    # Guid, Kind, Registration, Label (the effective name the Terminal
+    # shows) and Problem: why it cannot be chosen as the default, or ''.
+    # Without -All only the profiles without a problem are returned.
+    function Get-SscProfileTargets($Record, [switch]$All) {
         $targets = @()
         foreach ($entry in @($Record.profiles)) {
             try {
@@ -1764,14 +1843,25 @@ param(
                     if ($actual.Count -ne 1 -or $actual[0].Guid -ne $registration) { continue }
                 }
                 $label = if ($item.PSObject.Properties['name'] -and "$($item.name)".Trim()) { [string]$item.name } else { Get-TerminalProfileName $target }
-                $targets += [pscustomobject]@{ Target = $target; Guid = [string]$item.guid; Kind = $kind; Registration = $registration; Label = $label }
+                # The Terminal's own settings win over the fragment: a name the
+                # user gave it is shown; a changed command line or a hidden
+                # profile is reported, never chosen.
+                $problem = ''
+                $override = Get-TerminalProfileOverride ([string]$item.guid)
+                if ($override -and $override.Ambiguous) { $problem = 'SSC cannot read its entry in Windows Terminal''s settings unambiguously' }
+                elseif ($override) {
+                    if ("$($override.Name)".Trim()) { $label = $override.Name }
+                    if ($null -ne $override.CommandLine -and $override.CommandLine -cne [string]$item.commandline) { $problem = 'its command line was changed in Windows Terminal''s settings' }
+                    elseif ($override.Hidden) { $problem = 'it is hidden in Windows Terminal' }
+                }
+                $targets += [pscustomobject]@{ Target = $target; Guid = [string]$item.guid; Kind = $kind; Registration = $registration; Label = $label; Problem = $problem }
             } catch { continue }
         }
         # Two ownership entries for one GUID are ambiguous, even if labels
         # differ. Preserve record order while refusing every duplicate.
         $counts = @{}
         foreach ($item in $targets) { $counts[$item.Guid] += 1 }
-        return @($targets | Where-Object { $counts[$_.Guid] -eq 1 })
+        return @($targets | Where-Object { $counts[$_.Guid] -eq 1 -and ($All -or -not $_.Problem) })
     }
     function Get-SscProfileNames($Record) {
         return @(Get-SscProfileTargets $Record | ForEach-Object { $_.Target })
@@ -1783,14 +1873,15 @@ param(
     function Invoke-DefaultShell([string]$Choice) {
         if ($Choice -eq 'restore') { return Restore-WindowsSetup 'terminal' }
         try { $record = Read-SscRecord } catch { return Stop-Ssc "SSC cannot read its record $recordPath ($($_.Exception.Message))." }
-        $profiles = @(Get-SscProfileTargets $record)
+        $all = @(Get-SscProfileTargets $record -All)
+        $profiles = @($all | Where-Object { -not $_.Problem })
         $names = @($profiles | ForEach-Object { $_.Target })
         $global:LASTEXITCODE = 0
         if ($Choice -eq 'show') {
             $files = @(Get-TerminalSettingsFiles)
             if ($files.Count -ne 1) { Say 'SSC finds no single Windows Terminal settings file, so it cannot tell which profile new tabs open.'; return }
             $token = Find-JsoncTopLevelString (Read-ProfileText $files[0]).Text 'defaultProfile'
-            $current = @($profiles | Where-Object { $token -and $token.Raw -eq ('"' + $_.Guid + '"') })
+            $current = @($all | Where-Object { $token -and $token.Raw -eq ('"' + $_.Guid + '"') })
             if ($current.Count) { Say "New Windows Terminal tabs open '$($current[0].Label)'." }
             else { Say 'New Windows Terminal tabs open a profile that is not one of SSC''s.' }
             Say 'Choose with: ssc default-shell pwsh, ssc default-shell zsh, or ssc default-shell restore' DarkGray
@@ -1802,13 +1893,35 @@ param(
         } else {
             $zsh = @($names | Where-Object { $_ -ne 'PowerShell 7' })
             if ($Distribution) { $zsh = @($zsh | Where-Object { $_ -eq $Distribution }) }
-            if (-not $zsh.Count) { return Stop-Ssc "SSC has no Windows Terminal profile for Zsh$(if ($Distribution) { " in $Distribution" }). Install SSC in WSL with get.ps1 first." }
             $labels = @{}
             foreach ($item in $profiles) {
                 $labels[$item.Target] = if ($item.Label -eq (Get-TerminalProfileName $item.Target)) { $item.Label } else { "$($item.Label) [$($item.Target)]" }
             }
+            # SSC installed in a distribution without SSC's Terminal profile
+            # counts too (#94): found by checking the installation itself, not
+            # by profile names. A profile SSC knows but cannot use (hidden,
+            # changed command line) is not replaced; it is reported instead.
+            foreach ($item in $all) { if ($item.Kind -eq 'wsl' -and $item.Problem) { Say "Not offered: '$($item.Label)' [$($item.Target)], because $($item.Problem)." DarkGray } }
+            $owned = @($all | ForEach-Object { $_.Target })
+            $other = @(Get-WslRegistrationIds | ForEach-Object { $_.Name } | Where-Object { $_ -and $owned -notcontains $_ -and (-not $Distribution -or $_ -eq $Distribution) } | Select-Object -Unique)
+            $missing = @()
+            if ($other.Count) {
+                Say 'Checking WSL distributions for SSC (this can start a stopped one)...' DarkGray
+                $missing = @($other | Where-Object { Test-WslSscZsh $_ })
+                foreach ($item in $missing) { $labels[$item] = "Zsh in $item [no SSC Terminal profile yet]" }
+            }
+            $zsh = @($zsh) + @($missing)
+            if (-not $zsh.Count) { return Stop-Ssc "SSC's Zsh is not set up in $(if ($Distribution) { $Distribution } else { 'any WSL distribution' }) that SSC can open from Windows Terminal. Install SSC in WSL with get.ps1$(if ($Distribution) { " -Distribution $Distribution" }) first." }
             $name = Read-TerminalDefaultChoice $zsh $labels
             if (-not $name) { Say 'Nothing was changed.'; return }
+            if ($missing -contains $name) {
+                # Only with the user's yes: the minimal profile, through the
+                # same ownership record as the setup. Nothing in WSL changes.
+                if (-not (Read-YesNo "SSC's Zsh is set up in $name, but SSC has no Windows Terminal profile for it. Add 'SSC - $name' to Windows Terminal?" $false)) { Say 'Nothing was changed.'; return }
+                if ($DryRun) { Say "Would add the Windows Terminal profile 'SSC - $name' and make it the default for new windows and tabs."; return }
+                if (-not (Install-TerminalProfile $name $record)) { return Stop-Ssc "SSC did not add a Windows Terminal profile for $($name): a file it did not write is in its place. Nothing else was changed." }
+                $profiles = @(Get-SscProfileTargets $record)
+            }
         }
         $chosen = @($profiles | Where-Object { $_.Target -ceq $name })[0]
         if (-not $chosen) { return Stop-Ssc 'The selected Terminal identity is no longer available. Nothing was changed.' }
