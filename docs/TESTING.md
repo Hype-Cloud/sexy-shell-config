@@ -291,3 +291,16 @@ from those jobs. See
 
 If something does not work on your computer, please
 [open an issue](https://github.com/Hype-Cloud/sexy-shell-config/issues).
+
+### WSL default-shell bridge retest (#94)
+
+On the exact candidate, from SSC Zsh in each supported initialized WSL distro,
+run `ssc default-shell`, `ssc default-shell pwsh`, and
+`ssc default-shell zsh DISTRIBUTION`. Reopen a Terminal tab and verify the
+actual engine and distro, then test `ssc default-shell restore` and later
+user edits. Linux pwsh must be unnecessary. Check disabled interop and a
+missing or checksum-mismatched local Windows recovery copy: actionable native
+guidance, no download and no settings change. Keep `--login`, WSL's default
+distro and SSC's switch preference separate. CI covers bridge dispatch and
+local-byte refusal in isolation; physical Terminal behavior and independent
+profile discovery are not established by those tests.

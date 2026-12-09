@@ -283,6 +283,22 @@ their usual meaning, and SSC tells you to type `exit` to go back.
   `pwsh` is not in `/etc/shells`; SSC does not edit that file, so use the
   terminal setting for PowerShell.
 
+#### Choosing the Windows Terminal default from WSL
+
+In SSC Zsh under WSL, `ssc default-shell [show|pwsh|zsh [distribution]|restore]`
+uses native Windows interop and the current Windows account's installed,
+checksum-verified recovery installer. It changes the same Terminal setting as
+the native PowerShell command. Linux PowerShell is unnecessary. The action
+makes no automatic downloads and does not load a Windows user profile. With
+interop disabled or no matching local recovery copy, run the command in native
+SSC PowerShell; repair the recovery copy there if needed. `--login` remains a
+separate explicit change to the Linux account's login shell.
+
+This route currently inherits the native installer's eligible-profile list;
+independently installed WSL targets without a verified matching fragment still
+need the discovery work tracked in #94. Choosing a Terminal default does not
+change WSL's default distro or the `ssc shell zsh` preference.
+
 #### SSC commands in PowerShell 7 on Windows
 
 | Command | What it does |

@@ -16,7 +16,7 @@
 
 set -u
 
-usage='Usage: ssc default-shell [pwsh|zsh|restore] [--login]'
+usage='Usage: ssc default-shell [show|pwsh|zsh [distribution]|restore] [--login]'
 data=${XDG_DATA_HOME:-$HOME/.local/share}/ssc
 record=$data/default-shell
 domain=com.apple.Terminal
@@ -225,14 +225,58 @@ restore_login() {
   remember login-original -
 }
 
+# Explicit WSL invocation only: use the current Windows account's existing
+# verified recovery installer. Do not source a profile, download a bootstrap,
+# require Linux pwsh or introduce another Terminal settings writer.
+windows_terminal() {
+  command -v powershell.exe >/dev/null 2>&1 || fail 'Windows interop is unavailable. In native SSC PowerShell run: ssc default-shell [pwsh|zsh [distribution]|restore]. No Windows settings changed.'
+  # Both interpolated values have already passed the closed parser below.
+  windows_code=$(cat <<'POWERSHELL'
+$ErrorActionPreference = 'Stop'
+try {
+    $folder = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Sexy Shell Config'
+    $version = [IO.File]::ReadAllText((Join-Path $folder 'version')).Trim()
+    if ($version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[1-9][0-9]*)?$') { throw 'Invalid Windows SSC version.' }
+    $record = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $folder 'windows.json')))
+    $copy = $null
+    foreach ($key in 'installer', 'installerPrevious', 'installerPending') {
+        if ($record.PSObject.Properties[$key] -and $record.$key -and $record.$key.version -ceq $version) { $copy = $record.$key; break }
+    }
+    if (-not $copy -or $copy.file -notmatch '^get-v[0-9A-Za-z.-]+\.ps1$' -or $copy.sha256 -notmatch '^[0-9a-f]{64}$') { throw 'No matching verified Windows recovery installer.' }
+    $bytes = [IO.File]::ReadAllBytes((Join-Path (Join-Path $folder 'installer') $copy.file))
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $actual = ([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant() } finally { $hash.Dispose() }
+    if ($actual -cne $copy.sha256) { throw 'Windows recovery installer checksum mismatch; nothing was run.' }
+    $options = @{ DefaultShell = $choice }
+    if ($distribution) { $options.Distribution = $distribution }
+    $global:LASTEXITCODE = 0
+    & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($bytes))) @options
+    exit $LASTEXITCODE
+} catch { Write-Error -ErrorRecord $_ -ErrorAction Continue; exit 1 }
+POWERSHELL
+)
+  windows_code="\$choice = '$choice'; \$distribution = '$distribution';""$windows_code"
+  powershell.exe -NoLogo -NoProfile -Command "$windows_code"
+  code=$?
+  if [ "$code" -ne 0 ]; then
+    echo 'Windows default selection did not complete. In native SSC PowerShell run: ssc default-shell [pwsh|zsh [distribution]|restore]. Repair the installed local recovery copy if needed; no automatic download was attempted.' >&2
+  fi
+  return "$code"
+}
+
 login=0
+distribution=
 choice=
 for argument in "$@"; do
   case $argument in
     --login) login=1 ;;
-    pwsh|zsh|restore) [ -z "$choice" ] || { echo "$usage" >&2; exit 2; }; choice=$argument ;;
+    show|pwsh|zsh|restore) [ -z "$choice" ] || { echo "$usage" >&2; exit 2; }; choice=$argument ;;
     -h|--help|help) echo "$usage"; exit 0 ;;
-    *) echo "$usage" >&2; exit 2 ;;
+    *)
+      if [ "$choice" = zsh ] && [ -z "$distribution" ]; then
+        case $argument in ''|*[!A-Za-z0-9._-]*) echo "$usage" >&2; exit 2 ;; esac
+        distribution=$argument
+      else echo "$usage" >&2; exit 2; fi ;;
   esac
 done
 
@@ -241,8 +285,15 @@ if [ -n "${SSC_TEST_SANDBOX:-}" ] && { [ -z "${SSC_DEFAULTS:-}" ] || [ -z "${SSC
   exit 3
 fi
 
+if [ "$login" = 0 ] && [ -n "${WSL_DISTRO_NAME:-}" ]; then
+  [ -n "$choice" ] || choice=show
+  windows_terminal
+  exit $?
+fi
+[ -z "$distribution" ] || { echo "$usage" >&2; exit 2; }
+
 case $choice in
-  '') [ "$login" = 0 ] || { echo "$usage" >&2; exit 2; }; show ;;
+  ''|show) [ "$login" = 0 ] || { echo "$usage" >&2; exit 2; }; show ;;
   restore)
     if [ "$login" = 1 ]; then restore_login; else
       restore_terminal

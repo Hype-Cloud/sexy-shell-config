@@ -1,5 +1,26 @@
 # Development handoff: v1.2.0
 
+## WSL default-shell bridge follow-up
+
+config/default-shell.sh now routes explicit WSL show/pwsh/zsh [distribution]/
+restore to native Windows PowerShell, without Linux pwsh. The fixed payload
+resolves the current Windows account's local state, selects the recovery copy
+matching its installed version, hashes its bytes with .NET and executes those
+same bytes with scoped -DefaultShell options. No profile loading, download,
+elevation or second JSONC editor; --login remains Unix. Missing interop/copy
+or changed bytes fail with native guidance. Closed argument parsing prevents
+shell/PowerShell injection. Four POSIX fake-interop tests and three Windows
+subprocess fixtures were added; CI explicitly includes the latter for 5.1/7.
+POSIX helper tests: 14 pass locally. Windows execution and actual Terminal
+new-tab behavior remain unverified. #94 discovery without fragments, effective
+custom labels and stable WSL registration binding are still incomplete.
+
+The preceding full Python run reached 397 tests with one failure because this
+work changed the documented usage while that run was active. Its old usage
+fixture is updated here; do not report the mixed-tree run as a passing source
+checkpoint. A new complete run is required. No new artifact is verified.
+
+
 ## CI follow-up after 7eec413
 
 Hosted CI 48231413901 passed the complete PowerShell profile, corrected

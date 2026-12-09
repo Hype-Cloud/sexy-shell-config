@@ -65,3 +65,21 @@ flowchart TD
 The font is selected on the machine that runs the terminal app. With WSL or SSH that can be a different machine or OS from the shell. See [Fonts and terminals](../USAGE.md#fonts-and-terminals) for user setup.
 
 See [get.sh](../../get.sh), [get.ps1](../../get.ps1), [install.py](../../install.py), [terminal_setup.py](../../terminal_setup.py), [AppleScript](../../macos/terminal-font.applescript), [terminal tests](../../tests/test_terminal_setup.py) and [Windows tests](../../tests/windows/).
+
+## Explicit Windows default selection from WSL
+
+```mermaid
+flowchart TD
+    WSL["WSL default-shell helper"] --> Verify["Current Windows account: version and local installer digest"]
+    Verify --> Lifecycle["Verified get.ps1 -DefaultShell"]
+    Native["Native PowerShell default-shell"] --> Lifecycle
+    Lifecycle --> Setting["Existing targeted defaultProfile write or restore"]
+```
+
+The WSL helper starts native PowerShell only on explicit invocation. It loads
+no profile, downloads nothing and reuses the installed Windows lifecycle.
+The recovery record is resolved under the native Windows account's application
+data directory; bytes are hashed before the same in-memory bytes execute.
+Missing interop or recovery fails with native guidance. Linux `--login` stays
+on the Unix path. This adds no second settings editor. Independent WSL target
+discovery and the complete registration-identity contract remain #94 work.

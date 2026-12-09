@@ -463,7 +463,7 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(self.zsh("ssc shell zsh").stdout.strip(), "This tab is already in Zsh.")
         self.assertTrue((self.home / ".ssc-default-shell.sh").is_file())
         result = self.zsh("ssc default-shell help")
-        self.assertEqual((result.returncode, result.stdout.strip()), (0, "Usage: ssc default-shell [pwsh|zsh|restore] [--login]"))
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "Usage: ssc default-shell [show|pwsh|zsh [distribution]|restore] [--login]"))
         result = self.zsh("ssc default-shell pwsh")
         self.assertEqual(result.returncode, 3)
         self.assertIn("never change real terminal", result.stderr)

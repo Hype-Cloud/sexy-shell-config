@@ -51,12 +51,15 @@ esac
         path.chmod(0o755)
         return str(path)
 
-    def run_script(self, *args, terminal="Apple_Terminal", code=0):
+    def run_script(self, *args, terminal="Apple_Terminal", code=0, wsl=False):
         login = (self.root / "login").read_text() if (self.root / "login").exists() else self.login
         env = dict(os.environ, HOME=str(self.home), PATH=f"{self.bin}:/usr/bin:/bin",
                    SSC_DEFAULTS=str(self.bin / "defaults"), SSC_CHSH=str(self.bin / "chsh"),
                    SSC_TEST_LOGIN_SHELL=login, SSC_SHELLS=str(self.shells), TERM_PROGRAM=terminal)
         env.pop("XDG_DATA_HOME", None)
+        env.pop("WSL_DISTRO_NAME", None)
+        if wsl:
+            env["WSL_DISTRO_NAME"] = "TestDistro"
         result = subprocess.run(["sh", str(SCRIPT), *args], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return result.stdout + result.stderr
@@ -151,6 +154,44 @@ esac
         self.assertTrue(SCRIPT.read_bytes().isascii())
         if shutil.which("shellcheck"):
             subprocess.run(["shellcheck", "-s", "sh", str(SCRIPT)], check=True)
+
+    def test_wsl_default_uses_verified_native_lifecycle_without_linux_pwsh(self):
+        log = self.root / "windows-command"
+        self.tool("powershell.exe", f'printf \'%s\\n\' "$@" > \'{log}\'')
+        Path(self.pwsh).unlink()
+        for args, choice in [((), "show"), (("pwsh",), "pwsh"), (("zsh", "Debian-Test"), "zsh"), (("restore",), "restore")]:
+            with self.subTest(args=args):
+                self.run_script(*args, wsl=True)
+                script = log.read_text()
+                self.assertIn(f"$choice = '{choice}'", script)
+                self.assertIn("$distribution = 'Debian-Test'" if len(args) == 2 else "$distribution = ''", script)
+                self.assertIn("-NoProfile", script)
+                self.assertIn("$actual -cne $copy.sha256", script)
+                self.assertIn("$record.$key.version -ceq $version", script)
+                self.assertNotIn("Download", script)
+                self.assertNotIn("ExecutionPolicy", script)
+        self.assertIsNone(self.value())
+        self.assertFalse((self.root / "chsh.log").exists())
+
+    def test_wsl_without_interop_has_native_guidance_and_no_apple_or_linux_pwsh_error(self):
+        output = self.run_script("pwsh", wsl=True, code=1)
+        self.assertIn("Windows interop is unavailable", output)
+        self.assertNotIn("Apple Terminal", output)
+        self.assertNotIn("pwsh) is not installed", output)
+        self.assertIsNone(self.value())
+
+    def test_wsl_bridge_propagates_failure_and_rejects_argument_injection(self):
+        log = self.root / "windows-command"
+        self.tool("powershell.exe", f"touch '{log}'; exit 7")
+        output = self.run_script("zsh", "Debian", wsl=True, code=7)
+        self.assertIn("native SSC PowerShell", output)
+        log.unlink()
+        self.run_script("zsh", "Debian'; throw 'bad", wsl=True, code=2)
+        self.assertFalse(log.exists())
+
+    def test_wsl_login_option_remains_an_explicit_unix_operation(self):
+        self.run_script("zsh", "--login", wsl=True)
+        self.assertFalse((self.root / "windows-command").exists())
 
 
 if __name__ == "__main__":
