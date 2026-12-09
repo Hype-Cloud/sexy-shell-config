@@ -278,8 +278,19 @@ Check 'from WSL, default-shell show names SSC''s profile through native Windows'
 }
 $back = Linux 'sh ~/.ssc-default-shell.sh restore'
 Write-Host $back.Text
+$restored = [IO.File]::ReadAllBytes($terminalSettings)
+$expected = (New-Object Text.UTF8Encoding $false).GetBytes($terminalBefore)
+Write-Host "default-shell restore: exit $($back.Code); $($restored.Length) bytes now, $($expected.Length) expected"
+for ($i = 0; $i -lt [Math]::Min($restored.Length, $expected.Length); $i++) {
+    if ($restored[$i] -ne $expected[$i]) {
+        $from = [Math]::Max(0, $i - 24)
+        Write-Host "first difference at byte $i; now: $([Text.Encoding]::UTF8.GetString($restored, $from, [Math]::Min(64, $restored.Length - $from)) -replace "`r", '\r' -replace "`n", '\n')"
+        break
+    }
+}
+Check 'from WSL, default-shell restore exits 0' { $back.Code -eq 0 }
 Check 'from WSL, default-shell restore sets the earlier default back byte for byte' {
-    $back.Code -eq 0 -and [IO.File]::ReadAllText($terminalSettings) -ceq $terminalBefore
+    [Convert]::ToBase64String($restored) -ceq [Convert]::ToBase64String($expected)
 }
 Check 'default-shell left the profile, its record entry and SSC in WSL in place' {
     (Test-Path $fragment) -and @((Get-Content -Raw $record | ConvertFrom-Json).profiles).Count -eq 1 -and
