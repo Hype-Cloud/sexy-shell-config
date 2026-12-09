@@ -33,6 +33,13 @@ Run from ordinary Windows PowerShell 5.1, without changing execution policy:
 .\Start-GetPs1.ps1 -GetPs1 .\get.ps1 -Artifacts . -ExitFile .\ssc-test-exit.txt
 ```
 
+Relative and absolute paths both work, also with spaces, an apostrophe or
+non-English letters in the folder or user name (#108). The helper checks that
+`get.ps1`, `get.sh` and `SHA256SUMS` are in the folder before it starts, and
+puts back `BASH_ENV`, `WSLENV` and `SSC_TEST_ARTIFACTS` afterwards. A folder
+with `$` or a backtick in its path is refused (Bash would expand it), and a
+network path cannot serve WSL: copy the files to a local folder.
+
 The helper serves this checksum-pinned build in place of its unpublished
 release URLs. It does not bypass product verification. Console widening is
 CI-only; a physical terminal keeps its width. If local policy prevents running
@@ -66,10 +73,10 @@ private. Stop on a failure; report it before repeating the entire installation.
 | Restore preservation | Edit a managed Terminal fragment/profile file and unrelated settings, then scoped/full restore; edits remain; unchanged owned items removed; a retained recovery copy stays while more remains to undo | #107, SSC-A02 |
 | Ubuntu and Debian first run | No WSL, reboot, vendor account prompts, automatic continuation, first ordinary terminal in SSC Zsh; repeat the interruption/retry cases in TESTING.md | #93 |
 | Virtualization off / UEFI / refused UAC | Follow TESTING.md's physical-UEFI cases; accepted consent, retained continuation, no firmware setting changed by SSC | #89/#90 |
-| Windows/WSL/Mac overview at 120, 100, 99, 80, 79 and very narrow columns | Full/compact/no-logo selection on every status call; readable system disk/GPU info and spacing; no startup greeting for commands/redirected streams | #109 |
+| Windows/WSL/Mac overview: maximized, half and three-quarter width on 1080p and 4K, very narrow, and short windows | Large logo only at 120 columns and 30 rows or more; otherwise the small logo beside the information, else above it; no logo only when neither fits; chosen again on every `status`; no greeting for commands/redirected streams. Record columns x rows | #109 |
 | Zsh logo background on/off, Ubuntu/Debian/unknown distro | Persisted colored-segment or colored-glyph preference; color off/NO_COLOR wins; user colors/separators preserved; visually inspect both light/dark/custom palettes | #109 |
 | PowerShell tips and prompt | One valid tip; available command/live remapped key only; tips on/off persists independently from Zsh; full colored tips command; NO_COLOR/redirects honored; Ctrl+L stays user/native; reload accumulates no handlers | #110 |
-| Windows Terminal | Short SSC profile names, PowerShell starts at home, stable GUIDs and user edits preserved; `ssc default-shell show/change/restore` offline | #109, #107 |
+| Windows Terminal | Short SSC profile names also for a profile an earlier SSC added (Settings, Name), a name you gave it stays; PowerShell starts at home; stable GUIDs and user edits preserved; `ssc default-shell show/change/restore` offline | #109, #107 |
 | Mac and Ubuntu real devices | Clean install, scoped optional pwsh, restore offline; Mac Touch ID failure/enable/disable and first-prompt timing; historical upgrade with approved versioned build | #48, #63, #72 |
 | Post-restore Windows dependencies | All packages stay installed, no bulk removal command. Verify current network still works; do not uninstall packages or change network bindings to reproduce #111 on the working PC | #111 |
 
@@ -100,21 +107,60 @@ PASS means the specific observed behavior passed, not that the whole issue or re
 | Elevated PowerShell | OPEN: maintainer saw plain admin shell, engine/account/install state not established | #94: confirm PS7 vs 5.1, same account, profile loading and ADMIN indicator |
 | Windows/Linux ARM64 physical, Mac/Ubuntu real device, UEFI/reboot, versioned upgrade, all remaining matrix cases | NOT YET physically verified in this record; native hosted evidence is separate | #72: record hardware limitations, do not waive gates |
 
-### Continue current manual testing
+### Focused retest of this candidate
 
-- [ ] Retry the launcher with **absolute** paths (diagnostic, not a confirmed fix). From the verified extracted artifact folder:
+Fixed since `0d9a338` (CI evidence in HANDOFF.md; none physically verified
+yet). Retest these first, in this order, and record `BUILD.txt` and the
+window's columns x rows where it matters:
 
-```powershell
-$artifactDir = (Get-Location).ProviderPath
-.\Start-GetPs1.ps1 -GetPs1 (Join-Path $artifactDir 'get.ps1') -Artifacts $artifactDir -ExitFile (Join-Path $artifactDir 'ssc-test-exit.txt')
-```
+- [ ] **#108 launcher paths.** Run the helper with relative paths from a
+  folder whose path has a space, an apostrophe and Czech letters (for example
+  `Downloads\SSC zkouška Jiří's build`). Choose Zsh only and Debian: the WSL
+  step prints `SSC test: serving get.sh from the CI build`, no 404.
+- [ ] **#108 one target fails.** With Ubuntu (stable, newer than v0.0.0) and
+  Debian both chosen: Ubuntu refuses the downgrade with its own message,
+  Debian still installs, the summary lists each, the exit code is 1. Ctrl+C
+  during a target stops the whole run. Do not change Ubuntu's version marker.
+- [ ] **#93 restore in WSL.** `ssc restore` (or `-Restore`) in a distribution
+  where SSC set Zsh: it asks `Set /bin/bash back as its login shell? [Y/n]`.
+  Answer n once (Zsh stays, the message explains zsh-newuser-install and
+  `chsh`), then y on a second install/restore. After `chsh` to another shell
+  yourself, restore does not ask and leaves it.
+- [ ] **#94 Zsh target.** In PowerShell 7: `ssc shell zsh --list`, then
+  `ssc shell zsh` (WSL default Ubuntu with SSC: opens Ubuntu), `ssc shell zsh
+  --default Debian` then `ssc shell zsh` (opens Debian), `--reset-default`.
+- [ ] **#94 elevated.** `admin` from SSC's PowerShell 7: the new window shows
+  ADMIN in the prompt. Also start PowerShell 7 with Run as administrator from
+  the Start menu: same account, SSC loads. Windows PowerShell 5.1 as
+  administrator stays plain by design. If an admin window lacks SSC, record
+  `$PSVersionTable.PSVersion`, `whoami` and `$PROFILE.CurrentUserAllHosts`
+  (both windows) without sharing the paths: a different account or 5.1 is the
+  expected cause; anything else is a finding.
+- [ ] **#107 restore of PowerShell.** With `SSC - PowerShell 7` as Terminal's
+  default, `ssc restore` asks which profile new tabs open (1 earlier default,
+  2 PowerShell 7 without SSC); the last lines say PowerShell 7 stays, 5.1 is
+  separate, and how to restore what remains (WSL) offline.
+- [ ] **#109 Terminal names.** On the PC whose PowerShell profile still says
+  `Sexy Shell Config - PowerShell 7` in Settings, Name: run this build; after
+  Terminal reloads, the Name is `SSC - PowerShell 7`, the GUID and your other
+  settings for it are unchanged (a backup is in
+  `%LOCALAPPDATA%\Sexy Shell Config\terminal`). Rename one profile yourself
+  and run again: your name stays.
+- [ ] **#109 right prompt.** PowerShell 7: the time (`HH:mm:ss`, clock icon)
+  on the right of every prompt; after `Start-Sleep 4` also `4s`; after a
+  failing command its exit code. Compare with SSC Zsh side by side.
+- [ ] **#109 overview and colors.** The overview row of the matrix, then
+  restore/cleanup output in PowerShell and Zsh: headings, commands, kept and
+  optional items in the colors of `docs/COLORS.md`, with a blank line between
+  sections; `NO_COLOR=1` gives plain text.
+- [ ] **#110.** A new tab can show `Type pwd to see your full current path`
+  (several tabs, or `tips` to see it listed).
 
-- [ ] For this retry, choose Zsh only and Debian (or all targets only if intentionally checking downgrade refusal in Ubuntu). Record whether the WSL shim serves local get.sh and the archive. Do not modify the stable Ubuntu version marker. Stop if unexpected changes occur.
-- [ ] Continue independent remaining scenarios from the matrix above. Record exact BUILD.txt for every result; do not mix old and new artifacts. Prefer focused retests on the next corrected candidate over re-running scenarios already confirmed on unchanged code.
-- [ ] Check the actual Terminal profile Name after reinstall and verify the elevated shell's version/profile/account. Record actual terminal columns when reporting resize behavior.
-- [ ] Do not repeatedly reproduce known failures, remove optional dependencies on the working PC, or attempt unsafe network/firmware experiments. Keep raw logs and identifying paths private.
-
-Latest maintainer-approved changes live in #93, #94, #107-#111 and #72. The relative-path workaround has not yet been confirmed, and no new candidate is authorized for publication by this record.
+Still not physically verified: no-WSL/reboot provisioning, UEFI, ARM64
+hardware, Mac/Ubuntu real devices, offline/interrupted update and the
+versioned upgrade. Do not repeat known failures, remove optional
+dependencies on the working PC, or attempt network/firmware experiments.
+Keep raw logs and identifying paths private.
 
 ## Ethernet incident boundary
 

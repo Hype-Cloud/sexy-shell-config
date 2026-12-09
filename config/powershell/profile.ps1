@@ -191,8 +191,9 @@ if ((Get-SscTool 'oh-my-posh') -and (Test-Path -LiteralPath $SscTheme)) {
 # Without Oh My Posh (missing, or it did not start), an elevated PowerShell
 # still says so (#94): ADMIN before PowerShell's own prompt, in the error red
 # (docs/COLORS.md), or [ADMIN] without colors. Only while the prompt is
-# PowerShell's built-in one: a prompt of your own stays as it is.
-if ($IsWindows -and (Test-SscElevated)) {
+# PowerShell's built-in one: a prompt of your own stays as it is. Checked
+# here, before Test-SscElevated is defined further down, so asked directly.
+if ($IsWindows -and $(try { ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch { $false })) {
     $SscBuiltInPrompt = (Get-Item -LiteralPath Function:prompt -ErrorAction Ignore) | ForEach-Object { $_.ScriptBlock.ToString() }
     if ("$SscBuiltInPrompt" -match '^\s*"PS \$\(\$executionContext\.SessionState\.Path\.CurrentLocation\)') {
         function global:prompt {

@@ -636,6 +636,8 @@ Describe 'Zsh as login shell of an account SSC set up (#93, simulated WSL)' {
     }
     It 'asks first, naming the earlier shell, and keeps Zsh on no (#93)' {
         Mock Read-YesNo { $false }
+        Mock Invoke-NativeConsole { 0 }
+        Mock Invoke-WslText { @{ Code = 0; Lines = @('shell=/usr/bin/zsh', 'decision=changed /bin/bash /usr/bin/zsh') } }
         Restore-WslLoginShell 'wsl.exe' 'Ubuntu'
         Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter { $Prompt -eq 'Set /bin/bash back as its login shell?' -and $Default }
         Should -Invoke Invoke-NativeConsole -Times 0 -Exactly

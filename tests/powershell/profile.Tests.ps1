@@ -153,7 +153,7 @@ Describe 'Files' {
         # PS marks a PowerShell prompt, in letters, so also without colors (#88).
         $theme.blocks[0].segments[1].template | Should -BeLike '* PS '
         $theme.blocks[0].segments[1].foreground_templates[0] | Should -Match 'SSC_LOGO_MONO'
-        @($theme.blocks[1].segments.type) | Should -Be @('status', 'executiontime')
+        @($theme.blocks[1].segments.type) | Should -Be @('status', 'executiontime', 'time')
         # The logo in its system's color, monochrome with NO_COLOR or logo color off.
         $os = $theme.blocks[0].segments[0]
         foreach ($word in 'SSC_LOGO_MONO', 'ubuntu', 'debian', 'windows') {
