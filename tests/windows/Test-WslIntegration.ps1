@@ -12,6 +12,7 @@
 #      login shell and in a plain wsl session, the first-run file removed,
 #      the backup, the Windows files and records;
 #   3. a second install over the first (an update of the same version);
+#   3a. ssc default-shell natively and through the WSL bridge (#94);
 #   3b. a cancel at get.sh's menu, with a space in TMPDIR (audit SSC-A05):
 #      no Windows question, no temporary file left;
 #   4. restore inside Linux through get.ps1 (get.sh option 2);
@@ -244,6 +245,37 @@ Check 'the record still lists four fonts and one fragment' {
     @($saved.fonts).Count -eq 4 -and @($saved.profiles).Count -eq 1
 }
 Check 'SSC is still installed' { (Linux 'test -f ~/.local/share/ssc/state.json').Code -eq 0 }
+
+# 3a. ssc default-shell (#94) with a settings file shaped like Windows
+# Terminal's (comments included): chosen natively from SSC's verified local
+# copy of get.ps1, then shown and restored from Zsh's script in WSL, which
+# goes through native Windows PowerShell and the same copy, not Linux pwsh.
+$terminalSettings = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json'
+$terminalBefore = "{`r`n    // runner fixture`r`n    `"defaultProfile`": `"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}`",`r`n    `"profiles`": { `"list`": [] }`r`n}`r`n"
+[IO.File]::WriteAllText($terminalSettings, $terminalBefore)
+Write-Host "`n=== Default shell ($Shell)" -ForegroundColor Magenta
+$choose = Invoke-ConsoleSession -FilePath $Shell -ArgumentList @('-NoProfile', '-File', "`"$copy`"", '-DefaultShell', 'zsh', '-Distribution', $Distribution) -Steps @(
+    @{ Expect = 'the default profile for new Windows Terminal windows'; Send = 'y' }
+)
+($choose.Text -split "`n") | Where-Object { $_.Trim() } | ForEach-Object { Write-Host "  | $_" }
+Check 'native default-shell zsh asked once and made SSC''s profile the Terminal default' {
+    $choose.Missing -eq 0 -and [IO.File]::ReadAllText($terminalSettings) -match [regex]::Escape("`"defaultProfile`": `"$guid`"")
+}
+$shown = Linux 'sh ~/.ssc-default-shell.sh show'
+Write-Host $shown.Text
+Check 'from WSL, default-shell show names SSC''s profile through native Windows' {
+    $shown.Code -eq 0 -and $shown.Text -match ([regex]::Escape("New Windows Terminal tabs open 'SSC - $Distribution'"))
+}
+$back = Linux 'sh ~/.ssc-default-shell.sh restore'
+Write-Host $back.Text
+Check 'from WSL, default-shell restore sets the earlier default back byte for byte' {
+    $back.Code -eq 0 -and [IO.File]::ReadAllText($terminalSettings) -ceq $terminalBefore
+}
+Check 'default-shell left the profile, its record entry and SSC in WSL in place' {
+    (Test-Path $fragment) -and @((Get-Content -Raw $record | ConvertFrom-Json).profiles).Count -eq 1 -and
+        -not (Get-Content -Raw $record | ConvertFrom-Json).terminal -and (Linux 'test -f ~/.local/share/ssc/state.json').Code -eq 0
+}
+Remove-Item -LiteralPath $terminalSettings -Force
 
 # 3b. Cancel at get.sh's menu on an installed distribution, with a space in
 # TMPDIR inside Linux (passed through WSLENV): the old state.json must not
