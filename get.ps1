@@ -37,7 +37,9 @@
 # -Restore removes SSC's Windows changes; the programs SSC installed with
 # WinGet stay (INSTALLATION.md says how to check and remove one yourself).
 # -Restore -PowerShell removes only the PowerShell 7 part and keeps what Zsh
-# in WSL uses. Each run keeps a local copy of this release's get.ps1, so
+# in WSL uses. After a full -Restore in an interactive window, SSC offers
+# (No by default, then DELETE NAME typed exactly) to remove a distribution
+# that it installed itself; restoring never needs that. Each run keeps a local copy of this release's get.ps1, so
 # -Restore, ssc restore and ssc default-shell also work without the network.
 # -DefaultShell show|pwsh|zsh|restore shows or sets which of SSC's profiles
 # new Windows Terminal tabs open (ssc default-shell runs it); with zsh,
@@ -182,7 +184,7 @@ param(
     function ConvertFrom-WslList([string[]]$Lines) {
         foreach ($line in @($Lines) | Select-Object -Skip 1) {
             if ($line -match '^\s*(\*?)\s*(\S+)\s+(.+?)\s+(\d)\s*$') {
-                [pscustomobject]@{ Name = $Matches[2]; Default = ($Matches[1] -eq '*'); Version = [int]$Matches[4] }
+                [pscustomobject]@{ Name = $Matches[2]; Default = ($Matches[1] -eq '*'); State = $Matches[3].Trim(); Version = [int]$Matches[4] }
             }
         }
     }
@@ -222,6 +224,116 @@ param(
             if ($properties -and $properties.DistributionName -eq $Name) { return $properties }
         }
         return $null
+    }
+
+    # Every distribution WSL has registered for this account: its
+    # registration GUID (the name of its key) and its exact name.
+    function Get-WslRegistrationIds {
+        foreach ($entry in @(Get-ChildItem -LiteralPath $lxssRoot -ErrorAction SilentlyContinue)) {
+            $properties = Get-ItemProperty -LiteralPath $entry.PSPath -ErrorAction SilentlyContinue
+            if ($properties -and $properties.DistributionName) {
+                [pscustomobject]@{ Guid = "$($entry.PSChildName)"; Name = "$($properties.DistributionName)" }
+            }
+        }
+    }
+
+    # The distributions SSC itself installed with wsl --install (#107): the
+    # exact name and registration GUID of each, noted right after WSL
+    # registered it, and only when that GUID is new and the name was free
+    # before. Kept in a file of its own, so that a restore of SSC's
+    # configuration keeps the evidence; only it makes a distribution one that
+    # SSC may offer to remove. A file that cannot be read throws.
+    function Read-SscCreated {
+        if (-not (Test-Path -LiteralPath $createdPath)) { return @() }
+        $saved = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($createdPath)) -ErrorAction Stop
+        return @(@($saved.distributions) | Where-Object { $_ -and $_.name -and $_.guid } |
+            ForEach-Object { [pscustomobject]@{ name = "$($_.name)"; guid = "$($_.guid)" } })
+    }
+    function Save-SscCreated([object[]]$Entries) {
+        New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
+        if (-not $Entries.Count) { Remove-Item -LiteralPath $createdPath -Force -ErrorAction SilentlyContinue; return }
+        $temp = "$createdPath.new"
+        [IO.File]::WriteAllText($temp, (ConvertTo-Json -InputObject @{ distributions = @($Entries) } -Depth 3), (New-Object Text.UTF8Encoding $false))
+        if (Test-Path -LiteralPath $createdPath) { [IO.File]::Replace($temp, $createdPath, [NullString]::Value) } else { [IO.File]::Move($temp, $createdPath) }
+    }
+    function Add-SscCreated([string]$Name, [string[]]$Before) {
+        $now = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $Name })
+        if ($now.Count -ne 1 -or $Before -contains $now[0].Guid) {
+            Say "SSC could not tell which WSL registration is the new $Name, so it does not note it as installed by SSC; SSC will not offer to remove it." Yellow
+            return
+        }
+        try {
+            $entries = @(Read-SscCreated | Where-Object { $_.name -cne $Name })
+            Save-SscCreated (@($entries) + [pscustomobject]@{ name = $Name; guid = $now[0].Guid })
+        } catch {
+            Say "SSC could not note $Name as installed by SSC ($($_.Exception.Message)); SSC will not offer to remove it." Yellow
+        }
+    }
+    # The entry for NAME while WSL's registration still matches it exactly:
+    # one distribution of exactly that name, with the noted GUID. Anything
+    # else (renamed, replaced, imported again, absent or ambiguous) is $null.
+    function Get-SscCreatedMatch([string]$Name) {
+        try { $entry = @(Read-SscCreated | Where-Object { $_.name -ceq $Name }) } catch { return $null }
+        $now = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $Name })
+        if ($entry.Count -ne 1 -or $now.Count -ne 1) { return $null }
+        if ($now[0].Guid -ne $entry[0].guid) { return $null }
+        return $entry[0]
+    }
+
+    # Optional, after a full -Restore (#107): removes a distribution that SSC
+    # itself installed, with WSL's own commands, only after a question that
+    # defaults to No, an optional wsl --export first, and DELETE NAME typed
+    # exactly. Returns kept, removed or failed. Never run without a person.
+    function Remove-SscDistribution([string]$Wsl, [string]$Name) {
+        $listed = @(Get-WslDistributions $Wsl | Where-Object { $_.Name -ceq $Name })
+        Say ''
+        Say "Remove the Linux distribution $Name too? (optional)" Magenta
+        Say "SSC installed $Name in WSL. Restoring SSC never needs it removed: SSC's Windows changes are already undone." DarkGray
+        Say "Removing it (wsl --unregister) permanently deletes the whole $Name installation: every file, account, program and setting in it, not only SSC. It cannot be undone." Yellow
+        if ($listed.Count -and $listed[0].Default) { Say "$Name is WSL's default distribution; WSL then uses another one as its default, or none." Yellow }
+        if ($listed.Count -and $listed[0].State -eq 'Running') { Say "$Name is running: removing it stops everything that runs in it." Yellow }
+        if (-not (Read-YesNo "Delete $Name and all of its data?" $false)) { Say "$Name stays as it is." ; return 'kept' }
+        if (Read-YesNo "Export $Name to a file first (wsl --export)?" $true) {
+            $suggested = Join-Path ([Environment]::GetFolderPath('UserProfile')) ("$Name-backup-$(Get-Date -Format 'yyyy-MM-dd').tar")
+            $path = "$(Read-Host "Save the export as (Enter for $suggested)")".Trim().Trim('"')
+            if (-not $path) { $path = $suggested }
+            $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
+            $parent = Split-Path -Parent $path
+            if (Test-Path -LiteralPath $path) { Say "$path exists already; SSC does not overwrite it. $Name was not removed." Yellow; return 'failed' }
+            if (-not $parent -or -not (Test-Path -LiteralPath $parent -PathType Container)) { Say "There is no folder $parent. $Name was not removed." Yellow; return 'failed' }
+            Say "Exporting $Name to $path (this can take a while)..." Cyan
+            $code = Invoke-NativeConsole $Wsl @('--export', $Name, $path)
+            $file = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+            if ($code -ne 0 -or -not $file -or $file.Length -le 0) {
+                Say "Error: the export did not finish (exit code $code), so $Name was not removed." Red
+                return 'failed'
+            }
+            Say "Exported $Name to $path ($([math]::Round($file.Length / 1MB)) MB)." Green
+            Say "An export is not a tested backup: wsl --import can bring it back as a new distribution; try that before you rely on it." DarkGray
+        }
+        Say "To delete $Name for good, type DELETE $Name exactly. Anything else keeps it." Yellow
+        Reset-TerminalInputMode
+        $typed = "$(Read-Host 'Confirm')"
+        if ($typed -cne "DELETE $Name") { Say "$Name stays as it is." ; return 'kept' }
+        # Once more, just before: still the very registration SSC installed.
+        # WSL removes by name, so a change in the moment between this check
+        # and wsl --unregister cannot be ruled out.
+        if (-not (Get-SscCreatedMatch $Name)) {
+            Say "$Name is no longer the distribution SSC installed (renamed, replaced or gone), so SSC does not remove it." Yellow
+            return 'failed'
+        }
+        Say "Removing $Name (wsl --unregister)..." Cyan
+        $code = Invoke-NativeConsole $Wsl @('--unregister', $Name)
+        $still = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $Name }).Count -or
+            @(Get-WslDistributions $Wsl | Where-Object { $_.Name -ceq $Name }).Count
+        if ($code -eq 0 -and -not $still) {
+            try { Save-SscCreated @(Read-SscCreated | Where-Object { $_.name -cne $Name }) } catch { }
+            Say "$Name is removed from WSL." Green
+            return 'removed'
+        }
+        if ($still) { Say "Error: $Name is still registered (wsl --unregister exit code $code). SSC does not try again; wsl --list --verbose shows what WSL has." Red }
+        else { Say "WSL no longer lists $Name, but wsl --unregister ended with exit code $code. Check with wsl --list --verbose." Yellow }
+        return 'failed'
     }
 
     # Which system a distribution is, as far as the registry tells without
@@ -620,11 +732,18 @@ param(
 
     # Adapted from Microsoft's Install-NewDistro: installs without opening it
     # and checks that WSL lists it; Ubuntu and Debian instead of Ubuntu only.
+    # SSC notes the new registration as its own (#107) only when no
+    # distribution had that name before.
     function Install-NewDistro([string]$Wsl, [string]$Name) {
+        $before = @(Get-WslRegistrationIds)
+        $free = -not @($before | Where-Object { $_.Name -eq $Name }).Count
         for ($attempt = 1; $attempt -le 3; $attempt++) {
             Say "Installing $Name from Microsoft's WSL catalog..." Cyan
             $code = Invoke-NativeConsole $Wsl @('--install', '--distribution', $Name, '--no-launch')
-            if (@(Get-WslDistributions $Wsl | Where-Object { $_.Name -eq $Name }).Count) { return $true }
+            if (@(Get-WslDistributions $Wsl | Where-Object { $_.Name -eq $Name }).Count) {
+                if ($free) { Add-SscCreated $Name @($before | ForEach-Object { $_.Guid }) }
+                return $true
+            }
             if ($attempt -lt 3) {
                 Say "  The installation did not finish (exit code $code). Trying again in $(5 * $attempt) seconds..." Yellow
                 Start-Sleep -Seconds (5 * $attempt)
@@ -1287,6 +1406,9 @@ param(
         # The programs SSC installed: after the restore, apart from it (#111).
         $notes = @(Get-SscPackageNotes @($record.packages))
         if ($DryRun) {
+            if (-not $powershellOnly -and -not $terminalOnly) {
+                foreach ($name in @(Get-SscRemovableNames)) { Say "Would then ask whether to remove the distribution $name, which SSC installed (No unless you choose otherwise)" }
+            }
             if (-not $powershellOnly -and -not $terminalOnly -and $record.installer) {
                 Say "Would remove SSC's local copy of get.ps1, $(Join-Path (Get-InstallerFolder) $record.installer.file)"
             }
@@ -1324,6 +1446,7 @@ param(
                 Say "SSC in a WSL distribution is separate: to restore it there, run ssc restore in that distribution (it works offline)." DarkGray
             }
             Show-SscPackageNotes $notes
+            if (-not $terminalOnly -and -not $powershellOnly) { Invoke-SscRemovalOffer }
             return
         }
         try { Save-SscRecord $save } catch { Say "SSC could not update $recordPath ($($_.Exception.Message))." Yellow }
@@ -1332,6 +1455,31 @@ param(
         if ($left.terminal) { Say "Windows Terminal's default profile is still SSC's (see above). Close Windows Terminal, then run -Restore again." Yellow }
         Show-SscPackageNotes $notes
         $global:LASTEXITCODE = 1
+    }
+
+    # The distributions that SSC installed and WSL still has exactly as noted.
+    function Get-SscRemovableNames {
+        try { $entries = @(Read-SscCreated) } catch { return @() }
+        foreach ($entry in $entries) { if (Get-SscCreatedMatch $entry.name) { $entry.name } }
+    }
+    # After a full -Restore: one separate offer per distribution SSC
+    # installed (#107), only with a person at the keyboard. Removal is never
+    # part of a restore that runs by itself.
+    function Invoke-SscRemovalOffer {
+        $names = @(Get-SscRemovableNames)
+        if (-not $names.Count) { return }
+        $wsl = Get-WslPath
+        if (-not $wsl) { return }
+        if (-not (Test-InteractiveSession)) {
+            Say "SSC installed $(Join-Done $names) in WSL. They stay; SSC offers to remove them only when -Restore runs in an interactive window." DarkGray
+            return
+        }
+        $failed = $false
+        foreach ($name in $names) {
+            if ((Remove-SscDistribution $wsl $name) -eq 'failed') { $failed = $true }
+        }
+        # wsl.exe's own calls set LASTEXITCODE too: the outcome decides it.
+        $global:LASTEXITCODE = $(if ($failed) { 1 } else { 0 })
     }
 
     # What -Restore says about the programs SSC installed with WinGet (#111).
@@ -2370,6 +2518,8 @@ param(
     }
     $stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
     $recordPath = Join-Path $stateFolder 'windows.json'
+    # The distributions SSC installed (#107), apart from the record.
+    $createdPath = Join-Path $stateFolder 'wsl-created.json'
     # Name: SSC's local copy of this get.ps1 once this run has it (#107).
     $installerCopy = @{ Name = '' }
     # The distribution chosen before the restart (RunOnce has no room for it).

@@ -303,6 +303,42 @@ repair/reinstall options before rerunning SSC; SSC does not force-uninstall
 it. See #111 for the unresolved Ethernet/DHCP incident; causation has not
 been established.
 
+### Removing a distribution SSC installed (optional)
+
+Restoring SSC never removes a Linux distribution. As a separate, optional
+step (#107), a full `-Restore` in an interactive window offers to remove a
+distribution that SSC itself installed with `wsl --install`:
+
+- **Only SSC's own.** When SSC installs a distribution under a name that
+  WSL did not have, it notes that name and WSL's registration GUID for it in
+  `%LOCALAPPDATA%\Sexy Shell Config\wsl-created.json`. Only a distribution
+  that WSL still registers with exactly that name and GUID is offered. One
+  installed before this version, by hand, imported, renamed or installed
+  again under the same name is never offered: manage it with `wsl` yourself.
+- **Permanent.** `wsl --unregister` deletes the whole installation: every
+  file, account, program and setting in it, not only SSC. SSC says whether it
+  is WSL's default distribution (WSL then uses another one, or none) and
+  whether it is running (removing it stops what runs in it).
+- **Asked three times.** First "Delete NAME and all of its data? [y/N]"
+  (Enter keeps it). Then whether to export it first with `wsl --export` to a
+  file you choose (Enter: `NAME-backup-DATE.tar` in your user folder); an
+  existing file is never overwritten, and a failed export stops the removal.
+  An export is not a tested backup: `wsl --import` brings it back as a new
+  distribution. Last, you type `DELETE NAME` exactly; anything else keeps
+  it.
+- **Checked again.** Just before `wsl --unregister NAME`, SSC checks that the
+  registration is still the one it noted, and afterwards that WSL no longer
+  has it. WSL removes by name, so a change made in the moment between that
+  check and the removal cannot be ruled out. A failed or unclear result is
+  reported, never retried, and the note stays.
+- **Never by itself.** `-Restore -PowerShell`, `-DryRun` (it only says it
+  would ask), a window without a person at the keyboard, the automatic
+  continuation after a restart and `ssc restore` never remove a
+  distribution, and installing or updating never offers it.
+
+To remove a distribution yourself: `wsl --export NAME FILE.tar` for a copy,
+then `wsl --unregister NAME`.
+
 ## Review the installer before running it
 
 Download `get.sh` and `SHA256SUMS` from the release, check `get.sh` against

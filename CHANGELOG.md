@@ -116,6 +116,13 @@ never elevated itself, on Windows on x64 and ARM64.
   and how to remove the entry, instead of "was installed, but its command is
   not found".
 
+- After a full `get.ps1 -Restore` in an interactive window, SSC offers to
+  remove a WSL distribution that it installed itself (#107): only one whose
+  WSL registration still matches the name and GUID SSC noted when it
+  installed it, after a question that defaults to No, an optional
+  `wsl --export` to a file you choose and `DELETE NAME` typed exactly.
+  Restoring never needs it; nothing else removes a distribution.
+
 ### Installation (#58)
 
 - The install command ends with an error when the download fails, instead of

@@ -58,6 +58,7 @@ Describe 'ConvertFrom-WslList' {
         $rows.Count | Should -Be 2
         $rows[0].Name | Should -Be 'Ubuntu'; $rows[0].Default | Should -BeTrue; $rows[0].Version | Should -Be 2
         $rows[1].Name | Should -Be 'Debian'; $rows[1].Default | Should -BeFalse; $rows[1].Version | Should -Be 1
+        $rows[0].State | Should -Be 'Running'; $rows[1].State | Should -Be 'Stopped'
     }
 }
 
@@ -439,6 +440,8 @@ Describe 'Install-NewDistro (simulated failures)' {
     BeforeEach {
         Mock Write-Host { }
         Mock Start-Sleep { }
+        Mock Get-WslRegistrationIds { }
+        Mock Add-SscCreated { }
     }
     It 'tries three times and reports a failure' {
         Mock Invoke-NativeConsole { 1 }
@@ -452,6 +455,186 @@ Describe 'Install-NewDistro (simulated failures)' {
         Mock Get-WslDistributions { if ($script:attempt -ge 2) { [pscustomobject]@{ Name = 'Ubuntu'; Default = $true; Version = 2 } } }
         Install-NewDistro 'wsl.exe' 'Ubuntu' | Should -BeTrue
         Should -Invoke Invoke-NativeConsole -Times 2
+    }
+}
+
+# Optional removal of a distribution that SSC installed (#107): provenance
+# noted at wsl --install, an offer only after a full interactive restore, a
+# question that defaults to No, an optional export, DELETE NAME typed exactly
+# and the registration checked again just before wsl --unregister. WSL and
+# its registry are simulated: nothing is exported or removed here.
+Describe 'Removing a distribution that SSC installed (#107, simulated WSL)' {
+    BeforeAll {
+        $script:lxssRoot = 'HKCU:\Software\SSC-Pester\Lxss'
+        $script:stateFolder = Join-Path ([IO.Path]::GetTempPath()) ('ssc-created-' + [guid]::NewGuid().ToString('N'))
+        $script:createdPath = Join-Path $stateFolder 'wsl-created.json'
+        function Add-Registration([string]$Name) {
+            $guid = [guid]::NewGuid().ToString('B')
+            $key = Join-Path $lxssRoot $guid
+            New-Item -Path $key -Force | Out-Null
+            New-ItemProperty -LiteralPath $key -Name DistributionName -Value $Name -PropertyType String | Out-Null
+            return $guid
+        }
+    }
+    BeforeEach {
+        Remove-Item $lxssRoot -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -Path $lxssRoot -Force | Out-Null
+        Remove-Item -LiteralPath $stateFolder -Recurse -Force -ErrorAction SilentlyContinue
+        Mock Write-Host { }
+        Mock Start-Sleep { }
+        Mock Reset-TerminalInputMode { }
+        Mock Get-WslDistributions { foreach ($entry in @(Get-WslRegistrationIds)) { [pscustomobject]@{ Name = $entry.Name; Default = $false; State = 'Stopped'; Version = 2 } } }
+        $script:answers = [Collections.Generic.Queue[string]]::new()
+        Mock Read-Host { if ($script:answers.Count) { $script:answers.Dequeue() } else { throw 'an unexpected question' } }
+        $script:native = [Collections.Generic.List[string]]::new()
+        # wsl --unregister removes the key of that name; --export writes a file.
+        Mock Invoke-NativeConsole {
+            $script:native.Add(($ArgumentList -join '|'))
+            if ($ArgumentList[0] -eq '--unregister') {
+                foreach ($entry in @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $ArgumentList[1] })) { Remove-Item (Join-Path $lxssRoot $entry.Guid) -Recurse -Force }
+                return $script:unregisterCode
+            }
+            if ($ArgumentList[0] -eq '--export') {
+                if ($script:exportCode -eq 0) { Set-Content -LiteralPath $ArgumentList[2] -Value 'tar' }
+                return $script:exportCode
+            }
+            if ($ArgumentList[0] -eq '--install') { $script:installedGuid = Add-Registration $ArgumentList[2]; return 0 }
+            throw "unexpected wsl call: $($ArgumentList -join ' ')"
+        }
+        $script:unregisterCode = 0
+        $script:exportCode = 0
+    }
+    AfterAll {
+        Remove-Item $lxssRoot -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $stateFolder -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'notes a distribution only when wsl --install created it under a free name' {
+        Install-NewDistro 'wsl.exe' 'Debian' | Should -BeTrue
+        $entry = @(Read-SscCreated)
+        $entry.Count | Should -Be 1
+        $entry[0].name | Should -BeExactly 'Debian'
+        $entry[0].guid | Should -Be $script:installedGuid
+        (Get-SscCreatedMatch 'Debian').guid | Should -Be $script:installedGuid
+        # A name that WSL had before: not SSC's, even after an install.
+        [void](Add-Registration 'Ubuntu')
+        Mock Invoke-NativeConsole { 0 }
+        Install-NewDistro 'wsl.exe' 'Ubuntu' | Should -BeTrue
+        @(Read-SscCreated).name | Should -Be @('Debian')
+        Get-SscCreatedMatch 'Ubuntu' | Should -BeNullOrEmpty
+    }
+    It 'trusts only the exact registration it noted' {
+        $guid = Add-Registration 'Debian'
+        Save-SscCreated @([pscustomobject]@{ name = 'Debian'; guid = $guid })
+        (Get-SscCreatedMatch 'Debian').guid | Should -Be $guid
+        Get-SscCreatedMatch 'debian' | Should -BeNullOrEmpty
+        # Removed and installed again by hand: same name, another GUID.
+        Remove-Item (Join-Path $lxssRoot $guid) -Recurse -Force
+        [void](Add-Registration 'Debian')
+        Get-SscCreatedMatch 'Debian' | Should -BeNullOrEmpty
+        # Renamed (the noted GUID now has another name).
+        Remove-Item $lxssRoot -Recurse -Force; New-Item -Path $lxssRoot -Force | Out-Null
+        New-Item -Path (Join-Path $lxssRoot $guid) -Force | Out-Null
+        New-ItemProperty -LiteralPath (Join-Path $lxssRoot $guid) -Name DistributionName -Value 'Mine' | Out-Null
+        Get-SscCreatedMatch 'Debian' | Should -BeNullOrEmpty
+        # A record that cannot be read offers nothing.
+        Set-Content -LiteralPath $createdPath -Value '{ broken'
+        Get-SscCreatedMatch 'Mine' | Should -BeNullOrEmpty
+        @(Get-SscRemovableNames).Count | Should -Be 0
+    }
+    It 'keeps the distribution on No, on Enter, and on anything but DELETE NAME' -TestCases @(
+        @{ Answers = @('') }, @{ Answers = @('n') },
+        @{ Answers = @('y', 'n', 'yes') }, @{ Answers = @('y', 'n', 'delete Debian') },
+        @{ Answers = @('y', 'n', 'DELETE Debian ') }, @{ Answers = @('y', 'n', 'DELETE') }, @{ Answers = @('y', 'n', '') }
+    ) {
+        param($Answers)
+        $guid = Add-Registration 'Debian'
+        Save-SscCreated @([pscustomobject]@{ name = 'Debian'; guid = $guid })
+        foreach ($answer in $Answers) { $script:answers.Enqueue($answer) }
+        Remove-SscDistribution 'wsl.exe' 'Debian' | Should -Be 'kept'
+        $script:native.Count | Should -Be 0
+        (Get-SscCreatedMatch 'Debian').guid | Should -Be $guid
+    }
+    It 'exports first when asked, then removes it with WSL and forgets it' {
+        $guid = Add-Registration 'Debian-Test'
+        $other = Add-Registration 'Debian'
+        Save-SscCreated @([pscustomobject]@{ name = 'Debian-Test'; guid = $guid })
+        New-Item -ItemType Directory -Force -Path $stateFolder | Out-Null
+        $backup = Join-Path $stateFolder "Debian-Test's backup.tar"
+        foreach ($answer in 'y', 'y', $backup, 'DELETE Debian-Test') { $script:answers.Enqueue($answer) }
+        Remove-SscDistribution 'wsl.exe' 'Debian-Test' | Should -Be 'removed'
+        $script:native | Should -Be @("--export|Debian-Test|$backup", '--unregister|Debian-Test')
+        Test-Path -LiteralPath $createdPath | Should -BeFalse
+        # The other distribution of the same family stays.
+        @(Get-WslRegistrationIds).Guid | Should -Be @($other)
+    }
+    It 'removes nothing when the export fails or its file exists already' {
+        $guid = Add-Registration 'Debian'
+        Save-SscCreated @([pscustomobject]@{ name = 'Debian'; guid = $guid })
+        New-Item -ItemType Directory -Force -Path $stateFolder | Out-Null
+        $script:exportCode = 1
+        foreach ($answer in 'y', 'y', (Join-Path $stateFolder 'new.tar')) { $script:answers.Enqueue($answer) }
+        Remove-SscDistribution 'wsl.exe' 'Debian' | Should -Be 'failed'
+        $existing = Join-Path $stateFolder 'old.tar'
+        Set-Content -LiteralPath $existing -Value 'mine'
+        foreach ($answer in 'y', 'y', $existing) { $script:answers.Enqueue($answer) }
+        Remove-SscDistribution 'wsl.exe' 'Debian' | Should -Be 'failed'
+        Get-Content -LiteralPath $existing | Should -Be 'mine'
+        $script:native | Should -Not -Contain '--unregister|Debian'
+        (Get-SscCreatedMatch 'Debian').guid | Should -Be $guid
+    }
+    It 'refuses when the registration changed before the confirmation was checked' {
+        $guid = Add-Registration 'Debian'
+        Save-SscCreated @([pscustomobject]@{ name = 'Debian'; guid = $guid })
+        # Replaced while the question was open.
+        Mock Read-Host {
+            $answer = $script:answers.Dequeue()
+            if ($answer -ceq 'DELETE Debian') {
+                Remove-Item (Join-Path $lxssRoot $guid) -Recurse -Force
+                [void](Add-Registration 'Debian')
+            }
+            $answer
+        }
+        foreach ($answer in 'y', 'n', 'DELETE Debian') { $script:answers.Enqueue($answer) }
+        Remove-SscDistribution 'wsl.exe' 'Debian' | Should -Be 'failed'
+        $script:native.Count | Should -Be 0
+    }
+    It 'reports a failed wsl --unregister and keeps the evidence' {
+        $guid = Add-Registration 'Debian'
+        Save-SscCreated @([pscustomobject]@{ name = 'Debian'; guid = $guid })
+        Mock Invoke-NativeConsole { $script:native.Add(($ArgumentList -join '|')); 5 }
+        foreach ($answer in 'y', 'n', 'DELETE Debian') { $script:answers.Enqueue($answer) }
+        Remove-SscDistribution 'wsl.exe' 'Debian' | Should -Be 'failed'
+        $script:native | Should -Be @('--unregister|Debian')
+        (Get-SscCreatedMatch 'Debian').guid | Should -Be $guid
+    }
+    It 'offers only with a person at the keyboard, and sets the exit code from the outcome' {
+        $guid = Add-Registration 'Debian'
+        Save-SscCreated @([pscustomobject]@{ name = 'Debian'; guid = $guid })
+        Mock Get-WslPath { 'wsl.exe' }
+        Mock Test-InteractiveSession { $false }
+        Invoke-SscRemovalOffer
+        Should -Invoke Read-Host -Times 0
+        Mock Test-InteractiveSession { $true }
+        $script:answers.Enqueue('')
+        $global:LASTEXITCODE = 7
+        Invoke-SscRemovalOffer
+        $LASTEXITCODE | Should -Be 0
+        (Get-SscCreatedMatch 'Debian').guid | Should -Be $guid
+    }
+    It 'is offered after a full -Restore, never after -Restore -PowerShell or a dry run' {
+        Mock Invoke-SscRemovalOffer { }
+        Mock Get-SscPackageNotes { @() }
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        Restore-WindowsSetup 'powershell'
+        Should -Invoke Invoke-SscRemovalOffer -Times 0
+        Restore-WindowsSetup 'terminal'
+        Should -Invoke Invoke-SscRemovalOffer -Times 0
+        $script:DryRun = $true
+        try { Restore-WindowsSetup 'all' } finally { $script:DryRun = $false }
+        Should -Invoke Invoke-SscRemovalOffer -Times 0
+        Restore-WindowsSetup 'all'
+        Should -Invoke Invoke-SscRemovalOffer -Times 1
     }
 }
 
