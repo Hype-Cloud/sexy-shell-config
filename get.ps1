@@ -1752,8 +1752,18 @@ param(
             throw 'The SSC archive does not match its checksum; nothing from it was installed.'
         }
         $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-        & $tar -xzf $archive -C $temp "ssc-$version/fonts/meslo" "ssc-$version/config/powershell" "ssc-$version/wsl" "ssc-$version/get.ps1"
-        if ($LASTEXITCODE -ne 0) { throw "tar.exe could not unpack the SSC archive (exit code $LASTEXITCODE)." }
+        # Run in the temporary folder with relative, ASCII-only arguments
+        # (#108): the folder is under the account's profile, whose name can
+        # hold letters that tar.exe's command line (the ANSI code page) cannot
+        # represent. Windows passes the working directory itself as Unicode.
+        Push-Location -LiteralPath $temp
+        try {
+            & $tar -xzf 'ssc.tar.gz' "ssc-$version/fonts/meslo" "ssc-$version/config/powershell" "ssc-$version/wsl" "ssc-$version/get.ps1"
+            $code = $LASTEXITCODE
+        } finally {
+            Pop-Location
+        }
+        if ($code -ne 0) { throw "tar.exe could not unpack the SSC archive (exit code $code)." }
         $runCache.Archive = Join-Path $temp "ssc-$version"
         return $runCache.Archive
     }
@@ -2406,7 +2416,16 @@ param(
                 $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $(if ($result.Ok) { 0 } else { 1 }); Open = 'PowerShell 7 (pwsh)'; Profile = 'PowerShell 7' }
                 if ($result.Configured) { $ready += [pscustomobject]@{ Name = 'PowerShell 7'; CommandLine = 'pwsh.exe -NoLogo'; File = 'powershell-7.json'; Zsh = $false } }
             } else {
-                $result = Install-WslTarget $wsl $target.Choice
+                # Its own boundary too (#108): an unexpected error in one
+                # distribution is reported as that target's failure, and
+                # the other targets still run. Ctrl+C is not an error here:
+                # it stops PowerShell's pipeline and ends the whole run.
+                try {
+                    $result = Install-WslTarget $wsl $target.Choice
+                } catch {
+                    Say "  $($target.Label): $($_.Exception.Message)" Yellow
+                    $result = [pscustomobject]@{ Ok = $false; Code = 1; Installed = $false; Status = ''; LoginShell = '' }
+                }
                 $open = if ($result.Installed) { $target.Choice.Name } else { '' }
                 $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $result.Code; Open = $open; Profile = $open; Status = $result.Status; LoginShell = $result.LoginShell }
                 if ($result.Installed) { $ready += [pscustomobject]@{ Name = $target.Choice.Name; CommandLine = ''; File = ''; Zsh = $true } }

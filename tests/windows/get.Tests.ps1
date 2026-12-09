@@ -1202,6 +1202,25 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^Done\.' }
         $LASTEXITCODE | Should -Be 7
     }
+    It 'isolates a WSL target that throws: the next distribution still runs and PowerShell stays done (#108)' {
+        Mock Get-WslChoices { @((New-Choice 'Ubuntu'), (New-Choice 'Debian')) }
+        Mock Read-SscSelection { @(1, 2) }
+        Mock Install-WslTarget {
+            $global:SscSteps.Add("wsl:$($Chosen.Name)")
+            if ($Chosen.Name -eq 'Ubuntu') { throw 'simulated failure in Ubuntu' }
+            New-WslResult $true
+        }
+        Invoke-GetMain
+        @($global:SscSteps | Where-Object { $_ -notlike 'fragment:*' }) | Should -Be @('powershell', 'wsl:Ubuntu', 'wsl:Debian')
+        $global:SscSteps | Should -Contain 'fragment:Debian'
+        $global:SscSteps | Should -Not -Contain 'fragment:Ubuntu'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2): simulated failure in Ubuntu' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows): done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2): not finished (see above)' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Debian WSL2): done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Not finished: Zsh (Ubuntu WSL2). Fix what is shown above, then run SSC again.' }
+        $LASTEXITCODE | Should -Be 1
+    }
     It 'keeps the local copy of get.ps1 before it changes anything, and goes on without it (#107)' {
         Mock Save-SscInstallerCopy { $global:SscSteps.Add('installer-copy'); throw 'no network' }
         Mock Read-SscSetupChoice { 'powershell' }
@@ -1261,5 +1280,72 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Read-SscRecord -Times 0
         Should -Invoke Show-WslPlan -Times 1
         Should -Invoke Save-SscInstallerCopy -Times 0
+    }
+}
+
+# The test launcher (tests/windows/Start-GetPs1.ps1) with relative paths in a
+# folder with a space, an apostrophe and Czech letters, while the process
+# directory differs from PowerShell's location (#108): every path reaches
+# get.ps1 and WSL absolute, and the session is left as it was.
+Describe 'Start-GetPs1.ps1 with relative and non-ASCII paths (#108)' {
+    BeforeAll {
+        $script:launcher = Join-Path $PSScriptRoot 'Start-GetPs1.ps1'
+        $script:root = Join-Path ([IO.Path]::GetTempPath()) ('ssc-launcher-' + [guid]::NewGuid().ToString('N'))
+        $script:name = 'SSC zkou' + [char]0x0161 + 'ka Ji' + [char]0x0159 + [char]0x00ED + "'s build"
+        $script:folder = Join-Path $script:root $script:name
+        New-Item -ItemType Directory -Path $script:folder -Force | Out-Null
+        # A stand-in get.ps1: notes what it sees and downloads one v0.0.0 file.
+        Set-Content -LiteralPath (Join-Path $script:folder 'get.ps1') -Encoding ascii -Value @'
+param([string]$Distribution, [switch]$Restore, [switch]$PowerShell, [switch]$WithTools)
+$out = Join-Path $env:SSC_TEST_ARTIFACTS 'seen.txt'
+Invoke-WebRequest -Uri 'https://github.com/Hype-Cloud/sexy-shell-config/releases/download/v0.0.0/get.sh' -OutFile (Join-Path $env:SSC_TEST_ARTIFACTS 'served.sh') -UseBasicParsing
+[IO.File]::WriteAllLines($out, [string[]]@($env:SSC_TEST_ARTIFACTS, $env:BASH_ENV, $env:WSLENV, $Distribution))
+$global:LASTEXITCODE = 0
+'@
+        Set-Content -LiteralPath (Join-Path $script:folder 'get.sh') -Value 'echo test' -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $script:folder 'SHA256SUMS') -Value '' -Encoding ascii
+        $script:other = Join-Path $script:root 'elsewhere'
+        New-Item -ItemType Directory -Path $script:other -Force | Out-Null
+    }
+    AfterAll { Remove-Item -LiteralPath $script:root -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'resolves them against the location, serves the file and restores the session' {
+        $saved = @{ WSLENV = $env:WSLENV; BASH_ENV = $env:BASH_ENV; SSC_TEST_ARTIFACTS = $env:SSC_TEST_ARTIFACTS }
+        $savedDirectory = [Environment]::CurrentDirectory
+        $env:WSLENV = 'MINE/u'; $env:BASH_ENV = 'mine.sh'; Remove-Item Env:SSC_TEST_ARTIFACTS -ErrorAction SilentlyContinue
+        Push-Location -LiteralPath $script:root
+        try {
+            # .NET's process directory is not PowerShell's location.
+            [Environment]::CurrentDirectory = $script:other
+            & $script:launcher -GetPs1 ".\$($script:name)\get.ps1" -Artifacts ".\$($script:name)" -ExitFile '.\exit.txt' -Distribution 'Debian'
+        } finally {
+            Pop-Location
+            [Environment]::CurrentDirectory = $savedDirectory
+        }
+        try {
+            (Get-Content -LiteralPath (Join-Path $script:root 'exit.txt')).Trim() | Should -Be '0'
+            $seen = [IO.File]::ReadAllLines((Join-Path $script:folder 'seen.txt'))
+            $seen[0] | Should -Be $script:folder
+            $seen[1] | Should -Be (Join-Path $script:folder 'ssc-test-env.sh')
+            $seen[2] | Should -Be 'MINE/u:SSC_TEST_ARTIFACTS/p:BASH_ENV/p'
+            $seen[3] | Should -Be 'Debian'
+            Test-Path -LiteralPath $seen[1] -PathType Leaf | Should -BeTrue
+            (Get-Content -LiteralPath (Join-Path $script:folder 'served.sh')).Trim() | Should -Be 'echo test'
+            Test-Path -LiteralPath (Join-Path $script:other 'ssc-test-env.sh') | Should -BeFalse
+            # The session as it was: variables and no Invoke-WebRequest function left.
+            $env:WSLENV | Should -Be 'MINE/u'
+            $env:BASH_ENV | Should -Be 'mine.sh'
+            $env:SSC_TEST_ARTIFACTS | Should -BeNullOrEmpty
+            Get-Command Invoke-WebRequest -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        } finally {
+            foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
+        }
+    }
+    It 'refuses a folder without the build files' {
+        Push-Location -LiteralPath $script:root
+        try {
+            { & $script:launcher -GetPs1 ".\$($script:name)\get.ps1" -Artifacts '.\elsewhere' -ExitFile '.\exit2.txt' } |
+                Should -Throw '*get.ps1 is not in*'
+        } finally { Pop-Location }
     }
 }

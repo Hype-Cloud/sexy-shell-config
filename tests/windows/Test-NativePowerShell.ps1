@@ -22,6 +22,14 @@ if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This test installs software for rea
 Import-Module (Join-Path $PSScriptRoot 'ConsoleDriver.psm1') -Force
 $runner = Join-Path $PSScriptRoot 'Start-GetPs1.ps1'
 $getPs1 = Join-Path $Artifacts 'get.ps1'
+# A temporary folder like that of an account whose name has a space, an
+# apostrophe and Czech letters (#108): get.ps1 unpacks its archive there and
+# WinGet downloads there, in every phase below.
+$unicodeTemp = Join-Path $env:RUNNER_TEMP ('SSC zkou' + [char]0x0161 + 'ka Ji' + [char]0x0159 + [char]0x00ED + "'s temp")
+New-Item -ItemType Directory -Force -Path $unicodeTemp | Out-Null
+$env:TMP = $unicodeTemp
+$env:TEMP = $unicodeTemp
+Write-Host "TEMP and TMP: $unicodeTemp"
 $failures = [Collections.Generic.List[string]]::new()
 
 # get.ps1's own functions, for the same architecture checks it makes.

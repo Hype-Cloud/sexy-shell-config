@@ -28,7 +28,18 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This test installs software for real and runs only on GitHub-hosted CI runners.' }
 Import-Module (Join-Path $PSScriptRoot 'ConsoleDriver.psm1') -Force
 $runner = Join-Path $PSScriptRoot 'Start-GetPs1.ps1'
-$getPs1 = Join-Path $Artifacts 'get.ps1'
+# The files get.ps1 is run from (#108): a copy in a folder whose name has a
+# space, an apostrophe and Czech letters, passed to Start-GetPs1.ps1 as a
+# relative path from powershell.exe and as an absolute one from pwsh. The
+# shim inside WSL must still serve them, or curl gets 404 from GitHub.
+$unicodeName = 'SSC zkou' + [char]0x0161 + 'ka Ji' + [char]0x0159 + [char]0x00ED + "'s build"
+$launchFolder = Join-Path $env:RUNNER_TEMP $unicodeName
+New-Item -ItemType Directory -Force -Path $launchFolder | Out-Null
+Get-ChildItem -LiteralPath $Artifacts -File | Copy-Item -Destination $launchFolder
+Set-Location -LiteralPath $env:RUNNER_TEMP
+$launchArtifacts = if ($Shell -eq 'powershell.exe') { ".\$unicodeName" } else { $launchFolder }
+$getPs1 = Join-Path $launchArtifacts 'get.ps1'
+Write-Host "Start-GetPs1.ps1 gets -Artifacts $launchArtifacts (working directory $env:RUNNER_TEMP)"
 $user = 'tester'
 $password = 'Ssc-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
 # sudo, and sudo-rs (Ubuntu 26.04), ask in different words.
@@ -83,7 +94,7 @@ function Linux([string]$Command) {
 function Run-GetPs1([string]$Phase, [hashtable[]]$Steps, [switch]$Restore) {
     Write-Host "`n=== $Phase ($Shell)" -ForegroundColor Magenta
     $exitFile = Join-Path $env:RUNNER_TEMP "ssc-exit-$([guid]::NewGuid().ToString('N')).txt"
-    $arguments = @('-NoProfile', '-File', "`"$runner`"", '-GetPs1', "`"$getPs1`"", '-Artifacts', "`"$Artifacts`"",
+    $arguments = @('-NoProfile', '-File', "`"$runner`"", '-GetPs1', "`"$getPs1`"", '-Artifacts', "`"$launchArtifacts`"",
         '-ExitFile', "`"$exitFile`"")
     if ($Restore) { $arguments += '-Restore' } else { $arguments += @('-Distribution', $Distribution) }
     if ($Steps.Count) {

@@ -1021,3 +1021,44 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
         Test-Path $recordPath | Should -BeTrue
     }
 }
+
+# The release archive under a temporary folder whose name holds a space, an
+# apostrophe and Czech letters outside the ANSI code page of an English
+# Windows (#108): tar.exe is given only relative, ASCII arguments.
+Describe 'The release archive in a non-ASCII temporary folder (#108)' {
+    BeforeAll {
+        $script:savedTemp = @{ TMP = $env:TMP; TEMP = $env:TEMP }
+        $base = [IO.Path]::GetTempPath()
+        $name = 'SSC zkou' + [char]0x0161 + 'ka Ji' + [char]0x0159 + [char]0x00ED + "'s " + [guid]::NewGuid().ToString('N').Substring(0, 6)
+        $script:unicodeTemp = Join-Path $base $name
+        New-Item -ItemType Directory -Path $script:unicodeTemp -Force | Out-Null
+        # A small archive with the folders Get-SscArchive unpacks, made in an ASCII folder.
+        $stage = Join-Path $base ('ssc-pester-' + [guid]::NewGuid().ToString('N'))
+        foreach ($folder in 'fonts\meslo', 'config\powershell', 'wsl') {
+            New-Item -ItemType Directory -Path (Join-Path $stage "ssc-v9.9.9\$folder") -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $stage "ssc-v9.9.9\$folder\file.txt") -Value $folder -Encoding ascii
+        }
+        Set-Content -LiteralPath (Join-Path $stage 'ssc-v9.9.9\get.ps1') -Value '# get.ps1' -Encoding ascii
+        Push-Location -LiteralPath $stage
+        try { & (Join-Path $env:SystemRoot 'System32\tar.exe') -czf 'source.tar.gz' 'ssc-v9.9.9' } finally { Pop-Location }
+        $script:archiveSource = Join-Path $stage 'source.tar.gz'
+        $script:stage = $stage
+    }
+    AfterAll {
+        $env:TMP = $script:savedTemp.TMP; $env:TEMP = $script:savedTemp.TEMP
+        Remove-Item -LiteralPath $script:unicodeTemp, $script:stage -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    It 'downloads, checks and unpacks it there, and leaves the current location alone' {
+        $env:TMP = $script:unicodeTemp; $env:TEMP = $script:unicodeTemp
+        $script:archiveSha256 = Get-Sha256 $script:archiveSource
+        $script:runCache = @{ Archive = $null; Temp = $null }
+        Mock Invoke-WebRequest { Copy-Item -LiteralPath $script:archiveSource -Destination $OutFile }
+        $before = (Get-Location).Path
+        $folder = Get-SscArchive
+        (Get-Location).Path | Should -Be $before
+        $folder.StartsWith($script:unicodeTemp) | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $folder 'get.ps1') -PathType Leaf | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $folder 'wsl\file.txt') -PathType Leaf | Should -BeTrue
+        Remove-Item -LiteralPath $script:runCache.Temp -Recurse -Force
+    }
+}
