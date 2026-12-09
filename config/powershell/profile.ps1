@@ -182,6 +182,7 @@ if (Get-Module -Name PSReadLine) {
 $SscTheme = Join-Path $PSScriptRoot 'ssc.omp.json'
 if ((Get-SscTool 'oh-my-posh') -and (Test-Path -LiteralPath $SscTheme)) {
     if (Test-SscMonochrome) { $env:SSC_LOGO_MONO = '1' } else { Remove-Item Env:SSC_LOGO_MONO -ErrorAction Ignore }
+    if (Test-Path -LiteralPath (Join-Path $SscData 'logo-background-on')) { $env:SSC_LOGO_BACKGROUND = '1' } else { Remove-Item Env:SSC_LOGO_BACKGROUND -ErrorAction Ignore }
     # In a scope of its own without strict mode: Oh My Posh's init script reads
     # variables it has not set yet when it runs a second time (ssc reload).
     try { & { Set-StrictMode -Off; & (Get-SscTool 'oh-my-posh').Source init pwsh --config $SscTheme | Invoke-Expression } }
@@ -306,12 +307,24 @@ function global:Invoke-SscStatus {
 function global:Invoke-SscLogo {
     # logo color off / on: the prompt's logo in its system's color or monochrome.
     param([string]$What, [string]$Choice)
+    if ($What -eq 'background') {
+        if (-not $Choice) {
+            'Logo background is ' + $(if (Test-Path -LiteralPath (Join-Path $SscData 'logo-background-on')) { 'on.' } else { 'off.' })
+            return
+        }
+        if ($Choice -notin @('on', 'off')) { Write-Error 'Usage: logo background on or logo background off'; return }
+        if (-not (Set-SscMarker 'logo-background-on' ($Choice -eq 'on'))) { return }
+        if ($Choice -eq 'on') { $env:SSC_LOGO_BACKGROUND = '1' } else { Remove-Item Env:SSC_LOGO_BACKGROUND -ErrorAction Ignore }
+        'Saved. Logo background is ' + $Choice + '.'
+        return
+    }
     if ($What -ne 'color' -or $Choice -notin @('on', 'off')) {
-        Write-Error 'Usage: logo color off or logo color on'
+        Write-Error 'Usage: logo color on|off or logo background [on|off]'
         return
     }
     if (-not (Set-SscMarker 'logo-color-off' ($Choice -eq 'off'))) { return }
     if (Test-SscMonochrome) { $env:SSC_LOGO_MONO = '1' } else { Remove-Item Env:SSC_LOGO_MONO -ErrorAction Ignore }
+    if (Test-Path -LiteralPath (Join-Path $SscData 'logo-background-on')) { $env:SSC_LOGO_BACKGROUND = '1' } else { Remove-Item Env:SSC_LOGO_BACKGROUND -ErrorAction Ignore }
     if ($Choice -eq 'on' -and (Test-SscNoColor)) {
         'Saved. The prompt''s logo stays monochrome while NO_COLOR is set.'
     } else {
@@ -352,7 +365,7 @@ $global:SscShortcutText = [ordered]@{
     tips = 'Show the tips'
     reload = 'Load SSC''s settings again in this PowerShell'
     status = 'Show the system overview'
-    logo = 'The prompt logo in color or monochrome: logo color on|off'
+    logo = 'The prompt logo in color or monochrome: logo color on|off; logo background on|off'
     ll = 'List files with details'
     la = 'List all files, hidden ones too'
     l = 'List all files, hidden ones too'
@@ -1426,8 +1439,8 @@ function global:Invoke-SscUpdateCheckAuto {
         if (-not (Test-SscUpdateStale)) { return }
         $failures = Get-SscUpdateFailures
         $latest = Get-SscLatestRelease
-        if ($latest.Tag) {
-            if (-not $latest.Incompatible) { [void](Write-SscUpdateFile 'latest' $latest.Tag) }
+        if ($latest['Tag']) {
+            if (-not $latest['Incompatible']) { [void](Write-SscUpdateFile 'latest' $latest['Tag']) }
             [void](Write-SscUpdateFile 'checked' 0)
         } else {
             [void](Write-SscUpdateFile 'checked' ([Math]::Min($failures + 1, 99)))
@@ -1506,16 +1519,16 @@ function global:Invoke-SscUpdateCommand([string[]]$Arguments) {
         'check/1' {
             $installed = Get-SscInstalledVersion
             $latest = Get-SscLatestRelease
-            if ($latest.Error) {
-                Write-Error "SSC update check: $($latest.Error)"
+            if ($latest['Error']) {
+                Write-Error "SSC update check: $($latest['Error'])"
                 $global:LASTEXITCODE = 1
                 return
             }
             # Saved for the notice like an automatic check; files are replaced
             # whole, so this and a background check at the same time cannot mix.
-            $saved = (Test-SscUpdateFolder -Create) -and ($latest.Incompatible -or (Write-SscUpdateFile 'latest' $latest.Tag)) -and (Write-SscUpdateFile 'checked' 0)
-            $tag = $latest.Tag
-            if ($latest.Incompatible) {
+            $saved = (Test-SscUpdateFolder -Create) -and ($latest['Incompatible'] -or (Write-SscUpdateFile 'latest' $latest['Tag'])) -and (Write-SscUpdateFile 'checked' 0)
+            $tag = $latest['Tag']
+            if ($latest['Incompatible']) {
                 "The latest SSC release, $tag, has no Windows installer (get.ps1), so there is no update for PowerShell on Windows."
             } elseif (-not $installed) {
                 "The latest SSC release is $tag. This installation's version is unknown (installed from a folder, not a release)."
@@ -1645,9 +1658,9 @@ function global:Invoke-SscWindowsUpdate {
         @(Get-SscWslRegistrations | Where-Object { $_.HasUser -and (Test-SscWslZsh $_.Name) } | ForEach-Object { $_.Name })
     }
     $choice = Select-SscUpdateTargets -Arguments $Arguments -Found $found -Interactive (Test-SscTerminal)
-    if ($choice.Error) { Write-Error $choice.Error; $global:LASTEXITCODE = 2; return }
-    if ($choice.Canceled) { 'Canceled. Nothing was changed.'; $global:LASTEXITCODE = 0; return }
-    $targets = @(@($choice.Targets | Where-Object { $_ -ne 'pwsh' }) + @($choice.Targets | Where-Object { $_ -eq 'pwsh' }))
+    if ($choice['Error']) { Write-Error $choice['Error']; $global:LASTEXITCODE = 2; return }
+    if ($choice['Canceled']) { 'Canceled. Nothing was changed.'; $global:LASTEXITCODE = 0; return }
+    $targets = @(@($choice['Targets'] | Where-Object { $_ -ne 'pwsh' }) + @($choice['Targets'] | Where-Object { $_ -eq 'pwsh' }))
     $results = @()
     foreach ($target in $targets) {
         $label = if ($target -eq 'pwsh') { 'PowerShell 7' } else { "Zsh in $($target.Substring(4))" }
@@ -1660,7 +1673,7 @@ function global:Invoke-SscWindowsUpdate {
         foreach ($result in $results) { "  $($result.Label): $(if ($result.Ok) { 'done' } else { 'not finished (see above)' })" }
     }
     if (@($results | Where-Object { $_.Target -eq 'pwsh' -and $_.Ok }).Count) { 'Open a new tab or type ssc reload to load the update.' }
-    if (-not @($choice.Targets | Where-Object { $_ -ne 'pwsh' }).Count) { 'To update Zsh in WSL too: ssc update --all, or ssc update there.' }
+    if (-not @($choice['Targets'] | Where-Object { $_ -ne 'pwsh' }).Count) { 'To update Zsh in WSL too: ssc update --all, or ssc update there.' }
     $global:LASTEXITCODE = $(if (@($results | Where-Object { -not $_.Ok }).Count) { 1 } else { 0 })
 }
 

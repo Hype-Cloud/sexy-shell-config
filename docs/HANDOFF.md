@@ -1,5 +1,44 @@
 # Development handoff: v1.2.0
 
+## Autonomous takeover checkpoint after 6c68d56
+
+The physical baseline remains 375fe0a; later implementation is not physically
+verified. The cancelled 6c68d56 matrices are not green. CI 48222219804 showed
+real strict-mode failures in optional update-result hashtable fields, Unix
+fixtures resolving chmod through an intentionally isolated PATH, and stale
+help/notice fixture expectations. This checkpoint fixes those causes without
+turning strict mode off. Public prerelease preflight now rejects a version
+below a consumed internal prerelease, with regression coverage.
+
+PowerShell logo background is independently selectable with
+`ssc logo background on|off` (no argument reports it); default is a native
+colored glyph on a neutral background. The PS segment stays neutral gray
+independently of logo/color preferences. Existing monochrome and elevation
+indicators remain. The clock stays removed. New Pester coverage requires CI;
+no local pwsh is available and none was installed for testing.
+
+Startup measurement now fails on a timed-out sample instead of silently
+dropping it, reports p95, and defaults to ten runs. Two regression tests
+verify timeout rejection and retention of a slow sample. This is PTY process
+readiness evidence only, not Windows Terminal launch timing or physical WSL
+cold-boot attribution. No performance gain has been measured here.
+
+Validation: full Python run after initial baseline changes: 390 tests,
+35 skips, success (163.970 seconds). Subsequent focused checks: five release
+version tests, two benchmark tests, six semantic-color tests, Bash/Zsh syntax
+and diff whitespace pass. Final full suite and hosted Pester/integration
+must be recorded against the pushed checkpoint before declaring a candidate.
+
+Still unfinished: identity-based Terminal/WSL discovery and WSL default-shell
+bridge; durable resume state; native icons; blank-line UX; durable serialized
+internal-version reservations (the new comparison alone is insufficient);
+final notification/cache and optional removal review, #111 inspection UX,
+and real startup attribution/optimization. No verified versioned artifact
+has been produced by this checkpoint. Keep all corresponding #72 gates open,
+including physical hardware and explicit #111 sign-off. Do not reuse beta
+numbers, publish, merge, or weaken destructive eligibility.
+
+
 Updated 2026-12-09. GitHub is authoritative; Claude's uncommitted local work
 was unavailable. Resume with AGENTS.md, DESIGN_PRINCIPLES.md, DECISIONS.md,
 TESTING.md and every comment on #107-#111/#72.

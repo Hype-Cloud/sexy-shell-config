@@ -34,6 +34,13 @@ class Versions(unittest.TestCase):
         self.assertIsNone(check("v1.2.0", False, TAGS, ARTIFACTS))
         self.assertIn("internal build", check("v1.2.0-beta.3", False, TAGS, ARTIFACTS))
 
+    def test_public_prerelease_is_above_consumed_internal_versions(self):
+        for version in ["v1.2.0-beta.1", "v1.2.0-beta.2", "v1.2.0-beta.3"]:
+            self.assertIsNotNone(check(version, False, [], ARTIFACTS), version)
+        self.assertIsNone(check("v1.2.0-rc.1", False, [], ARTIFACTS))
+        self.assertIsNotNone(check("v1.3.0-beta.99", False, [], ARTIFACTS))
+        self.assertIsNone(check("v1.2.0", False, [], ARTIFACTS))
+
     def test_workflow_uses_the_check(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertIn('python3 tests/release_versions.py "$VERSION" "$INTERNAL"', workflow)

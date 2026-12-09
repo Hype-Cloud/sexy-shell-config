@@ -436,3 +436,10 @@ version, system or architecture information and no curl settings of yours;
 like any web request, it shows GitHub your IP address and that curl made it
 (in PowerShell, .NET; on Windows, a second request asks whether the
 release has `get.ps1`). `ssc update notify off` stops it.
+# PowerShell logo background
+
+In PowerShell, `ssc logo background on` selects a colored logo segment;
+`ssc logo background off` selects a colored glyph on a neutral background
+(the default). `ssc logo background` reports the preference. It persists
+independently of `ssc logo color on|off`; NO_COLOR takes precedence.
+The separate PS label always keeps its neutral gray background.

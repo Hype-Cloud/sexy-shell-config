@@ -48,6 +48,11 @@ def check(version, internal, tags, artifacts):
         if version in built:
             return (f"{version} was an internal build; a release with the "
                     "same version could have other bytes. Use a new number.")
+        if wanted[3] != 2:
+            for previous in built:
+                previous_key = key(previous)
+                if previous_key and previous_key[:3] == wanted[:3] and previous_key >= wanted:
+                    return f"{previous} was an internal build; publish a higher pre-release version."
         return None
     if wanted[3] == 2:
         return (f"An internal build needs a pre-release version "

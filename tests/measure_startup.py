@@ -20,12 +20,13 @@ greeting runs, may be read by it or queued: the first command to run is what
 counts. The terminal answers cursor-position queries, as a real one does.
 Each case prints the median, the slowest sample and every sample in ms. It
 changes only the test HOME's caches and SSC settings, and puts the settings
-back; it fails on nothing.
+back; a timed-out sample fails the measurement rather than biasing the median.
 
     python3 tests/measure_startup.py [--runs N]
 """
 import argparse
 import fcntl
+import math
 import os
 from pathlib import Path
 import pty
@@ -140,8 +141,9 @@ def sample(shell, runs, cold=False, reload=False):
         if cold:
             clear_caches(shell)
         result = once(shell, reload=reload)
-        if result is not None:
-            times.append(result)
+        if result is None:
+            raise RuntimeError(f"{shell}: sample {len(times) + 1}/{runs} did not reach readiness within {TIMEOUT:.0f} s")
+        times.append(result)
     return times
 
 
@@ -196,13 +198,13 @@ def report(name, times):
         print(f"{name:28s} no sample finished within {TIMEOUT:.0f} s")
         return
     samples = " ".join(f"{t:.0f}" for t in times)
-    print(f"{name:28s} median {statistics.median(times):6.0f} ms  slowest {max(times):6.0f} ms  "
+    print(f"{name:28s} median {statistics.median(times):6.0f} ms  p95 {sorted(times)[max(0, math.ceil(.95 * len(times)) - 1)]:6.0f} ms  slowest {max(times):6.0f} ms  "
           f"n={len(times)}  [{samples}]")
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--runs", type=int, default=9)
+    parser.add_argument("--runs", type=int, default=10)
     args = parser.parse_args()
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     pwsh_profile = config / "powershell/Microsoft.PowerShell_profile.ps1"

@@ -38,7 +38,7 @@ BeforeAll {
                 @($Output | ForEach-Object { "printf '%s\n' '" + ($_ -replace "'", "'\''") + "'" })
             $path = Join-Path $Setup.Bin $Name
             Set-Content -LiteralPath $path -Value $lines
-            & chmod +x $path
+            & /bin/chmod +x $path
         }
         return $log
     }
@@ -310,6 +310,26 @@ $SscTestResult.MonoOn = [bool]$env:SSC_LOGO_MONO
     }
 }
 
+Describe 'Logo background preference (#109)' {
+    It 'persists independently of color and keeps the PS segment neutral' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+logo background on | Out-Null
+logo color off | Out-Null
+logo color on | Out-Null
+$SscTestResult.Background = $env:SSC_LOGO_BACKGROUND
+$theme = Get-Content -Raw $SscTheme | ConvertFrom-Json
+$SscTestResult.PS = $theme.blocks[0].segments[1].background
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Background | Should -Be '1'
+        $run.Result.PS | Should -Be '7'
+        Test-Path -LiteralPath (Join-Path $setup.Data 'logo-background-on') | Should -BeTrue
+        $again = Invoke-Profile $setup -After '$SscTestResult.Background = $env:SSC_LOGO_BACKGROUND'
+        $again.Result.Background | Should -Be '1'
+    }
+}
+
 Describe 'ssc commands (#88)' {
     It 'lists in help and tips only what works here' {
         $setup = New-TestSetup
@@ -336,7 +356,7 @@ $SscTestResult.Aliases = @(ssc aliases)
             # Without SSC in WSL: no ssc shell zsh (#94).
             $help | Should -Not -Match 'ssc shell|touch-id'
             $help | Should -Match 'ssc default-shell'
-            $help | Should -Match 'ssc update +Update SSC''s PowerShell 7 setup'
+            $help | Should -Match 'ssc update +Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose'
             $help | Should -Match 'ssc restore +Remove SSC''s PowerShell 7 setup; WSL and Zsh stay'
         } else {
             $help | Should -Match 'ssc default-shell'
@@ -489,12 +509,12 @@ $SscTestResult.Mono = [bool]$env:SSC_LOGO_MONO
         foreach ($marker in $markers) { Set-Content -LiteralPath $marker -Value '' }
         # Windows does not remove a read-only file; Linux and macOS, nothing from a read-only folder.
         if ($IsWindows) { foreach ($marker in $markers) { (Get-Item -LiteralPath $marker).Attributes = 'ReadOnly' } }
-        else { & chmod 555 $setup.Data }
+        else { & /bin/chmod 555 $setup.Data }
         try {
             $run = Invoke-Profile $setup -After $On
         } finally {
             if ($IsWindows) { foreach ($marker in $markers) { (Get-Item -LiteralPath $marker).Attributes = 'Normal' } }
-            else { & chmod 755 $setup.Data }
+            else { & /bin/chmod 755 $setup.Data }
         }
         $because = $run | ConvertTo-Json -Depth 5
         $run.Errors | Should -BeNullOrEmpty -Because $because
@@ -1458,11 +1478,11 @@ function global:Get-SscColumns { 120 }
         $run = Invoke-Profile $setup -After ($Fake + @'
 $SscTestResult.None = @(Show-SscUpdateNotice).Count
 New-Item -ItemType Directory -Force -Path $SscUpdates | Out-Null
-if (-not $IsWindows) { & chmod 700 $SscUpdates }
+if (-not $IsWindows) { & /bin/chmod 700 $SscUpdates }
 Set-Content -LiteralPath (Join-Path $SscUpdates 'latest') -Value 'v1.3.0'
 $SscTestResult.Notice = @(Show-SscUpdateNotice)
 $SscTestResult.Shown = $SscUpdateShown
-function global:Get-SscColumns { 50 }
+function global:Get-SscColumns { 70 }
 $SscTestResult.Narrow = @(Show-SscUpdateNotice)
 function global:Get-SscColumns { 30 }
 $SscTestResult.Narrowest = @(Show-SscUpdateNotice)
@@ -1596,9 +1616,10 @@ $SscTestResult.StartedUnknown = $SscStarted.Count
 function global:Test-SscTerminal { $true }
 function global:Show-SscStartupTip { 'TIP' }
 New-Item -ItemType Directory -Force -Path $SscUpdates | Out-Null
-if (-not $IsWindows) { & chmod 700 $SscUpdates }
+if (-not $IsWindows) { & /bin/chmod 700 $SscUpdates }
 Set-Content -LiteralPath (Join-Path $SscUpdates 'latest') -Value 'v1.3.0'
 Set-Content -LiteralPath (Join-Path $SscUpdates 'checked') -Value '0'
+function global:Get-SscColors { @{ dim = ''; name = ''; tip = ''; reset = '' } }
 $SscTestResult.Startup = @(Show-SscStartup)
 $env:SSH_TTY = '/dev/pts/1'
 $SscTestResult.Ssh = @(Show-SscStartup)
@@ -1639,7 +1660,7 @@ $SscTestResult.Usage = try { ssc update notify maybe; 'no error' } catch { "$_" 
         $setup = New-TestSetup
         $run = Invoke-Profile $setup -After ($Fake + @'
 New-Item -ItemType Directory -Force -Path $SscUpdates | Out-Null
-& chmod 777 $SscUpdates
+& /bin/chmod 777 $SscUpdates
 $SscTestResult.Open = Test-SscUpdateFolder
 Set-Content -LiteralPath (Join-Path $SscUpdates 'latest') -Value 'v1.3.0'
 $SscTestResult.Notice = @(Show-SscUpdateNotice).Count
@@ -1648,7 +1669,7 @@ $SscTestResult.Asked = $SscAsked
 Remove-Item -LiteralPath $SscUpdates -Recurse -Force
 $target = Join-Path $HOME 'elsewhere'
 New-Item -ItemType Directory -Path $target | Out-Null
-& chmod 700 $target
+& /bin/chmod 700 $target
 New-Item -ItemType SymbolicLink -Path $SscUpdates -Target $target | Out-Null
 $SscTestResult.Link = Test-SscUpdateFolder
 Invoke-SscUpdateCheckAuto
@@ -1677,7 +1698,7 @@ function global:Read-Host { $global:SscAnswers[0]; $global:SscAnswers = @($globa
 function Pick([string[]]$Arguments, $Found, [bool]$Interactive, [string[]]$Answers = @()) {
     $global:SscAnswers = $Answers
     $answer = Select-SscUpdateTargets -Arguments $Arguments -Found $Found -Interactive $Interactive 6>$null
-    if ($answer.Error) { "error: $($answer.Error)" } elseif ($answer.Canceled) { 'canceled' } else { $answer.Targets -join ' ' }
+    if ($answer['Error']) { "error: $($answer['Error'])" } elseif ($answer['Canceled']) { 'canceled' } else { $answer['Targets'] -join ' ' }
 }
 $SscTestResult.Script = Pick @() $two $false
 $SscTestResult.ScriptLooked = $global:SscLooked
