@@ -19,6 +19,14 @@ v1.0.0 results below are not evidence that the v1.2.0 hardware gates passed.
 Current automated evidence is in HANDOFF.md and #72. #107/#108 need physical
 retests; #111 also needs incident review and explicit maintainer sign-off.
 
+The Windows integration workflow (`tests/windows/Test-WslIntegration.ps1`,
+`Test-NativePowerShell.ps1`) runs the test launcher from a folder named
+`SSC zkouška Jiří's build`, with a relative path from Windows PowerShell 5.1
+and an absolute one from PowerShell 7, and the native job with `TEMP` in such
+a folder (#108). Pester covers the same names with relative paths, the
+environment the launcher puts back, and one WSL target failing while the next
+runs.
+
 ## macOS on Apple Silicon (primary platform)
 
 **Tested by hand on real Macs**
@@ -135,11 +143,13 @@ Automated:
   off` / `on` kept apart from Zsh's setting, tips for missing tools or keys
   and for names you use left out, your own key bindings shown as bound, the
   footer at 30 to 120 columns, `NO_COLOR`, nothing without a terminal, one
-  handler after `ssc reload`); the overview's layout at 120, 100, 99, 80, 79
-  and 40 columns and without a terminal; the prompt rendered by Oh My Posh
+  handler after `ssc reload`); the overview's layout (full from 120 columns
+  and 30 rows, small logo beside or above, no logo only when neither fits,
+  with a long CPU name) and without a terminal; the prompt rendered by Oh My Posh
   v33.4.2 (rounded start, pointed end, short paths for home, a project
   folder, `C:\Windows\System32`, `C:\`, another drive, Linux paths, a narrow
-  window).
+  window; on the right the exit code, a duration from 3 seconds and the
+  clock).
 - Python: Zsh's layout for each width, for the greeting and `status`, read
   again in the same shell; `tests/startup_check.py` on real terminals at
   120, 90 and 70 columns and after narrowing the window.
@@ -157,9 +167,10 @@ Still to test on a physical Windows PC, in Windows Terminal:
    `pwd` shows the full path each time.
 2. Narrow the window to about 60 and 40 columns: the prompt stays on one
    line and short, and nothing is cut off at the right.
-3. Overview: `status` at about 120, 90 and 70 columns shows the full layout
-   with the large Windows logo, the compact one with a small logo, and the
-   compact lines without a logo; no line wraps. The same in WSL's Zsh
+3. Overview: `status` maximized, at half and three-quarter width and in a
+   short window: the large logo only at 120 columns and 30 rows or more,
+   otherwise the small logo beside the information, else above it, and no
+   logo only when neither fits; no line wraps. Note columns x rows. The same in WSL's Zsh
    (`status` and a new tab). Narrow the window, then `status` again.
 4. Startup tip: a new tab shows the overview, an empty line, one tip and its
    footer, then an empty line and the prompt. `tips off` (no tip in the next

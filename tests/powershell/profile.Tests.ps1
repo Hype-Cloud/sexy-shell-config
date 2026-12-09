@@ -1362,8 +1362,15 @@ $SscTestResult.Plain = Test-SscPlainStart -Arguments @('-NoLogo', '-Command', 'e
 }
 
 Describe 'Prompt theme rendered by Oh My Posh' -Skip:(-not (Get-Command oh-my-posh -ErrorAction Ignore)) {
+    AfterAll { Remove-Item -LiteralPath $LeftTheme -ErrorAction Ignore }
     BeforeAll {
         $script:Theme = Join-Path $Source 'ssc.omp.json'
+        # The left prompt alone: Oh My Posh prints the right one (with its
+        # clock, always there) on the same line for pwsh.
+        $script:LeftTheme = Join-Path ([IO.Path]::GetTempPath()) ('ssc-left-' + [guid]::NewGuid() + '.omp.json')
+        $left = Get-Content -Raw -LiteralPath $Theme | ConvertFrom-Json
+        $left.blocks = @($left.blocks | Where-Object type -ne 'rprompt')
+        Set-Content -LiteralPath $LeftTheme -Value (ConvertTo-Json -InputObject $left -Depth 20) -Encoding utf8
         $script:Glyph = @{ Start = [char]0xE0B6; Join = [char]0xE0B4; End = [char]0xE0B0; Branch = [char]0xE0A0 }
         $script:Elevated = if ($IsWindows) {
             ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -1373,7 +1380,7 @@ Describe 'Prompt theme rendered by Oh My Posh' -Skip:(-not (Get-Command oh-my-po
             $saved = [Console]::OutputEncoding
             [Console]::OutputEncoding = [Text.Encoding]::UTF8
             try {
-                $options = @('print', 'primary', '--config', $Theme, '--shell', 'pwsh', '--pwd', $Folder, '--terminal-width', "$Width")
+                $options = @('print', 'primary', '--config', $LeftTheme, '--shell', 'pwsh', '--pwd', $Folder, '--terminal-width', "$Width")
                 if ($Plain) { $options += '--plain' }
                 (@(& oh-my-posh @options) -join "`n") -replace "$([char]27)\]7777;[^$([char]7)]*$([char]7)", ''
             } finally { [Console]::OutputEncoding = $saved }

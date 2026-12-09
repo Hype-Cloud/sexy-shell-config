@@ -3,8 +3,12 @@ table lists for its platform, so the roles cannot drift apart. The prompt,
 the banner's gradient and other programs' output are the documented
 exceptions."""
 import re
+import sys
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sandbox  # noqa: E402,F401  What tests may change: see tests/sandbox.py.
 
 ROOT = Path(__file__).resolve().parent.parent
 TABLE = ROOT / "docs" / "COLORS.md"
