@@ -15,6 +15,24 @@ source whose CI is green.
 | 270c8e1 | #72: attribution splits the 483 ms 'other profile statements' bucket per statement (scratch copy only). No optimization yet: wait for that output. | Hosted pending |
 | f29b2fe | #109: modern `.wsl` distributions get the icon from WSL's own generated Terminal profile, bound to the registration GUID; else fallback. | 1 new Pester case; hosted pending |
 
+| 881f91d | Windows integration: default-shell natively (console, verified local copy) and via the WSL bridge (show/restore). | Found two issues, below |
+| 805bfce, 649a7f0, 810ed0c, ae6ab5f | #72 diagnostic then optimization: short shortcut names are looked up among loaded commands only (cmdlets are Verb-Noun); the auto-loading preference is set globally for one lookup and restored. | Pending on ae6ab5f/337df1f |
+| 337df1f | #94 defect found by integration: the WSL bridge required the `version` marker, which only the PowerShell 7 part writes; WSL-only setups now use the record's current verified copy. Harness uses the runner's existing single Terminal settings file. | 2 bridge Pester cases; hosted pending |
+
+Startup evidence (hosted windows-2025, n=10, 805bfce): profile load 1413 ms
+median; shortcut registration 838 ms; for the 15 names, lookup with module
+auto-loading 720 ms, loaded commands only 1 ms, PATH/PATHEXT scan 177 ms.
+Earlier 29171ff: load 1870 ms, shortcut step 1088 ms, OMP 243, zoxide 151.
+Behavior boundary for maintainer review: a hyphenless function of an
+installed but unimported module no longer blocks SSC's shortcut (USAGE.md
+documents the remedy). Record the after numbers from the ae6ab5f+ Windows
+PowerShell job before calling the blocker addressed; PATH scan (177 ms) is
+the next candidate.
+
+Hosted status: 805bfce passed every non-macOS CI job, native x64/ARM64
+integration; wsl (Debian, powershell.exe) failed only in the new
+default-shell phase (fixed in 337df1f). macOS jobs stay queued for hours.
+
 Local: full Python suite 405 tests, 34 skips, 2 failures that are this
 container's tools only (ShellCheck 0.9 SC2015 in wsl/first-run.sh; Ubuntu
 fzf too old for the integrations check), as recorded before. Color tests
