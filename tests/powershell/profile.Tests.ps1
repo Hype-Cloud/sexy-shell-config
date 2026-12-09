@@ -260,9 +260,12 @@ $SscTestResult.Left = @(Get-Command -CommandType Function -Name ssc, status, log
         # Installed, not imported: its short function name no longer costs a
         # search of every module at startup; its hyphenated one still wins.
         $modules = Join-Path $setup.Base 'installed'
-        New-Item -ItemType Directory -Path (Join-Path $modules 'SscInstalled') | Out-Null
-        Set-Content -LiteralPath (Join-Path $modules 'SscInstalled/SscInstalled.psd1') -Value "@{ RootModule = 'SscInstalled.psm1'; ModuleVersion = '1.0'; FunctionsToExport = @('docs', 'sexy-shell-config') }"
-        Set-Content -LiteralPath (Join-Path $modules 'SscInstalled/SscInstalled.psm1') -Value "function docs { 'module docs' }; function sexy-shell-config { 'module full name' }"
+        # Two modules: finding the hyphenated name imports its module.
+        foreach ($pair in @(@('SscShort', 'docs'), @('SscLong', 'sexy-shell-config'))) {
+            New-Item -ItemType Directory -Path (Join-Path $modules $pair[0]) | Out-Null
+            Set-Content -LiteralPath (Join-Path $modules "$($pair[0])/$($pair[0]).psd1") -Value "@{ RootModule = '$($pair[0]).psm1'; ModuleVersion = '1.0'; FunctionsToExport = @('$($pair[1])') }"
+            Set-Content -LiteralPath (Join-Path $modules "$($pair[0])/$($pair[0]).psm1") -Value "function $($pair[1]) { 'module' }"
+        }
         $run = Invoke-Profile $setup -Environment @{ SSC_TEST_MODULES = $modules } -Before '$env:PSModulePath += [IO.Path]::PathSeparator + $env:SSC_TEST_MODULES' -After @'
 $SscTestResult.Docs = "$((Get-Item -LiteralPath Function:docs -ErrorAction Ignore).ScriptBlock)"
 $SscTestResult.Full = "$((Get-Item -LiteralPath Function:sexy-shell-config -ErrorAction Ignore).ScriptBlock)"
