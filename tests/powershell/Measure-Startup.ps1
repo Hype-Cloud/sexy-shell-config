@@ -157,3 +157,39 @@ foreach ($label in $labels) {
     $stats = Get-StartupStatistics $values
     '  {0,-48} median {1,6:F0} ms, p95 {2,6:F0} ms, slowest {3,6:F0} ms (n={4})' -f $label, $stats.Median, $stats.P95, $stats.Slowest, $Runs
 }
+
+# Why SSC's shortcut check costs what it does (#72): for each shortcut name,
+# a command lookup with module auto-loading (as the profile does), the same
+# lookup without it, and the PATH scan of Test-SscOnPath, each timed in a
+# new pwsh with this account's own module cache and PATH. Diagnostic only.
+$names = @('ssc', 'tips', 'reload', 'status', 'logo', 'll', 'la', 'l', 'docs', 'o', 'sexy-shell-config', 'ec', 'gp', 'myip', 'admin')
+$check = @'
+$names = $env:SSC_TIME_NAMES -split ','
+$watch = [Diagnostics.Stopwatch]::StartNew()
+foreach ($name in $names) { $null = $ExecutionContext.InvokeCommand.GetCommand($name, 'Alias, Function, Filter, Cmdlet') }
+$auto = $watch.Elapsed.TotalMilliseconds
+$watch.Restart()
+$PSModuleAutoLoadingPreference = 'None'
+foreach ($name in $names) { $null = $ExecutionContext.InvokeCommand.GetCommand($name, 'Alias, Function, Filter, Cmdlet') }
+$PSModuleAutoLoadingPreference = 'All'
+$loaded = $watch.Elapsed.TotalMilliseconds
+$watch.Restart()
+$extensions = @('', '.ps1')
+if ($IsWindows) { $extensions += @($env:PATHEXT -split ';' | Where-Object { $_ }) }
+foreach ($name in $names) {
+    foreach ($folder in ($env:PATH -split [IO.Path]::PathSeparator)) {
+        if (-not $folder) { continue }
+        foreach ($extension in $extensions) { $null = [IO.File]::Exists([IO.Path]::Combine($folder, $name + $extension)) }
+    }
+}
+[string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:F1} {1:F1} {2:F1}', $auto, $loaded, $watch.Elapsed.TotalMilliseconds)
+'@
+$env:SSC_TIME_NAMES = $names -join ','
+$nameSamples = @(foreach ($i in 1..$Runs) { & $pwsh -NoProfile -NonInteractive -Command $check })
+Remove-Item Env:SSC_TIME_NAMES
+'Shortcut name checks, {0} names, new pwsh each (diagnostic):' -f $names.Count
+foreach ($pair in @(@(0, 'lookup with module auto-loading'), @(1, 'lookup of loaded commands only'), @(2, 'PATH and PATHEXT scan'))) {
+    $values = @($nameSamples | ForEach-Object { [double]::Parse((("$_".Trim() -split ' ')[$pair[0]]), [Globalization.CultureInfo]::InvariantCulture) })
+    $stats = Get-StartupStatistics $values
+    '  {0,-34} median {1,6:F0} ms, p95 {2,6:F0} ms (n={3})' -f $pair[1], $stats.Median, $stats.P95, $Runs
+}
