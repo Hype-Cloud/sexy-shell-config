@@ -1,5 +1,27 @@
 # Development handoff: v1.2.0
 
+## Native startup attribution measurement follow-up
+
+Hosted dbdd673 Windows profile Pester: 73 passed, zero failed, three skips.
+Its existing noninteractive component benchmark (10 samples) measured load
+median 1831 ms / p95 1982 ms and process-through-components 2675 / 2969 ms;
+parent baseline 8d99d3b measured 1857 / 2585 ms and 2620 / 3444 ms. This does
+not establish a meaningful improvement/regression or actual Terminal latency.
+Ubuntu x64 load was 1021 / 1088 ms versus 991 / 1103 ms in that run. No safe
+product optimization has yet been justified by phase evidence.
+
+The existing Measure-Startup.ps1 now adds a no-profile process baseline and
+a separate scratch-copy attribution pass (10 samples each), grouping top-level
+statement costs: OMP, zoxide, PSFzf, file listing, PSReadLine, shortcut handling,
+local overrides, definitions and remaining work. Instrumented timings are
+explicitly separate, include timer overhead and are not compared as normal
+startup performance. Canonical profile/user settings remain unchanged. Two
+Pester cases verify preserved variable/function scope and refusal of invalid
+source. Child/pipe waits are bounded. The first sample is labeled first, not
+an asserted OS-cold boot. Hosted execution remains required; physical Terminal
+first visibility/input readiness and cold/warm WSL remain open gates.
+
+
 ## Native WSL cancellation regression diagnosed
 
 796620f native integration exposed a genuine pending-intent UX regression:

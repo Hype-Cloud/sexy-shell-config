@@ -304,3 +304,17 @@ guidance, no download and no settings change. Keep `--login`, WSL's default
 distro and SSC's switch preference separate. CI covers bridge dispatch and
 local-byte refusal in isolation; physical Terminal behavior and independent
 profile discovery are not established by those tests.
+
+### Interpreting PowerShell startup attribution
+
+`pwsh -NoProfile -File tests/powershell/Measure-Startup.ps1 -Runs 10`
+prints a no-profile process floor, unchanged profile/component measurements,
+then a separate instrumented scratch-copy phase pass. A baseline profile can
+be supplied with `-Baseline PATH`. Each process and output-pipe wait is bounded;
+failed or invalid samples fail the run. The first sample is not an OS-cache
+cold-start claim. Phase timings include instrumentation overhead and must not
+be substituted for the normal results or summed into a claimed first prompt.
+The script does not measure Windows Terminal creation, first visible frame,
+actual interactive input readiness, PSReadLine's normal host lifecycle, or WSL
+boot. Those require the existing physical/native terminal retests. Keep exact
+source, runtime versions and hosted versus physical evidence distinct.
