@@ -972,6 +972,32 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
         Test-Path $recordPath | Should -BeFalse
         $LASTEXITCODE | Should -Be 0
     }
+    It '-Restore -PowerShell asks which profile new Terminal tabs open when they opened SSC''s PowerShell 7 (#107)' {
+        $terminal = Get-TerminalFolder
+        New-Item -ItemType Directory $terminal -Force | Out-Null
+        $fragment = Join-Path $terminal 'powershell-7.json'
+        Set-Content $fragment '{ "name": "SSC - PowerShell 7" }'
+        $settings = @(Get-TerminalSettingsCandidates)[0]
+        New-Item -ItemType Directory (Split-Path $settings) -Force | Out-Null
+        $sscGuid = Get-TerminalProfileGuid 'PowerShell 7'
+        [IO.File]::WriteAllText($settings, "{ `"defaultProfile`": `"$sscGuid`", `"profiles`": {} }")
+        $record = Read-SscRecord
+        $record.profiles = @(@{ file = $fragment; sha256 = (Get-Sha256 $fragment) })
+        $record.terminal = @{ settings = $settings; previous = '"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"'; value = "`"$sscGuid`""; backup = 'C:\elsewhere\b.json' }
+        Save-SscRecord $record
+        Mock Read-Host { '2' }
+
+        Restore-WindowsSetup 'powershell'
+        $LASTEXITCODE | Should -Be 0
+        Should -Invoke Read-Host -Times 1 -Exactly
+        [IO.File]::ReadAllText($settings) | Should -Match '"defaultProfile": "\{574e775e-4f2a-5b96-ac1e-a2962a402336\}"'
+        Test-Path $fragment | Should -BeFalse
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'New Windows Terminal tabs open PowerShell 7 without SSC now.' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^PowerShell 7 \(pwsh\) stays installed.*Windows PowerShell 5\.1 \(powershell\.exe\) is a separate program' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'run ssc restore in that distribution' }
+        # The Terminal default is settled: nothing about it stays in the record.
+        if (Test-Path $recordPath) { (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal | Should -BeNullOrEmpty }
+    }
     It 'keeps SSC''s local copy of get.ps1 while something is left to undo, and removes it with the last of SSC (#107)' {
         $copy = Join-Path (Get-InstallerFolder) 'get-v9.9.9.ps1'
         New-Item -ItemType Directory (Split-Path $copy) -Force | Out-Null

@@ -1124,6 +1124,24 @@ param(
             $record.terminal = $null
             $record.profiles = @($record.profiles | Where-Object { [IO.Path]::GetFileName("$($_.file)") -eq 'powershell-7.json' })
         }
+        # -Restore -PowerShell removes SSC's PowerShell 7 profile. While new
+        # Terminal tabs open that profile, they need another one (#107): the
+        # one from before SSC, or Windows Terminal's own PowerShell 7 profile
+        # (its fixed GUID for PowerShell 7), which now starts without SSC.
+        if ($powershellOnly -and $stay.terminal -and "$($stay.terminal.value)" -match [regex]::Escape((Get-TerminalProfileGuid 'PowerShell 7'))) {
+            $entry = $stay.terminal
+            Say "New Windows Terminal tabs open 'SSC - PowerShell 7', which this removes. They open instead:"
+            Say "  1) the default profile from before SSC (Enter)"
+            Say "  2) PowerShell 7 without SSC (Windows Terminal's own PowerShell profile)"
+            $answer = if ($DryRun) { '1' } else { "$(Read-Host 'Your choice [1/2]')".Trim() }
+            while ($answer -notin '', '1', '2') { Say '  Enter 1 or 2.' Yellow; $answer = "$(Read-Host 'Your choice [1/2]')".Trim() }
+            if ($answer -eq '2') {
+                $entry = [pscustomobject]@{ settings = $entry.settings; value = $entry.value; backup = $entry.backup
+                    previous = '"{574e775e-4f2a-5b96-ac1e-a2962a402336}"'; label = 'PowerShell 7 without SSC' }
+            }
+            $record.terminal = $entry
+            $stay.terminal = $null
+        }
         $kept = @()
         # Windows Terminal's default profile first, while SSC's profile is
         # still there: back to the value it had, only while it is still the
@@ -1144,7 +1162,8 @@ param(
                     } else {
                         $text = $read.Text.Substring(0, $token.Index) + "$($entry.previous)" + $read.Text.Substring($token.Index + $token.Length)
                         Write-ProfileText $path $text $read.Encoding $read.Sha256
-                        Say "Windows Terminal's default profile is $($entry.previous) again." Green
+                        if ($entry.PSObject.Properties['label']) { Say "New Windows Terminal tabs open $($entry.label) now." Green }
+                        else { Say "Windows Terminal's default profile is $($entry.previous) again." Green }
                     }
                 } catch {
                     Say "SSC could not set Windows Terminal's default profile back ($($_.Exception.Message)). Its backup: $($entry.backup)" Yellow
@@ -1223,7 +1242,7 @@ param(
         }
         foreach ($item in $kept) { Say "Left: $item changed after SSC added it, so it is yours now." Yellow }
         if ($powershellOnly -and ($stay.profiles.Count -or $stay.fonts.Count -or $stay.terminal -or $pending)) {
-            Say 'Kept for Zsh in WSL (-Restore without -PowerShell removes them): its Windows Terminal profiles, the default profile, the fonts and a pending continuation.' DarkGray
+            Say "Kept for Zsh in WSL: its Windows Terminal profiles, the default profile, the fonts and a pending continuation. To remove them too (also offline): $(Get-SscCommand '-Restore')" DarkGray
         }
         # The programs SSC installed: after the restore, apart from it (#111).
         $notes = @(Get-SscPackageNotes @($record.packages))
@@ -1259,6 +1278,11 @@ param(
             if ($terminalOnly) { }
             elseif ($powershellOnly) { Say "SSC's PowerShell 7 changes on Windows are removed. WSL and your Linux distributions are unchanged." Green }
             else { Say "SSC's Windows changes are removed. WSL and your Linux distributions are unchanged." Green }
+            if (-not $terminalOnly) {
+                # What stays, and how to undo the rest (#107).
+                Say "PowerShell 7 (pwsh) stays installed and now starts without SSC. Windows PowerShell 5.1 (powershell.exe) is a separate program that SSC never changed; both stay." DarkGray
+                Say "SSC in a WSL distribution is separate: to restore it there, run ssc restore in that distribution (it works offline)." DarkGray
+            }
             if ($notes.Count) { Say ''; foreach ($line in $notes) { Say $line } }
             return
         }
