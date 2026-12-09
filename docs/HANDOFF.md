@@ -8,6 +8,11 @@ TESTING.md and every comment on #107-#111/#72.
 integration branch remains `claude/eager-faraday-6pa8sb`, with no PR. The
 maintainer's component branches, including #91, are unchanged.
 
+Candidate for physical testing: `0d9a3388f6587cd3525a1903880fe27d9681ae4d`.
+Later checkpoint commits change documentation only. See
+[TEST_RESULTS_2026-12-09.md](TEST_RESULTS_2026-12-09.md) for the consolidated
+evidence and [TEST_CANDIDATE.md](TEST_CANDIDATE.md) for the test procedure.
+
 ## Current work
 
 | Item | Implementation / remaining gate |
@@ -18,30 +23,42 @@ maintainer's component branches, including #91, are unchanged.
 | #110 | Existing colored/full tips, one filtered startup tip, live keys, independent preference and reload handling retained. Alias-target collisions, unavailable Git and a colliding ssc name now filter relevant tips. No new startup process/network/key override. Physical prompt/timing checks remain. |
 | #111 | Restore leaves every package installed and prints no removal commands. Protected/unknown IDs stay; other tools optional to SSC, not proven unshared. Six version-specific manifests and WinGet dispatch/portable source reviewed; supplied incident evidence summarized in research/windows-cleanup-111.md. No established causal link. Controlled removal reproduction and physical network state unverified; explicit maintainer sign-off required. |
 
-## Verification
+## Verification (final candidate `0d9a338`)
 
-- Original head `9c11d6d`, CI 48183706878: Linux/macOS installer jobs passed;
-  Windows Pester had an overbroad assertion (word WinGet in keep message),
-  profile Pester had missing-property reads under strict mode. Corrected.
-- Local Python baseline and recovery check: 367 tests, 35 skipped, passed.
-  Focused Zsh logo suite: 69 tests, 2 skipped, passed. Full suite before harness fixes: 369 tests, 35 skipped, passed.
-  After both harness fixes: 373 tests, 35 skipped, passed (137.331 s). Skips are platform/tool prerequisites.
-- ShellCheck 0.11.0: get.sh, install.sh, research detection and first-run.sh
-  pass. Zsh syntax and PowerShell ASCII checks pass; workflow YAML parses.
-- Recovery commit `88b24b7`: Windows Pester and every PowerShell profile
-  platform passed. Candidate `a71f91c` CI 48188288749: all Linux, Windows
-  Pester and PowerShell jobs passed; macOS still running at this checkpoint.
-- Local pwsh is unavailable; repository instructions prohibit installing it
-  just for tests. Pester/real Windows/real WSL verification use hosted CI.
-- Existing CI startup measurement on Ubuntu x64 (`88b24b7`, 9 samples):
-  profile load 1024 ms vs 1027 ms baseline; tip 92 ms vs 97 ms baseline.
-  This is a noisy hosted comparison against the preceding recovery commit,
-  not pre-feature or physical-first-prompt evidence.
-- No physical hardware test or controlled package-removal reproduction was
-  performed here. Incident raw archives were unavailable; the reviewed #111
-  comments, manifest/source contents and their limitations are documented.
+- Full local Python: 373 tests, 35 platform/tool skips, passed (137.331 s).
+  Focused Zsh: 69 tests, 2 skips; focused resize acceptance: 4 passed.
+  ShellCheck 0.11.0, Zsh syntax, PowerShell ASCII and workflow YAML passed.
+- CI 48191781457: all 12 jobs passed. Linux Ubuntu 24.04/26.04 and Debian
+  13, x64/ARM64; PowerShell profile on Windows, macOS and Ubuntu x64/ARM64;
+  Windows installer Pester; native macOS Homebrew install/startup/restore.
+- Windows Pester: 276 passed in PowerShell 7 and 276 in 5.1, no skips.
+- Windows integration 48191781422: all 7 jobs passed (build; native x64 and
+  ARM64; Ubuntu/Debian WSL2 from PowerShell 7 and 5.1). Native unpublished
+  profile-to-installer restore worked offline; dependencies stayed installed
+  and no removal commands were printed. WSL first run, second install,
+  cancellation, Linux restore and Windows restore passed.
+- Release artifact-only run 48191781434: all 12 checks and the packaging job
+  passed. Draft-release creation was skipped. No publication.
+- macOS final Python: 373 tests, 4 skips. All startup checks passed, including
+  resize. Approximate startup: shell 142 ms + Fastfetch 48 ms = 190 ms,
+  measured separately as hosted medians, not a physical first prompt.
+- Independent local rebuild of `0d9a338`: 122 archive files, checksum pins,
+  ASCII, archive boundary and byte-identical recovery reconstruction passed.
+  All 7 final artifact files match that rebuild byte for byte; ZIP digest,
+  internal checksums and source SHA verified after download.
+- Local pwsh unavailable: no local Pester or PowerShell mutation checks;
+  instructions prohibit installing it just for tests. No physical test or
+  controlled package-removal reproduction was performed in this workspace.
+- All 11 component branch heads were checked and match the table below;
+  none was changed here. main advanced independently; it was not merged.
 
-Original #110 before/after measurement (CI 48177338303, 9 medians each):
+Superseded evidence: original 9c11d6d CI 48183706878 failed strict-mode
+property reads and an overbroad cleanup-output assertion. Fixed. Intermediate
+macOS runs exposed the one-disk resize-test assumption, and 064fb35's WSL
+runs exposed a stale fixed recovery filename; both harnesses are corrected.
+The final all-green candidate above supersedes those failed matrices.
+
+Original #110 before/after hosted medians (run 48177338303, nine samples):
 
 | Hosted platform | Load before / after | Tip lookup before / selection after |
 | --- | --- | --- |
@@ -51,24 +68,18 @@ Original #110 before/after measurement (CI 48177338303, 9 medians each):
 | macOS ARM64 | 1964 / 1484 ms | 57 / 106 ms |
 
 Before has no startup-tip function: its tip column is negative lookup overhead,
-not a previous feature. Samples are informational and noisy, not a physical
-first-prompt measurement. The scoped filtering changes add no new processes.
-
-macOS follow-up: the install/startup check on `88b24b7` exposed an
-incorrect resize-test assumption (`Disk (` exactly once). The transcript
-shows the second overview is compact with no logo, but the first full
-overview lists multiple mounted volumes. The check now separates the two
-overviews and rejects disk rows/logos only in the resized one; focused cases
-cover multiple initial mounts, a wrong full/logo resize and missing/duplicate
-overviews. This is a test-only fix, not a change to the overview.
-
-The first Debian WSL run at `064fb35` passed provisioning/restore and failed
-only a stale hardcoded get-v0.0.0.ps1 filename in its recovery assertion.
-The harness now follows the recorded digest-qualified filename, validates
-version/hash and retains byte-for-byte comparison, like the native harness.
-A replacement candidate matrix is required for these two test fixes.
+not a former feature. Samples are informational/noisy; physical timing remains
+open. The filtering changes add no startup process or network call.
 
 ## One hardware artifact
+
+Verified artifact: [ssc-test, ID 16232726095](https://github.com/Hype-Cloud/sexy-shell-config/actions/runs/48191781434/artifacts/16232726095), run 48191781434,
+source `0d9a3388f6587cd3525a1903880fe27d9681ae4d`. ZIP SHA-256:
+`f95f7f7da97cb9b501cea2d6dbcbb11db1a1877e19dc6abf1dbf1594afe42b5e`.
+Archive SHA-256:
+`b6c730dfd2e82bc19e4d57ba37ce640d9c91bc02b5287925ddb01d1ba8a556ab`.
+All seven files were downloaded and compared with an independent local
+rebuild; every internal checksum and the exact BUILD.txt source SHA match.
 
 The existing Release workflow produces `ssc-test` from this branch, with
 BUILD.txt (exact commit), SHA256SUMS, both rendered installers, the archive,
@@ -144,13 +155,13 @@ not merged blindly through the integration branch:
 | 0019022 Zsh background preference | #62 |
 | b0896e1 usable stable/native prerequisite | #102 |
 | a71f91c tip collision/availability checks | #103 |
+| 0d9a338 resize and recorded recovery-file acceptance | #62 / #95-#102 tests, no product behavior change |
 | Handoff/decisions/docs | #106 and the relevant component |
 | Integration-only workflow branch triggers | Remove with the temporary branch; do not broaden release authority |
 
 ## Next steps
 
-1. Finish final CI/build/Windows-integration verification and record exact
-   run/artifact IDs and checksums here and in #72. A failed job is not a pass.
+1. Use only the verified artifact below, not the superseded 064fb35 build.
 2. Maintainer uses the single verified artifact and TEST_CANDIDATE.md for
    physical testing. Keep #107/#108/#111 open until their gates are met.
 3. Independent review, private reporting setting, then route candidate commits
