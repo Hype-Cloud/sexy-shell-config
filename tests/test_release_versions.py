@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sandbox  # noqa: E402,F401  What tests may change: see tests/sandbox.py.
-from release_versions import check, key  # noqa: E402
+from release_versions import check, key, check_reservations, plan_build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TAGS = ["refs/tags/v1.0.0\n", "refs/tags/v1.1.0\n", "refs/tags/v1.2.0-beta.2\n"]
@@ -41,10 +41,41 @@ class Versions(unittest.TestCase):
         self.assertIsNotNone(check("v1.3.0-beta.99", False, [], ARTIFACTS))
         self.assertIsNone(check("v1.2.0", False, [], ARTIFACTS))
 
+    def test_reservations_survive_artifact_deletion_and_pin_source(self):
+        source = 'a' * 40
+        ledger = {'v1.2.0-beta.1': source}
+        self.assertIsNone(check_reservations('v1.2.0-beta.1', True, ledger, source))
+        self.assertIsNotNone(check_reservations('v1.2.0-beta.1', True, ledger, 'b' * 40))
+        self.assertIsNotNone(check_reservations('v1.2.0-beta.2', True, ledger, source))
+        self.assertIsNotNone(check_reservations('v1.2.0-beta.1', False, ledger, source))
+        self.assertIsNone(check_reservations('v1.2.0-beta.2', False, ledger, source))
+        self.assertIsNotNone(check_reservations('v1.2.0-beta.1', True, [], source))
+        self.assertIsNotNone(check_reservations('v1.2.0-beta.1', True, {'v1.2.0-beta.1': 'main'}, source))
+        ledger['v1.2.0-beta.3'] = source
+        self.assertIsNotNone(check_reservations('v1.2.0-beta.2', False, ledger, source))
+        self.assertIsNotNone(check_reservations('v1.2.0-beta.1', True, ledger, source))
+
+    def test_reservation_commit_plans_only_its_exact_parent(self):
+        source, head = 'a' * 40, 'b' * 40
+        ledger = {'v1.2.0-beta.1': source}
+        self.assertEqual(plan_build('', '', '', 'branch', head, source, ledger),
+                         {'version': 'v1.2.0-beta.1', 'internal': 'true', 'source': source})
+        self.assertEqual(plan_build('', '', '', 'branch', head, 'c' * 40, ledger)['version'], 'v0.0.0')
+        self.assertEqual(plan_build('v1.2.0', '', '', 'tag', head, source, ledger)['internal'], 'false')
+        for args in [('v1.2.0', 'v1.2.0-beta.1', source), ('', 'v1.2.0-beta.1', head), ('', '', source)]:
+            with self.assertRaises(ValueError):
+                plan_build(*args, 'tag', head, source, ledger)
+        with self.assertRaises(ValueError):
+            plan_build('', '', '', 'branch', head, source, {**ledger, 'v1.2.0-beta.2': source})
+
     def test_workflow_uses_the_check(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertIn('python3 tests/release_versions.py "$VERSION" "$INTERNAL"', workflow)
         self.assertIn("name: ssc-internal-${{ env.VERSION }}", workflow)
+        self.assertIn('group: ssc-release-versions', workflow)
+        self.assertIn('cancel-in-progress: false', workflow)
+        self.assertIn('reservations.json "$(git rev-parse HEAD)"', workflow)
+        self.assertIn('SOURCE_INPUT: ${{ inputs.internal_source }}', workflow)
         # No tag, draft or release for an internal build.
         self.assertIn("if: env.INTERNAL != 'true' && (github.ref_type == 'tag'", workflow)
         # Inputs reach the shell only through the environment, never pasted

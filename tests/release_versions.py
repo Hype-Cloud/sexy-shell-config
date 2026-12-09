@@ -15,6 +15,9 @@ workflow artifacts, one per line. Exits 1 with the reason when:
 - a release reuses the version of an internal build, whose bytes may differ.
 """
 
+import json
+import os
+import subprocess
 import re
 import sys
 
@@ -73,21 +76,79 @@ def check(version, internal, tags, artifacts):
     return None
 
 
+def check_reservations(version, internal, ledger, source):
+    """Permanent version-to-source bindings survive artifact expiry/deletion."""
+    if not isinstance(ledger, dict):
+        return 'Internal version reservations must be an object.'
+    for tag, sha in ledger.items():
+        parsed = key(tag)
+        if parsed is None or parsed[3] == 2 or not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha):
+            return 'Invalid internal version reservation.'
+    if internal and (not re.fullmatch(r'[0-9a-f]{40}', source) or ledger.get(version) != source):
+        return 'Internal version must be reserved for this exact source commit.'
+    consumed = [INTERNAL_PREFIX + tag for tag in ledger if not (internal and tag == version)]
+    return check(version, internal, [], consumed)
+
+
+def plan_build(tag, version, source, ref_type, head, parent, ledger):
+    """A reservation-only commit may automatically build its pinned parent."""
+    if tag and (version or source):
+        raise ValueError('Choose a release tag or an internal build, not both.')
+    if not tag and not version and ref_type == 'branch':
+        matches = [v for v, sha in ledger.items() if sha == parent]
+        if len(matches) > 1:
+            raise ValueError('Reserve only one version per source commit.')
+        if matches:
+            version, source = matches[0], parent
+    if version:
+        reason = check_reservations(version, True, ledger, source)
+        if reason:
+            raise ValueError(reason)
+        return {'version': version, 'internal': 'true', 'source': source}
+    if source:
+        raise ValueError('internal_source needs internal_version.')
+    if tag and key(tag) is None:
+        raise ValueError('Invalid release tag.')
+    return {'version': tag or 'v0.0.0', 'internal': 'false', 'source': 'refs/tags/' + tag if tag else head}
+
+
+def write_plan():
+    with open('.github/internal-versions.json', encoding='utf-8') as stream:
+        ledger = json.load(stream)
+    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+    parent = subprocess.check_output(['git', 'rev-parse', 'HEAD^'], text=True).strip()
+    tag = os.environ.get('TAG_INPUT', '')
+    if os.environ.get('GITHUB_REF_TYPE') == 'tag':
+        tag = os.environ['GITHUB_REF_NAME']
+    result = plan_build(tag, os.environ.get('INTERNAL_INPUT', ''), os.environ.get('SOURCE_INPUT', ''),
+                        os.environ['GITHUB_REF_TYPE'], head, parent, ledger)
+    with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+        for name, value in result.items():
+            stream.write(f'{name}={value}\n')
+
+
 def main(argv):
-    if len(argv) != 5:
-        print(__doc__.strip(), file=sys.stderr)
+    if argv[1:] == ['plan']:
+        write_plan()
+        return 0
+    if len(argv) != 7:
+        print('Usage: release_versions.py VERSION INTERNAL TAGS ARTIFACTS LEDGER SOURCE', file=sys.stderr)
         return 2
-    version, internal, tags_path, artifacts_path = argv[1:]
-    with open(tags_path, encoding="utf-8") as tags, \
-            open(artifacts_path, encoding="utf-8") as artifacts:
-        reason = check(version, internal == "true", tags.readlines(),
-                       artifacts.readlines())
+    version, internal, tags_path, artifacts_path, ledger_path, source = argv[1:]
+    try:
+        with open(ledger_path, encoding='utf-8') as stream:
+            ledger = json.load(stream)
+        reason = check_reservations(version, internal == 'true', ledger, source)
+        with open(tags_path, encoding='utf-8') as tags, open(artifacts_path, encoding='utf-8') as artifacts:
+            reason = reason or check(version, internal == 'true', tags.readlines(), artifacts.readlines())
+    except (OSError, ValueError) as error:
+        reason = f'Cannot verify version reservations: {error}'
     if reason:
         print(reason, file=sys.stderr)
         return 1
-    print(f"{version}: OK")
+    print(f'{version}: OK')
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     sys.exit(main(sys.argv))

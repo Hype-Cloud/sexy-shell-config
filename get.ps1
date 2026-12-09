@@ -947,6 +947,13 @@ param(
             if ($current -ne $sha -and $current -ne $entry.sha256) { return $null }
         }
         if ($entry) { $entry.sha256 = $sha } else { $Record.profiles += @{ file = $path; sha256 = $sha } }
+        # Identity belongs to the ownership record, not the mutable label.
+        $identity = @((ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($bytes))).profiles)[0]
+        if (-not $entry) { $entry = @($Record.profiles | Where-Object { $_.file -eq $path })[0] }
+        foreach ($pair in @(@('target', $Name), @('guid', "$($identity.guid)"), @('commandline', "$($identity.commandline)"))) {
+            if ($entry -is [Collections.IDictionary]) { $entry[$pair[0]] = $pair[1] }
+            else { $entry | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] -Force }
+        }
         Save-SscRecord $Record
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
         Write-SscFile $path $bytes
@@ -1531,11 +1538,21 @@ param(
     # NAME', from an SSC before v1.2.0 that has not updated the file yet).
     function Get-SscProfileNames($Record) {
         return @(foreach ($entry in @($Record.profiles)) {
-            try { $item = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$($entry.file)")) -ErrorAction Stop).profiles)[0] } catch { continue }
-            $name = "$($item.name)"
-            foreach ($prefix in @('SSC - ', 'Sexy Shell Config - ')) {
-                if ($name.StartsWith($prefix, [StringComparison]::Ordinal) -and $name.Length -gt $prefix.Length) { $name.Substring($prefix.Length); break }
-            }
+            try {
+                $item = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$($entry.file)")) -ErrorAction Stop).profiles)[0]
+                $target = if ($entry -is [Collections.IDictionary]) { $entry['target'] } elseif ($entry.PSObject.Properties['target']) { $entry.target } else { '' }
+                if ($target) {
+                    if ($item.guid -ne (Get-TerminalProfileGuid $target) -or $item.guid -ne $entry.guid -or $item.commandline -cne $entry.commandline) { continue }
+                    $target
+                } else {
+                    # Legacy records: only an unchanged owned fragment and a
+                    # unique known GUID qualify. A label never grants ownership.
+                    if ((Get-Sha256 $entry.file) -ne $entry.sha256) { continue }
+                    $registered = @('PowerShell 7') + @(Get-WslRegistrationIds | ForEach-Object { $_.Name })
+                    $matches = @($registered | Where-Object { (Get-TerminalProfileGuid $_) -eq $item.guid })
+                    if ($matches.Count -eq 1) { $matches[0] }
+                }
+            } catch { continue }
         })
     }
 

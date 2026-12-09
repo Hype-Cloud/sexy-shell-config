@@ -440,3 +440,25 @@ newer APM.
 `variant/clt-bootstrap` keeps the earlier bootstrap that installed Apple's
 Command Line Tools before Homebrew. It is a fallback and is not part of the
 current release.
+
+
+### Durable internal build reservations (#108)
+
+Internal versions are permanently bound to exact source commits in
+`.github/internal-versions.json`. Never remove or change a consumed entry,
+including after an artifact expires or a build fails. No tag or release is
+created. Reserve only one version per source commit; use a new version and
+source for different bytes. The release workflow serializes builds and checks
+both the durable ledger and existing tags/artifacts. Public prereleases must
+be higher than consumed internal versions.
+
+After a tested source commit is pushed, a separate reservation-only commit
+may append `"v1.2.0-beta.N": "FULL_SOURCE_SHA"` for its immediate parent.
+That push plans an artifact-only build of the exact parent, running the
+existing checks against that same source. Other pushes remain v0.0.0 tests.
+Alternatively dispatch Release with both `internal_version` and the matching
+full `internal_source`; never use the `tag` input for this. A retry may only
+rebuild the same pinned source, never assign different bytes to that version.
+Check the Actions source SHA, BUILD.txt, all checksums and skipped draft-release
+step after downloading. The reservation commit is workflow metadata, not the
+candidate's source commit. An empty ledger reserves nothing.

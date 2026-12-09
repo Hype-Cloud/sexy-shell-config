@@ -12,3 +12,6 @@ CLAUDE.md export-ignore
 # rolling handoff (ssc-handoff skill) and the research notes and harnesses.
 docs/HANDOFF.md export-ignore
 research export-ignore
+
+# Durable developer-build reservations are not runtime configuration.
+.github/internal-versions.json export-ignore

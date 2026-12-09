@@ -204,7 +204,7 @@ jobs:
               unset ZDOTDIR
               printf '# original\n' > "$HOME/.zshrc"
               ./install.sh install --yes --powershell > "$RUNNER_TEMP/install.log" 2>&1 || { tail -20 "$RUNNER_TEMP/install.log"; exit 1; }
-              python3 "$GITHUB_WORKSPACE/tests/measure_startup.py" --runs 9
+              python3 "$GITHUB_WORKSPACE/tests/measure_startup.py" --runs 10
             )
             rm -rf -- "$test_home"
           }

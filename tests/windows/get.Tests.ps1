@@ -1056,6 +1056,18 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         @($saved.profiles).Count | Should -Be 2
         foreach ($entry in $saved.profiles) { Test-Path -LiteralPath $entry.file | Should -BeTrue }
     }
+    It 'discovers a recorded identity after arbitrary label edits but refuses a changed launch target' {
+        $record = Read-SscRecord
+        $file = Install-TerminalProfile 'Debian' $record
+        $profile = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file))
+        $profile.profiles[0].name = 'My freely chosen label'
+        [IO.File]::WriteAllText($file, (ConvertTo-Json $profile -Depth 5))
+        Get-SscProfileNames (Read-SscRecord) | Should -Be @('Debian')
+        $profile.profiles[0].commandline = 'cmd.exe'
+        [IO.File]::WriteAllText($file, (ConvertTo-Json $profile -Depth 5))
+        @(Get-SscProfileNames (Read-SscRecord)).Count | Should -Be 0
+    }
+
     It 'ssc default-shell zsh without SSC in WSL changes nothing' {
         $script:Distribution = ''
         $record = Read-SscRecord

@@ -18,27 +18,53 @@ on:
         description: Internal build only (artifact, no tag or release), vX.Y.Z-beta.N or -rc.N, above every earlier one
         type: string
         default: ''
+      internal_source:
+        description: Exact full source SHA reserved for internal_version; empty for other builds
+        type: string
+        default: ''
+
+concurrency:
+  group: ssc-release-versions
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      internal: ${{ steps.plan.outputs.internal }}
+      source: ${{ steps.plan.outputs.source }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: plan
+        env:
+          TAG_INPUT: ${{ inputs.tag }}
+          INTERNAL_INPUT: ${{ inputs.internal_version }}
+          SOURCE_INPUT: ${{ inputs.internal_source }}
+        run: python3 tests/release_versions.py plan
   checks:
+    needs: plan
     uses: ./.github/workflows/ci.yml
     with:
-      ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+      ref: ${{ needs.plan.outputs.source }}
   release:
-    needs: checks
+    needs: [plan, checks]
     runs-on: macos-15
     permissions:
       contents: write
       # To check internal build versions against earlier artifacts (#108).
       actions: read
     env:
-      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || inputs.internal_version || 'v0.0.0' }}
-      INTERNAL: ${{ github.ref_type != 'tag' && !inputs.tag && inputs.internal_version != '' }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      INTERNAL: ${{ needs.plan.outputs.internal }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+          ref: ${{ needs.plan.outputs.source }}
           persist-credentials: false
       - name: Check the version against tags and internal builds (#108)
         if: env.VERSION != 'v0.0.0'
@@ -47,6 +73,7 @@ jobs:
           REPO: ${{ github.repository }}
           TAG_INPUT: ${{ inputs.tag }}
           INTERNAL_INPUT: ${{ inputs.internal_version }}
+          SOURCE_INPUT: ${{ needs.plan.outputs.source }}
         shell: bash
         run: |
           # A version names one set of bytes: an internal build never reuses a
@@ -57,6 +84,14 @@ jobs:
           if [ -n "$TAG_INPUT" ] && [ -n "$INTERNAL_INPUT" ]; then
             echo 'Give a tag or an internal version, not both.' >&2; exit 1
           fi
+          if [ "$INTERNAL" = true ]; then
+            [[ "$SOURCE_INPUT" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            test "$(git rev-parse HEAD)" = "$SOURCE_INPUT"
+          fi
+          # Read durable reservations from the workflow's immutable execution
+          # revision, separately from the exact reserved source being built.
+          gh api "repos/$REPO/contents/.github/internal-versions.json?ref=$GITHUB_SHA" \
+            -H 'Accept: application/vnd.github.raw+json' > reservations.json
           gh api "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref' > tags.txt
           : > artifacts.txt
           page=1
@@ -67,8 +102,8 @@ jobs:
             page=$((page + 1))
           done
           [ "$page" -le 200 ] || { echo 'Too many artifacts to check.' >&2; exit 1; }
-          python3 tests/release_versions.py "$VERSION" "$INTERNAL" tags.txt artifacts.txt
-          rm tags.txt artifacts.txt
+          python3 tests/release_versions.py "$VERSION" "$INTERNAL" tags.txt artifacts.txt reservations.json "$(git rev-parse HEAD)"
+          rm tags.txt artifacts.txt reservations.json
       - name: Build and scan the SSC archive
         shell: bash
         run: |

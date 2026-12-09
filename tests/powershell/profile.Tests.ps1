@@ -1553,7 +1553,7 @@ $global:SscAnswer = @{ Tag = 'v1.4.0'; Incompatible = $true }
 Invoke-SscUpdateCheckAuto
 $SscTestResult.Stale = $SscAsked - $asked
 $SscTestResult.LockGone = -not (Test-Path -LiteralPath (Join-Path $updates 'lock'))
-# A release without the Windows installer is no update: latest stays.
+# A release without the Windows installer invalidates the cached offer.
 $SscTestResult.Incompatible = Get-Content -LiteralPath (Join-Path $updates 'latest')
 $SscTestResult.Reset = Get-Content -LiteralPath (Join-Path $updates 'checked')
 $SscTestResult.Leftovers = @(Get-ChildItem -LiteralPath $updates -Force -Name | Where-Object { $_ -like '.*' }).Count
@@ -1569,7 +1569,7 @@ $SscTestResult.Leftovers = @(Get-ChildItem -LiteralPath $updates -Force -Name | 
         $run.Result.Locked | Should -Be 0
         $run.Result.Stale | Should -Be 1
         $run.Result.LockGone | Should -BeTrue
-        $run.Result.Incompatible | Should -Be 'v1.3.0'
+        $run.Result.Incompatible | Should -BeNullOrEmpty
         $run.Result.Reset | Should -Be '0'
         $run.Result.Leftovers | Should -Be 0
     }

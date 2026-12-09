@@ -968,7 +968,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual((self.home / ".zshrc.local").read_text(), "alias o='echo local wins'\n")
         self.assertEqual((self.home / ".zshrc.local").stat().st_mode, mode)
         found = self.shell_aliases(["reload", "ll", "gp", "o"])
-        self.assertEqual(found, {"reload": "exec zsh -l", "ll": "ls -la", "gp": "git push", "o": "echo local wins"})
+        self.assertEqual(found, {"reload": "_ssc_command reload", "ll": "ls -la", "gp": "git push", "o": "echo local wins"})
 
     def test_yours_win_over_ssc_and_zshrc_local_wins_over_yours(self):
         (self.home / ".zshrc").write_text("alias reload='echo mine'\nalias o='echo mine'\n")
@@ -1101,7 +1101,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("1 name SSC or its plugins also use: reload.", output)
         self.assertNotIn("echo mine", output)
         self.assertIn("# \\builtin alias -- reload='echo mine'", (self.home / installer.IMPORTED).read_text())
-        self.assertEqual(self.shell_aliases(["reload", "ll"]), {"reload": "exec zsh -l", "ll": "ls -la"})
+        self.assertEqual(self.shell_aliases(["reload", "ll"]), {"reload": "_ssc_command reload", "ll": "ls -la"})
 
     def test_unusual_home_paths(self):
         self.home = self.root / "home with 'quote' and $dollar"

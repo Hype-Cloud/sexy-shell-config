@@ -1,5 +1,23 @@
 # Development handoff: v1.2.0
 
+## Next checkpoint after cdf6d6f
+
+Fixes the last observed cdf6d6f fixture failures (reload alias and automatic
+incompatible-cache invalidation). New Terminal ownership records bind target,
+GUID and launch command independently of display names; discovery accepts
+renamed labels but refuses changed launch commands. Legacy records qualify
+only with unchanged owned bytes and a uniquely known GUID. This is a focused
+identity foundation, not completion of independent-profile discovery, icons,
+WSL default-shell interoperability or destructive provenance review.
+
+Internal version reservations now persist as exact source bindings in
+.github/internal-versions.json, separately from expiring artifacts. Release
+workflow planning can build the exact parent of a reservation-only commit,
+with serialized version checks and no tags/releases. See DEVELOPMENT.md.
+The ledger is initially empty: no candidate has yet been reserved or verified.
+Full local suite and hosted validation must complete before recording one.
+
+
 ## Follow-up after f58877d (2026-12-09)
 
 The final local f58877d suite finished: 392 tests, 35 skips, success
