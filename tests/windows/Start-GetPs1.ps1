@@ -3,7 +3,7 @@
 # execution policy option), and writes its exit code to -ExitFile.
 #
 # The test release (v0.0.0) is not published, so its three files are served
-# from -Artifacts, the CI build of this commit: on Windows by a global
+# from -Artifacts, the CI build of this commit: on Windows by an
 # Invoke-WebRequest function (found before the cmdlet), inside WSL by a curl
 # function loaded through BASH_ENV, which WSL passes in via WSLENV. Every
 # other URL goes to the network, and get.ps1 and get.sh still check the
@@ -14,8 +14,8 @@
 # location first. .NET and WSL resolve a relative path against the process
 # directory instead, which PowerShell does not change with Set-Location; a
 # relative shim path then pointed WSL nowhere, so curl went to the network
-# and got 404 for the unpublished release. The environment variables and the
-# Invoke-WebRequest function are put back when get.ps1 ends.
+# and got 404 for the unpublished release. The environment variables are put
+# back when get.ps1 ends, and the Invoke-WebRequest function ends with this script.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string]$GetPs1,
@@ -55,9 +55,10 @@ if ($Artifacts.StartsWith('\\')) {
 }
 Write-Host "SSC test: files from $Artifacts" -ForegroundColor DarkGray
 
-# A function of that name from before (a person's own) comes back afterwards.
-$savedFunction = Get-Command -Name Invoke-WebRequest -CommandType Function -ErrorAction SilentlyContinue
-function global:Invoke-WebRequest {
+# In this script's scope: get.ps1 runs in a child scope and finds it before
+# the cmdlet, and it ends with this script, so the session keeps no override
+# (and a function of that name a person has keeps working afterwards).
+function Invoke-WebRequest {
     param([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing, [int]$TimeoutSec)
     if ($Uri -match '/releases/download/v0\.0\.0/([^/]+)$') {
         Write-Host "SSC test: serving $($Matches[1]) from the CI build" -ForegroundColor DarkGray
@@ -106,7 +107,5 @@ try {
     $code = 98
 } finally {
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
-    if ($savedFunction) { Set-Item -Path 'Function:global:Invoke-WebRequest' -Value $savedFunction.ScriptBlock }
-    else { Remove-Item -Path 'Function:global:Invoke-WebRequest' -ErrorAction SilentlyContinue }
     Set-Content -LiteralPath $ExitFile -Value $code -Encoding ascii
 }
