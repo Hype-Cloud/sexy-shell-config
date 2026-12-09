@@ -7,11 +7,15 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
 import time
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sandbox  # noqa: E402,F401  What tests may change: see tests/sandbox.py.
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "v9.9.9"
@@ -58,7 +62,7 @@ class GetScriptBase(unittest.TestCase):
         self.tool("uname", 'case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) /usr/bin/uname "$@" ;; esac\n')
         # touch_id.sh never reads the host's /etc/pam.d in these tests.
         self.env = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", "TERM": "dumb",
-                    "LANG": "C.UTF-8", "SSC_PAM_DIR": str(self.root / "pam.d")}
+                    "LANG": "C.UTF-8", "SSC_PAM_DIR": str(self.root / "pam.d"), **sandbox.ENV}
 
     def build_release(self, version, change=None):
         """Build ssc-VERSION.tar.gz and get.sh for it, like the release workflow."""
@@ -108,8 +112,12 @@ class GetScriptBase(unittest.TestCase):
                               env=dict(self.env, **(env or {})), start_new_session=True, timeout=120)
 
     def calls(self):
+        """install.py's arguments, without --keep-installer, which every run gets."""
         path = self.root / "python-calls"
-        return path.read_text().splitlines() if path.exists() else []
+        lines = path.read_text().splitlines() if path.exists() else []
+        for line in lines:
+            self.assertRegex(line, r" --keep-installer=v\S+")
+        return [re.sub(r" --keep-installer=v\S+", "", line) for line in lines]
 
 
 class GetScriptTests(GetScriptBase):
@@ -204,6 +212,46 @@ class GetScriptTests(GetScriptBase):
                 self.assertLessEqual(abs(len(version.lstrip()) // 2 + len(version) - len(version.lstrip())
                                          - columns // 2), 1)
 
+    def test_install_or_update_over_an_existing_installation_offers_powershell_7(self):
+        # #70/#71: get.ps1 runs get.sh's menu in each chosen WSL distribution, on
+        # its console. Over an existing installation it offers PowerShell 7 like
+        # ssc update does; a failure in that separate step leaves SSC as it is.
+        import pty, select, time
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        zshrc = (self.home / ".zshrc").read_bytes()
+        self.tool("pwsh", "exit 1\n")  # This system's own PowerShell 7, broken.
+        script = self.root / "get.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum, self.brew))
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve("/bin/bash", ["bash", str(script), "--skip-deps"], self.env)
+        output, answered, status = bytearray(), 0, None
+        deadline = time.time() + 120
+        while time.time() < deadline and status is None:
+            if select.select([fd], [], [], 0.1)[0]:
+                try:
+                    output.extend(os.read(fd, 65536))
+                except OSError:
+                    pass
+            prompts = output.count(b"Your choice") + output.count(b"[y/N]") + output.count(b"[Y/n]")
+            if prompts > answered:
+                tail = bytes(output[-300:])
+                answer = (b"1\n" if answered == 0 else b"y\n" if b"PowerShell 7 as well? [y/N]" in tail
+                          else b"\n" if b"editor? [Y/n]" in tail else b"n\n")
+                os.write(fd, answer)
+                answered += 1
+            done, code = os.waitpid(pid, os.WNOHANG)
+            if done == pid:
+                status = os.waitstatus_to_exitcode(code)
+        os.close(fd)
+        text = output.decode(errors="replace")
+        self.assertEqual(status, 0, text)
+        self.assertIn("Set up PowerShell 7 as well? [y/N]", text)
+        self.assertEqual((self.home / ".zshrc").read_bytes(), zshrc)
+        started = subprocess.run(["zsh", "--no-globalrcs", "-ic", "print -r -- started"], env=self.env,
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(started.stdout.strip(), "started", started.stderr)
+
     def test_banner_uses_the_real_terminal_width(self):
         # macOS tput reports 80 columns when its stdout is a pipe, as in $(tput cols).
         import fcntl, pty, select, signal, struct, termios, time
@@ -294,6 +342,162 @@ class GetScriptTests(GetScriptBase):
         self.assertEqual((data / "version").read_text().strip(), VERSION)
         self.assertFalse((data / "installer.previous").exists())
 
+    # Where a stop (SIGKILL: nothing runs after it) leaves the installer copy
+    # that install.py keeps under its lock (#48, SSC-A03).
+    STOPS = {
+        "between the renames": "        os.rename(kept, previous)\n",
+        "after the renames": "    move_root(kept)\n",
+        "after the version file": '                    write(data / "version", ((version + "\\n").encode(), 0o644))\n',
+        # After the configuration transaction (this release changes .zshrc), before the version file.
+        "after the configuration": "                write(pending, None)\n",
+    }
+
+    def get_script(self, version, stop=None):
+        """get.sh for a new release VERSION; its installer is killed at STOP."""
+        def change(source):
+            if stop == "after the configuration":
+                with (source / "config/zshrc").open("a") as zshrc:
+                    zshrc.write("\n# changed in this release\n")
+            if stop:
+                code = (source / "install.py").read_text()
+                line = self.STOPS[stop]
+                indent = line[:len(line) - len(line.lstrip())]
+                self.assertEqual(code.count(line), 1)
+                (source / "install.py").write_text(
+                    code.replace(line, line + indent + "os.kill(os.getpid(), signal.SIGKILL)\n"))
+        checksum = self.build_release(version, change)
+        script = self.root / f"get-{version}.sh"
+        script.write_text(render((ROOT / "get.sh").read_text(), version, checksum))
+        return script
+
+    def update(self, script):
+        return subprocess.run(["bash", script, "--update", "--skip-deps"], input="", text=True,
+                              capture_output=True, env=self.env, start_new_session=True, timeout=120)
+
+    def kept(self):
+        """The kept copy's version, the previous copy's and the version file."""
+        data = self.home / ".local/share/ssc"
+
+        def mark(name):
+            path = data / name
+            if not path.exists():
+                return None
+            return (path / ".ssc-version").read_text().strip() if (path / ".ssc-version").exists() else "unmarked"
+        version = (data / "version").read_text().strip() if (data / "version").exists() else None
+        return mark("installer"), mark("installer.previous"), version
+
+    def assert_settled(self, version):
+        data = self.home / ".local/share/ssc"
+        self.assertEqual(self.kept(), (version, None, version))
+        self.assertEqual([path.name for path in data.glob("installer.discard-*")], [])
+        self.assertEqual([path.name for path in data.glob("download.*")], [])
+
+    def test_a_stopped_update_leaves_a_working_copy_and_the_next_run_settles_it(self):
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        self.assert_settled(VERSION)
+        # Each update is to a newer release than the last, as real updates are
+        # (an update never steps back): stopped at v9.9.10+2n, settled at v9.9.11+2n.
+        stopped = {"between the renames": (None, VERSION, VERSION),
+                   "after the renames": ("v9.9.12", VERSION, VERSION),
+                   "after the version file": ("v9.9.14", VERSION, "v9.9.14"),
+                   "after the configuration": ("v9.9.16", VERSION, VERSION)}
+        current = VERSION
+        for number, (stop, expected) in enumerate(stopped.items()):
+            with self.subTest(stop):
+                expected = tuple(current if value == VERSION else value for value in expected)
+                result = self.update(self.get_script(f"v9.9.{10 + 2 * number}", stop))
+                self.assertEqual(result.returncode, 137, result.stdout + result.stderr)
+                self.assertEqual(self.kept(), expected)
+                if stop == "after the configuration":
+                    # The configuration is the new copy's: settling keeps that copy and names it.
+                    data = self.home / ".local/share/ssc"
+                    subprocess.run([sys.executable, "-B", "-c", "import sys, pathlib; sys.path.insert(0, sys.argv[1]); "
+                                    "import install; install.settle_installer(pathlib.Path(sys.argv[2]))",
+                                    str(data / "installer"), str(data)], check=True, capture_output=True)
+                    self.assertEqual(self.kept(), ("v9.9.16", None, "v9.9.16"))
+                current = f"v9.9.{11 + 2 * number}"
+                result = self.update(self.get_script(current))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assert_settled(current)
+
+    def test_restore_works_offline_after_an_update_stopped_between_the_renames(self):
+        if not shutil.which("zsh"):
+            self.skipTest("zsh is required")
+        (self.home / ".zshrc").write_text("# original\n")
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        self.assertEqual(self.update(self.get_script("v9.9.10", "between the renames")).returncode, 137)
+        self.assertEqual(self.kept(), (None, VERSION, VERSION))
+        # No network: curl fails. ssc-restore uses the previous copy.
+        self.tool("curl", "exit 7\n")
+        env = dict(self.env, PATH=f"{self.bin}:{os.environ['PATH']}", HOMEBREW_PREFIX=str(self.root / "no-brew"))
+        result = subprocess.run(["zsh", "-ic", "ssc-restore"], input="y\n", text=True, env=env,
+                                capture_output=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.home / ".zshrc").read_text(), "# original\n")
+
+    def test_two_updates_at_once_end_with_one_named_copy(self):
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        scripts = [self.get_script(version) for version in ("v9.9.30", "v9.9.31")]
+        runs = [subprocess.Popen(["bash", script, "--update", "--skip-deps"], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=self.env,
+                                 start_new_session=True) for script in scripts]
+        for run in runs:
+            output = run.communicate(timeout=120)[0]
+            self.assertEqual(run.returncode, 0, output)
+        kept = self.kept()[0]
+        self.assertIn(kept, ("v9.9.30", "v9.9.31"))
+        self.assert_settled(kept)
+
+    def test_update_from_the_layout_of_v1_1_settles_a_stopped_run(self):
+        # v1.1.x kept no mark in its copy; a stopped run left both copies.
+        data = self.home / ".local/share/ssc"
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        (data / "installer/.ssc-version").unlink()
+        shutil.copytree(data / "installer", data / "installer.previous")
+        (data / "version").write_text("v1.1.0\n")
+        result = self.update(self.get_script("v9.9.40"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Updated Sexy Shell Config from v1.1.0 to v9.9.40.", result.stdout)
+        self.assert_settled("v9.9.40")
+
+    def test_an_update_never_steps_back_from_a_newer_pre_release(self):
+        # #72: a tester's pre-release is newer than the latest release, whose
+        # get.sh (and an older release's get.sh, through ssc update) must not
+        # replace it with an older version.
+        if not shutil.which("zsh"):
+            self.skipTest("zsh is required")
+        data = self.home / ".local/share/ssc"
+        self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
+        (data / "version").write_text("v9.9.10-beta.1\n")
+        before = {path: path.read_bytes() for path in (self.home / ".zshrc", data / "state.json")}
+        result = self.run_get("", "--update", "--skip-deps")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Sexy Shell Config v9.9.10-beta.1 is installed, newer than {VERSION}. Nothing was changed.",
+                      result.stdout)
+        self.assertNotIn("Updating", result.stdout)
+        # ssc update reads the downloaded get.sh's version and does not run it.
+        env = dict(self.env, PATH=f"{self.bin}:{os.environ['PATH']}", HOMEBREW_PREFIX=str(self.root / "no-brew"))
+        result = subprocess.run(["zsh", "-ic", "ssc-update"], env=env, capture_output=True, text=True,
+                                stdin=subprocess.DEVNULL, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"SSC v9.9.10-beta.1 is newer than the latest release, {VERSION}. Nothing was changed.",
+                      result.stdout)
+        self.assertNotIn("Sexy Shell Config", result.stdout)  # get.sh did not run.
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        self.assertEqual((data / "version").read_text(), "v9.9.10-beta.1\n")
+        # The installer's own menu does not install over it either.
+        result = self.run_get("1\n", "--skip-deps")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"SSC v9.9.10-beta.1 is installed, newer than this installer ({VERSION}). "
+                      f"To go back to {VERSION}, type ssc-restore first", result.stderr)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        # An earlier pre-release of the same version is older: the release replaces it.
+        (data / "version").write_text(f"{VERSION}-rc.2\n")
+        result = self.run_get("", "--update", "--skip-deps")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"Updating Sexy Shell Config from {VERSION}-rc.2 to {VERSION}.", result.stdout)
+        self.assertEqual((data / "version").read_text().strip(), VERSION)
+
     def test_update_mode_needs_an_installation(self):
         result = self.run_get("", "--update")
         self.assertNotEqual(result.returncode, 0)
@@ -372,6 +576,46 @@ class GetScriptTests(GetScriptBase):
                 result = self.run_get(answers)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertFalse((self.root / "urls").exists())
+
+    def test_the_windows_installer_learns_how_get_sh_ended(self):
+        # get.ps1 sets SSC_RESULT (audit SSC-A05): a cancel on an installed
+        # system must not look like a finished installation.
+        result_file = self.root / "result"
+        for answers, word in (("", "canceled"), ("x\n", "canceled"), ("1\nx\n", "canceled"), ("2\nn\n", "canceled"),
+                              ("1\n\n", "install"), ("1\n\n", "install"), ("x\n", "canceled"), ("2\ny\n", "restore")):
+            with self.subTest(answers=answers, word=word):
+                result_file.unlink(missing_ok=True)
+                result = self.run_get(answers, "--skip-deps", env={"SSC_RESULT": str(result_file)})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result_file.read_text(), word + "\n")
+        result_file.unlink()
+        self.assertEqual(self.run_get("x\n").returncode, 0)  # Without SSC_RESULT nothing is written.
+        self.assertFalse(result_file.exists())
+
+    def test_powershell_7_is_offered_once_where_pwsh_is_installed(self):
+        self.fake_mac()
+        env = {"TERM_PROGRAM": "iTerm.app"}
+        base = "install --yes --force-nano --fonts --iterm2-profile"
+        result = self.run_get("1\n\n", env=env)
+        self.assertNotIn("Set up PowerShell 7", result.stdout)
+        self.assertEqual(self.calls(), [base])
+        self.tool("pwsh", "exit 0\n")
+        for answers, option in (("1\n\ny\n", "--powershell"), ("1\n\n\n", "--no-powershell")):
+            with self.subTest(option):
+                (self.root / "python-calls").unlink()
+                result = self.run_get(answers, env=env)
+                self.assertIn("PowerShell 7 is installed. SSC can set it up too", result.stdout)
+                self.assertEqual(self.calls(), [f"{base} {option}"])
+        # Given on the command line, or answered before (install.py's record): not asked again.
+        (self.root / "python-calls").unlink()
+        result = self.run_get("1\n\n", "--no-powershell", env=env)
+        self.assertNotIn("Set up PowerShell 7", result.stdout)
+        self.assertEqual(self.calls(), [f"{base} --no-powershell"])
+        (self.home / ".local/share/ssc/powershell.json").write_text('{"enabled": false}')
+        (self.root / "python-calls").unlink()
+        result = self.run_get("1\n\n", env=env)
+        self.assertNotIn("Set up PowerShell 7", result.stdout)
+        self.assertEqual(self.calls(), [base])
 
     def test_macos_offers_iterm2_only_when_it_is_missing(self):
         self.fake_mac()
@@ -536,11 +780,21 @@ class BootstrapTests(GetScriptBase):
         self.assertIn("could not start without Rosetta", result.stderr)
 
     def test_unsupported_linux_architectures_are_refused(self):
+        for machine in ("armv7l", "i686", "riscv64"):
+            with self.subTest(machine):
+                self.tool("uname", f'case "$1" in -s) echo Linux ;; -m) echo {machine} ;; '
+                                   '*) /usr/bin/uname "$@" ;; esac\n')
+                result = self.run_get("1\n\n")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("64-bit Ubuntu or Debian (x86-64 or ARM64)", result.stderr)
+                self.assertFalse((self.root / "urls").exists())
+
+    def test_arm64_linux_installs_like_x86_64(self):
         self.tool("uname", 'case "$1" in -s) echo Linux ;; -m) echo aarch64 ;; *) /usr/bin/uname "$@" ;; esac\n')
-        result = self.run_get("1\n\n")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("SSC supports Macs with Apple silicon and x86-64", result.stderr)
-        self.assertFalse((self.root / "urls").exists())
+        result = self.run_get("1\n\n", "--skip-deps")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.home / ".local/share/ssc/installer/install.py").is_file())
+        self.assertIn(f"/ssc-{VERSION}.tar.gz", (self.root / "urls").read_text())
 
     # Homebrew
 
@@ -822,7 +1076,10 @@ class BootstrapTests(GetScriptBase):
     def test_ctrl_c_ends_the_optional_step_but_not_the_installer(self):
         self.fake_clt(search="hangs")
         script = self.root / "functions.sh"
-        script.write_text(render((ROOT / "get.sh").read_text(), VERSION, self.checksum, self.brew))
+        # Ctrl+C must arrive while the search still waits: the shared 2-second
+        # limit can run out first on a busy machine, so this test waits longer.
+        rendered = render((ROOT / "get.sh").read_text(), VERSION, self.checksum, self.brew)
+        script.write_text(rendered.replace("SSC_CLT_SEARCH_LIMIT=2\n", "SSC_CLT_SEARCH_LIMIT=60\n"))
         process = subprocess.Popen(
             ["/bin/bash", "-c", f'source "{script}"; interactive() {{ return 0; }}; data="{self.root}/data"; '
                                 'install_command_line_tools; echo "rc=$?"'],
@@ -919,6 +1176,64 @@ class BootstrapTests(GetScriptBase):
         override = "interactive() { return 0; }; " if interactive else "interactive() { return 1; }; "
         return self.source(f'{override}{setup}installed="{installed}"; touch_id=; '
                            f'decide_touch_id "{choice}"; echo "touch_id=$touch_id"', answers, env=env)
+
+    def test_an_update_offers_powershell_7_once_and_sets_it_up_in_a_run_of_its_own(self):
+        data = self.root / "data"
+        (data / "installer").mkdir(parents=True)
+        (data / "installer/install.py").write_text("")
+        python = self.root / "python"
+        python.write_text(f'#!/bin/sh\necho "$*" >> "{self.root}/python-calls"\nexit ${{FAKE_EXIT:-0}}\n')
+        python.chmod(0o755)
+        question = "Set up PowerShell 7 as well? [y/N]"
+
+        def offer(answers, interactive=True, passed=""):
+            override = "interactive() { return 0; }; " if interactive else "interactive() { return 1; }; "
+            result = self.source(f'{override}data="{data}"; passed=({passed}); options=(update --yes); '
+                                 'powershell_next=; offer_powershell; echo "options=${options[*]} next=$powershell_next"',
+                                 answers)
+            return result.stdout
+
+        output = offer("y\n")
+        self.assertNotIn(question, output)  # No pwsh on PATH.
+        self.assertIn("options=update --yes next=\n", output)
+        self.tool("pwsh", "exit 0\n")
+        output = offer("y\n")
+        self.assertIn(question, output)
+        self.assertIn("options=update --yes --powershell-next next=yes\n", output)
+        output = offer("\n")  # No is the default, and the update records it.
+        self.assertIn(question, output)
+        self.assertIn("options=update --yes --no-powershell next=\n", output)
+        for name, arguments in (("no terminal", {"interactive": False}),
+                                ("--powershell given", {"passed": "--powershell"}),
+                                ("--no-powershell given", {"passed": "--no-powershell"})):
+            with self.subTest(name):
+                output = offer("y\n", **arguments)
+                self.assertNotIn(question, output)
+                self.assertIn("next=\n", output)
+        (data / "powershell.json").write_text('{"enabled": false}')  # Answered before.
+        output = offer("y\n")
+        self.assertNotIn(question, output)
+        (data / "powershell.json").unlink()
+
+        expand = f'python="{python}"; data="{data}"; passed=(); powershell_next=%s; expand_powershell; echo "rc=$?"'
+        calls = self.root / "python-calls"
+        result = self.source(expand % "")
+        self.assertFalse(calls.exists())  # Not wanted: nothing runs.
+        result = self.source(expand % "yes")
+        self.assertIn("rc=0", result.stdout)
+        self.assertEqual(calls.read_text().splitlines(),
+                         [f"-B -E -s {data}/installer/install.py update --yes --powershell"])
+        # --skip-deps holds for this run too: it installs no packages either.
+        calls.unlink()
+        self.source(expand.replace("passed=()", "passed=(--skip-deps --with-tools)") % "yes")
+        self.assertEqual(calls.read_text().splitlines(),
+                         [f"-B -E -s {data}/installer/install.py update --yes --powershell --skip-deps"])
+        calls.unlink()
+        self.assertNotIn("was not set up", result.stdout)
+        result = self.source(expand % "yes", env={"FAKE_EXIT": "1"})
+        self.assertIn("rc=0", result.stdout)  # The update stays done.
+        self.assertIn("PowerShell 7 was not set up. Your SSC update is complete and stays as it is.", result.stdout)
+        self.assertIn("To try again: ssc update --powershell", result.stdout)
 
     def test_touch_id_is_offered_only_on_a_first_interactive_install_where_it_can_be_used(self):
         question = "Enable Touch ID for sudo? [y/N]"
@@ -1081,3 +1396,70 @@ class BootstrapTests(GetScriptBase):
         self.assertEqual(log.count("apt frontend=noninteractive"), 1)
         self.assertEqual(log.count("apt frontend=unset"), 1)
         self.assertIn(f"python={self.bin / 'python3'}", result.stdout)
+
+
+class PublishedCommandTests(unittest.TestCase):
+    """The install command exactly as the README publishes it, with its
+    download pointed at a local file (issue #58)."""
+
+    URL = "https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh"
+
+    def setUp(self):
+        readme = (ROOT / "README.md").read_text()
+        self.command = next(line for line in readme.splitlines() if line.startswith("bash -c ") and self.URL in line)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def run_command(self, url, shell="bash", stdin=""):
+        return subprocess.run([shell, "-c", self.command.replace(self.URL, url)], input=stdin,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_get_sh_shows_the_same_command(self):
+        self.assertIn(f"#   {self.command}\n", (ROOT / "get.sh").read_text())
+
+    def test_a_failed_download_ends_with_an_error_and_runs_nothing(self):
+        for shell in [name for name in ("bash", "zsh", "sh") if shutil.which(name)]:
+            with self.subTest(shell):
+                result = self.run_command((self.root / "missing" / "get.sh").as_uri(), shell)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_the_script_runs_with_the_terminal_input_and_its_own_exit_status(self):
+        script = self.root / "get.sh"
+        script.write_text('read -r answer\necho "ran with $answer"\nexit 3\n')
+        result = self.run_command(script.as_uri(), stdin="yes\n")
+        self.assertEqual((result.stdout, result.returncode), ("ran with yes\n", 3), result.stderr)
+
+
+class StartupFolderTests(GetScriptBase):
+    """Zsh that reads its startup files from another folder than HOME is
+    refused before any question or download (issue #58); restore is not."""
+
+    def test_zdotdir_from_zshenv_or_the_environment_is_refused_first(self):
+        cases = (
+            ("~/.zshenv", 'export ZDOTDIR="$HOME/.config/zsh"\n', {}),
+            ("~/.zshenv", "[[ -d ~/.zsh ]] && typeset -gx ZDOTDIR=~/.zsh\n", {}),
+            ("the environment", "", {"ZDOTDIR": str(self.root / "zsh")}),
+        )
+        for source, zshenv, env in cases:
+            with self.subTest(source=source, zshenv=zshenv):
+                (self.home / ".zshenv").write_text(zshenv)
+                result = self.run_get("1\n", env=env)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"(ZDOTDIR, set in {source}), not from your home folder", result.stderr)
+                self.assertNotIn("Nano", result.stdout, "refused before the first question")
+                self.assertFalse((self.root / "urls").exists(), "nothing was downloaded")
+
+    def test_home_vscode_and_comments_are_not_another_folder(self):
+        (self.home / ".zshenv").write_text('# export ZDOTDIR="$HOME/.config/zsh"\nexport ZDOTDIR="$HOME"\n')
+        # VS Code's terminal exports a temporary ZDOTDIR of its own.
+        env = {"ZDOTDIR": str(self.root / "vscode-zsh"), "VSCODE_INJECTION": "1"}
+        result = self.run_get("1\nx\n", env=env)
+        self.assertIn("Use Nano as your default terminal editor?", result.stdout, result.stderr)
+        self.assertNotIn("ZDOTDIR", result.stderr)
+
+    def test_restore_is_not_refused(self):
+        (self.home / ".zshenv").write_text('export ZDOTDIR="$HOME/.config/zsh"\n')
+        result = self.run_get("2\nn\n")
+        self.assertNotIn("ZDOTDIR", result.stderr)

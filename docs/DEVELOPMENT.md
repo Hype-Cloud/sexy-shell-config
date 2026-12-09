@@ -16,16 +16,38 @@ and shell configuration.
   of the configuration before SSC as text, never running it (issue #10).
   `cleanup.py` records what SSC installs and prints the removal commands after
   a restore (issue #16).
+  `dependencies.json` holds every pin and package name `install.py` uses, and
+  `dependencies.py` checks it strictly and observes what a computer has
+  (issue #74). Change a pin or package name there only; tests compare the
+  copies `get.sh` and `get.ps1` keep. See
+  [Dependency manifest](architecture/dependencies.md).
   `touch_id.sh` (POSIX sh, so `get.sh` can run it before Python exists) is
   SSC's only code that reads or changes PAM: Touch ID for sudo, one marked
   line in `/etc/pam.d/sudo_local` (issue #34). `ssc touch-id`, `get.sh` and
-  `install.py` all run it. Tests set `SSC_PAM_DIR` to a fake folder and use a
-  fake sudo; no test reads the real `/etc/pam.d`.
+  `install.py` all run it. Every change is staged and checked before sudo
+  runs, and the root command writes only while `sudo_local` is unchanged.
+  Tests set `SSC_PAM_DIR` to a fake folder and use a fake sudo (and fake
+  failing tools for the fail-closed cases); no test reads the real
+  `/etc/pam.d`.
 - `config/`: the managed shell configuration (`zshrc`, `zprofile`, `tips.zsh`,
   `extras.zsh`, `p10k.zsh`, Fastfetch layouts).
 - `fonts/meslo/`: the MesloLGS NF fonts. `macos/`: the Apple Terminal font
   script.
+- `config/powershell/`: the PowerShell 7 profile and its Oh My Posh theme
+  (issue #38), deployed by `get.ps1` on Windows and by `install.py
+  --powershell` on macOS and Linux; see
+  [PowerShell 7 profile](#powershell-7-profile-issue-38-draft).
+- `.apm/`, `apm.yml`, `apm.lock.yaml`, `AGENTS.md`, `CLAUDE.md`,
+  `.agents/skills/` and `.claude/skills/`: instructions and skills for coding
+  agents that work on SSC (see [Agent configuration](#agent-configuration)).
+  SSC itself does not use them, and `.gitattributes` keeps them out of the
+  release archive.
 - `tests/`: the regression tests.
+- `get.ps1` and `research/one-command/`: a draft Windows bootstrap (issue #6)
+  with its tests in `tests/windows/` (see [Windows tests](../tests/windows/README.md))
+  and the one-command research with its detection proof of concept
+  (issue #7). Not part of a release yet; see
+  [the research notes](../research/one-command/README.md).
 
 ## Commands and shortcuts
 
@@ -76,8 +98,8 @@ exit codes pass through unchanged.
   expand the alias in the definition. Test inputs adapted from other projects
   are listed in `THIRD_PARTY_NOTICES.md`, which ships in the release archive.
 - Update notices (issue #12) live in `config/zshrc`, before the startup
-  screen. Startup only reads `~/.local/share/ssc/version` (written by get.sh)
-  and the files in `~/.local/share/ssc/updates` (`latest`, `checked` with the
+  screen. Startup only reads `~/.local/share/ssc/version` (written by
+  install.py when get.sh runs it) and the files in `~/.local/share/ssc/updates` (`latest`, `checked` with the
   number of failures in a row, `dismissed`, `notify-off`) with `read` and a
   glob qualifier for the age: no process starts unless a check is due. The
   check runs as `_ssc_update_check_auto &!` with all output discarded, under a
@@ -186,7 +208,41 @@ shellcheck get.sh install.sh
 After installing into a test `HOME`, `python3 tests/startup_check.py` drives
 real login shells through a pseudo-terminal and checks the startup overview
 with Powerlevel10k's instant prompt, `reload`, `status`, the compact layout and
-non-interactive shells. CI runs it on macOS and Linux.
+non-interactive shells. CI runs it on macOS and Linux, followed by
+`python3 tests/check_dependencies.py`, which prints what the installation
+resolved (versions, sources, CPUs; no paths) and fails when a checkout is not
+at its pin.
+
+`tests/test_checkouts.py` replaces a checkout with real Git against a local
+upstream (`file://`, `uploadpack.allowAnySHA1InWant`), laid out as v0.1.0 to
+v1.1.0 left it, and checks bytes and digests after each failure, interruption
+and recovery. A pin bump needs no test change there: the tests bring their own
+commits.
+
+**What tests may change: files in their own temporary `HOME`, nothing
+else.** A test `HOME` does not hold packages or system settings, and
+`--skip-deps` is only an argument that a script can lose on the way (on
+2026-12-06 `get.sh` dropped it in a follow-up run and a test installed a
+real Homebrew formula). So every test module first imports
+`tests/sandbox.py`, which sets `SSC_TEST_SANDBOX`, an environment variable
+that every child process inherits:
+
+- `install_dependencies` in `install.py` stops before Homebrew or APT runs,
+  and `install.py` refuses `--macos-terminal`, `--iterm2-profile` and
+  `--with-iterm2` (outside `--dry-run`);
+- `touch_id.sh` stops unless `SSC_PAM_DIR` names a fake folder;
+- in the Pester tests, `get.ps1`'s `Invoke-NativeConsole`, which every
+  WinGet, WSL and App Installer change goes through, throws instead of
+  running; the scripts that install for real on Windows run only when
+  `GITHUB_ACTIONS` is `true`.
+
+A test that fakes those steps entirely turns the variable off for that call
+only (`mock.patch.dict(os.environ, SSC_TEST_SANDBOX="")`). A test that builds
+a child's environment from scratch adds `sandbox.ENV`. As a second line, the
+test run fails at exit when Homebrew's `Cellar` or `Caskroom` or dpkg's
+status file changed while it ran (also when you installed something yourself
+meanwhile: run it again). `test_install.py` checks that every test module
+imports `sandbox`.
 
 **A test `HOME` on a Mac isolates files, not settings.** macOS keeps app
 preferences per user account, not per `HOME`: `defaults` and AppleScript
@@ -198,11 +254,77 @@ with `./install.sh` and without those options, or in a separate macOS user
 account or virtual machine. Fonts, the iTerm2 profile file and everything else
 go into the test `HOME`.
 
+## PowerShell 7 profile (issue #38, draft)
+
+`config/powershell/profile.ps1` and `ssc.omp.json` are the canonical
+PowerShell 7 profile and Oh My Posh theme for Windows, macOS and Linux (WSL
+included). On Windows, `get.ps1` installs them for the PowerShell 7 target
+(see [platform and dependencies](architecture/platform-and-dependencies.md#windows-installer-draft-issues-6-and-38)):
+in `%LOCALAPPDATA%\Sexy Shell Config\powershell`, loaded by a marked block at
+the top of PowerShell 7's own profile. On macOS and Linux, `install.py
+--powershell` (asked by `get.sh` when a native `pwsh` is found, remembered in
+`powershell.json`) copies them to `$data/powershell` and adds the same kind of
+block, placed by `get.ps1`'s own functions run through `powershell_block.ps1`
+inside install.py's transaction. Restore removes the block in Python, without
+pwsh, and only while it is exactly as SSC wrote it. As on Windows, the record
+keeps the SHA-256 of SSC's two files: they are replaced or removed only while
+they still match, and what cannot be taken out stays recorded for the next run. Oh My Posh comes from Homebrew on macOS; Linux has no APT package, so
+PowerShell keeps its own prompt there unless the user installs it.
+
+- Starting a shell runs nothing from the network (the theme turns Oh My
+  Posh's update check off) and changes nothing outside the session. Oh My
+  Posh, zoxide, eza, Fastfetch, fzf with PSFzf and Terminal-Icons are each used
+  only when installed.
+- PowerShell's own conventions: `cd`, `ls` and `Get-ChildItem` stay as they
+  are. zoxide adds `z` and `zi`; `l`, `ll` and `la` list with eza or, without
+  it, return `Get-ChildItem`'s objects.
+- Like `_ssc_alias`, SSC's shortcuts (`ssc`, `status`, `logo`, `l`, `ll`, `la`,
+  `docs`, `o`) are defined only where the name is free, after
+  `profile.local.ps1` has loaded, so the user's own definitions win.
+  `$SscSkipShortcuts` in that file skips names. Aliases and functions that
+  the rest of the profile defines later replace SSC's anyway (an alias comes
+  first), and so do functions of a module it imports. A function would hide
+  a cmdlet or a program, so at the first idle moment at the prompt
+  (`PowerShell.OnIdle`, from PSReadLine) SSC removes a shortcut of its own
+  where the profile brought in such a command later (issue #65). Without
+  PSReadLine that check does not run. A module that is never imported, only
+  loaded on first use, cannot be seen: list its command in
+  `$SscSkipShortcuts`. `ssc update` and `ssc restore` come
+  with the installer.
+- `status off` and `logo color off` use the same files as Zsh in SSC's data
+  folder (on Windows `%LOCALAPPDATA%\Sexy Shell Config`). With `NO_COLOR` the
+  logo is monochrome. The overview shows only when pwsh starts without a
+  command or script.
+- Windows PowerShell 5.1 ignores the profile: it starts the Windows installer
+  but is not a managed shell.
+
+The reference projects named in #38 were reviewed at
+[TerminalNinja `3c45b9c`](https://github.com/naufalkmd/terminal-ninja/tree/3c45b9c72d70171ee477bf63b2d2014c85eda9e4),
+[renemarc/dotfiles `7bbbfdc`](https://github.com/renemarc/dotfiles/tree/7bbbfdc2ed95732b01a4078c93deeaf016a3e12e),
+[Excalith Dotfiles `fbe580c`](https://github.com/excalith/.dotfiles/tree/fbe580c991eb3ffa632bbc4ae5783b8ea41457cc)
+and [Squintless `57497cf`](https://github.com/sameer-zahir/squintless/tree/57497cfa74dd53e7bc08022ef9c7d796018532a9)
+(all MIT). No code was copied. Adopted patterns: set up only the tools that
+are installed, and keep PSReadLine's predictions in their own `try` because
+they fail in some hosts (Squintless); a separate local file for personal
+settings (renemarc/dotfiles); target objects with an ID and a label for the
+later environment menu (TerminalNinja). Not adopted: installing fonts or
+modules at startup, bundled module binaries, Starship, and WSL interop
+commands as substitutes for native tools.
+
+Run the profile's tests with PowerShell 7 and Pester 5:
+`Invoke-Pester -Path tests/powershell`. CI runs them, and on macOS and Linux
+`install.py --powershell` with the system's own `pwsh`, on Ubuntu x86-64 and
+ARM64, macOS and Windows. On ARM64 it fails unless `pwsh` is an ARM64 build.
+
 ## Continuous integration and releases
 
 `.github/workflows/ci.yml` runs the tests on macOS and in Ubuntu and Debian
 containers for branch pushes and pull requests. `bootstrap-macos.yml`
 installs SSC with `get.sh` on a macOS runner whose Homebrew was moved away.
+`tests/test_upgrade.py` installs v1.0.0 and v1.1.0 with their own installers
+from their tags into a scratch home, updates them with the current one, starts
+the new shell and restores without the network; the macOS job fetches those
+two tags for it, and without them it is skipped.
 
 A `vMAJOR.MINOR.PATCH` tag runs the release workflow, which repeats the checks
 and creates a draft release with the archive, the rendered `get.sh` and
@@ -220,6 +342,56 @@ workflow artifact. A draft is published only by hand.
 To release: update `CHANGELOG.md`, merge to `main` and wait for CI, tag that
 commit (`git tag -a vX.Y.Z -m "Sexy Shell Config vX.Y.Z"`), push the tag,
 check the draft release, its `SHA256SUMS` and `get.sh`, then publish it.
+
+A pre-release for testers takes the same path with a `vX.Y.Z-beta.N` or
+`vX.Y.Z-rc.N` tag (N from 1). Its draft is marked as a pre-release; keep it
+marked when you publish, so GitHub's latest release, which `ssc update` and the
+update notice use, stays on the last stable version. Testers install it with
+that release's own `get.sh`. A later `ssc update` moves them to the next
+stable release once it is newer, and never back to an older one.
+
+## Agent configuration
+
+The instructions and skills for coding agents that work on SSC are managed
+with [APM](https://github.com/microsoft/apm), Microsoft's Agent Package
+Manager (Apache-2.0), for Claude Code and Codex. It is a development tool
+only: SSC neither installs nor runs it. `apm.yml` declares no packages;
+everything is SSC's own.
+
+- `.apm/instructions/project.instructions.md` holds the instructions: design
+  principles, architecture documentation, tests, and the rules for shell and
+  PowerShell scripts. `apm compile` writes them to `AGENTS.md`, which Codex
+  reads, and a `CLAUDE.md` that imports it for Claude Code, so each agent
+  reads every rule once. They have no `applyTo` glob: APM would also write a
+  scoped rule to `.claude/rules/`, where Claude Code would read it a second
+  time (APM 0.39.4).
+- `.apm/skills/NAME/SKILL.md` holds the skills: `ssc-checks` (run the checks
+  and report them), `ssc-platform-change` (what must agree when SSC supports
+  a new platform or package manager) and `ssc-release-prep` (prepare a release
+  up to the maintainer's approval). `apm install` copies them to
+  `.claude/skills/` for Claude Code and `.agents/skills/` for Codex, and
+  records their hashes in `apm.lock.yaml`.
+- Commit the sources, the generated files and the lockfile together; never
+  edit the generated files by hand.
+
+After a change, with APM v0.39.4 (the version CI pins,
+[installed](https://microsoft.github.io/apm/getting-started/installation/)),
+compile first, so that `apm install` finds the instructions in `AGENTS.md`
+and writes no copy to `.claude/rules/`:
+
+```sh
+apm compile
+apm install
+apm audit --ci
+```
+
+The agent configuration workflow (`.github/workflows/agent-config.yml`) runs
+when these files change. It installs APM v0.39.4 with a pinned SHA-256 and
+fails when the sources, the generated files and the lockfile disagree, or
+when `.claude/rules/` exists, or when the release archive (`git archive`)
+would contain any of these files. It is not part of the release checks. Update the
+pinned version and checksum there before anyone commits a lockfile from a
+newer APM.
 
 ## Branches
 

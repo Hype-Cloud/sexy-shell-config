@@ -11,9 +11,13 @@ import pty
 import select
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sandbox  # noqa: E402,F401  What tests may change: see tests/sandbox.py.
 
 ROOT = Path(__file__).resolve().parents[1]
 # Restore asks touch_id.sh about Touch ID for sudo: never the host's /etc/pam.d.
@@ -968,6 +972,41 @@ class ShellTests(unittest.TestCase):
         moment = time.time() - hours * 3600
         os.utime(path, (moment, moment))
 
+    def test_an_optional_tool_that_failed_its_check_stays_off_until_it_changes(self):
+        # #75: a zoxide or eza that is installed but broken would break cd or
+        # ls in every shell. The check names it, and the shell leaves it off
+        # while the program is the one that failed.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("dependencies", self.repo / "dependencies.py")
+        dependencies = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dependencies)
+        self.install()
+        self.tool("zoxide", 'case $1 in --version) echo "zoxide 0.9.4";; *) echo "zoxide: broken" >&2; exit 1;; esac')
+        self.tool("eza", 'case $1 in --version) echo "eza v0.18.0";; *) exit 1;; esac')
+        data = self.home / "data/ssc"
+        before = self.zsh("alias cd; alias ls")
+        self.assertIn("cd=z", before.stdout)  # Without the list: the broken tools are set up.
+        self.assertIn("zoxide: broken", before.stderr)
+        checked = dependencies.check(False, data, root=self.repo, path=self.env["PATH"])
+        self.assertEqual((checked["zoxide"]["status"], checked["eza"]["status"]), ("failed", "failed"))
+        dependencies.save_off(data, checked, mac=False, environ={"PATH": self.env["PATH"]})
+        self.assertEqual([line.split("\t")[0] for line in (data / "integrations-off").read_text().splitlines()],
+                         ["zoxide", "eza"])
+        script = "alias cd; alias ls; print -r -- off=${(j:,:)_ssc_off}; _ssc_tip_available zoxide && print tip"
+        result = self.zsh(script)
+        self.assertEqual(result.stdout.split(), ["off=zoxide,eza"])  # No cd=z, no ls alias, no tip.
+        self.assertNotIn("broken", result.stderr)
+        # Updated (a new program file): tried again.
+        self.tool("zoxide", 'case $1 in init) echo "z() { :; }";; esac')
+        moment = time.time() + 5
+        os.utime(self.bin / "zoxide", (moment, moment))
+        result = self.zsh(script)
+        self.assertEqual(result.stdout.split(), ["cd=z", "off=eza", "tip"])
+        # A check that finds them all working removes the list.
+        dependencies.save_off(data, {name: {"status": "ok"} for name in dependencies.OPTIONAL}, mac=False,
+                              environ={"PATH": self.env["PATH"]})
+        self.assertFalse((data / "integrations-off").exists())
+
     def test_versions_are_validated_and_compared_by_number(self):
         self.install()
         newer = [("v1.10.0", "v1.9.0"), ("v2.0.0", "v1.99.99"), ("v1.0.1", "v1.0.0"), ("v10.0.0", "v9.0.0")]
@@ -975,12 +1014,52 @@ class ShellTests(unittest.TestCase):
         script = "; ".join(f"_ssc_newer {a} {b} && print yes || print no" for a, b in newer + not_newer)
         self.assertEqual(self.zsh(script).stdout.split(), ["yes"] * len(newer) + ["no"] * len(not_newer))
         valid = ["v0.0.0", "v1.2.3", "v123456789.0.1"]
-        invalid = ["v1.0", "1.0.0", "v1.0.0-rc.1", "v01.0.0", "v1.0.0 ", "v1.0.0\033[31m", "v1.0.0;id",
-                   "v1234567890.0.0", "V1.0.0", "", "v1.0.0\nv2.0.0"]
-        for text in valid + invalid:
+        pre_releases = ["v1.2.0-beta.1", "v1.2.0-rc.12", "v0.0.1-rc.9999"]
+        invalid = ["v1.0", "1.0.0", "v01.0.0", "v1.0.0 ", "v1.0.0\033[31m", "v1.0.0;id",
+                   "v1234567890.0.0", "V1.0.0", "", "v1.0.0\nv2.0.0", "v1.0.0-rc", "v1.0.0-rc.0",
+                   "v1.0.0-rc.01", "v1.0.0-alpha.1", "v1.0.0-RC.1", "v1.0.0-rc.1 ", "v1.0.0-rc.10000",
+                   "v1.0.0-beta.1-rc.1", "v1.0.0-rc.1\nv2.0.0"]
+        for text in valid + pre_releases + invalid:
             with self.subTest(text=text):
-                result = self.zsh('_ssc_version "$V" && print valid', env={"V": text})
-                self.assertEqual(result.stdout.strip() == "valid", text in valid)
+                # The latest release GitHub names must be stable; what is
+                # installed may also be a pre-release for testing (#72).
+                result = self.zsh('_ssc_version "$V" && print stable; _ssc_installable "$V" && print installable',
+                                  env={"V": text})
+                self.assertEqual(result.stdout.split(),
+                                 (["stable"] if text in valid else []) +
+                                 (["installable"] if text in valid + pre_releases else []))
+
+    def test_pre_releases_sort_before_their_release(self):
+        self.install()
+        order = ["v1.1.0", "v1.2.0-beta.1", "v1.2.0-beta.2", "v1.2.0-beta.10", "v1.2.0-rc.1", "v1.2.0-rc.2",
+                 "v1.2.0", "v1.2.1-beta.1", "v1.2.1", "v2.0.0-rc.1", "v2.0.0"]
+        pairs = [(a, b) for a in order for b in order]
+        script = "; ".join(f"_ssc_newer {a} {b} && print yes || print no" for a, b in pairs)
+        expected = ["yes" if order.index(a) > order.index(b) else "no" for a, b in pairs]
+        self.assertEqual(self.zsh(script).stdout.split(), expected)
+
+    def test_an_installed_pre_release_gets_a_notice_only_for_a_newer_release(self):
+        self.released("v1.2.0-beta.1")
+        self.updates.mkdir()
+        latest = self.updates / "latest"
+        notice = lambda: self.zsh("COLUMNS=100 _ssc_update_notice").stdout
+        for version, shown in (("v1.1.0", False), ("v1.2.0-rc.1", False), ("v1.2.0", True), ("v1.3.0", True)):
+            with self.subTest(version=version):
+                latest.write_text(version + "\n")
+                self.assertEqual(f"SSC {version} is available" in notice(), shown)
+        self.fake_github()  # GitHub's latest release: v1.1.0, older than the pre-release.
+        result = self.zsh("ssc update check")
+        self.assertEqual((result.returncode, result.stdout.strip()),
+                         (0, "SSC v1.2.0-beta.1 is newer than the latest release, v1.1.0. There is nothing to update."))
+        self.fake_github(f"302 {self.RELEASES}/tag/v1.2.0")
+        result = self.zsh("ssc update check")
+        self.assertEqual(result.stdout.strip(),
+                         "SSC v1.2.0 is available; you have v1.2.0-beta.1. To update, run: ssc update")
+        # GitHub's latest release is never a pre-release: one named there is refused.
+        self.fake_github(f"302 {self.RELEASES}/tag/v1.3.0-rc.1")
+        result = self.zsh("ssc update check")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("did not name a valid", result.stderr)
 
     def test_the_notice_shows_only_a_newer_release_until_dismissed(self):
         self.released("v1.0.0")

@@ -90,7 +90,7 @@ When a newer SSC release is out, the startup screen shows one more line below
 the tip, with the commands that act on it:
 
 ```text
-↑ SSC v1.1.0 is available
+↑ SSC v1.3.0 is available
    Update: ssc update · Skip this version: ssc update dismiss · Turn off: ssc update notify off
 ```
 
@@ -130,6 +130,8 @@ the tip, with the commands that act on it:
 
 ### Touch ID for sudo (macOS)
 
+New in v1.2.0; v1.1.0 has no `ssc touch-id`.
+
 `ssc touch-id on` lets `sudo` accept your fingerprint instead of your
 password. It is off unless you turn it on (the installer offers it once, see
 [Installation](INSTALLATION.md#touch-id-for-sudo-mac)), and it changes a
@@ -145,15 +147,35 @@ once to make the change.
   the lid closed, inside tmux or screen, or when no finger is enrolled), `sudo`
   asks for the password as before. SSC does not promise Touch ID there.
 - An existing `sudo_local` keeps its lines, owner and permissions; SSC adds
-  its marked line at the end and saves the previous file in `~/SSC Backups`.
+  its marked line at the end. Before each change, on or off, SSC saves the
+  current file in `~/SSC Backups`. If any step before the change fails, or
+  `sudo_local` changes while SSC waits for your password, nothing is written;
+  if the result cannot be confirmed, SSC says what the file holds now.
   If Touch ID for sudo is already on (your own line), SSC leaves it alone. On
   macOS 13 or when `sudo_local` is not a plain file, SSC changes nothing and
   says why.
-- `ssc touch-id off` removes only SSC's line (and the file, if SSC created it
-  and nothing else is in it). `ssc touch-id` shows whether it is on.
+- `ssc touch-id off` removes only SSC's line, and the file only when it is
+  still exactly the one SSC created. `ssc touch-id` shows whether it is on.
 - `ssc restore` does not change it: it says that Touch ID for sudo stays on
   and shows the command that turns it off,
   `sh ~/.local/share/ssc/installer/touch_id.sh off`.
+
+### PowerShell 7
+
+If you set up PowerShell 7 with SSC (see
+[Installation](INSTALLATION.md#powershell-7-macos-and-linux)), `pwsh` gets
+SSC's prompt, the shortcuts `ll`, `la`, `l`, `o` and `docs`, zoxide's `z`,
+fzf's Ctrl+R (with the PSFzf module) and the system overview on a plain
+start. Each part is used only when its tool is installed, and a shortcut only
+where its name is free; starting PowerShell downloads nothing.
+
+- `status off` and `logo color off` work in PowerShell too, and are shared
+  with SSC's Zsh on the same computer.
+- Your own settings go in `~/.local/share/ssc/powershell/profile.local.ps1`.
+  It loads before SSC's shortcuts, so your definitions win; to skip some of
+  SSC's shortcuts, set `$SscSkipShortcuts = @('ll', 'o')` there.
+- `ssc update --no-powershell` or `ssc restore` takes SSC out of PowerShell
+  again.
 
 ### Everyday shortcuts
 

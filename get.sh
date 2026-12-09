@@ -1,11 +1,11 @@
 #!/bin/bash
 # Sexy Shell Config (SSC) installer bootstrap.
 #
-#   bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh)"
+#   bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh || echo exit 1)"
 #
 # The release workflow pins the version and the SHA-256 of its archive below.
-# This script downloads that archive, verifies it, keeps a copy of the
-# installer for later restores, and runs it. Files downloaded with curl are
+# This script downloads that archive, verifies it and runs its installer,
+# which keeps its copy for later restores. Files downloaded with curl are
 # not quarantined, so macOS Gatekeeper is not involved.
 set -euo pipefail
 
@@ -64,6 +64,24 @@ style
 section() { printf '\n%s%s%s\n' "$S_HEAD" "$1" "$S_RESET"; }
 explain() { printf '%s%s%s\n' "$S_DIM" "$1" "$S_RESET"; }
 
+# A release version (vX.Y.Z, or a vX.Y.Z-beta.N / -rc.N pre-release, as the
+# release workflow accepts them) as a key that sorts in release order: a
+# pre-release before its release, beta before rc. Fails for anything else.
+version_key() {
+  local re='^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-(beta|rc)\.([1-9][0-9]{0,3}))?$'
+  local rank=3
+  [[ $1 =~ $re ]] || return 1
+  case ${BASH_REMATCH[5]} in beta) rank=1 ;; rc) rank=2 ;; esac
+  printf '%09d%09d%09d%d%04d' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "$rank" "${BASH_REMATCH[6]:-0}"
+}
+
+# Whether release $1 is newer than release $2; false unless both are releases.
+newer_version() {
+  local a b
+  a=$(version_key "$1") && b=$(version_key "$2") || return 1
+  [[ $a > $b ]]
+}
+
 sha256() {
   if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
@@ -84,6 +102,36 @@ ensure_native_mac() {
   fi
   # shellcheck disable=SC2016 # The command is shown to the user, not run.
   fail 'This terminal runs under Rosetta. Run the installer as bash -c "$(curl -fsSL URL)", or turn off "Open using Rosetta" for your terminal app in Finder (Get Info).'
+}
+
+# startup_folder: prints where Zsh would read its startup files instead of
+# HOME and returns 0; returns 1 when they are read from HOME (issue #58).
+# Same rules as startup_folder in install.py, and like it runs none of the
+# user's startup code: the exported ZDOTDIR (not in VS Code's terminal,
+# which exports a temporary one of its own and then loads the user's files),
+# then assignments in ~/.zshenv, which Zsh reads before ZDOTDIR matters.
+startup_folder() {
+  local value line folder
+  local assignment='(^|[[:space:];&|(])((export|typeset|declare)[[:space:]]+(-[[:alnum:]]+[[:space:]]+)*)?ZDOTDIR=([^[:space:]]*)'
+  if [[ -n ${VSCODE_INJECTION:-} ]]; then value=''; else value=${ZDOTDIR:-}; fi
+  if [[ -n $value && $(cd -P -- "${value/#\~/$HOME}" 2>/dev/null && pwd) != "$(cd -P -- "$HOME" && pwd)" ]]; then
+    printf '%s (ZDOTDIR, set in the environment)' "$value"
+    return 0
+  fi
+  [[ -r $HOME/.zshenv ]] || return 1
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ ! $line =~ ^[[:space:]]*# && $line =~ $assignment ]] || continue
+    folder=${BASH_REMATCH[5]%;}
+    folder=${folder#[\"\']}
+    folder=${folder%[\"\']}
+    folder=${folder%/}
+    # shellcheck disable=SC2016 # $HOME and ${HOME} as written in the file.
+    case $folder in
+      '$HOME' | '${HOME}' | '~' | "$HOME") ;;
+      *) printf '%s (ZDOTDIR, set in ~/.zshenv)' "${folder:-an empty value}"; return 0 ;;
+    esac
+  done <"$HOME/.zshenv"
+  return 1
 }
 
 # progress MESSAGE PID [LOG] [LIMIT] [SKIP] [STALL]: waits for PID and returns
@@ -607,9 +655,67 @@ update_summary() {
   printf 'Or open a new terminal window that starts Zsh.\n'
 }
 
+# PowerShell 7 of this system (issue #38), not Windows' pwsh.exe through WSL.
+native_pwsh() {
+  local found
+  found=$(command -v pwsh) || return 1
+  [[ $found != /mnt/* ]]
+}
+
+# ssc update from an earlier release, or the menu's Install or update over an
+# existing installation, which is how get.ps1 runs get.sh in a chosen WSL
+# distribution (issues #71, #70): where the system's own
+# PowerShell 7 is installed and no choice is recorded, ask once, in a
+# terminal, before the download. No is recorded by the update itself. Yes
+# leaves the update as it is and sets PowerShell 7 up afterwards in a run of
+# its own (expand_powershell), so a problem there cannot undo the update.
+offer_powershell() {
+  local argument
+  for argument in ${passed[@]+"${passed[@]}"}; do
+    case $argument in --powershell | --no-powershell) return 0 ;; esac
+  done
+  [[ ! -e $data/powershell.json ]] && native_pwsh && interactive || return 0
+  printf '\n'
+  explain 'New in this release: PowerShell 7 is installed, and SSC can set it up too:'
+  explain 'the same prompt, shortcuts and system overview. Zsh stays your shell.'
+  ask 'Set up PowerShell 7 as well? [y/N] '
+  case "$answer" in
+    y|Y|yes|YES) powershell_next=yes; options+=(--powershell-next) ;;
+    *) options+=(--no-powershell) ;;
+  esac
+}
+
+# After a successful update: PowerShell 7 with the installer copy the update
+# kept, as ssc update --powershell does. Its own backup and rollback; on
+# failure the update stays done and this says how to try again.
+expand_powershell() {
+  [[ $powershell_next == yes ]] || return 0
+  section 'PowerShell 7'
+  # The same choice about packages as the update: with --skip-deps, this
+  # run installs none either.
+  local argument
+  local -a same=()
+  for argument in ${passed[@]+"${passed[@]}"}; do
+    [[ $argument != --skip-deps ]] || same=(--skip-deps)
+  done
+  if [[ -r $data/installer/install.py ]] &&
+    "$python" -B -E -s "$data/installer/install.py" update --yes --powershell ${same[@]+"${same[@]}"} <&3; then
+    return 0
+  fi
+  printf '%sPowerShell 7 was not set up.%s Your SSC update is complete and stays as it is.\n' "$S_WARN" "$S_RESET"
+  printf 'To try again: %sssc update --powershell%s\n' "$S_CMD" "$S_RESET"
+}
+
 ask() {  # ask PROMPT -> sets $answer; Ctrl+D cancels.
   printf '%s' "$1"
-  read -r answer <&3 || { printf '\nCanceled.\n'; exit 0; }
+  read -r answer <&3 || { printf '\nCanceled.\n'; result canceled; exit 0; }
+}
+
+# For the Windows installer (get.ps1): one word saying how this run ended
+# (install, update, restore, current or canceled), written to the file
+# SSC_RESULT names. Without SSC_RESULT, nothing is written.
+result() {
+  [[ -z ${SSC_RESULT:-} ]] || printf '%s\n' "$1" >"$SSC_RESULT" 2>/dev/null || true
 }
 
 main() {
@@ -618,7 +724,7 @@ main() {
   # With curl URL | bash, stdin is the script itself. Read answers from the
   # terminal instead, without replacing the stdin bash reads the script from.
   if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then exec 3</dev/tty; fi
-  local system data action options=() installed='' python='' clt_wanted='' clt_background=''
+  local system data action options=() installed='' python='' clt_wanted='' clt_background='' powershell_next=''
   got_by_get=()  # What this run installed before the installer starts: homebrew, python-brew, ...
   # Touch ID for sudo (issue #34): --touch-id or --no-touch-id decide; get.sh
   # passes the other arguments on to install.py.
@@ -636,8 +742,8 @@ main() {
   system=$(uname -s)
   case "$system/$(uname -m)" in
     Darwin/*) ensure_native_mac "$@" ;;
-    Linux/x86_64) ;;
-    *) fail 'SSC supports Macs with Apple silicon and x86-64 Ubuntu or Debian, including WSL.' ;;
+    Linux/x86_64 | Linux/aarch64) ;;
+    *) fail 'SSC supports Macs with Apple silicon and 64-bit Ubuntu or Debian (x86-64 or ARM64), including WSL.' ;;
   esac
   data="${XDG_DATA_HOME:-$HOME/.local/share}/ssc"
   [[ $data == /* ]] || fail 'XDG_DATA_HOME must be an absolute path.'
@@ -649,12 +755,20 @@ main() {
     [[ -f $data/state.json ]] || fail 'SSC is not installed yet. Run the SSC installer first.'
     if [[ $installed == "$SSC_VERSION" ]]; then
       printf 'Sexy Shell Config %s is up to date.\n' "$SSC_VERSION"
+      result current
+      exit 0
+    fi
+    if newer_version "$installed" "$SSC_VERSION"; then
+      # A pre-release for testing, newer than this installer: never step back.
+      printf 'Sexy Shell Config %s is installed, newer than %s. Nothing was changed.\n' "$installed" "$SSC_VERSION"
+      result current
       exit 0
     fi
     banner
     printf 'Updating Sexy Shell Config from %s to %s.\n' "${installed:-an earlier version}" "$SSC_VERSION"
     action=update
     options=(update --yes)
+    offer_powershell
   else
     banner
     printf '  1) Install or update\n'
@@ -664,8 +778,16 @@ main() {
     case "$answer" in
       1) action=install ;;
       2) action=restore ;;
-      *) printf 'Canceled.\n'; exit 0 ;;
+      *) printf 'Canceled.\n'; result canceled; exit 0 ;;
     esac
+    # An older release's installer does not know a newer one's files.
+    [[ $action != install ]] || ! newer_version "$installed" "$SSC_VERSION" ||
+      fail "SSC $installed is installed, newer than this installer ($SSC_VERSION). To go back to $SSC_VERSION, type ssc-restore first, then run this installer again."
+  fi
+
+  local elsewhere
+  if [[ $action != restore ]] && elsewhere=$(startup_folder); then
+    fail "Zsh reads its startup files from $elsewhere, not from your home folder. SSC sets up ~/.zshrc and ~/.zprofile only, so it would not load there. Nothing was changed."
   fi
 
   if [[ $action == install ]]; then
@@ -685,10 +807,12 @@ main() {
     case "$answer" in
       ''|y|Y|yes|YES) options+=(--force-nano) ;;
       n|N|no|NO) options+=(--no-force-nano) ;;
-      x|X) printf 'Canceled.\n'; exit 0 ;;
+      x|X) printf 'Canceled.\n'; result canceled; exit 0 ;;
       *) fail 'Choose Y or N and try again.' ;;
     esac
     options=(install --yes "${options[@]}")
+    # A first installation asks in install.py; an existing one is asked here.
+    [[ ! -f $data/state.json ]] || offer_powershell
     if [[ $system == Darwin ]]; then
       # Changing Apple Terminal profiles needs Terminal's Automation consent,
       # so do it only when the installer actually runs in Apple Terminal.
@@ -711,9 +835,22 @@ main() {
       # Asked now with the other questions, installed after SSC (see the end).
       [[ -n $installed ]] || ask_command_line_tools
     fi
+    # PowerShell 7: offered once where pwsh is installed. install.py records
+    # the answer; ssc update --powershell or --no-powershell changes it.
+    local chosen=''
+    for argument in ${passed[@]+"${passed[@]}"}; do
+      case $argument in --powershell | --no-powershell) chosen=yes ;; esac
+    done
+    if [[ -z $chosen && ! -e $data/powershell.json ]] && native_pwsh; then
+      printf '\n'
+      explain 'PowerShell 7 is installed. SSC can set it up too: the same prompt,'
+      explain 'shortcuts and system overview. Zsh stays your shell.'
+      ask 'Set up PowerShell 7 as well? [y/N] '
+      case "$answer" in y|Y|yes|YES) options+=(--powershell) ;; *) options+=(--no-powershell) ;; esac
+    fi
   elif [[ $action == restore ]]; then
     ask $'\nRestore your original shell configuration? [y/N] '
-    case "$answer" in y|Y|yes|YES) ;; *) printf 'Canceled.\n'; exit 0 ;; esac
+    case "$answer" in y|Y|yes|YES) ;; *) printf 'Canceled.\n'; result canceled; exit 0 ;; esac
     options=(restore --yes)
     if [[ $system == Darwin ]]; then options+=(--macos-terminal); fi
   fi
@@ -745,11 +882,9 @@ main() {
   ensure_python
 
 
-  # Keep the installer next to its state so a later restore works offline.
-  # The previous copy comes back if this run fails.
-  rm -rf -- "$data/installer.previous"
-  if [[ -e $data/installer ]]; then mv -- "$data/installer" "$data/installer.previous"; fi
-  mv -- "$ssc_temp/ssc-$SSC_VERSION" "$data/installer"
+  # install.py keeps this verified copy next to its state, so a later restore
+  # works offline: under its lock it becomes $data/installer, the previous copy
+  # comes back if the run fails, and the version file names it on success.
 
   local status=0 started
   started=$(date +%Y-%m-%d_%H-%M-%S)
@@ -759,20 +894,14 @@ main() {
   fi
   # No sudo step ran in this run: install.py asks for the password once, at its end.
   [[ $touch_id != yes ]] || options+=(--touch-id)
-  "$python" -B -E -s "$data/installer/install.py" "${options[@]}" ${passed[@]+"${passed[@]}"} <&3 || status=$?
-  if (( status != 0 )); then
-    if [[ -e $data/installer.previous ]]; then
-      rm -rf -- "$data/installer"
-      mv -- "$data/installer.previous" "$data/installer"
-    fi
-    return "$status"
-  fi
-  rm -rf -- "$data/installer.previous"
-  # install.py removes the version file itself when it restores.
-  [[ $action == restore ]] || printf '%s\n' "$SSC_VERSION" >"$data/version"
+  "$python" -B -E -s "$ssc_temp/ssc-$SSC_VERSION/install.py" "${options[@]}" --keep-installer="$SSC_VERSION" \
+    ${passed[@]+"${passed[@]}"} <&3 || status=$?
+  (( status == 0 )) || return "$status"
+  result "$action"
   if [[ $action == update ]]; then
     update_summary "$installed" "$started"
   fi
+  [[ $action == restore ]] || expand_powershell
   if [[ $action == install ]]; then
     # install.py ends with the next step (exec zsh -l) and the first commands to
     # try; what only get.sh knows follows as reminders.

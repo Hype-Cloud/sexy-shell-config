@@ -13,12 +13,12 @@ SSC sets up Zsh, the prompt, fonts and a collection of command-line tools in one
 Open Terminal or iTerm2 on macOS, or your Linux terminal (inside WSL if you're on Windows):
 
 ```sh
-bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh)"
+bash -c "$(curl -fsSL https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get.sh || echo exit 1)"
 ```
 
-Choose **1) Install or update**, answer the setup questions, then run `exec zsh -l` when prompted. SSC handles Homebrew or APT, missing Python and shell dependencies. The bootstrap needs Bash, curl, internet access and administrator permissions when required.
+Choose **1) Install or update**, answer the setup questions, then run `exec zsh -l` when prompted. SSC handles Homebrew or APT, missing Python and shell dependencies. The bootstrap needs Bash, curl, internet access and administrator permissions when required. If the download fails, curl says why and the command ends with an error, without running anything.
 
-You can choose Nano as your default terminal editor. On macOS, SSC can configure Apple Terminal's font and optionally set up iTerm2, Apple's Command Line Tools and [Touch ID for sudo](docs/USAGE.md#touch-id-for-sudo-macos). Your existing shell configuration is backed up before it is replaced.
+You can choose Nano as your default terminal editor. On macOS, SSC can configure Apple Terminal's font and optionally set up iTerm2, Apple's Command Line Tools and [Touch ID for sudo](docs/USAGE.md#touch-id-for-sudo-macos). Where PowerShell 7 is installed, SSC can [set it up too](docs/INSTALLATION.md#powershell-7-macos-and-linux); Zsh stays your shell. Your existing shell configuration is backed up before it is replaced.
 
 [Review the installer first](docs/INSTALLATION.md#review-the-installer-before-running-it) · [Installation and recovery details](docs/INSTALLATION.md)
 
@@ -91,8 +91,9 @@ SSC sets up native Homebrew (`/opt/homebrew`) and configures Zsh to prefer it fo
 | Ubuntu x86-64 | Full installation tested on clean Ubuntu 24.04 containers. |
 | Ubuntu under WSL2 x86-64 | Tested on Ubuntu 26.04.1 over SSH. |
 | Debian x86-64 (including WSL2) | Supported APT path; automated coverage, not practically tested for v1.0.0. |
+| Ubuntu and Debian ARM64 | Automated installation tests in Ubuntu 24.04 and 26.04 and Debian 13 containers on native ARM64; not tested by hand or under WSL2. |
 
-Intel Macs, ARM64 Linux and other Linux distributions are not supported. For WSL or other terminal apps, [set the MesloLGS NF font](docs/USAGE.md#fonts-and-terminals) to display icons correctly.
+Intel Macs, 32-bit systems and other Linux distributions are not supported. For WSL or other terminal apps, [set the MesloLGS NF font](docs/USAGE.md#fonts-and-terminals) to display icons correctly.
 
 ## Commands, settings and recovery
 
@@ -107,12 +108,13 @@ Intel Macs, ARM64 Linux and other Linux distributions are not supported. For WSL
 | `ssc-update` | Update SSC when you choose to. A short startup notice says when a new release is out; `ssc update notify off` turns it off. |
 | `ssc-restore` | Restore your original shell configuration. |
 | `ssc touch-id on` / `off` | Use Touch ID for sudo on a Mac, or stop using it. Your password keeps working ([details](docs/USAGE.md#touch-id-for-sudo-macos)). |
+| `ssc update --powershell` / `--no-powershell` | Set up SSC's prompt and shortcuts in PowerShell 7 too, where it is installed, or take them out again ([details](docs/INSTALLATION.md#powershell-7-macos-and-linux)). |
 
 Already have aliases in your `~/.zshrc`? The first installation offers to keep them ([details](docs/USAGE.md#your-aliases-from-before-ssc)).
 
-SSC's configuration and maintenance commands also work as `ssc COMMAND` (`ssc tips`, `ssc edit`, `ssc update`, …); `ssc help` lists them. SSC never takes a name that your aliases, functions, plugins or installed programs already use: the `ssc` form keeps working instead ([details](docs/USAGE.md#ssc-commands)).
+SSC's configuration and maintenance commands also work as `ssc COMMAND` (`ssc tips`, `ssc edit`, `ssc update`, …); `ssc help` lists them. SSC never takes a name that your aliases, functions, plugins or installed programs already use: the `ssc` form keeps working instead, and when `ssc` itself belongs to another program, `sexy-shell-config` does ([details](docs/USAGE.md#ssc-commands)).
 
-**Changed your mind?** Backups are stored locally in `~/SSC Backups`. Cancellation rolls back shell configuration changes; `ssc-restore` restores the configuration from before your first SSC installation. Installed packages and fonts stay; restore lists the ones SSC installed, with commands to remove them yourself.
+**Changed your mind?** Backups are stored locally in `~/SSC Backups`. Cancellation rolls back shell configuration changes (not what the installer set up before them, such as Homebrew or Python); `ssc-restore` restores the configuration from before your first SSC installation. Installed packages and fonts stay; restore lists the ones SSC installed, with commands to remove them yourself.
 
 If Zsh no longer starts, you can restore offline from another shell:
 

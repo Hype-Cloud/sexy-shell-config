@@ -6,13 +6,20 @@ local hostnames and unexpected e-mail addresses in distributed files.
 """
 from pathlib import Path
 import re
+import sys
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sandbox  # noqa: E402,F401  What tests may change: see tests/sandbox.py.
 
 ROOT = Path(__file__).resolve().parents[1]
 SKIP_DIRS = {".git", "__pycache__", "dist"}
 SKIP_SUFFIXES = {".ttf"}
 # Upstream copyright notices that ship with the Powerlevel10k template.
 ALLOWED_EMAILS = {"roman.perepelitsa@gmail.com", "bhilburn@gmail.com"}
+# File names that look like local hostnames: the PowerShell profile's
+# profile.local.ps1, like ~/.zshrc.local.
+ALLOWED_HOSTNAMES = {"profile.local"}
 PATTERNS = {
     "personal macOS home path": re.compile(r"/Users/(?!Shared\b)[A-Za-z0-9._-]+"),
     "personal Linux home path": re.compile(r"/home/(?!linuxbrew\b)[A-Za-z0-9._-]+"),
@@ -38,7 +45,8 @@ class PrivacyTests(unittest.TestCase):
         findings = []
         for relative, text in distributed_files():
             for label, pattern in PATTERNS.items():
-                findings += [f"{relative}: {label}" for _ in pattern.finditer(text)]
+                findings += [f"{relative}: {label}" for match in pattern.finditer(text)
+                             if not (label == "local hostname" and match[0] in ALLOWED_HOSTNAMES)]
             findings += [f"{relative}: e-mail address" for match in EMAIL.finditer(text)
                          if match[0].lower() not in ALLOWED_EMAILS]
         self.assertEqual(findings, [])
