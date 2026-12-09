@@ -68,8 +68,18 @@ function global:Test-SscNameTaken([string]$Name) {
     # on a hosted Windows runner, against 1 ms (#72). A module the profile
     # imports (profile.local.ps1 too) is loaded by then; one that is only
     # installed is not searched. Names with a hyphen keep the full search.
-    if (-not $Name.Contains('-')) { $PSModuleAutoLoadingPreference = 'None' }
-    $found = $ExecutionContext.InvokeCommand.GetCommand($Name, 'Alias, Function, Filter, Cmdlet')
+    # The preference is read where the session keeps it, so it is set there
+    # for this one lookup and put back exactly as it was (or unset) after.
+    if ($Name.Contains('-')) { $found = $ExecutionContext.InvokeCommand.GetCommand($Name, 'Alias, Function, Filter, Cmdlet') }
+    else {
+        $saved = Get-Variable -Name PSModuleAutoLoadingPreference -Scope Global -ErrorAction Ignore
+        $global:PSModuleAutoLoadingPreference = 'None'
+        try { $found = $ExecutionContext.InvokeCommand.GetCommand($Name, 'Alias, Function, Filter, Cmdlet') }
+        finally {
+            if ($saved) { $global:PSModuleAutoLoadingPreference = $saved.Value }
+            else { Remove-Variable -Name PSModuleAutoLoadingPreference -Scope Global -ErrorAction Ignore }
+        }
+    }
     if ($found) { return -not ($found.CommandType -eq 'Function' -and (Test-SscOwned $Name)) }
     Test-SscOnPath $Name
 }

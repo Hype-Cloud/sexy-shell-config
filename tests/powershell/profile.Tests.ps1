@@ -269,10 +269,13 @@ $SscTestResult.Left = @(Get-Command -CommandType Function -Name ssc, status, log
         $run = Invoke-Profile $setup -Environment @{ SSC_TEST_MODULES = $modules } -Before '$env:PSModulePath += [IO.Path]::PathSeparator + $env:SSC_TEST_MODULES' -After @'
 $SscTestResult.Docs = "$((Get-Item -LiteralPath Function:docs -ErrorAction Ignore).ScriptBlock)"
 $SscTestResult.Full = "$((Get-Item -LiteralPath Function:sexy-shell-config -ErrorAction Ignore).ScriptBlock)"
+$SscTestResult.Preference = [bool](Get-Variable -Name PSModuleAutoLoadingPreference -Scope Global -ErrorAction Ignore)
 '@
         $run.Errors | Should -BeNullOrEmpty
         $run.Result.Docs | Should -Match 'MyDocuments|Documents'
         $run.Result.Full | Should -Not -Match 'Invoke-SscCommand'
+        # The session's own auto-loading setting is left as it was (unset).
+        $run.Result.Preference | Should -BeFalse
     }
 
     It 'keeps every shortcut when nothing came in later, also when the profile loads twice' {
