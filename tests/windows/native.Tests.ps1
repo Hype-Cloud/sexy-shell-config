@@ -653,6 +653,21 @@ Describe 'What -Restore says about the WinGet packages (#111)' {
     It 'says nothing without packages' {
         @(Get-SscPackageNotes @()).Count | Should -Be 0
     }
+    It 'shows them as a section in the semantic colors (#109)' {
+        $script:shown = [Collections.Generic.List[object]]::new()
+        Mock Write-Host { $script:shown.Add(@("$Object", "$ForegroundColor")) }
+        $saved = $env:NO_COLOR
+        Remove-Item Env:NO_COLOR -ErrorAction Ignore
+        try { Show-SscPackageNotes @(Get-SscPackageNotes @('Git.Git', 'sharkdp.bat')) } finally { $env:NO_COLOR = $saved }
+        $shown.Count | Should -Be 5
+        $shown[0][0] | Should -BeExactly ''
+        $shown[1][1] | Should -Be 'Magenta'  # title
+        $shown[2][1] | Should -Be 'DarkGray'  # keep it: secondary
+        $shown[3][1] | Should -BeExactly ''   # optional: plain
+        $shown[4][1] | Should -Be 'DarkGray'  # the hint
+        Show-SscPackageNotes @()
+        $shown.Count | Should -Be 5
+    }
 }
 
 Describe 'The closing lines' {

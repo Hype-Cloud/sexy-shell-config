@@ -90,3 +90,22 @@ class SemanticColorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CleanupSectionColors(unittest.TestCase):
+    """The restore's "Installed by SSC" section in the roles (#109)."""
+
+    def test_commands_and_explanations_get_their_roles_only_on_a_terminal(self):
+        sys.path.insert(0, str(ROOT))
+        import install
+        lines = ["Still on this computer:", "  APT: eza, fzf", "",
+                 "Your restored shell does not need these removed. To remove them anyway, run what you want of:",
+                 "  sudo apt-get remove eza fzf",
+                 "These remove only the listed items, not your own files.", "",
+                 "Left out of these commands: zsh (your login shell)."]
+        self.assertEqual(install.style_cleanup(lines, False), lines)
+        styled = install.style_cleanup(lines, True)
+        self.assertEqual(styled[1], "  APT: eza, fzf")
+        self.assertEqual(styled[4], "  \033[1;38;5;30msudo apt-get remove eza fzf\033[0m")
+        self.assertEqual(styled[5], "\033[38;5;243mThese remove only the listed items, not your own files.\033[0m")
+        self.assertEqual(styled[7], "\033[38;5;243mLeft out of these commands: zsh (your login shell).\033[0m")

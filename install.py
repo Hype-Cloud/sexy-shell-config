@@ -910,6 +910,26 @@ def heading(text, hint=""):
         print(f"\n{text}" + (f"{gap}{hint}" if hint else ""), flush=True)
 
 
+def style_cleanup(lines, on):
+    """cleanup.render's lines in the roles of docs/COLORS.md (#109): the removal
+    commands as commands, the explanations around them as secondary text."""
+    if not on:
+        return list(lines)
+    command, secondary, reset = "\033[1;38;5;30m", "\033[38;5;243m", "\033[0m"
+    out, commands = [], False
+    for line in lines:
+        if not line:
+            commands = False
+        elif commands and line.startswith("  "):
+            line = f"  {command}{line[2:]}{reset}"
+        elif line.startswith(("These remove only", "Left out of", "Packages that versions")):
+            line = f"{secondary}{line}{reset}"
+        if line.endswith("run what you want of:"):
+            commands = True
+        out.append(line)
+    return out
+
+
 def cancel_hint(stage):
     heading(stage, "Ctrl+C to cancel and roll back configuration changes.")
 
@@ -1730,7 +1750,7 @@ def main():
                      "so it suggests no commands to remove anything."]
         if lines:
             heading("Installed by SSC")
-            print("\n".join(lines))
+            print("\n".join(style_cleanup(lines, styled())))
         # Touch ID for sudo is a system setting: restore names it and leaves it (issue #34).
         if mac and touch_id("state") == "on-ssc":
             script = data / "installer" / "touch_id.sh"

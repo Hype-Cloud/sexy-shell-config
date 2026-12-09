@@ -1282,7 +1282,7 @@ param(
             if (-not $powershellOnly -and -not $terminalOnly -and $record.installer) {
                 Say "Would remove SSC's local copy of get.ps1, $(Join-Path (Get-InstallerFolder) $record.installer.file)"
             }
-            if ($notes.Count) { Say ''; foreach ($line in $notes) { Say $line } }
+            Show-SscPackageNotes $notes
             $global:LASTEXITCODE = 0
             return
         }
@@ -1315,14 +1315,14 @@ param(
                 Say "PowerShell 7 (pwsh) stays installed and now starts without SSC. Windows PowerShell 5.1 (powershell.exe) is a separate program that SSC never changed; both stay." DarkGray
                 Say "SSC in a WSL distribution is separate: to restore it there, run ssc restore in that distribution (it works offline)." DarkGray
             }
-            if ($notes.Count) { Say ''; foreach ($line in $notes) { Say $line } }
+            Show-SscPackageNotes $notes
             return
         }
         try { Save-SscRecord $save } catch { Say "SSC could not update $recordPath ($($_.Exception.Message))." Yellow }
         if ($left.fonts.Count -or $left.profiles.Count) { Say 'Some files or registry values could not be removed (a font in use, say). Close Windows Terminal (or sign out), then run -Restore again.' Yellow }
         if ($left.powershell) { Say "Some of SSC's PowerShell 7 changes are still there (see above). Once that is sorted out, run -Restore again." Yellow }
         if ($left.terminal) { Say "Windows Terminal's default profile is still SSC's (see above). Close Windows Terminal, then run -Restore again." Yellow }
-        if ($notes.Count) { Say ''; foreach ($line in $notes) { Say $line } }
+        Show-SscPackageNotes $notes
         $global:LASTEXITCODE = 1
     }
 
@@ -1334,6 +1334,19 @@ param(
     # other programs and scripts, so SSC suggests keeping them; so it does
     # with an ID that is not one of SSC's packages. The others are marked
     # optional, to remove by hand one at a time as INSTALLATION.md describes.
+    # Get-SscPackageNotes' lines as a section of its own (#109, docs/COLORS.md):
+    # an empty line, the heading as a title, the packages to keep and the
+    # closing hint as secondary text, the optional ones plain.
+    function Show-SscPackageNotes([string[]]$Notes) {
+        if (-not $Notes.Count) { return }
+        Say ''
+        for ($i = 0; $i -lt $Notes.Count; $i++) {
+            $line = $Notes[$i]
+            if ($i -eq 0) { Say $line Magenta }
+            elseif ($i -eq $Notes.Count - 1 -or $line -match ': keep it\.') { Say $line DarkGray }
+            else { Say $line }
+        }
+    }
     function Get-SscPackageNotes([string[]]$Ids) {
         $Ids = @($Ids | Where-Object { $_ })
         if (-not $Ids.Count) { return @() }

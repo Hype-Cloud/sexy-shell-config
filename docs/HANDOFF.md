@@ -8,10 +8,45 @@ TESTING.md and every comment on #107-#111/#72.
 integration branch remains `claude/eager-faraday-6pa8sb`, with no PR. The
 maintainer's component branches, including #91, are unchanged.
 
-Candidate for physical testing: `0d9a3388f6587cd3525a1903880fe27d9681ae4d`.
+Candidate for physical testing: see the next section and #72;
+previously `0d9a3388f6587cd3525a1903880fe27d9681ae4d`.
 Later checkpoint commits change documentation only. See
 [TEST_RESULTS_2026-12-09.md](TEST_RESULTS_2026-12-09.md) for the consolidated
 evidence and [TEST_CANDIDATE.md](TEST_CANDIDATE.md) for the test procedure.
+
+## Physical-test fixes (2026-12-09, resumed session)
+
+New candidate: see #72 for the exact commit on `claude/eager-faraday-6pa8sb` (the last code
+commit; later commits may touch docs only). Its CI, Windows integration and
+Release (`ssc-test` artifact) runs are linked in #72 with their results. The
+`0d9a338` artifact is superseded; do not mix its files with this build.
+Maintainer's 2026-12-09 decisions are rows in DECISIONS.md; the focused
+retest list is in TEST_CANDIDATE.md ("Focused retest of this candidate").
+
+| Finding | Fix (evidence) |
+| --- | --- |
+| #108 WSL 404 with relative artifact paths | Root cause confirmed: the launcher wrote the BASH_ENV shim through .NET, which resolves a relative path against the process directory, not PowerShell's location, so WSL got a path to nothing and real curl hit the unpublished release. The launcher now resolves paths with PowerShell's provider API, checks the files, refuses `$`/backtick paths, warns on UNC, appends to WSLENV and restores BASH_ENV/WSLENV/SSC_TEST_ARTIFACTS; the Invoke-WebRequest stand-in lives in the script's scope only. `tar` runs from inside the temp folder with relative names (ANSI code page argv). A WSL target that throws is reported for that target and the next one runs; Ctrl+C still ends the run. CI: integration from `SSC zkouška Jiří's build` (relative from 5.1, absolute from 7), native with TEMP in such a folder; Pester for relative non-ASCII launcher paths and target isolation. |
+| #109 overview | Large logo only at >= 120 x 30; small logo beside, else above; none only when neither fits; long CPU names counted (Zsh and PowerShell). Python and Pester tiers. |
+| #109 colors | `docs/COLORS.md` roles, `tests/test_colors.py` drift check, rule in `.apm/` (AGENTS.md regenerated). Alias values in `tips` moved from warning to secondary. Restore sections: Windows package notes as a section (title, secondary for kept items and the hint) and Linux cleanup commands in the command role, explanations secondary. |
+| #109 Terminal names | Cause (from Windows Terminal's behavior, to confirm physically): Terminal keeps a copy of a fragment profile's name in settings.json, which overrides the fragment's new name. SSC renames only that copy (its GUID, exactly the old name), after a backup, compare-before-write; user names stay. Pester. |
+| #109 right prompt | `time` segment (`15:04:05`, black on white, clock icon) after status and the 3-second duration, as p10k. Pester (theme and rendered). Visual parity needs the maintainer's eye. |
+| #93 | Restore asks before setting the recorded shell back; no keeps Zsh and explains zsh-newuser-install and `chsh`; a later user choice is untouched (get.ps1 and install.py). |
+| #94 | `ssc shell zsh` order: argument, SSC choice, WSL default with SSC Zsh, question; `--list`, `--default`, `--reset-default`; restore removes the choice. ADMIN fallback without Oh My Posh. Elevated session lacking SSC: not reproduced; likely 5.1 or another account; retest records version/account. |
+| #107 | `-Restore -PowerShell` asks which profile new tabs open when SSC's was the default; closing lines say what stays and how to restore WSL offline. |
+| #110 | `pwd` tip in both catalogs (no requirement, no new process). |
+| #111 | Unchanged mitigation (no uninstall, per-app guidance, residual risk in research/windows-cleanup-111.md). Needs maintainer sign-off. |
+
+CI regressions found and fixed on the way: a `$Name:` drive-qualified
+variable in a get.ps1 string (parse error in 5.1; every integration job ended
+at once), the console driver's `-Command` quoting with an apostrophe in TEMP,
+a relative path in a byte comparison, the ADMIN check running before its
+function existed, and the left-prompt test seeing the new clock.
+
+Local (Linux container): full Python suite 351 passed, 31 skips; the
+remaining failures are this container's ShellCheck 0.9 (SC2015 in
+`wsl/first-run.sh`, CI's newer ShellCheck passes) and its fzf, both
+pre-existing; `shellcheck get.sh install.sh` clean. No local pwsh: Pester
+runs in CI only. Nothing here is physical evidence.
 
 ## Visual follow-up (2026-12-09)
 
