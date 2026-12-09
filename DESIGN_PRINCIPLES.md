@@ -8,6 +8,8 @@ These principles guide the development of SSC. They complement each other, with 
 
 Simplicity and a smooth user experience are core requirements, not finishing touches. Complexity belongs in the implementation, not in the user's workflow.
 
+Style output by meaning, consistently in every shell and installer: a heading, a command to type, an explanation, a success, a warning and an error each look the same wherever they appear, and the words carry the meaning without color. `docs/COLORS.md` is the single specification of these roles.
+
 ## 2. Keep it fast
 
 Keep shell startup fast, responsive and lightweight. Avoid unnecessary processes, blocking operations, network requests and background work. Measure the performance impact of new features and prevent unnecessary regressions.

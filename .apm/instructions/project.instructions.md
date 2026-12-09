@@ -28,11 +28,22 @@ installer with terminal options.
 
 ## Colors
 
-Color SSC's own output only by meaning, with the semantic roles in
-`docs/COLORS.md` (title, command, secondary, success, warning, error...): never
-pick a color for a new message. A new role or shade changes that table, the
-code and `tests/test_colors.py` together. Other programs' output, the prompt
-and the documented exceptions keep their own colors.
+Color SSC's own output only by meaning (principle 1 in `DESIGN_PRINCIPLES.md`),
+with the semantic roles in `docs/COLORS.md` (title, command, secondary,
+success, warning, error...): never pick a color for a new message. A new role
+or shade changes that table, the code and `tests/test_colors.py` together.
+Other programs' output, the prompt and the documented exceptions keep their
+own colors.
+
+## Privacy in public material
+
+Issues, comments, pull requests, commits, research notes, test evidence,
+screenshots and diagnostics are public. Sanitize them: leave out user names,
+host and computer names, personal paths, hardware serials and other
+fingerprints, network configuration (addresses, MACs, SSIDs, adapters) and
+registration GUIDs, exact timestamps of a person's incident, and raw logs;
+summarize what they show instead. Publish any of these only with the
+maintainer's explicit approval for that item.
 
 ## Shell scripts
 
