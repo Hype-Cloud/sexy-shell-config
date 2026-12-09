@@ -30,6 +30,7 @@ import math
 import os
 from pathlib import Path
 import pty
+import signal
 import select
 import shutil
 import statistics
@@ -64,7 +65,7 @@ def start(shell, argv):
     return pid, fd
 
 
-def wait_ready(fd, shell, began, then=None):
+def wait_ready(fd, shell, began, then=None, marker=READY):
     """Milliseconds from BEGAN until the typed command ran; None on timeout.
     With THEN, that text is typed first and timing starts after it."""
     output = bytearray()
@@ -74,7 +75,7 @@ def wait_ready(fd, shell, began, then=None):
     while time.perf_counter() - began < TIMEOUT:
         now = time.perf_counter()
         if now - last_typed >= 0.025:
-            os.write(fd, TYPED[shell])
+            os.write(fd, TYPED[shell].replace(READY.rsplit(b"_", 1)[1], marker.rsplit(b"_", 1)[1]))
             last_typed = now
         ready, _, _ = select.select([fd], [], [], 0.005)
         if not ready:
@@ -88,14 +89,14 @@ def wait_ready(fd, shell, began, then=None):
         output.extend(chunk)
         if b"\x1b[6n" in chunk:
             os.write(fd, b"\x1b[1;1R")
-        if READY in output:
+        if marker in output:
             return (time.perf_counter() - began) * 1000
     return None
 
 
 def stop(pid, fd):
     try:
-        os.kill(pid, 9)
+        os.killpg(pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
     os.waitpid(pid, 0)
@@ -115,12 +116,25 @@ def once(shell, reload=False):
             return first
         # Let the first command's output settle, then time `reload`.
         time.sleep(0.5)
-        while select.select([fd], [], [], 0.05)[0]:
-            os.read(fd, 65536)
+        drain(fd)
         began = time.perf_counter()
-        return wait_ready(fd, shell, began, then=b"reload\r")
+        # Earlier queued startup commands cannot satisfy reload readiness.
+        return wait_ready(fd, shell, began, then=b"reload\r", marker=b"__SSC_42_RELOADED")
     finally:
         stop(pid, fd)
+
+
+def drain(fd):
+    """Discard settled startup output, with a bound even for a noisy shell."""
+    deadline = time.perf_counter() + 2.0
+    while select.select([fd], [], [], 0.05)[0]:
+        if time.perf_counter() >= deadline:
+            raise RuntimeError("startup output did not settle before reload measurement")
+        try:
+            if not os.read(fd, 65536):
+                raise RuntimeError("shell closed before reload measurement")
+        except OSError as error:
+            raise RuntimeError("shell closed before reload measurement") from error
 
 
 def clear_caches(shell):
@@ -188,7 +202,7 @@ def notice(settings):
     # notice shows and no check starts (it ran less than a day ago).
     settings.write("version", "v1.1.0\n")
     settings.write("updates/latest", "v9.9.9\n")
-    settings.write("updates/checked", "0\n")
+    settings.write("updates/checked", f"{int(time.time())}\n")
     settings.remove("updates/notify-off")
     settings.remove("updates/dismissed")
 

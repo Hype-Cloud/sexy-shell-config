@@ -176,7 +176,9 @@ jobs:
   startup-time:
     # The first usable prompt of Zsh and PowerShell 7 (#72), for this commit
     # and the one before this push, each installed into its own scratch HOME
-    # on the same runner. Informational: it prints and fails on nothing.
+    # on the same runner. No speed threshold; timeouts and invalid samples
+    # fail rather than silently presenting an apparently faster result.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

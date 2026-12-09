@@ -369,7 +369,7 @@ Describe 'Restart into UEFI and continue (#90, simulated)' {
         Get-ResumeDistribution | Should -BeExactly 'Ubuntu'
         Get-ResumeStage | Should -BeExactly ''
         Should -Invoke Invoke-ElevatedProgram -Times 0
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "irm $([regex]::Escape($releaseUrl))/get\.ps1 \| iex" }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'exact verified installer: .*checksum mismatch.*-Resume' }
         $firmware.Restarting | Should -BeFalse
         Should -Invoke Read-YesNo -Times 1 -ParameterFilter { $Prompt -match '^Install WSL now' }
     }
@@ -1395,6 +1395,12 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Get-ResumeStage { '' }
         Mock Show-SscSetupChoices { }
         Mock Save-SscInstallerCopy { }
+        # Orchestration tests isolate persistence; the real state contract is
+        # exercised separately below, including write and identity failures.
+        Mock Read-SscPending { $null }
+        Mock Save-SscPendingTargets { }
+        Mock Complete-SscPendingTarget { }
+        Mock Consume-SscResumeTrigger { }
     }
     AfterAll { Remove-Variable -Name SscSteps, SscWslOk -Scope Global -ErrorAction Ignore }
 
@@ -1467,18 +1473,28 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Not finished: Zsh (Ubuntu WSL2). Fix what is shown above, then run SSC again.' }
         $LASTEXITCODE | Should -Be 1
     }
-    It 'keeps the local copy of get.ps1 before it changes anything, and goes on without it (#107)' {
+    It 'starts no target when it cannot preserve the recovery installer (#107, #90)' {
         Mock Save-SscInstallerCopy { $global:SscSteps.Add('installer-copy'); throw 'no network' }
         Mock Read-SscSetupChoice { 'powershell' }
         Invoke-GetMain
-        $global:SscSteps | Should -Be @('installer-copy', 'powershell', 'fragment:PowerShell 7')
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'SSC could not keep a local copy of its installer \(no network\), so offline recovery for this build is unavailable\. The previous recovery copy, if any, stays\.' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^Done\. To use SSC' }
-        $LASTEXITCODE | Should -Be 0
+        $global:SscSteps | Should -Be @('installer-copy')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'SSC could not keep a local copy of its installer \(no network\).*No new target was started.*previous recovery copy' }
+        Should -Invoke Save-SscPendingTargets -Times 0
+        $LASTEXITCODE | Should -Be 1
+    }
+    It 'starts no target when pending-state persistence fails' {
+        Mock Save-SscPendingTargets { throw 'disk unavailable' }
+        Invoke-GetMain -PowerShell
+        $global:SscSteps.Count | Should -Be 0
+        $LASTEXITCODE | Should -Be 1
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'could not preserve.*disk unavailable.*No new target' }
     }
     It 'continues only the WSL part after a restart, with the distribution chosen before it' {
         Mock Get-ResumeDistribution { 'Debian' }
         Mock Get-WslChoices { New-Choice $Only }
+        Mock Read-SscPending { [pscustomobject]@{ version = 'v9.9.9'; archive = '0' * 64; get = '0' * 64
+            stage = 'wsl-restart'; tools = $false; completed = @('powershell')
+            remaining = @([pscustomobject]@{ kind = 'wsl'; name = 'Debian'; guid = '' }) } }
         Invoke-GetMain -Resume
         $global:SscSteps | Should -Be @('wsl:Debian', 'fragment:Debian')
         Should -Invoke Read-SscSetupChoice -Times 0
@@ -1664,6 +1680,14 @@ Describe 'Durable pending installation state (#90)' {
         $script:pendingRecord = @{ installer = $null; installerPending = @{ file = 'get-v9.9.9-fixture.ps1'; version = 'v9.9.9'; sha256 = Get-Sha256 $copyPath } }
         $script:pendingTargets = @([pscustomobject]@{ Kind = 'powershell'; Choice = $null },
             [pscustomobject]@{ Kind = 'wsl'; Choice = [pscustomobject]@{ Name = 'Debian' } })
+    }
+    It 'writes an empty completed array before the first target and reads legacy null safely' {
+        Save-SscPendingTargets $pendingRecord $pendingTargets
+        [IO.File]::ReadAllText((Get-SscPendingPath)) | Should -Match '"completed"\s*:\s*\[\s*\]'
+        $saved = Read-SscPending
+        $saved.completed = $null
+        Write-SscPending $saved
+        { Read-SscPending } | Should -Not -Throw
     }
     It 'survives consumed or missing RunOnce and repeated stage entry' {
         Save-SscPendingTargets $pendingRecord $pendingTargets

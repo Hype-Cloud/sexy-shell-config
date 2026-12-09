@@ -885,8 +885,16 @@ Set-Content -LiteralPath '$ready' 'Ubuntu'
         New-Item -ItemType Directory -Force $fragments | Out-Null
         $debian = Join-Path $fragments 'debian.json'
         $pwsh7 = Join-Path $fragments 'powershell-7.json'
-        Set-Content -LiteralPath $debian '{ "profiles": [ { "name": "Sexy Shell Config - Debian", "commandline": "wsl.exe --distribution Debian --cd ~ --exec /usr/bin/zsh -l" } ] }'
-        Set-Content -LiteralPath $pwsh7 '{ "profiles": [ { "name": "Sexy Shell Config - PowerShell 7", "commandline": "pwsh.exe -NoLogo" } ] }'
+        # Real legacy fragments always carried their deterministic identity.
+        # A display label alone must never pass the ownership check.
+        $profileGuid = { param($Name)
+            $sha256 = [Security.Cryptography.SHA256]::Create()
+            try { $bytes = $sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes("sexy-shell-config:$Name")) }
+            finally { $sha256.Dispose() }
+            '{' + ([guid]::new([byte[]]$bytes[0..15])).ToString() + '}'
+        }
+        @{ profiles = @(@{ name = 'Sexy Shell Config - Debian'; guid = (& $profileGuid 'Debian'); commandline = 'wsl.exe --distribution Debian --cd ~ --exec /usr/bin/zsh -l' }) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $debian
+        @{ profiles = @(@{ name = 'Sexy Shell Config - PowerShell 7'; guid = (& $profileGuid 'PowerShell 7'); commandline = 'pwsh.exe -NoLogo' }) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $pwsh7
         $sha = { param($Path) [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Path))).ToLowerInvariant() }
         $record = @{ profiles = @(@{ file = $debian; sha256 = (& $sha $debian) }, @{ file = $pwsh7; sha256 = (& $sha $pwsh7) }) }
         $run = Invoke-Profile $setup -After @"

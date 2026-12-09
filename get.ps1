@@ -596,7 +596,7 @@ param(
             if (-not $saved.PSObject.Properties[$field]) { throw 'Incomplete pending installation record.' }
         }
         if ($saved.stage -notin 'install', 'firmware', 'wsl-restart' -or $saved.tools -isnot [bool]) { throw 'Invalid pending options.' }
-        foreach ($done in @($saved.completed)) { if ($done -notmatch '^(powershell|wsl: [A-Za-z0-9._-]+)$') { throw 'Invalid completed target.' } }
+        foreach ($done in @($saved.completed | Where-Object { $null -ne $_ })) { if ($done -notmatch '^(powershell|wsl: [A-Za-z0-9._-]+)$') { throw 'Invalid completed target.' } }
         if ($saved.schema -ne 1 -or $saved.account -cne (Get-SscAccountSid) -or
                 $saved.version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[1-9][0-9]*)?$' -or
                 $saved.archive -notmatch '^[0-9a-f]{64}$' -or $saved.get -notmatch '^[0-9a-f]{64}$' -or
@@ -645,7 +645,7 @@ param(
             [pscustomobject]@{ kind = $target.Kind; name = $name; guid = $guid }
         })
         $previous = Read-SscPending
-        $completed = if ($previous) { @($previous.completed) } else { @() }
+        $completed = @(if ($previous) { $previous.completed })
         $saved = [pscustomobject]@{ schema = 1; account = Get-SscAccountSid; version = $version
             archive = $archiveSha256; get = $getSha256; installer = $copy
             remaining = $remaining; completed = $completed; stage = 'install'; tools = [bool](Get-Variable -Name WithTools -ValueOnly -ErrorAction SilentlyContinue) }
@@ -2871,7 +2871,7 @@ param(
         # Stage first so that even an interrupted first install has recovery;
         # the previous active copy stays until deployment has completed.
         try { Save-SscInstallerCopy $record } catch {
-            Say "SSC could not keep a local copy of its installer ($($_.Exception.Message)), so offline recovery for this build is unavailable. The previous recovery copy, if any, stays." Yellow
+            return Stop-Ssc "SSC could not keep a local copy of its installer ($($_.Exception.Message)). No new target was started. The previous recovery copy, if any, stays."
         }
         try { Save-SscPendingTargets $record $selected } catch { return Stop-Ssc "SSC could not preserve this installation for recovery ($($_.Exception.Message)). No new target was started." }
         foreach ($target in @($selected | Where-Object { $_.Kind -ne 'wsl-platform' })) {

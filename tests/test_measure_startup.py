@@ -18,3 +18,25 @@ class StartupMeasurementTests(unittest.TestCase):
     def test_successful_samples_preserve_the_tail(self):
         with patch.object(measure_startup, 'once', side_effect=[100.0, 900.0, 50.0]):
             self.assertEqual(measure_startup.sample('zsh', 3), [100.0, 900.0, 50.0])
+
+    def test_reload_drain_has_a_deadline_for_continuous_output(self):
+        with patch.object(measure_startup.select, 'select', return_value=([7], [], [])), \
+             patch.object(measure_startup.os, 'read', return_value=b'noise'), \
+             patch.object(measure_startup.time, 'perf_counter', side_effect=[0, 1, 2]):
+            with self.assertRaisesRegex(RuntimeError, 'did not settle'):
+                measure_startup.drain(7)
+
+    def test_reload_drain_rejects_a_closed_shell(self):
+        with patch.object(measure_startup.select, 'select', return_value=([7], [], [])), \
+             patch.object(measure_startup.os, 'read', return_value=b''):
+            with self.assertRaisesRegex(RuntimeError, 'shell closed'):
+                measure_startup.drain(7)
+
+    def test_reload_does_not_accept_old_startup_marker(self):
+        with patch.object(measure_startup.os, 'write') as write, \
+             patch.object(measure_startup.select, 'select', return_value=([7], [], [])), \
+             patch.object(measure_startup.os, 'read', side_effect=[measure_startup.READY, b'__SSC_42_RELOADED']), \
+             patch.object(measure_startup.time, 'perf_counter', side_effect=[1, 1, 2, 2, 2.1]):
+            value = measure_startup.wait_ready(7, 'zsh', 0, then=b'reload\r', marker=b'__SSC_42_RELOADED')
+            self.assertEqual(value, 2100)
+            self.assertIn(b'echo __SSC_$((6*7))_RELOADED\r', [call.args[1] for call in write.call_args_list])

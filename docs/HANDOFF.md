@@ -1,5 +1,32 @@
 # Development handoff: v1.2.0
 
+## CI follow-up after 7eec413
+
+Hosted CI 48231413901 passed the complete PowerShell profile, corrected
+component benchmark and install.py --powershell on Ubuntu x64 and ARM64.
+Windows found a real pending-state serialization defect: an empty array from
+an if expression became null, then failed completed-target validation.
+The array is now preserved; legacy null means no completed targets. Regression
+coverage checks both, and orchestration fixtures now isolate persistence while
+separate state tests exercise it. A failed recovery-copy write now explicitly
+stops before starting a target, as durable continuation requires. Resume tests
+supply a real pending scope rather than relying solely on the consumed trigger.
+The Windows profile integration fixture now includes the deterministic GUIDs
+that real legacy Terminal fragments already carried; names alone remain
+ineligible. Hosted PS5.1/PS7 validation of these fixes is still pending.
+
+The PTY reload benchmark had an unbounded output-draining loop. It now fails
+after two seconds of continuous output or a closed shell, and uses a separate
+reload marker so queued startup commands cannot satisfy reload readiness.
+PTY cleanup kills its session process group, not only the parent shell. The
+saved notice fixture records the current check time instead of zero, avoiding
+an unintended background network request. The startup CI job is capped at
+20 minutes; this is a harness fix, not evidence of faster product startup.
+Focused local benchmark (five), semantic-color (six) and privacy (two) tests
+pass. The full local suite and new hosted results must be recorded before
+calling this a candidate; beta.1/beta.2 remain consumed, not verified.
+
+
 ## Durable continuation implementation (after beta.2 reservation)
 
 pending-install.json is separate from the one-shot RunOnce value. It records
