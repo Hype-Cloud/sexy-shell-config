@@ -73,6 +73,49 @@ private. Stop on a failure; report it before repeating the entire installation.
 | Mac and Ubuntu real devices | Clean install, scoped optional pwsh, restore offline; Mac Touch ID failure/enable/disable and first-prompt timing; historical upgrade with approved versioned build | #48, #63, #72 |
 | Post-restore Windows dependencies | All packages stay installed, no bulk removal command. Verify current network still works; do not uninstall packages or change network bindings to reproduce #111 on the working PC | #111 |
 
+## Physical results to date — 2026-12-09
+
+Maintainer-reported observations on a real Windows 11 Pro 25H2 x64 PC (Ryzen 5 3600, PowerShell 7.7.0; Ubuntu and Debian 13 WSL2). The active verified artifact is **`0d9a3388f6587cd3525a1903880fe27d9681ae4d`**, [artifact 16232726095](https://github.com/Hype-Cloud/sexy-shell-config/actions/runs/48191781434/artifacts/16232726095). The maintainer checked BUILD.txt and all six entries in SHA256SUMS. The observations below apply to this artifact unless explicitly marked otherwise. Later source changes are not physically verified by these results.
+
+PASS means the specific observed behavior passed, not that the whole issue or release gate is closed. PARTIAL/FAIL require the indicated focused retest. Use the linked issues for the current acceptance criteria rather than treating this historical observation table as a replacement specification.
+
+| Scenario | Physical result / evidence | Next action |
+| --- | --- | --- |
+| Artifact provenance and checksums | PASS: matching BUILD.txt and six checksums | Repeat on next candidate |
+| Fresh Debian on an already WSL-enabled Windows PC | PASS on an earlier prebuild, exact SHA not established: official distro install, root preparation, native username/password setup, automatic handoff, sudo authentication, SSC installation, Zsh login shell and Terminal integration | #93: retest exact new candidate; no-WSL/reboot and Ubuntu fresh provisioning remain open |
+| Interactive first-run questions | FAIL on earlier prebuild: corrupted consent/prompt text; source text itself intact | #93: confirm rendering/input behavior on exact new candidate, PS5.1 and PS7 |
+| Native PowerShell installation/reinstall | PASS for existing usable dependencies: all seven recognized; launcher-based profile deployment and Terminal profile creation succeeded, even though WSL targets failed | #108: remaining clean/prerequisite/repair/cancel cases |
+| Existing Ubuntu + Debian combined selection | PARTIAL: both attempted independently after ordinary failures; PowerShell remained successful | #108: mixed actual success/failure, exception isolation and downgrade refusal; do not downgrade existing stable Ubuntu |
+| Direct execution of unpublished get.ps1 | Expected limitation: v0.0.0 release URLs return 404 | Use matching test launcher, not direct script |
+| Launcher using relative artifact paths | FAIL: Windows archive served locally and PS setup succeeded, but both WSL get.sh downloads returned HTTP 404 | #108: suspected relative path/WSLENV/BASH_ENV issue; absolute-path retest pending; Unicode/space/literal path compatibility is a release gate |
+| Offline PS restore | PASS for observed scenario: scoped SSC PS restore succeeded offline, Windows Terminal profile disappeared after restarting Terminal, WSL remained; existing packages left installed | #107: verify shared ownership, default-profile choice, manual integrity failure and interruption cases separately |
+| Direct Debian configuration restore | PARTIAL: restore reported success; afterward no Zsh startup files and native first-run wizard appeared; login shell remained /usr/bin/zsh, no original-shell guidance seen | #93: explicit choice to restore original recorded shell or keep plain Zsh; verify first-run ownership record and provenance |
+| Package retention | PASS: PS WinGet tools remain, Linux cleanup lists installed APT packages and protects Python/Zsh; no automatic removal observed | #111: removal guidance/incident review and sign-off still open; do not uninstall for reproduction on working PC |
+| Restore visual output | FAIL visual acceptance: unstyled cleanup sections and insufficient paragraph spacing in PS/Zsh | #109: semantic style contract, consistent roles, developer/agent rule and regression checks |
+| PowerShell profile/tips | PARTIAL: reload repeatedly works; tips on/off, colored tips, ll and native path navigation observed | #110: live remapping, collisions, NO_COLOR, startup timing and other boundaries not fully physically checked |
+| PS to WSL switch | PARTIAL: ssc shell zsh opened Debian; native WSL default is Ubuntu; behavior for multiple eligible distributions not accepted | #94: explicit target, persistent SSC preference and WSL-default precedence |
+| Terminal profile naming | FAIL on legacy profile: installer printed short name but Settings Name was still long; later reinstall printed SSC - PowerShell 7, actual effective name not reverified | #109: migration, actual name/title, stable GUID, preservation |
+| Right prompt | PARTIAL: command duration shown; wall-clock absent | #109: clock parity, preserve duration and status |
+| Fastfetch responsive layout | FAIL visual acceptance: 4K appeared appropriate; 1080p half-width showed no logo, roughly 75% still large; actual columns/DPI not recorded | #109: full/compact/no-logo fit across monitors, widths, font/DPI and panes; latest small Windows full-layout logo not verified |
+| Elevated PowerShell | OPEN: maintainer saw plain admin shell, engine/account/install state not established | #94: confirm PS7 vs 5.1, same account, profile loading and ADMIN indicator |
+| Windows/Linux ARM64 physical, Mac/Ubuntu real device, UEFI/reboot, versioned upgrade, all remaining matrix cases | NOT YET physically verified in this record; native hosted evidence is separate | #72: record hardware limitations, do not waive gates |
+
+### Continue current manual testing
+
+- [ ] Retry the launcher with **absolute** paths (diagnostic, not a confirmed fix). From the verified extracted artifact folder:
+
+```powershell
+$artifactDir = (Get-Location).ProviderPath
+.\Start-GetPs1.ps1 -GetPs1 (Join-Path $artifactDir 'get.ps1') -Artifacts $artifactDir -ExitFile (Join-Path $artifactDir 'ssc-test-exit.txt')
+```
+
+- [ ] For this retry, choose Zsh only and Debian (or all targets only if intentionally checking downgrade refusal in Ubuntu). Record whether the WSL shim serves local get.sh and the archive. Do not modify the stable Ubuntu version marker. Stop if unexpected changes occur.
+- [ ] Continue independent remaining scenarios from the matrix above. Record exact BUILD.txt for every result; do not mix old and new artifacts. Prefer focused retests on the next corrected candidate over re-running scenarios already confirmed on unchanged code.
+- [ ] Check the actual Terminal profile Name after reinstall and verify the elevated shell's version/profile/account. Record actual terminal columns when reporting resize behavior.
+- [ ] Do not repeatedly reproduce known failures, remove optional dependencies on the working PC, or attempt unsafe network/firmware experiments. Keep raw logs and identifying paths private.
+
+Latest maintainer-approved changes live in #93, #94, #107-#111 and #72. The relative-path workaround has not yet been confirmed, and no new candidate is authorized for publication by this record.
+
 ## Ethernet incident boundary
 
 The supplied issue evidence documents a real transient Ethernet/DHCP failure,
