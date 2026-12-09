@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Pre-releases for testing (#72)
+
+- The release workflow accepts `vX.Y.Z-beta.N` and `vX.Y.Z-rc.N` tags and
+  marks their draft releases as pre-releases, so GitHub's latest release, and
+  with it `ssc update` and the update notice, stays on the last stable version.
+- An installed pre-release is recognized: the update notice and
+  `ssc update check` order versions as beta, then rc, then the release.
+- `ssc update` never steps back to an older release: with a pre-release newer
+  than the latest release it says so and changes nothing. A release's own
+  `get.sh` does the same, and its menu refuses to install over a newer
+  version, pointing to `ssc-restore` first.
+- [Installation](docs/INSTALLATION.md#pre-releases-for-testing) has the
+  versioned commands for testers and the way back to the latest release.
+
 ### Touch ID for sudo (#34)
 
 - `ssc touch-id on` (macOS 14 and later) lets `sudo` accept Touch ID, with
