@@ -93,7 +93,8 @@ def logo_beside(raw):
 
 
 def resized_status_is_compact(raw):
-    """The first overview is full and the last is compact without a logo.
+    """The first overview is full and the last is compact (with the small logo
+    beside or above it where it fits, #109).
     A Mac can have several mounted volumes: count overviews, not disk rows.
     Disk rows occur after Kernel in the full layouts on every platform.
     """
@@ -101,7 +102,7 @@ def resized_status_is_compact(raw):
     if text.count(MARKER) != 2:
         return False
     before, last = text.rsplit(MARKER, 1)
-    return FULL_ONLY in before and FULL_ONLY not in last and not logo_beside(raw)
+    return FULL_ONLY in before and FULL_ONLY not in last
 
 
 def median_ms(command, runs):
@@ -159,8 +160,10 @@ def main():
         expect("narrow terminal uses the compact layout",
                FULL_LOGO not in session(["exit"], columns=80))
 
-    # The layout for the window's width on every platform: full from 100
-    # columns, compact with a logo from 80, compact without a logo below.
+    # The layout for the window on every platform (#109, 2026-12-09): full
+    # from 120 columns and 30 rows, else compact with the small logo beside
+    # the information where it fits (a narrow logo such as Debian's fits at 70
+    # columns), else above it, and no logo only when neither fits.
     def kernel_lines(text):
         return [line for line in text.replace("\r", "").splitlines() if MARKER in line]
 
@@ -173,8 +176,8 @@ def main():
            MARKER in text and FULL_ONLY not in text and logo_beside(raw), text)
     raw = session(["exit"], columns=70, raw=True)
     text = ANSI.sub("", raw)
-    expect("70 columns: the compact layout without a logo",
-           MARKER in text and FULL_ONLY not in text and not logo_beside(raw), text)
+    expect("70 columns: the compact layout",
+           MARKER in text and FULL_ONLY not in text, text)
     width = max((len(line) for line in kernel_lines(text)), default=0)
     expect("70 columns: no overview row runs past the window", width <= 70, text)
     # Narrowed after the start: status reads the width again.
