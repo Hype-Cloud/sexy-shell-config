@@ -1,5 +1,46 @@
 # Development handoff: v1.2.0
 
+## Resumed Claude session checkpoint (after abfca5f, 2026-12-09)
+
+Branch `claude/eager-faraday-6pa8sb`; this checkpoint is pushed with the
+commits below. No merge, tag, release or new reservation. beta.1-3 remain
+consumed; the next candidate needs **v1.2.0-beta.4** or higher, bound to a
+source whose CI is green.
+
+| Commit | Change | Verification |
+| --- | --- | --- |
+| 18d2fe5 | abfca5f CI 48236343949 had 3 Pester failures, all stale fixtures: GUID-less legacy fragments (scoped restore now needs identity) and the shell-zsh probe count after fd08b31. Fixtures fixed; no product change. | Hosted pending |
+| 94229ca | #101 APM rule: project instruction + `ssc-handoff` skill (when to checkpoint, warnings, pending runs, no invented quota). Regenerated with pinned APM v0.39.4. | Local compile/install/audit/frozen pass; Agent configuration 48306804374 success |
+| 8c1fc73 | #94: effective settings.json overrides by GUID (custom name shown; hidden, changed command line or ambiguous entry reported, never chosen); default-shell zsh discovers SSC in WSL without a fragment via bounded 5.1-safe probe and adds the minimal fragment only after a yes. | 4 new Pester cases; hosted pending |
+| 270c8e1 | #72: attribution splits the 483 ms 'other profile statements' bucket per statement (scratch copy only). No optimization yet: wait for that output. | Hosted pending |
+| f29b2fe | #109: modern `.wsl` distributions get the icon from WSL's own generated Terminal profile, bound to the registration GUID; else fallback. | 1 new Pester case; hosted pending |
+
+Local: full Python suite 405 tests, 34 skips, 2 failures that are this
+container's tools only (ShellCheck 0.9 SC2015 in wsl/first-run.sh; Ubuntu
+fzf too old for the integrations check), as recorded before. Color tests
+pass. No local pwsh, so every PowerShell change needs hosted 5.1/7 Pester.
+
+Pending hosted runs at this checkpoint (all queued behind runner capacity;
+macOS jobs had been queued for hours): CI 48306804534 (94229ca),
+48307375103 (8c1fc73), 48307564326 (270c8e1); Windows integration
+48307375073, 48307564077. A new push supersedes them.
+
+Next, in order:
+1. Read the newest CI/Windows integration on this head; fix real failures.
+2. From the PowerShell job's attribution lines, pick the dominant statement
+   and optimize only with that evidence (zoxide/OMP init are ~100-130 ms
+   each, shortcut registration ~130 ms on Ubuntu x64).
+3. Remaining #94: re-resolving renamed WSL registrations stays explicit
+   re-selection (fail closed); ssc update target selection should reuse the
+   same identity. #90 fine-grained optional-question continuation remains a
+   documented limitation. #111 code side is complete (no uninstall, per-ID
+   inspection); its gate needs physical review and maintainer sign-off.
+4. When all hosted jobs are green on one source, reserve beta.4 for it in
+   `.github/internal-versions.json`, run the Release workflow, download and
+   verify the artifact (BUILD.txt, SHA256SUMS), then update TEST_CANDIDATE
+   and #72. Until then nothing newer than 375fe0a is a verified artifact.
+
+
 ## Registration-bound owned Terminal profile follow-up
 
 Scoped restore now classifies native PowerShell fragments by verified identity
