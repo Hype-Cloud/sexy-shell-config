@@ -115,7 +115,6 @@ Describe 'Install-WslPlatform (simulated: needs administrator rights and a resta
         Mock Set-ResumeAfterReboot { }
         Mock Restart-Computer { }
         Mock Write-Host { }
-        Mock Test-SscFileRuns { $true }
     }
     It 'changes nothing in a dry run' {
         $script:DryRun = $true
@@ -155,42 +154,7 @@ Describe 'Install-WslPlatform (simulated: needs administrator rights and a resta
         Install-WslPlatform 'wsl.exe' 'Debian'
         Should -Invoke Read-YesNo -Times 2  # Install WSL, restart now: no continuation question.
         Should -Invoke Set-ResumeAfterReboot -Times 0
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'After the restart, run in PowerShell (also offline):' }
-    }
-    It 'tries again only after a yes, without choosing the setup again (#108)' {
-        $script:codes = [Collections.Queue]::new(@(1, 0))
-        Mock Invoke-NativeConsole { $script:codes.Dequeue() }
-        $script:answers = [Collections.Queue]::new(@($true, $true, $false, $false))
-        Mock Read-YesNo { $script:answers.Dequeue() }
-        Install-WslPlatform 'wsl.exe' ''
-        Should -Invoke Invoke-NativeConsole -Times 2 -Exactly
-        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter { $Prompt -eq 'Try again? Windows asks for permission again.' -and -not $Default }
-        $LASTEXITCODE | Should -Be 0
-        # No: stops, and says what stays.
-        Mock Invoke-NativeConsole { 1 }
-        $script:answers = [Collections.Queue]::new(@($true, $false))
-        Install-WslPlatform 'wsl.exe' ''
-        $LASTEXITCODE | Should -Be 1
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'What SSC finished before stays' }
-    }
-    It 'warns before the restart question and shows the manual command on its own line (#108)' {
-        $script:answers = [Collections.Queue]::new(@($true, $true, $false))
-        Mock Read-YesNo { $script:answers.Dequeue() }
-        Install-WslPlatform 'wsl.exe' ''
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Save your work first: the PC restarts right away.' -and $ForegroundColor -eq 'Yellow' }
-        Should -Invoke Read-YesNo -ParameterFilter { $Prompt -eq 'Restart now?' -and -not $Default }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^  & \{ .* -Resume \}$' }
-        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '-Restore' }
-    }
-    It 'does not schedule a continuation that the execution policy would block (#90)' {
-        Mock Get-ResumeCommand { 'powershell.exe -NoExit -NoProfile -File "C:\x\resume.ps1"' }
-        Mock Test-SscFileRuns { $false }
-        $script:answers = [Collections.Queue]::new(@($true, $false))
-        Mock Read-YesNo { $script:answers.Dequeue() }
-        Install-WslPlatform 'wsl.exe' 'Debian'
-        Should -Invoke Set-ResumeAfterReboot -Times 0
-        Should -Invoke Read-YesNo -Times 0 -ParameterFilter { $Prompt -match 'automatically' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'execution policy here does not run script files' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'run the same SSC command again' }
     }
     It 'restarts only after a yes, and without a continuation when declined' {
         $script:answers = [Collections.Queue]::new(@($true, $false, $true))
@@ -2324,8 +2288,6 @@ Describe 'Durable pending installation state (#90)' {
         $loader = Get-ChildItem -LiteralPath $stateFolder -Filter 'resume-*.ps1'
         [IO.File]::ReadAllText($loader.FullName) | Should -Match 'checksum mismatch'
         [IO.File]::ReadAllText($loader.FullName) | Should -Match ([regex]::Escape($installerCopy.Sha256))
-        # The window says what it is before anything slow (#90).
-        [IO.File]::ReadAllLines($loader.FullName)[0] | Should -BeExactly "Write-Host 'Sexy Shell Config: continuing the setup after the restart...'"
         $script:installerCopy = @{ Name = '' }
     }
 }

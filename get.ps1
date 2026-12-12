@@ -655,8 +655,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         if ($copy -and $copy.Name) {
             if ($copy.Name -notmatch '^get-v[0-9A-Za-z.-]+\.ps1$' -or $copy.Sha256 -notmatch '^[0-9a-f]{64}$') { throw 'Invalid local continuation identity.' }
             $path = Join-Path $stateFolder ("resume-$($copy.Sha256.Substring(0, 12)).ps1")
-            # The window says what it is before anything slow (#90).
-            $bytes = [Text.Encoding]::ASCII.GetBytes("Write-Host 'Sexy Shell Config: continuing the setup after the restart...'`r`n" + (Get-SscCommand '-Resume'))
+            $bytes = [Text.Encoding]::ASCII.GetBytes((Get-SscCommand '-Resume'))
             if (Test-Path -LiteralPath $path) {
                 if ((Get-Sha256 $path) -cne (Get-Sha256Bytes $bytes)) { throw 'SSC left an edited continuation file unchanged.' }
             } else { Write-SscFile $path $bytes }
@@ -915,53 +914,27 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             $global:LASTEXITCODE = 1
             return
         }
-        # A refused administrator prompt or a failed download can be tried
-        # again here, after a yes each time, without choosing the setup
-        # again (#108); Windows asks for permission again itself.
-        for ($attempt = 1; ; $attempt++) {
-            Say ''
-            Say 'Installing WSL: Windows shows its own progress and asks for administrator permission.' Cyan
-            $code = Invoke-NativeConsole $Wsl @('--install', '--no-distribution')
-            if ($code -eq 0) { break }
-            Say "WSL was not installed (exit code $code): the permission was refused, or the installation failed (see above)." Yellow
-            if ($attempt -ge 3 -or -not (Read-YesNo 'Try again? Windows asks for permission again.' $false)) {
-                return Stop-Ssc 'WSL is not installed. What SSC finished before stays; run SSC again to continue.'
-            }
+        $code = Invoke-NativeConsole $Wsl @('--install', '--no-distribution')
+        if ($code -ne 0) {
+            return Stop-Ssc "WSL could not be installed (exit code $code). Read the messages above, then run SSC again."
         }
         Say 'WSL is installed. Windows needs a restart to finish.' Green
         Set-SscPendingStage 'wsl-restart'
-        # Offered only when the command fits RunOnce's 260 characters and
-        # this account's execution policy runs SSC's local continuation file
-        # (SSC never changes or bypasses the policy).
+        Say "To continue manually after restarting (also offline): $(Get-SscCommand '-Resume')" DarkGray
+        # Offered only when the command fits RunOnce's 260 characters.
         $command = Get-ResumeCommand "$releaseUrl/get.ps1"
-        $blocked = $command -match ' -File ' -and -not (Test-SscFileRuns)
-        if ($blocked) {
-            Say "PowerShell's execution policy here does not run script files, so SSC cannot continue by itself after the restart." Yellow
-        }
-        if (-not $blocked -and $command.Length -le 260 -and (Read-YesNo 'Continue the SSC setup automatically after the restart, when you sign in?' $true)) {
+        if ($command.Length -le 260 -and (Read-YesNo 'Continue the SSC setup automatically after the restart, when you sign in?' $true)) {
             Set-ResumeAfterReboot $command $Name
-            Say 'SSC opens a window once after you sign in and continues from here. Closing it skips that; nothing finished is lost.' DarkGray
-            Say 'To continue by hand instead (also offline), run in PowerShell:' DarkGray
+            Say "SSC starts again once after you sign in. To cancel that, run in PowerShell: $(Get-SscCommand '-Restore')" DarkGray
         } else {
-            Say 'After the restart, run in PowerShell (also offline):' DarkGray
+            Say 'After the restart, run the same SSC command again.'
         }
-        Say "  $(Get-SscCommand '-Resume')" Cyan
         $global:LASTEXITCODE = 0
-        Say ''
-        Say 'Save your work first: the PC restarts right away.' Yellow
-        if (Read-YesNo 'Restart now?' $false) {
+        if (Read-YesNo 'Restart now? Save your work first.' $false) {
             Restart-Computer
         } else {
             Say 'Restart when you are ready.'
         }
-    }
-
-    # Whether powershell.exe -File runs SSC's local continuation file under
-    # this account's effective execution policy (Restricted and AllSigned do
-    # not: the file is not signed). Only read, never changed.
-    function Test-SscFileRuns {
-        try { $policy = "$(& powershell.exe -NoLogo -NoProfile -NonInteractive -Command 'Get-ExecutionPolicy' 2>$null)".Trim() } catch { return $true }
-        return $policy -notin 'Restricted', 'AllSigned'
     }
 
     # A registration name for a fresh CATALOG instance (#93) that none of
