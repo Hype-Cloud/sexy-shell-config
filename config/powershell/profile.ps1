@@ -563,7 +563,7 @@ function global:Get-SscCommandRows {
         $rows += , @('ssc update [options]', 'Update SSC, or change a setting such as --no-powershell', '')
         $rows += , @('ssc restore', 'Restore your shell configuration from before SSC', '')
     } elseif ($IsWindows) {
-        if (@(Get-SscWslDistributions).Count -or @($SscWslShortcutNames).Count) {
+        if (@(Get-SscWslDistributions).Count) {
             $rows += , @('ssc zsh, ssc DISTRIBUTION', 'SSC''s Zsh in WSL in this tab (ssc debian, say); exit or ssc pwsh comes back', 'zsh')
             $rows += , @('ssc shell zsh [distribution]', 'Zsh in WSL in this tab; exit comes back here', '')
             $rows += , @('ssc shell zsh --list', 'Where SSC''s Zsh is set up, and which one opens', '')
