@@ -27,6 +27,14 @@ $global:SscData = if ($IsWindows) { Join-Path $env:LOCALAPPDATA 'Sexy Shell Conf
     elseif ($env:XDG_DATA_HOME) { Join-Path $env:XDG_DATA_HOME 'ssc' }
     else { Join-Path $HOME '.local/share/ssc' }
 
+# Started by SSC's Zsh in WSL with ssc pwsh (#94): which distribution this
+# PowerShell goes back to with ssc zsh. Taken out of the environment, so a
+# PowerShell or Zsh started from here does not think it is that one.
+if ($IsWindows -and "$env:SSC_SHELL_PARENT" -match '^wsl:([A-Za-z0-9][A-Za-z0-9._-]*)$') {
+    $global:SscShellWsl = $Matches[1]
+    Remove-Item -LiteralPath Env:SSC_SHELL_PARENT -ErrorAction Ignore
+}
+
 function global:Get-SscTool([string]$Name) {
     # A program on PATH, never a function or alias of the same name. Looked up
     # once per load: the profile asks for some tools more than once.
@@ -72,7 +80,7 @@ function global:Test-SscOwned([string]$Name) {
     [bool]($function -and $owned -and $function.ScriptBlock.ToString() -eq $owned)
 }
 
-function global:Test-SscNameTaken([string]$Name) {
+function global:Test-SscNameTaken([string]$Name, [switch]$LoadedOnly) {
     # Whether an alias, function, cmdlet, script or program has NAME, apart
     # from SSC's own shortcut of an earlier load (ssc reload). A cmdlet's
     # name is always Verb-Noun, so a name without a hyphen is looked up
@@ -83,7 +91,9 @@ function global:Test-SscNameTaken([string]$Name) {
     # installed is not searched. Names with a hyphen keep the full search.
     # The preference is read where the session keeps it, so it is set there
     # for this one lookup and put back exactly as it was (or unset) after.
-    if ($Name.Contains('-')) { $found = $ExecutionContext.InvokeCommand.GetCommand($Name, 'Alias, Function, Filter, Cmdlet') }
+    # LoadedOnly: a WSL distribution's name (#94), such as Ubuntu-24.04, is
+    # no Verb-Noun cmdlet name either, though it has a hyphen.
+    if ($Name.Contains('-') -and -not $LoadedOnly) { $found = $ExecutionContext.InvokeCommand.GetCommand($Name, 'Alias, Function, Filter, Cmdlet') }
     else {
         $saved = Get-Variable -Name PSModuleAutoLoadingPreference -Scope Global -ErrorAction Ignore
         $global:PSModuleAutoLoadingPreference = 'None'
@@ -386,10 +396,57 @@ function global:Invoke-SscCommand {
             Write-Error 'ssc install is not an SSC command. SSC is already installed; to update it, run: ssc update'
             break
         }
-        default { Write-Error "Unknown SSC command: $command. To see the commands, run: ssc help" }
+        # #94: the short forms of ssc shell, the fallback where the bare
+        # shortcut's name belongs to something else.
+        'zsh' { Switch-SscShell zsh @rest; break }
+        { $_ -in 'pwsh', 'ps' } { Switch-SscShell pwsh @rest; break }
+        default {
+            $target = Get-SscShellTarget $command
+            if ($target -and -not $rest.Count) { Switch-SscShell zsh $target; break }
+            Write-Error "Unknown SSC command: $command. To see the commands, run: ssc help"
+        }
     }
 }
 
+# The names SSC's own commands and shortcuts use: a WSL distribution of that
+# name is opened with ssc shell zsh NAME only (#94).
+$global:SscReservedNames = @('help', 'tips', 'aliases', 'status', 'logo', 'edit', 'reload', 'shell', 'default-shell',
+    'update', 'restore', 'touch-id', 'install', 'zsh', 'pwsh', 'ps', 'ssc', 'sexy-shell-config', 'admin', 'll', 'la', 'l',
+    'docs', 'o', 'ec', 'gp', 'myip', 'wsl', 'bash', 'sh', 'cmd', 'powershell')
+
+function global:Get-SscWslShortcuts {
+    # The shortcuts named after WSL distributions (#94): for each set-up
+    # WSL2 registration whose name is a plain word and no SSC command, its
+    # name in lower case -> @{ Block; Text }. Two registrations whose names
+    # differ only in case get none. Read from the registry; nothing starts.
+    $count = @{}
+    $wsl = @(Get-SscWslRegistrations | Where-Object {
+            $_.Version -eq 2 -and $_.HasUser -and $_.Name -match '^[A-Za-z][A-Za-z0-9._-]*$' -and $SscReservedNames -notcontains $_.Name.ToLowerInvariant() })
+    foreach ($item in $wsl) { $count[$item.Name.ToLowerInvariant()] += 1 }
+    $result = [ordered]@{}
+    foreach ($item in $wsl) {
+        $name = $item.Name.ToLowerInvariant()
+        if ($count[$name] -ne 1) { continue }
+        $result[$name] = @{
+            Block = [scriptblock]::Create("Invoke-SscCommand shell zsh '$($item.Name)' @args")
+            Text = "SSC's Zsh in $($item.Name) (WSL) in this tab; exit comes back"
+        }
+    }
+    $result
+}
+
+function global:Get-SscShellTarget([string]$Name) {
+    # The WSL distribution NAME stands for in ssc NAME and the bare shortcut
+    # (#94): a registered, set-up WSL2 distribution of exactly that name,
+    # whatever its case. Its registered name, or ''. Nothing is started.
+    if (-not $IsWindows -or $Name -notmatch '^[A-Za-z][A-Za-z0-9._-]*$' -or $SscReservedNames -contains $Name.ToLowerInvariant()) { return '' }
+    $found = @(Get-SscWslRegistrations | Where-Object { $_.Name -eq $Name -and $_.Version -eq 2 -and $_.HasUser })
+    if ($found.Count -eq 1) { return $found[0].Name }
+    ''
+}
+
+# The shortcuts named after WSL distributions (#94), set where they are defined.
+$global:SscWslShortcutNames = @()
 # What each shortcut does, for help and tips.
 $global:SscShortcutText = [ordered]@{
     ssc = 'SSC''s commands: ssc help lists them'
@@ -406,6 +463,7 @@ $global:SscShortcutText = [ordered]@{
     gp = 'Push commits to your Git remote (git push)'
     myip = 'Show your local and public IPv4 address (asks api.ipify.org)'
     admin = 'Open PowerShell 7 as administrator in a new window; exit closes it'
+    zsh = 'SSC''s Zsh in WSL in this tab (as ssc shell zsh); exit comes back'
     'sexy-shell-config' = 'SSC''s commands under their full name, where ssc is taken'
 }
 
@@ -469,7 +527,8 @@ function global:Get-SscCommandRows {
         $rows += , @('ssc update [options]', 'Update SSC, or change a setting such as --no-powershell', '')
         $rows += , @('ssc restore', 'Restore your shell configuration from before SSC', '')
     } elseif ($IsWindows) {
-        if (@(Get-SscWslDistributions).Count) {
+        if (@(Get-SscWslDistributions).Count -or @($SscWslShortcutNames).Count) {
+            $rows += , @('ssc zsh, ssc DISTRIBUTION', 'SSC''s Zsh in WSL in this tab (ssc debian, say); exit or ssc pwsh comes back', 'zsh')
             $rows += , @('ssc shell zsh [distribution]', 'Zsh in WSL in this tab; exit comes back here', '')
             $rows += , @('ssc shell zsh --list', 'Where SSC''s Zsh is set up, and which one opens', '')
             $rows += , @('ssc shell zsh --default [name]', 'Show or choose the distribution it opens; --reset-default', '')
@@ -491,7 +550,7 @@ function global:Get-SscCommandRows {
 function global:Get-SscShortcutRows {
     # SSC's shortcuts in this PowerShell: [name, description]. Names your own
     # commands have are not SSC's here, and neither are skipped ones.
-    foreach ($name in @('ll', 'la', 'l', 'docs', 'o', 'ec', 'gp', 'myip', 'admin')) {
+    foreach ($name in @('ll', 'la', 'l', 'docs', 'o', 'ec', 'gp', 'myip', 'admin', 'zsh') + @($SscWslShortcutNames)) {
         if (Test-SscOwned $name) {
             $text = $SscShortcutText[$name]
             if ($name -in 'll', 'la', 'l') { $text += $(if ($SscEza) { ' (eza)' } else { ' (Get-ChildItem)' }) }
@@ -1213,6 +1272,36 @@ function global:Set-SscZshPreference([string]$Name) {
     "ssc shell zsh opens $Name from now on. ssc shell zsh --reset-default goes back to WSL's default."
 }
 
+function global:Get-SscTerminalDefaultZsh {
+    # The distribution of SSC's Zsh profile that new Windows Terminal tabs
+    # open (#94), read only: the one settings file's top-level defaultProfile,
+    # matched by GUID to a WSL profile in SSC's ownership record whose
+    # fragment is still SSC's. '' when the default is something else, or
+    # SSC cannot tell (two settings files, two defaultProfile keys).
+    $files = @(foreach ($relative in 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json',
+            'Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json',
+            'Microsoft\Windows Terminal\settings.json') {
+        $path = Join-Path $env:LOCALAPPDATA $relative
+        if (Test-Path -LiteralPath $path -PathType Leaf) { $path }
+    })
+    if ($files.Count -ne 1) { return '' }
+    try { $text = [IO.File]::ReadAllText($files[0]) } catch { return '' }
+    $found = @([regex]::Matches($text, '"defaultProfile"\s*:\s*"(\{[0-9A-Fa-f-]{36}\})"'))
+    if ($found.Count -ne 1) { return '' }
+    $guid = $found[0].Groups[1].Value
+    try { $record = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $SscData 'windows.json'))) } catch { return '' }
+    foreach ($entry in @($record.profiles)) {
+        if (-not $entry.PSObject.Properties['guid'] -or "$($entry.guid)" -ne $guid) { continue }
+        if (-not $entry.PSObject.Properties['target'] -or ($entry.PSObject.Properties['kind'] -and "$($entry.kind)" -cne 'wsl')) { return '' }
+        try {
+            $item = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$($entry.file)"))).profiles)[0]
+            if ("$($item.guid)" -ne $guid -or "$($item.commandline)" -cne "wsl.exe --distribution $($entry.target) --cd ~ --exec /usr/bin/zsh -l") { return '' }
+        } catch { return '' }
+        return [string]$entry.target
+    }
+    ''
+}
+
 function global:Enter-SscWslZsh([string]$Name) {
     # ssc shell zsh on Windows: SSC's Zsh in WSL in this tab, as SSC's
     # Terminal profile starts it; exit comes back to this PowerShell. Which
@@ -1240,7 +1329,11 @@ function global:Enter-SscWslZsh([string]$Name) {
         }
     } else {
         $default = $registered | Where-Object { $_.Default } | Select-Object -First 1
-        if ($default -and $default.HasUser -and (Test-SscWslZsh $default.Name)) {
+        # #94 order: SSC's Zsh profile that new Terminal tabs open, then WSL's default.
+        $terminal = Get-SscTerminalDefaultZsh
+        if ($terminal -and @($registered | Where-Object { $_.Name -ceq $terminal -and $_.HasUser -and $_.Version -eq 2 }).Count -eq 1 -and (Test-SscWslZsh $terminal)) {
+            $target = $terminal
+        } elseif ($default -and $default.HasUser -and (Test-SscWslZsh $default.Name)) {
             $target = $default.Name
         } else {
             # SSC's Terminal profiles and the other set-up distributions, checked now.
@@ -1268,8 +1361,19 @@ function global:Enter-SscWslZsh([string]$Name) {
             }
         }
     }
-    "Zsh in $target. Type exit to come back to PowerShell."
-    & $wsl.Source --distribution $target --cd '~' --exec /usr/bin/zsh -l
+    "Zsh in $target. Type exit (or ssc pwsh) to come back to PowerShell."
+    # The Zsh knows it was started from this PowerShell, so its ssc pwsh
+    # ends it instead of starting another PowerShell (WSLENV passes the
+    # variable into WSL; both are put back afterwards).
+    $savedParent = $env:SSC_SHELL_PARENT
+    $savedWslEnv = $env:WSLENV
+    $env:SSC_SHELL_PARENT = "win:$PID"
+    $env:WSLENV = (@(@("$savedWslEnv" -split ':') | Where-Object { $_ -and $_ -notmatch '^SSC_SHELL_PARENT(/|$)' }) + 'SSC_SHELL_PARENT/u') -join ':'
+    try { & $wsl.Source --distribution $target --cd '~' --exec /usr/bin/zsh -l }
+    finally {
+        if ($null -eq $savedParent) { Remove-Item -LiteralPath Env:SSC_SHELL_PARENT -ErrorAction Ignore } else { $env:SSC_SHELL_PARENT = $savedParent }
+        if ($null -eq $savedWslEnv) { Remove-Item -LiteralPath Env:WSLENV -ErrorAction Ignore } else { $env:WSLENV = $savedWslEnv }
+    }
 }
 
 function global:Switch-SscShell {
@@ -1279,13 +1383,16 @@ function global:Switch-SscShell {
     # from here, and its ssc shell pwsh comes back to this PowerShell.
     $most = if ($IsWindows -and $args.Count -and $args[0] -eq 'zsh') { if ($args.Count -gt 1 -and "$($args[1])" -eq '--default') { 3 } else { 2 } } else { 1 }
     $usage = if ($IsWindows) { 'Usage: ssc shell zsh [distribution|--list|--default [distribution]|--reset-default] or ssc shell pwsh' } else { 'Usage: ssc shell zsh or ssc shell pwsh' }
-    if ($args.Count -lt 1 -or $args.Count -gt $most -or $args[0] -notin 'pwsh', 'zsh') {
+    if ($args.Count -lt 1 -or $args.Count -gt $most -or $args[0] -notin 'pwsh', 'ps', 'zsh') {
         Write-Error $usage
         return
     }
-    if ($args[0] -eq 'pwsh') { 'This tab is already in PowerShell 7.'; return }
+    if ($args[0] -in 'pwsh', 'ps') { 'This tab is already in PowerShell 7.'; return }
     if ($IsWindows) {
         $option = if ($args.Count -gt 1) { [string]$args[1] } else { '' }
+        # Started from SSC's Zsh in WSL with its ssc pwsh (#94): ssc shell
+        # zsh, without a name or with that distribution's, goes back to it.
+        if ($global:SscShellWsl -and -not $option.StartsWith('-') -and (-not $option -or $option -eq $global:SscShellWsl)) { exit 0 }
         switch -CaseSensitive ($option) {
             '--list' { Show-SscZshTargets; return }
             '--default' { Set-SscZshPreference $(if ($args.Count -eq 3) { [string]$args[2] }); return }
@@ -1853,7 +1960,20 @@ $SscShortcuts = [ordered]@{
     gp = { & git push @args }
     myip = { Show-SscIp @args }
 }
-if ($IsWindows) { $SscShortcuts['admin'] = { Start-SscAdmin @args } }
+if ($IsWindows) {
+    $SscShortcuts['admin'] = { Start-SscAdmin @args }
+    # #94: zsh opens SSC's Zsh in WSL as ssc shell zsh does, and each set-up
+    # WSL2 distribution's name (debian, ubuntu-24.04...) opens that one. Read
+    # from the registry; nothing is started. Where a name is taken (a native
+    # debian.exe, say), ssc NAME does the same.
+    $SscShortcuts['zsh'] = { Invoke-SscCommand zsh @args }
+    $SscWsl = Get-SscWslShortcuts
+    foreach ($SscName in $SscWsl.Keys) {
+        $SscShortcuts[$SscName] = $SscWsl[$SscName].Block
+        $global:SscShortcutText[$SscName] = $SscWsl[$SscName].Text
+        $global:SscWslShortcutNames += @($SscName)
+    }
+}
 
 $SscLocal = Join-Path $PSScriptRoot 'profile.local.ps1'
 if ((Test-Path -LiteralPath $SscLocal) -and (Get-Variable -Name SscReloading -Scope Global -ValueOnly -ErrorAction Ignore)) {
@@ -1879,7 +1999,7 @@ if ((Test-Path -LiteralPath $SscLocal) -and (Get-Variable -Name SscReloading -Sc
 $SscSkip = if (Test-Path Variable:SscSkipShortcuts) { @($SscSkipShortcuts) } else { @() }
 $SscDefined = @{}
 foreach ($SscName in $SscShortcuts.Keys) {
-    if ($SscSkip -contains $SscName -or (Test-SscNameTaken $SscName)) { continue }
+    if ($SscSkip -contains $SscName -or (Test-SscNameTaken $SscName -LoadedOnly:($SscWslShortcutNames -contains $SscName))) { continue }
     Set-Item -Path "Function:global:$SscName" -Value $SscShortcuts[$SscName]
     $SscDefined[$SscName] = $SscShortcuts[$SscName].ToString()
 }
@@ -1901,7 +2021,7 @@ function global:Remove-SscHidingShortcut([hashtable]$Defined) {
         $function = Get-Item -LiteralPath "Function:$name" -ErrorAction Ignore
         if (-not $function -or $function.ScriptBlock.ToString() -ne $Defined[$name]) { continue }
         # Only a Verb-Noun name can be a cmdlet; the search is skipped for others.
-        $hidden = ($name.Contains('-') -and $ExecutionContext.InvokeCommand.GetCommand($name, 'Cmdlet')) -or (Test-SscOnPath $name)
+        $hidden = ($name.Contains('-') -and $SscWslShortcutNames -notcontains $name -and $ExecutionContext.InvokeCommand.GetCommand($name, 'Cmdlet')) -or (Test-SscOnPath $name)
         # Not "Function:global:$name": Remove-Item finds a function by a
         # scope-qualified path but then removes nothing, without an error.
         # The plain name is the function found above.
@@ -1930,7 +2050,7 @@ if ($SscDefined.Count -and (Get-Module -Name PSReadLine)) {
         }
     } catch { Remove-Variable -Name SscIdleShortcuts -Scope Global -ErrorAction Ignore }
 }
-Remove-Variable -Name SscName, SscSkip, SscShortcuts, SscLocal, SscDefined, SscBefore, SscItem, SscOldIdle -ErrorAction Ignore
+Remove-Variable -Name SscName, SscSkip, SscShortcuts, SscLocal, SscDefined, SscBefore, SscItem, SscOldIdle, SscWsl -ErrorAction Ignore
 
 # The overview and a tip only in an interactive PowerShell: not for a command
 # or script, and not when its input or output is a pipe or file.

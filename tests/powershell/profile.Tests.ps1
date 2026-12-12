@@ -865,7 +865,7 @@ try { ssc shell zsh Ubuntu } catch { `$SscTestResult.Wrong = "`$_" }
         $run.Result.Help | Should -Match 'ssc shell zsh \[distribution\]'
         $run.Result.Help | Should -Match 'ssc shell zsh --list'
         $run.Result.Wrong | Should -Match 'SSC''s Zsh is not set up in Ubuntu\. To install it, run get\.ps1 -Distribution Ubuntu\.'
-        $run.Result.Out | Should -Match 'Zsh in Debian\. Type exit to come back to PowerShell\.'
+        $run.Result.Out | Should -Match 'Zsh in Debian\. Type exit \(or ssc pwsh\) to come back to PowerShell\.'
         $calls = @(Get-Content -LiteralPath $log)
         # Every initialized WSL2 registration is checked, not only those with
         # an SSC Terminal profile: SSC may be installed there independently.
@@ -931,6 +931,84 @@ Set-Content -LiteralPath '$ready' 'Ubuntu'
         $run.Result.Bad | Should -Match 'error: .*Usage: ssc shell zsh'
         # Arch, whose first run has not happened, is never started.
         @(Get-Content -LiteralPath $log) -match 'Arch' | Should -BeNullOrEmpty
+    }
+
+    It 'short commands: zsh, a distribution''s name and ssc NAME open the same switch; zsh follows the Terminal default (#94)' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        New-Item -ItemType Directory -Force $setup.Data | Out-Null
+        $log = Join-Path $setup.Data 'wsl.log'
+        $fake = Join-Path $setup.Data 'wsl.ps1'
+        # The fake records the arguments and what SSC passes into WSL.
+        Set-Content -LiteralPath $fake "Add-Content -LiteralPath '$log' (((`$args -join ' ') -replace '[\r\n]+', ' ') + ' |' + `$env:SSC_SHELL_PARENT + '|' + `$env:WSLENV); `$global:LASTEXITCODE = 0"
+        # SSC's Debian profile is the Terminal default; Ubuntu is WSL's default.
+        $profileGuid = { param($Name)
+            $sha256 = [Security.Cryptography.SHA256]::Create()
+            try { $bytes = $sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes("sexy-shell-config:$Name")) }
+            finally { $sha256.Dispose() }
+            '{' + ([guid]::new([byte[]]$bytes[0..15])).ToString() + '}'
+        }
+        $guid = & $profileGuid 'Debian'
+        $fragment = Join-Path $setup.Base 'debian.json'
+        $line = 'wsl.exe --distribution Debian --cd ~ --exec /usr/bin/zsh -l'
+        @{ profiles = @(@{ guid = $guid; name = 'SSC - Debian'; commandline = $line }) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $fragment
+        @{ profiles = @(@{ file = $fragment; sha256 = ''; target = 'Debian'; guid = $guid; kind = 'wsl'; commandline = $line }) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $setup.Data 'windows.json')
+        $settings = Join-Path $setup.LocalAppData 'Microsoft\Windows Terminal\settings.json'
+        New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
+        Set-Content -LiteralPath $settings "// mine`n{ `"defaultProfile`": `"$guid`", `"profiles`": { `"list`": [] } }"
+        $run = Invoke-Profile $setup -Environment @{ WSLENV = 'WT_SESSION' } -After @"
+function global:Get-SscTool([string]`$Name) { if (`$Name -eq 'wsl') { [pscustomobject]@{ Source = '$fake' } } }
+function global:Get-SscWslRegistrations {
+    [pscustomobject]@{ Name = 'Ubuntu'; Default = `$true; HasUser = `$true; Version = 2 }
+    [pscustomobject]@{ Name = 'Debian'; Default = `$false; HasUser = `$true; Version = 2 }
+    [pscustomobject]@{ Name = 'Ubuntu-24.04'; Default = `$false; HasUser = `$true; Version = 2 }
+    [pscustomobject]@{ Name = 'Help'; Default = `$false; HasUser = `$true; Version = 2 }
+    [pscustomobject]@{ Name = 'Fresh'; Default = `$false; HasUser = `$false; Version = 2 }
+}
+function global:Test-SscWslZsh([string]`$Name) { `$Name -in 'Ubuntu', 'Debian', 'Ubuntu-24.04' }
+function Capture([scriptblock]`$Block) { try { (@(& `$Block 2>&1) | ForEach-Object { "`$_" }) -join ' | ' } catch { "error: `$_" } }
+`$SscTestResult.Names = @((Get-SscWslShortcuts).Keys)
+`$SscTestResult.Zsh = Test-SscOwned 'zsh'
+`$SscTestResult.Generic = Capture { zsh }
+`$SscTestResult.Namespaced = Capture { ssc zsh }
+`$SscTestResult.ByName = Capture { ssc ubuntu-24.04 }
+`$SscTestResult.Block = Capture { & (Get-SscWslShortcuts)['debian'].Block }
+`$SscTestResult.Unknown = Capture { ssc fedora }
+`$SscTestResult.Pwsh = Capture { ssc pwsh }
+`$SscTestResult.Env = "`$env:SSC_SHELL_PARENT|`$env:WSLENV"
+"@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Names | Should -Be @('ubuntu', 'debian', 'ubuntu-24.04')
+        $run.Result.Zsh | Should -BeTrue
+        # The Terminal's default SSC profile wins over WSL's default.
+        $run.Result.Generic | Should -Match 'Zsh in Debian\.'
+        $run.Result.Namespaced | Should -Match 'Zsh in Debian\.'
+        $run.Result.ByName | Should -Match 'Zsh in Ubuntu-24\.04\.'
+        $run.Result.Block | Should -Match 'Zsh in Debian\.'
+        $run.Result.Unknown | Should -Match 'Unknown SSC command: fedora'
+        $run.Result.Pwsh | Should -Match 'already in PowerShell 7'
+        # Put back after each switch.
+        $run.Result.Env | Should -Be '|WT_SESSION'
+        $calls = @(Get-Content -LiteralPath $log)
+        $calls.Count | Should -Be 4
+        foreach ($call in $calls) { $call | Should -Match "--cd ~ --exec /usr/bin/zsh -l \|win:[0-9]+\|WT_SESSION:SSC_SHELL_PARENT/u$" }
+        $calls[2] | Should -Match '^--distribution Ubuntu-24\.04 '
+    }
+
+    It 'ssc zsh goes back to the Zsh in WSL that started this PowerShell, and only to it (#94)' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -Environment @{ SSC_SHELL_PARENT = 'wsl:Debian' } -After @"
+`$SscTestResult.Kept = "`$env:SSC_SHELL_PARENT"
+`$SscTestResult.Parent = `$SscShellWsl
+"@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Kept | Should -Be ''
+        $run.Result.Parent | Should -Be 'Debian'
+        $run = Invoke-Profile $setup -Environment @{ SSC_SHELL_PARENT = 'wsl:Debian' } -After @"
+ssc zsh
+`$SscTestResult.NotReached = `$true
+"@
+        $run.Code | Should -Be 0
+        $run.Result | Should -BeNullOrEmpty
     }
 
     It 'drives this repository''s get.ps1: default-shell, and a restore that keeps Zsh in WSL' -Skip:(-not $IsWindows) {

@@ -471,6 +471,63 @@ class ShellTests(unittest.TestCase):
         self.install("update")
         self.assertEqual(self.kinds(self.SHORTCUTS), kinds)
 
+    @unittest.skipIf(shutil.which("pwsh", path="/usr/bin:/bin"), "a Linux pwsh keeps its name")
+    def test_wsl_switches_to_windows_powershell_and_back_without_stacking(self):
+        # #94: in WSL, ssc shell pwsh, ssc pwsh, ssc ps and the bare pwsh open
+        # pwsh.exe through interop, never a missing Linux pwsh, and tell it
+        # which Zsh to return to. A Zsh that Windows PowerShell started goes
+        # back to it (exit) instead of starting another PowerShell.
+        self.tool("pwsh.exe", 'printf "pwsh.exe %s|%s|%s\\n" "$*" "$SSC_SHELL_PARENT" "$WSLENV"')
+        self.install()
+        wsl = {"WSL_DISTRO_NAME": "Debian", "WSLENV": "WT_SESSION:SSC_SHELL_PARENT/u"}
+        for command in ("ssc shell pwsh", "ssc pwsh", "ssc ps", "pwsh"):
+            result = self.zsh(command, env=wsl)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("pwsh.exe -NoLogo|wsl:Debian|WT_SESSION:SSC_SHELL_PARENT/w", result.stdout, command)
+        # Not in WSL: no pwsh shortcut, and Linux's own message.
+        self.assertEqual(self.kind("pwsh"), "none")
+        result = self.zsh("ssc shell pwsh")
+        self.assertIn("PowerShell 7 (pwsh) is not installed.", result.stderr)
+        self.assertNotIn("pwsh.exe", result.stdout)
+        # Started by Windows PowerShell: back to it, also after a reload-like
+        # exec (same PID); a Zsh started from this one does not leave.
+        result = self.zsh("ssc pwsh; echo still-here", env=dict(wsl, SSC_SHELL_PARENT="win:4242"))
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, ""))
+        result = self.zsh("zsh --no-globalrcs -ic 'ssc pwsh' | head -c 300; echo; echo still-here",
+                          env=dict(wsl, SSC_SHELL_PARENT="win:4242"))
+        self.assertIn("pwsh.exe -NoLogo|wsl:Debian", result.stdout)
+        self.assertIn("still-here", result.stdout)
+        # Without interop: the reason, not "not installed".
+        (self.bin / "pwsh.exe").unlink()
+        result = self.zsh("ssc pwsh", env=wsl)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("pwsh.exe) is not reachable from Debian", result.stderr)
+
+    def test_wsl_opens_another_distribution_by_its_name(self):
+        # #94: ssc NAME in WSL opens SSC's Zsh in that distribution, after
+        # checking SSC there; any other unknown name stays an error.
+        self.tool("wsl.exe", """
+printf "wsl.exe %s\\n" "$*" >> "$SSC_TEST_LOG"
+case "$1" in
+  --list) printf 'D\\000e\\000b\\000i\\000a\\000n\\000\\r\\000\\n\\000U\\000b\\000u\\000n\\000t\\000u\\000\\r\\000\\n\\000' ;;
+  --distribution) [ "$2" = Ubuntu ] && [ "$3" = --exec ] && [ "$4" = /bin/sh ] && exit 1; exit 0 ;;
+esac""")
+        self.install()
+        wsl = {"WSL_DISTRO_NAME": "Debian"}
+        result = self.zsh("ssc debian", env=wsl)
+        self.assertEqual(result.stdout.strip(), "This tab is already in Debian.")
+        result = self.zsh("ssc ubuntu", env=wsl)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("SSC's Zsh is not set up in Ubuntu", result.stderr)
+        result = self.zsh("ssc fedora", env=wsl)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("no WSL distribution has that name", result.stderr)
+        self.assertNotIn("wsl.exe --distribution Ubuntu --cd", "\n".join(self.calls()))
+        # Outside WSL, an unknown command never asks WSL.
+        self.log.unlink()
+        self.assertEqual(self.zsh("ssc debian").returncode, 2)
+        self.assertEqual(self.calls(), [])
+
     def test_taken_names_keep_their_owner_and_the_namespace_still_works(self):
         self.program("ec")            # A program in PATH.
         self.program("gp")

@@ -221,6 +221,8 @@ _ssc_command() {
     restore) _ssc_restore "$@" ;;
     touch-id) _ssc_touch_id "$@" ;;
     shell) _ssc_shell "$@" ;;
+    # #94: the short forms of ssc shell, where the bare name is taken.
+    zsh|pwsh|ps) _ssc_shell "$command" "$@" ;;
     default-shell) _ssc_default_shell "$@" ;;
     help|-h|--help)
       if (( $+functions[_ssc_help] )); then
@@ -234,6 +236,11 @@ _ssc_command() {
       print -u2 -- "ssc install is not an SSC command. SSC is already installed; to update it, run: $REPLY"
       return 2 ;;
     *)
+      # ssc NAME: SSC's Zsh in another WSL distribution of that name (#94).
+      if [[ -n ${WSL_DISTRO_NAME-} && $command =~ '^[A-Za-z][A-Za-z0-9._-]*$' ]] && (( ! $# )); then
+        _ssc_wsl_switch "$command"
+        return
+      fi
       _ssc_name help
       print -u2 -- "Unknown SSC command: $command. To see the commands, run: $REPLY"
       return 2 ;;
@@ -248,6 +255,10 @@ _ssc_want function tips '_ssc_command tips "$@"'
 _ssc_want function aliases '_ssc_command aliases "$@"'
 _ssc_want function ssc-update '_ssc_command update "$@"'
 _ssc_want function ssc-restore '_ssc_command restore "$@"'
+# #94: in WSL, pwsh opens PowerShell 7 on Windows (pwsh.exe) where this
+# distribution has no pwsh of its own; a real pwsh keeps its name, as any
+# taken name does. pwsh.exe itself is looked for only when it is typed.
+[[ -z ${WSL_DISTRO_NAME-} ]] || _ssc_want function pwsh '_ssc_command pwsh "$@"'
 (( ! ${#_ssc_owned} )) || _ssc_release
 
 [[ ! -r ${ZDOTDIR:-$HOME}/.ssc-tips.zsh ]] || source "${ZDOTDIR:-$HOME}/.ssc-tips.zsh"
@@ -990,19 +1001,33 @@ _ssc_touch_id() {
   esac
 }
 
+# A Zsh that SSC's PowerShell on Windows started (ssc shell zsh, #94) goes
+# back to it with ssc pwsh. WSLENV brings SSC_SHELL_PARENT=win:PID; this
+# shell keeps its own process ID instead, so a shell started from it (or a
+# reload, which keeps the ID) knows whether it is that one.
+if [[ ${SSC_SHELL_PARENT-} == win:<-> ]]; then
+  export SSC_SHELL_WINDOWS=$$
+  unset SSC_SHELL_PARENT
+fi
+
 # ssc shell pwsh|zsh (#88): this tab in PowerShell 7 or back in Zsh, without
 # stacking shells. ssc shell pwsh starts PowerShell 7 from this Zsh, and its
 # ssc shell zsh ends it, back in this same Zsh. A Zsh that PowerShell started
 # with ssc shell zsh goes back to that PowerShell the same way. SSC returns
 # only to a parent it started this shell from (SSC_SHELL_PARENT names it).
+# In WSL (#94) PowerShell 7 is the one on Windows, pwsh.exe through WSL's
+# interop, unless this distribution has a pwsh of its own.
 _ssc_shell() {
-  if (( $# != 1 )) || [[ $1 != (pwsh|zsh) ]]; then
+  if (( $# != 1 )) || [[ $1 != (pwsh|ps|zsh) ]]; then
     print -u2 -- 'Usage: ssc shell pwsh or ssc shell zsh'
     return 2
   fi
   if [[ $1 == zsh ]]; then
     print -r -- 'This tab is already in Zsh.'
     return 0
+  fi
+  if [[ ${SSC_SHELL_WINDOWS-} == $$ ]]; then
+    exit 0
   fi
   # The parent's program name (a login shell's starts with -). Not ${(f)...}[1]:
   # with one line that is a scalar, and [1] its first character.
@@ -1016,11 +1041,57 @@ _ssc_shell() {
     print -r -- 'This Zsh was started from PowerShell 7 without SSC. Type exit to go back to it.'
     return 1
   fi
+  if [[ -n ${WSL_DISTRO_NAME-} ]] && (( ! $+commands[pwsh] )); then
+    if (( ! $+commands[pwsh.exe] )); then
+      print -u2 -- "PowerShell 7 on Windows (pwsh.exe) is not reachable from $WSL_DISTRO_NAME: install it in Windows, or check WSL's Windows interop and PATH (appendWindowsPath)."
+      return 1
+    fi
+    print -r -- "PowerShell 7 on Windows. Type exit (or ssc zsh) to come back to Zsh in $WSL_DISTRO_NAME."
+    local wslenv=${WSLENV-}
+    wslenv=${(j.:.)${(@)${(s.:.)wslenv}:#SSC_SHELL_PARENT(|/*)}}
+    SSC_SHELL_PARENT="wsl:$WSL_DISTRO_NAME" WSLENV="${wslenv:+$wslenv:}SSC_SHELL_PARENT/w" command pwsh.exe -NoLogo
+    return
+  fi
   if (( ! $+commands[pwsh] )); then
     print -u2 -- 'PowerShell 7 (pwsh) is not installed.'
     return 1
   fi
   SSC_SHELL_PARENT=$$ command pwsh -NoLogo
+}
+
+# ssc NAME in WSL (#94): SSC's Zsh in the WSL distribution NAME, in this tab,
+# as SSC's Terminal profile starts it; exit comes back here. Only on this
+# explicit command: WSL lists its distributions and checks SSC's setup there
+# (as the ordinary user, read only), which can start a stopped one.
+_ssc_wsl_switch() {
+  local wanted=$1 name line
+  if (( ! $+commands[wsl.exe] )); then
+    _ssc_name help
+    print -u2 -- "Unknown SSC command: $wanted. To see the commands, run: $REPLY"
+    return 2
+  fi
+  local -a found
+  # wsl.exe writes UTF-16: the NUL bytes go.
+  for line in ${(f)"$(command wsl.exe --list --quiet 2>/dev/null | command tr -d '\000\r')"}; do
+    [[ ${line:l} == ${wanted:l} ]] && found+=("$line")
+  done
+  if (( ${#found} != 1 )); then
+    _ssc_name help
+    print -u2 -- "Unknown SSC command: $wanted (no WSL distribution has that name). To see the commands, run: $REPLY"
+    return 2
+  fi
+  name=${found[1]}
+  if [[ $name == ${WSL_DISTRO_NAME-} ]]; then
+    print -r -- "This tab is already in $name."
+    return 0
+  fi
+  local check='test -x /usr/bin/zsh && test "$(id -u)" -ne 0 && test -r "$HOME/.zshrc" && grep -q "_ssc_data=" "$HOME/.zshrc" && test -r "${XDG_DATA_HOME:-$HOME/.local/share}/ssc/state.json"'
+  if ! command wsl.exe --distribution "$name" --exec /bin/sh -c "$check" </dev/null >/dev/null 2>&1; then
+    print -u2 -- "SSC's Zsh is not set up in $name. To install it there, run get.ps1 -Distribution $name in PowerShell on Windows."
+    return 1
+  fi
+  print -r -- "Zsh in $name. Type exit to come back to $WSL_DISTRO_NAME."
+  command wsl.exe --distribution "$name" --cd '~' --exec /usr/bin/zsh -l
 }
 
 # ssc default-shell [pwsh|zsh|restore] [--login] (#88): the shell new terminal
