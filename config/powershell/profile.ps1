@@ -48,25 +48,35 @@ function global:Get-SscTool([string]$Name) {
 function global:Test-SscOnPath([string]$Name) {
     # Whether a program or script NAME is on PATH. Get-Command looks for a
     # name that is not there slowly (about 15 ms on macOS), and the shortcuts
-    # below are usually not there.
-    $extensions = @('', '.ps1')
-    if ($IsWindows) { $extensions += @($env:PATHEXT -split ';' | Where-Object { $_ }) }
+    # below are usually not there. On Windows each PATH folder is listed once
+    # per PATH value and kept for this session's lookups: one directory query
+    # per name and folder took about 180 ms for 15 names on a hosted runner
+    # (#72), and the names of WSL distributions add more (#94).
+    if ($IsWindows) {
+        $known = Get-Variable -Name SscPathNames -Scope Global -ValueOnly -ErrorAction Ignore
+        if (-not $known -or $known.Path -cne $env:PATH) {
+            $extensions = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($extension in @('.ps1') + @($env:PATHEXT -split ';' | Where-Object { $_ })) { [void]$extensions.Add($extension) }
+            $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($folder in ($env:PATH -split [IO.Path]::PathSeparator)) {
+                if (-not $folder) { continue }
+                try {
+                    foreach ($file in [IO.Directory]::EnumerateFiles($folder)) {
+                        $leaf = [IO.Path]::GetFileName($file)
+                        [void]$names.Add("=$leaf")
+                        $extension = [IO.Path]::GetExtension($leaf)
+                        if ($extension -and $extensions.Contains($extension)) { [void]$names.Add([IO.Path]::GetFileNameWithoutExtension($leaf)) }
+                    }
+                } catch { }
+            }
+            $known = @{ Path = $env:PATH; Names = $names }
+            $global:SscPathNames = $known
+        }
+        return $known.Names.Contains($Name) -or $known.Names.Contains("=$Name")
+    }
     foreach ($folder in ($env:PATH -split [IO.Path]::PathSeparator)) {
         if (-not $folder) { continue }
-        if ($IsWindows) {
-            # One directory query for NAME.* instead of one check per PATHEXT
-            # entry: 15 names took about 175 ms on a hosted Windows runner (#72).
-            if ([IO.File]::Exists([IO.Path]::Combine($folder, $Name))) { return $true }
-            try {
-                foreach ($file in [IO.Directory]::EnumerateFiles($folder, "$Name.*")) {
-                    if ([IO.Path]::GetFileNameWithoutExtension($file) -ne $Name) { continue }
-                    $extension = [IO.Path]::GetExtension($file)
-                    if (@($extensions | Where-Object { $_ -and $_ -eq $extension }).Count) { return $true }
-                }
-            } catch { }
-            continue
-        }
-        foreach ($extension in $extensions) {
+        foreach ($extension in '', '.ps1') {
             if ([IO.File]::Exists([IO.Path]::Combine($folder, $Name + $extension))) { return $true }
         }
     }
@@ -226,7 +236,18 @@ if ((Get-SscTool 'oh-my-posh') -and (Test-Path -LiteralPath $SscTheme)) {
     if (Test-SscMonochrome) { $env:SSC_LOGO_MONO = '1' } else { Remove-Item Env:SSC_LOGO_MONO -ErrorAction Ignore }
     # In a scope of its own without strict mode: Oh My Posh's init script reads
     # variables it has not set yet when it runs a second time (ssc reload).
-    try { & { Set-StrictMode -Off; & (Get-SscTool 'oh-my-posh').Source init pwsh --config $SscTheme | Invoke-Expression } }
+    # init pwsh only prints a command that starts oh-my-posh again with
+    # --print and runs its output; SSC runs that second step directly, one
+    # process fewer (#72). An Oh My Posh without --print gets the usual init.
+    try {
+        & {
+            Set-StrictMode -Off
+            $omp = (Get-SscTool 'oh-my-posh').Source
+            $script = @(& $omp init pwsh --config=$SscTheme --print 2>$null)
+            if ($LASTEXITCODE -eq 0 -and ($script -join '').Trim()) { ($script -join "`n") | Invoke-Expression }
+            else { & $omp init pwsh --config $SscTheme | Invoke-Expression }
+        }
+    }
     catch { Write-Warning "SSC: Oh My Posh did not start: $_" }
 }
 
@@ -1392,7 +1413,8 @@ function global:Switch-SscShell {
         $option = if ($args.Count -gt 1) { [string]$args[1] } else { '' }
         # Started from SSC's Zsh in WSL with its ssc pwsh (#94): ssc shell
         # zsh, without a name or with that distribution's, goes back to it.
-        if ($global:SscShellWsl -and -not $option.StartsWith('-') -and (-not $option -or $option -eq $global:SscShellWsl)) { exit 0 }
+        $parentWsl = Get-Variable -Name SscShellWsl -Scope Global -ValueOnly -ErrorAction Ignore
+        if ($parentWsl -and -not $option.StartsWith('-') -and (-not $option -or $option -eq $parentWsl)) { exit 0 }
         switch -CaseSensitive ($option) {
             '--list' { Show-SscZshTargets; return }
             '--default' { Set-SscZshPreference $(if ($args.Count -eq 3) { [string]$args[2] }); return }

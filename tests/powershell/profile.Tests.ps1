@@ -323,9 +323,24 @@ $SscTestResult.Mono = [bool]$env:SSC_LOGO_MONO
         $run.Result.Z | Should -Be 'zoxide-z'
         $run.Result.List | Should -Be 'eza-out'
         $run.Result.Mono | Should -BeFalse
-        (Get-Content -Raw -LiteralPath $omp) | Should -BeLike "*init pwsh --config*$(Join-Path $setup.Profile 'ssc.omp.json')*"
+        # One Oh My Posh process: the --print step its own init would start (#72).
+        $calls = @(Get-Content -LiteralPath $omp | Where-Object { $_ })
+        $calls.Count | Should -Be 1
+        $calls[0] | Should -BeLike "*init pwsh --config=*$(Join-Path $setup.Profile 'ssc.omp.json')*--print*"
         (Get-Content -Raw -LiteralPath $eza).Trim() | Should -Be '-l --icons=auto'
         Test-Path -LiteralPath $fastfetch | Should -BeFalse
+    }
+
+    It 'falls back to the usual Oh My Posh init where --print is unknown (#72)' -Skip:$IsWindows {
+        $setup = New-TestSetup
+        $log = Join-Path $setup.Base 'omp.log'
+        $path = Join-Path $setup.Bin 'oh-my-posh'
+        Set-Content -LiteralPath $path -Value @('#!/bin/sh', "echo `"`$*`" >> '$log'", 'case "$*" in *--print*) echo unknown flag >&2; exit 1 ;; esac', "echo `"function global:prompt { 'OLD-OMP' }`"")
+        & /bin/chmod +x $path
+        $run = Invoke-Profile $setup -After '$SscTestResult.Prompt = prompt'
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Prompt | Should -Be 'OLD-OMP'
+        @(Get-Content -LiteralPath $log).Count | Should -Be 2
     }
 
     It 'makes the logo monochrome with NO_COLOR and with logo color off' {
