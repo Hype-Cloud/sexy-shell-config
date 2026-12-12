@@ -25,6 +25,7 @@ back; a timed-out sample fails the measurement rather than biasing the median.
     python3 tests/measure_startup.py [--runs N]
 """
 import argparse
+import faulthandler
 import fcntl
 import math
 import os
@@ -234,7 +235,12 @@ def report(name, times):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=10)
+    parser.add_argument("--limit", type=float, default=0,
+                        help="seconds after which to print where it waits and stop (0: no limit)")
     args = parser.parse_args()
+    if args.limit:
+        # A hang outside the per-sample timeout (seen on macOS) says where and fails.
+        faulthandler.dump_traceback_later(args.limit, exit=True)
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     pwsh_profile = config / "powershell/Microsoft.PowerShell_profile.ps1"
     shells = ["zsh"] + (["pwsh"] if shutil.which("pwsh") and pwsh_profile.exists() else [])
