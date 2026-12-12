@@ -934,7 +934,7 @@ Describe 'Recommended and Custom setup (#115)' {
         Read-SscSetupMode | Should -BeExactly ''
         Read-SscSetupMode | Should -BeExactly ''  # 3 is asked again, then X.
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'Enter 1 or 2 \(Enter for 1\), or X to cancel' }
-        Should -Invoke Read-Host -ParameterFilter { $Prompt -eq 'Your choice [1/2/X, Enter for 1]' }
+        Should -Invoke Read-Host -ParameterFilter { $Prompt -eq 'Setup [1/2/X, Enter for 1]' }
         Mock Read-Host { $null }
         Read-SscSetupMode | Should -BeExactly ''
     }

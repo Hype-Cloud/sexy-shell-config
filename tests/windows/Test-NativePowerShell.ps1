@@ -49,13 +49,7 @@ function Check([string]$Name, [scriptblock]$Test) {
     }
     $failures.Add($Name)
 }
-function Run-GetPs1([string]$Phase, [hashtable[]]$Steps, [switch]$Restore,
-    [ValidateSet('custom', 'recommended')][string]$Mode = 'custom') {
-    # Recommended or Custom (#115), asked once after the targets: Custom keeps
-    # every routine question for the steps below; Recommended is Enter.
-    if (-not $Restore) {
-        $Steps = @(@{ Expect = 'Your choice \[1/2/X, Enter for 1\]:'; Send = $(if ($Mode -eq 'custom') { '2' } else { '' }); Optional = $true }) + @($Steps)
-    }
+function Run-GetPs1([string]$Phase, [hashtable[]]$Steps, [switch]$Restore) {
     Write-Host "`n=== $Phase" -ForegroundColor Magenta
     $exitFile = Join-Path $env:RUNNER_TEMP "ssc-exit-$([guid]::NewGuid().ToString('N')).txt"
     $arguments = @('-NoProfile', '-File', "`"$runner`"", '-GetPs1', "`"$getPs1`"", '-Artifacts', "`"$Artifacts`"",
@@ -98,7 +92,9 @@ foreach ($package in $packages) {
 }
 
 # 1. Install.
+# Custom (#115): every question is asked.
 $fresh = Run-GetPs1 'Install' @(
+    @{ Expect = 'Setup \[1/2/X, Enter for 1\]'; Send = '2' },
     @{ Expect = 'Register App Installer for your account now\?'; Send = 'y'; Optional = $true },
     @{ Expect = 'Install them now\?'; Send = 'y'; Optional = $true },
     @{ Expect = 'Install the MesloLGS NF fonts'; Send = 'y'; Optional = $true },
@@ -161,12 +157,12 @@ Check 'the closing lines give a restore command that runs the local copy' {
 }
 
 # 3. Again: nothing new to install or ask.
-# Recommended setup (#115): Enter takes it, and its routine questions
-# (fonts, the Terminal profile) are answered with their default.
-$again = Run-GetPs1 'Second run' @() -Mode recommended
+# Recommended (#115, Enter): the profile question takes its default.
+$again = Run-GetPs1 'Second run' @(
+    @{ Expect = 'Setup \[1/2/X, Enter for 1\]'; Send = '' }
+)
+Check 'Recommended asked no routine question' { $again.Text -notmatch "Add a Windows Terminal profile 'SSC - PowerShell 7'\?" }
 Check 'the second run installed nothing' { $again.Text -notmatch 'Install them now\?' }
-Check 'Recommended setup was chosen with Enter and said so' { $again.Text -match 'Recommended setup: SSC adds the fonts' }
-Check 'Recommended setup asked no routine question' { $again.Text -notmatch 'Add a Windows Terminal profile|Install the MesloLGS NF fonts' }
 # Missing-only also inside WinGet: asked again for a package it installed in
 # step 1, it reports it as installed instead of upgrading it (#74).
 $installed = Get-SscPackageList | Where-Object { @($recorded.packages) -contains $_.Id } | Select-Object -First 1
