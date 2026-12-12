@@ -1814,19 +1814,53 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
 
     # Asks which of SSC's Zsh profiles new Terminal windows and tabs open, if
     # any (Enter keeps the current default). Returns the name, or ''.
-    function Read-TerminalDefaultChoice([string[]]$Names, [hashtable]$Labels = @{}) {
+    # The profile new Terminal tabs open now, by what the Terminal would
+    # really open (#108): its name, 'does not work', or '' when SSC cannot
+    # tell. Read only.
+    function Get-TerminalCurrentDefault {
+        $files = @(Get-TerminalSettingsFiles)
+        if ($files.Count -ne 1) { return '' }
+        try { $token = Find-JsoncTopLevelString (Read-ProfileText $files[0]).Text 'defaultProfile' } catch { return '' }
+        if (-not $token) { return '' }
+        $check = Resolve-TerminalProfile $token.Raw
+        if (-not $check.Ok) { return $(if ($check.Name) { "$($check.Name), which does not work" } else { 'a profile that does not work' }) }
+        return $check.Name
+    }
+    # The PowerShell choice for new tabs (#108): SSC's PowerShell 7 profile
+    # when it is there and usable, else Windows Terminal's own PowerShell 7
+    # profile when its settings have exactly one that is not hidden. Returns
+    # @{ Name; Label; Guid } or $null. Nothing is installed or written.
+    function Get-TerminalPowerShellChoice($Record, [string[]]$Added) {
+        $own = @(Get-SscProfileTargets $Record | Where-Object { $_.Target -eq 'PowerShell 7' })
+        if ($own.Count -eq 1) { return @{ Name = 'PowerShell 7'; Label = $own[0].Label; Guid = $own[0].Guid } }
+        if ($Added -contains 'PowerShell 7') { return @{ Name = 'PowerShell 7'; Label = (Get-TerminalProfileName 'PowerShell 7'); Guid = (Get-TerminalProfileGuid 'PowerShell 7') } }
+        $files = @(Get-TerminalSettingsFiles)
+        if ($files.Count -ne 1) { return $null }
+        try { $text = (Read-ProfileText $files[0]).Text } catch { return $null }
+        $found = @()
+        foreach ($object in [regex]::Matches($text, '\{[^{}]*"source"\s*:\s*"Windows\.Terminal\.PowershellCore"[^{}]*\}')) {
+            try { $item = ConvertFrom-Json -InputObject $object.Value } catch { continue }
+            if (-not $item.PSObject.Properties['guid'] -or ($item.PSObject.Properties['hidden'] -and $item.hidden -eq $true)) { continue }
+            $found += $item
+        }
+        if ($found.Count -ne 1) { return $null }
+        $name = if ($found[0].PSObject.Properties['name'] -and "$($found[0].name)".Trim()) { "$($found[0].name)" } else { 'PowerShell' }
+        return @{ Name = '#pwsh'; Label = "$name (Windows Terminal's own, without SSC)"; Guid = "$($found[0].guid)" }
+    }
+    function Read-TerminalDefaultChoice([string[]]$Names, [hashtable]$Labels = @{}, [string]$Current) {
         $display = { param($Name) if ($Labels.ContainsKey($Name)) { $Labels[$Name] } else { Get-TerminalProfileName $Name } }
         if ($Names.Count -eq 1) {
-            $question = "Make '$(& $display $Names[0])' the default profile for new Windows Terminal windows and tabs? PowerShell stays in the Terminal's list."
+            $question = "Make '$(& $display $Names[0])' the default profile for new Windows Terminal windows and tabs?"
             if (Read-YesNo $question $false) { return $Names[0] }
             return ''
         }
-        # Keeping the current default is the last number and Enter (#108).
+        # Keeping the current default is the last number and Enter (#108),
+        # with the name of what new tabs open now.
         $keep = $Names.Count + 1
         Say ''
-        Say 'Which profile should new Windows Terminal windows and tabs open? PowerShell stays in the Terminal''s list.'
+        Say 'Which profile should new Windows Terminal windows and tabs open?'
         for ($i = 0; $i -lt $Names.Count; $i++) { Say "  $($i + 1)) $(& $display $Names[$i])" }
-        Say "  $keep) Keep the current default (default)"
+        Say "  $keep) Keep the current default ($(if ($Current) { "$Current; " })default)"
         while ($true) {
             Reset-TerminalInputMode
             $answer = Read-Host "Default profile [1-$keep, Enter for $keep]"
@@ -3882,9 +3916,17 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                         }
                     }
                     # A separate question, never implied by the setup chosen:
-                    # SSC's Zsh as the default for new windows and tabs.
+                    # SSC's Zsh as the default for new windows and tabs, or
+                    # PowerShell, last before keeping the current one (#108).
                     if ($zshProfiles.Count) {
-                        $default = Read-TerminalDefaultChoice $zshProfiles $profileLabels
+                        $choices = @($zshProfiles)
+                        $powershell = Get-TerminalPowerShellChoice $record $added
+                        if ($powershell) {
+                            $choices += $powershell.Name
+                            $profileLabels[$powershell.Name] = $powershell.Label
+                            $profileGuids[$powershell.Name] = $powershell.Guid
+                        }
+                        $default = Read-TerminalDefaultChoice $choices $profileLabels (Get-TerminalCurrentDefault)
                         if ($default) {
                             $guid = if ($profileGuids.ContainsKey($default)) { $profileGuids[$default] } else { Get-TerminalProfileGuid $default }
                             $label = if ($profileLabels.ContainsKey($default)) { $profileLabels[$default] } else { Get-TerminalProfileName $default }
@@ -3892,7 +3934,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                             if ($problem) { Say $problem Yellow }
                             else {
                                 $defaultProfile = $default
-                                Say "New Windows Terminal windows and tabs open '$label' now; PowerShell is still in the list (the arrow next to the tabs, or Ctrl+Shift+Space). To set the earlier default back: $(Get-SscCommand '-DefaultShell restore')" Green
+                                Say "Default profile: $label. To set the earlier one back: ssc default-shell restore" Green
                             }
                         } else {
                             Say 'Windows Terminal keeps its default profile.' DarkGray

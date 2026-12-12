@@ -1462,6 +1462,33 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         Should -Invoke Read-Host -ParameterFilter { "$Prompt" -eq 'Default profile [1-3, Enter for 3]' }
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'K\)' }
     }
+    It 'names what new tabs open now in the keep choice, and has no PowerShell boilerplate (#108)' {
+        Mock Reset-TerminalInputMode { }
+        Mock Read-Host { '' }
+        Read-TerminalDefaultChoice @('Ubuntu', 'PowerShell 7') @{} 'Windows PowerShell' | Should -BeExactly ''
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  2) SSC - PowerShell 7' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  3) Keep the current default (Windows PowerShell; default)' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Which profile should new Windows Terminal windows and tabs open?' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'stays in the Terminal' }
+        # What new tabs open now, from the settings (the GUID, not a label).
+        Get-TerminalCurrentDefault | Should -BeExactly 'Windows PowerShell'
+    }
+    It 'offers SSC''s PowerShell 7 profile, else Windows Terminal''s own single visible PowerShell 7 profile' {
+        $record = Read-SscRecord
+        [void](Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json')
+        $choice = Get-TerminalPowerShellChoice $record @()
+        $choice.Name | Should -Be 'PowerShell 7'
+        $choice.Guid | Should -BeExactly (Get-TerminalProfileGuid 'PowerShell 7')
+        $record.profiles = @()
+        Get-TerminalPowerShellChoice $record @() | Should -BeNullOrEmpty
+        $own = '{ "guid": "{574e775e-4f2a-5b96-ac1e-a2962a402336}", "hidden": false, "name": "PowerShell", "source": "Windows.Terminal.PowershellCore" }'
+        [IO.File]::WriteAllText($settings, $original.Replace('"list": []', "`"list`": [ $own ]"))
+        $choice = Get-TerminalPowerShellChoice $record @()
+        $choice.Guid | Should -BeExactly '{574e775e-4f2a-5b96-ac1e-a2962a402336}'
+        $choice.Label | Should -BeExactly "PowerShell (Windows Terminal's own, without SSC)"
+        [IO.File]::WriteAllText($settings, $original.Replace('"list": []', "`"list`": [ $($own.Replace('"hidden": false', '"hidden": true')) ]"))
+        Get-TerminalPowerShellChoice $record @() | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Windows Terminal fragment and -Restore (simulated folders)' {
@@ -2131,6 +2158,8 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Install-TerminalProfile { $global:SscSteps.Add("fragment:$Name"); $true }
         Mock Get-WslTerminalReuse { @{ Native = $null; Why = '' } }
         Mock Remove-TerminalNativeFragment { }
+        Mock Get-TerminalCurrentDefault { '' }
+        Mock Get-TerminalPowerShellChoice { if ($Added -contains 'PowerShell 7') { @{ Name = 'PowerShell 7'; Label = 'SSC - PowerShell 7'; Guid = (Get-TerminalProfileGuid 'PowerShell 7') } } }
         Mock Install-TerminalNativeProfile { $global:SscSteps.Add("native:$Name"); @{ Path = 'native.json'; Notes = @("Removed SSC's duplicate profile 'SSC - $Name'.") } }
         Mock Read-TerminalDefaultChoice { '' }
         Mock Set-TerminalDefaultProfile { $global:SscSteps.Add("default:$Name"); '' }
@@ -2309,7 +2338,8 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
     }
     It 'asks separately for the default profile and changes nothing without a yes' {
         Invoke-GetMain
-        Should -Invoke Read-TerminalDefaultChoice -Times 1 -ParameterFilter { @($Names) -join ',' -eq 'Ubuntu' }
+        # PowerShell is a choice too, last before keeping the current one (#108).
+        Should -Invoke Read-TerminalDefaultChoice -Times 1 -ParameterFilter { @($Names) -join ',' -eq 'Ubuntu,PowerShell 7' }
         Should -Invoke Set-TerminalDefaultProfile -Times 0
     }
     It 'offers only verified Zsh profiles, and sets the one chosen' {
@@ -2318,8 +2348,15 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         $global:SscWslOk.Kali = $false
         Mock Read-TerminalDefaultChoice { 'Debian' }
         Invoke-GetMain
-        Should -Invoke Read-TerminalDefaultChoice -Times 1 -ParameterFilter { @($Names) -join ',' -eq 'Ubuntu,Debian' }
+        Should -Invoke Read-TerminalDefaultChoice -Times 1 -ParameterFilter { @($Names) -join ',' -eq 'Ubuntu,Debian,PowerShell 7' }
         Should -Invoke Set-TerminalDefaultProfile -Times 1 -ParameterFilter { $Name -eq 'Debian' -and $Guid -eq (Get-TerminalProfileGuid 'Debian') }
+    }
+    It 'sets SSC''s PowerShell 7 profile when it is chosen, and says how to go back in one line (#108)' {
+        Mock Read-TerminalDefaultChoice { 'PowerShell 7' }
+        Invoke-GetMain
+        Should -Invoke Set-TerminalDefaultProfile -Times 1 -ParameterFilter { $Name -eq 'PowerShell 7' -and $Guid -eq (Get-TerminalProfileGuid 'PowerShell 7') -and $Label -eq 'SSC - PowerShell 7' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Default profile: SSC - PowerShell 7. To set the earlier one back: ssc default-shell restore' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'still in the list|Ctrl\+Shift\+Space' }
     }
     It 'offers no default for a distribution whose profile was declined or not written' {
         Mock Get-WslChoices { New-Choice 'Ubuntu'; New-Choice 'Debian' }
