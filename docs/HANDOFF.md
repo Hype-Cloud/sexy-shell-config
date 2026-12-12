@@ -60,7 +60,15 @@ physically verified):
 Next, in order:
 1. **v1.2.0-beta.6** reserved for 8f223de (CI 49034620817 and Windows
    integration 49034633841 all green, macOS startup-time included);
-   Release run 49036279594. Next internal version: beta.7.
+   Release run 49036279594, artifact `ssc-internal-v1.2.0-beta.6` (id
+   16642979834), BUILD.txt and all SHA256SUMS verified; delivered. Next
+   internal version: beta.7.
+   #72 after beta.6, hosted windows-2025 n=10 same job: the cherry-picked
+   lookup commits take profile load 978 -> 651 ms; 9cc07fb (one-time
+   auto-loading preference) showed no gain and was reverted. Largest left:
+   Oh My Posh init ~360 ms (one `oh-my-posh init` process per start) and
+   ~230-250 ms per prompt render; caching the init script is the same kind
+   of decision as zoxide caching: the maintainer's, after his speed test.
 2. #90: under the default Restricted policy the -File continuation cannot
    run; now detected and not scheduled. A policy-respecting automatic
    continuation needs a maintainer decision if -File is not enough.
