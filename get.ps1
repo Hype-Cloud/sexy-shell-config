@@ -1266,6 +1266,93 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         } catch { return '' }
     }
 
+    # Windows Terminal's own profile for a WSL distribution (#109): the GUID
+    # its WSL profile generator (Windows.Terminal.Wsl) gives NAME, a version 5
+    # UUID of the name in UTF-16 in the Terminal's namespace.
+    function Get-WslGeneratorGuid([string]$Name) {
+        $space = ([guid]'{2bde4a90-d05f-401c-9492-e40884ead1d8}').ToByteArray()
+        [Array]::Reverse($space, 0, 4); [Array]::Reverse($space, 4, 2); [Array]::Reverse($space, 6, 2)
+        $sha = [Security.Cryptography.SHA1]::Create()
+        try { $hash = $sha.ComputeHash([byte[]](@($space) + @([Text.Encoding]::Unicode.GetBytes($Name)))) } finally { $sha.Dispose() }
+        $bytes = [byte[]]$hash[0..15]
+        $bytes[6] = ($bytes[6] -band 0x0f) -bor 0x50
+        $bytes[8] = ($bytes[8] -band 0x3f) -bor 0x80
+        [Array]::Reverse($bytes, 0, 4); [Array]::Reverse($bytes, 4, 2); [Array]::Reverse($bytes, 6, 2)
+        return '{' + ([guid]::new($bytes)).ToString() + '}'
+    }
+    # Whether the one Windows Terminal settings file turns off the profile
+    # source SOURCE (disabledProfileSources).
+    function Test-TerminalSourceDisabled([string]$Source) {
+        $files = @(Get-TerminalSettingsFiles)
+        if ($files.Count -ne 1) { return $false }
+        try { $text = (Read-ProfileText $files[0]).Text } catch { return $false }
+        $list = [regex]::Match($text, '"disabledProfileSources"\s*:\s*\[([^\]]*)\]')
+        return $list.Success -and $list.Groups[1].Value -match ('"' + [regex]::Escape($Source) + '"')
+    }
+    # Windows Terminal's own profile for WSL distribution NAME (#109), as
+    # @{ Guid; Label; Source; Problem }, or $null for a name WSL has not
+    # registered. A modern distribution's profile is the one in the fragment WSL
+    # wrote for this exact registration (TerminalProfilePath); any other is
+    # the one the Terminal's WSL generator makes. Problem says why it cannot
+    # be used: SSC cannot tell which it is, hidden, its command line changed,
+    # or its source turned off.
+    # Read only: nothing is written or started.
+    function Get-WslNativeProfile([string]$Name) {
+        $registration = Get-WslRegistration $Name
+        if (-not $registration) { return $null }
+        $id = "$($registration.PSChildName)"
+        $property = $registration.PSObject.Properties['TerminalProfilePath']
+        if ($property -and "$($property.Value)") {
+            $unknown = [pscustomobject]@{ Guid = ''; Label = $Name; Source = 'fragment'; Problem = 'SSC cannot tell which Windows Terminal profile WSL made for it' }
+            try {
+                $text = [IO.File]::ReadAllText([Environment]::ExpandEnvironmentVariables("$($property.Value)"))
+                $items = @((ConvertFrom-Json -InputObject $text).profiles)
+            } catch { return $unknown }
+            if ($items.Count -ne 1 -or -not $items[0].PSObject.Properties['guid'] -or "$($items[0].guid)" -notmatch '^\{[0-9A-Fa-f-]{36}\}$' -or
+                $id -notmatch '^\{[0-9A-Fa-f-]{36}\}$' -or $text.IndexOf($id, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $unknown }
+            $guid = "$($items[0].guid)"
+            $label = if ($items[0].PSObject.Properties['name'] -and "$($items[0].name)".Trim()) { "$($items[0].name)" } else { $Name }
+            $source = 'fragment'
+        } else {
+            $guid = Get-WslGeneratorGuid $Name
+            $label = $Name
+            $source = 'generator'
+        }
+        $problem = ''
+        $override = Get-TerminalProfileOverride $guid
+        if ($override -and $override.Ambiguous) { $problem = 'SSC cannot read its entry in Windows Terminal''s settings unambiguously' }
+        elseif ($override) {
+            if ("$($override.Name)".Trim()) { $label = $override.Name }
+            if ($null -ne $override.CommandLine) { $problem = 'its command line was changed in Windows Terminal''s settings' }
+            elseif ($override.Hidden) { $problem = 'it is hidden in Windows Terminal' }
+        }
+        if (-not $problem -and $source -eq 'generator' -and (Test-TerminalSourceDisabled 'Windows.Terminal.Wsl')) {
+            $problem = 'Windows Terminal''s WSL profiles are turned off in its settings'
+        }
+        return [pscustomobject]@{ Guid = $guid; Label = $label; Source = $source; Problem = $problem }
+    }
+    # The login shell of the default user of distribution NAME, as a path, or ''.
+    function Get-WslLoginShell([string]$Wsl, [string]$Name) {
+        $probe = Invoke-WslText $Wsl @('--distribution', $Name, '--exec', 'sh', '-c', 'getent passwd $(id -u) | cut -d: -f7')
+        if ($probe.Code -ne 0) { return '' }
+        return "$(@($probe.Lines | Where-Object { "$_".Trim() })[0])".Trim()
+    }
+    # Which Windows Terminal profile opens SSC's Zsh in NAME (#109, #93):
+    # Windows Terminal's own profile when it can be used and opens the login
+    # shell, which is Zsh; otherwise SSC adds a profile of its own, and Why
+    # says why. Returns @{ Native; Why }.
+    function Get-WslTerminalReuse([string]$Wsl, [string]$Name) {
+        $native = Get-WslNativeProfile $Name
+        if (-not $native) { return @{ Native = $null; Why = '' } }
+        if ($native.Problem) { return @{ Native = $null; Why = "Windows Terminal's own '$($native.Label)' profile is not used: $($native.Problem)." } }
+        $shell = Get-WslLoginShell $Wsl $Name
+        if ($shell -notmatch '/zsh$') {
+            $what = if ($shell) { Get-SscShellName $shell } else { 'another shell' }
+            return @{ Native = $null; Why = "Windows Terminal's own '$($native.Label)' profile opens your login shell ($what), not Zsh." }
+        }
+        return @{ Native = $native; Why = '' }
+    }
+
     function Get-TerminalFragment([string]$Name, [string]$CommandLine) {
         $item = @{
             guid = Get-TerminalProfileGuid $Name
@@ -1344,6 +1431,87 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             try { (Get-Item -LiteralPath $file).LastWriteTime = Get-Date } catch { }
         }
         return $path
+    }
+
+    # Windows Terminal's own profile NATIVE (Get-WslNativeProfile) for WSL
+    # distribution NAME, with SSC's font (#109): a fragment of SSC's that
+    # only updates that profile, so the Terminal lists no second entry and
+    # the native name and icon stay. Restoring removes only this fragment,
+    # never the Terminal's own profile. SSC's earlier profile for NAME goes,
+    # when it is still as SSC wrote it, with the Terminal's copy of it; a
+    # default SSC set to it moves to the native profile, a default the user
+    # chose keeps it. Returns @{ Path; Notes }; Path is $null when a file
+    # SSC did not write is in the way.
+    function Install-TerminalNativeProfile([string]$Name, $Record, $Native) {
+        $folder = Get-TerminalFolder
+        $path = Join-Path $folder ('native-' + (Get-TerminalProfileGuid $Name).Trim('{', '}') + '.json')
+        $notes = @()
+        $item = [ordered]@{ updates = $Native.Guid; font = @{ face = 'MesloLGS NF' } }
+        $bytes = (New-Object Text.UTF8Encoding $false).GetBytes((ConvertTo-Json -InputObject @{ profiles = @($item) } -Depth 5))
+        $sha = Get-Sha256Bytes $bytes
+        $entry = @($Record.profiles | Where-Object { $_.file -eq $path })[0]
+        if (Test-Path -LiteralPath $path) {
+            if (-not $entry) { return @{ Path = $null; Notes = $notes } }
+            $current = Get-Sha256 $path
+            if ($current -ne $sha -and $current -ne $entry.sha256) { return @{ Path = $null; Notes = $notes } }
+        }
+        $registration = ''
+        $ids = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $Name })
+        if ($ids.Count -eq 1) { $registration = $ids[0].Guid }
+        if (-not $entry) { $Record.profiles += @{ file = $path; sha256 = $sha }; $entry = @($Record.profiles | Where-Object { $_.file -eq $path })[0] }
+        foreach ($pair in @(@('sha256', $sha), @('target', $Name), @('guid', $Native.Guid), @('commandline', ''), @('kind', 'wsl-native'), @('registration', $registration), @('label', $Native.Label))) {
+            if ($entry -is [Collections.IDictionary]) { $entry[$pair[0]] = $pair[1] }
+            else { $entry | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] -Force }
+        }
+        Save-SscRecord $Record
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        Write-SscFile $path $bytes
+        # SSC's own profile for NAME from an earlier run: now a duplicate.
+        $files = @(Get-TerminalSettingsFiles)
+        $default = $null
+        if ($files.Count -eq 1) { try { $default = Find-JsoncTopLevelString (Read-ProfileText $files[0]).Text 'defaultProfile' } catch { } }
+        foreach ($old in @($Record.profiles | Where-Object { "$(Get-SscProfileField $_ 'kind')" -cne 'wsl-native' -and (Test-SscWslProfileEntry $_ $Name) })) {
+            $guid = Get-SscEntryGuid $old
+            $label = Get-TerminalProfileName $Name
+            if ($guid -and $default -and $default.Raw -eq ('"' + $guid + '"')) {
+                if (-not ($Record.terminal -and "$($Record.terminal.value)" -eq ('"' + $guid + '"'))) {
+                    $notes += "SSC keeps its profile '$label': new Windows Terminal tabs open it, as you chose."
+                    continue
+                }
+                $problem = Set-TerminalDefaultProfile $Record $Name $Native.Guid $Native.Label
+                if ($problem) { $notes += "SSC keeps its profile '$label'. $problem"; continue }
+                $notes += "New Windows Terminal tabs open '$($Native.Label)' now, instead of '$label'."
+            }
+            if (Test-Path -LiteralPath "$($old.file)") {
+                if ((Get-Sha256 "$($old.file)") -ne "$($old.sha256)") { $notes += "SSC keeps its profile '$label': it has your changes."; continue }
+                try { Remove-Item -LiteralPath "$($old.file)" -Force -ErrorAction Stop } catch { $notes += "SSC could not remove its profile '$label' ($($_.Exception.Message))."; continue }
+            }
+            if ($guid) {
+                $stub = Remove-TerminalProfileStub $Name $guid
+                if ($stub.Text) { $notes += $stub.Text }
+            }
+            $Record.profiles = @($Record.profiles | Where-Object { $_.file -ne $old.file })
+            Save-SscRecord $Record
+            $notes += "Removed SSC's duplicate profile '$label'."
+        }
+        foreach ($file in $files) { try { (Get-Item -LiteralPath $file).LastWriteTime = Get-Date } catch { } }
+        return @{ Path = $path; Notes = $notes }
+    }
+
+    # SSC's font fragment for the native profile of NAME, when SSC adds its
+    # own profile for NAME instead (#109): one profile per distribution.
+    # Only while the file is as SSC wrote it.
+    function Remove-TerminalNativeFragment([string]$Name, $Record) {
+        foreach ($entry in @($Record.profiles | Where-Object { "$(Get-SscProfileField $_ 'kind')" -ceq 'wsl-native' -and "$(Get-SscProfileField $_ 'target')" -ceq $Name })) {
+            $path = "$($entry.file)"
+            if (-not (Test-InFolder $path (Get-TerminalFolder) '.json')) { continue }
+            if (Test-Path -LiteralPath $path) {
+                if ((Get-Sha256 $path) -ne "$($entry.sha256)") { continue }
+                try { Remove-Item -LiteralPath $path -Force -ErrorAction Stop } catch { continue }
+            }
+            $Record.profiles = @($Record.profiles | Where-Object { $_.file -ne $path })
+            Save-SscRecord $Record
+        }
     }
 
     # Before v1.2.0 SSC's profiles were named 'Sexy Shell Config - NAME'. The
@@ -1534,8 +1702,9 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     # the file is written in one step only while it still has what SSC read.
     # PowerShell and every other profile stay in the Terminal's list.
     # Returns '' when done, else what to do by hand.
-    function Set-TerminalDefaultProfile($Record, [string]$Name, [string]$Guid) {
-        $manual = "In Windows Terminal: Settings, Startup, Default profile, then '$(Get-TerminalProfileName $Name)'."
+    function Set-TerminalDefaultProfile($Record, [string]$Name, [string]$Guid, [string]$Label) {
+        if (-not $Label) { $Label = Get-TerminalProfileName $Name }
+        $manual = "In Windows Terminal: Settings, Startup, Default profile, then '$Label'."
         $files = @(Get-TerminalSettingsFiles)
         if ($files.Count -ne 1) {
             $why = if ($files.Count) { 'more than one Windows Terminal is installed' } else { 'Windows Terminal has no settings file yet (open it once)' }
@@ -1740,7 +1909,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         if (-not (Test-InFolder "$($Entry.file)" (Get-TerminalFolder) '.json')) { return $false }
         $target = Get-SscProfileField $Entry 'target'
         $kind = Get-SscProfileField $Entry 'kind'
-        if ($target) { return $target -ceq $Name -and (-not $kind -or $kind -ceq 'wsl') -and $Name -ne 'PowerShell 7' }
+        if ($target) { return $target -ceq $Name -and (-not $kind -or $kind -ceq 'wsl' -or $kind -ceq 'wsl-native') -and $Name -ne 'PowerShell 7' }
         try {
             if ((Get-Sha256 $Entry.file) -ne $Entry.sha256) { return $false }
             $items = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Entry.file))).profiles)
@@ -1883,7 +2052,11 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             if (-not (Test-InFolder $path (Get-TerminalFolder) '.json')) { Say "Skipped a record entry outside SSC's Terminal folder: $path" Yellow; continue }
             $guid = Get-SscEntryGuid $entry
             $target = Get-SscEntryTarget $entry
-            if ($guid -and $defaultNow -and $defaultNow.Raw -eq ('"' + $guid + '"') -and -not ($DryRun -and $record.terminal)) {
+            # Windows Terminal's own profile with SSC's font (#109): only
+            # SSC's fragment goes; the profile itself, and its entry in the
+            # Terminal's settings, stay, so a default that opens it still works.
+            $native = "$(Get-SscProfileField $entry 'kind')" -ceq 'wsl-native'
+            if (-not $native -and $guid -and $defaultNow -and $defaultNow.Raw -eq ('"' + $guid + '"') -and -not ($DryRun -and $record.terminal)) {
                 $label = if ($target) { Get-TerminalProfileName $target } else { $path }
                 Say "New Windows Terminal tabs open '$label', so SSC keeps it. Choose another default profile in Windows Terminal (Settings, Startup, Default profile), then run the restore again." Yellow
                 $left.profiles += $entry
@@ -1899,7 +2072,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             }
             # Windows Terminal's own copy of the profile (#107), also when
             # an earlier restore already removed the fragment.
-            if ($target -and $guid) {
+            if ($target -and $guid -and -not $native) {
                 $stub = Remove-TerminalProfileStub $target $guid
                 if ($stub.Text) { if ($DryRun) { Say $stub.Text } else { $manualNotes += $stub.Text } }
             }
@@ -2130,6 +2303,27 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                 if ($items.Count -ne 1) { continue }
                 $item = $items[0]
                 $target = Get-SscProfileField $entry 'target'
+                $recordedKind = Get-SscProfileField $entry 'kind'
+                if ($recordedKind -ceq 'wsl-native') {
+                    # Windows Terminal's own profile with SSC's font (#109).
+                    if (-not $target -or $target -eq 'PowerShell 7' -or -not $entry.guid -or "$($item.updates)" -ne "$($entry.guid)") { continue }
+                    $registration = Get-SscProfileField $entry 'registration'
+                    if ($registration) {
+                        $actual = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $target })
+                        if ($actual.Count -ne 1 -or $actual[0].Guid -ne $registration) { continue }
+                    }
+                    $label = if ("$(Get-SscProfileField $entry 'label')".Trim()) { [string](Get-SscProfileField $entry 'label') } else { $target }
+                    $problem = ''
+                    $override = Get-TerminalProfileOverride ([string]$entry.guid)
+                    if ($override -and $override.Ambiguous) { $problem = 'SSC cannot read its entry in Windows Terminal''s settings unambiguously' }
+                    elseif ($override) {
+                        if ("$($override.Name)".Trim()) { $label = $override.Name }
+                        if ($null -ne $override.CommandLine) { $problem = 'its command line was changed in Windows Terminal''s settings' }
+                        elseif ($override.Hidden) { $problem = 'it is hidden in Windows Terminal' }
+                    }
+                    $targets += [pscustomobject]@{ Target = $target; Guid = [string]$entry.guid; Kind = 'wsl-native'; Registration = $registration; Label = $label; Problem = $problem }
+                    continue
+                }
                 if ($target) {
                     if ($item.guid -ne (Get-TerminalProfileGuid $target) -or $item.guid -ne $entry.guid -or $item.commandline -cne $entry.commandline) { continue }
                 } else {
@@ -2140,7 +2334,6 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                     $target = $matches[0]
                 }
                 $kind = if ($target -eq 'PowerShell 7') { 'powershell' } else { 'wsl' }
-                $recordedKind = Get-SscProfileField $entry 'kind'
                 if ($recordedKind -and $recordedKind -cne $kind) { continue }
                 $registration = Get-SscProfileField $entry 'registration'
                 if ($kind -eq 'wsl' -and $registration) {
@@ -2207,13 +2400,13 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             if ($Distribution) { $zsh = @($zsh | Where-Object { $_ -eq $Distribution }) }
             $labels = @{}
             foreach ($item in $profiles) {
-                $labels[$item.Target] = if ($item.Label -eq (Get-TerminalProfileName $item.Target)) { $item.Label } else { "$($item.Label) [$($item.Target)]" }
+                $labels[$item.Target] = if ($item.Label -eq (Get-TerminalProfileName $item.Target) -or $item.Label -eq $item.Target) { $item.Label } else { "$($item.Label) [$($item.Target)]" }
             }
             # SSC installed in a distribution without SSC's Terminal profile
             # counts too (#94): found by checking the installation itself, not
             # by profile names. A profile SSC knows but cannot use (hidden,
             # changed command line) is not replaced; it is reported instead.
-            foreach ($item in $all) { if ($item.Kind -eq 'wsl' -and $item.Problem) { Say "Not offered: '$($item.Label)' [$($item.Target)], because $($item.Problem)." DarkGray } }
+            foreach ($item in $all) { if ($item.Kind -like 'wsl*' -and $item.Problem) { Say "Not offered: '$($item.Label)' [$($item.Target)], because $($item.Problem)." DarkGray } }
             $owned = @($all | ForEach-Object { $_.Target })
             $other = @(Get-WslRegistrationIds | ForEach-Object { $_.Name } | Where-Object { $_ -and $owned -notcontains $_ -and (-not $Distribution -or $_ -eq $Distribution) } | Select-Object -Unique)
             $missing = @()
@@ -2241,7 +2434,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         $chosen = @($profiles | Where-Object { $_.Target -ceq $name })[0]
         if (-not $chosen) { return Stop-Ssc 'The selected Terminal identity is no longer available. Nothing was changed.' }
         if ($DryRun) { Say "Would make '$($chosen.Label)' the default profile for new Windows Terminal windows and tabs."; return }
-        $problem = Set-TerminalDefaultProfile $record $name $chosen.Guid
+        $problem = Set-TerminalDefaultProfile $record $name $chosen.Guid $chosen.Label
         if ($problem) { Say $problem Yellow; $global:LASTEXITCODE = 1; return }
         Say "New Windows Terminal windows and tabs open '$($chosen.Label)'. ssc default-shell restore sets the earlier default back." Green
     }
@@ -2257,8 +2450,9 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     # environment was not finished.
     # The next step after the summary (#108): short, with the actual
     # profiles; DEFAULT is the profile new Terminal tabs open, if SSC made it so.
-    function Get-DoneText($Outcomes, [string[]]$Added, [switch]$Partly, [string]$Default) {
-        $profiles = @($Outcomes | Where-Object { $Added -contains $_.Profile } | ForEach-Object { "'$(Get-TerminalProfileName $_.Profile)'" })
+    function Get-DoneText($Outcomes, [string[]]$Added, [switch]$Partly, [string]$Default, [hashtable]$Labels = @{}) {
+        $name = { param($Target) if ($Labels.ContainsKey($Target)) { $Labels[$Target] } else { Get-TerminalProfileName $Target } }
+        $profiles = @($Outcomes | Where-Object { $Added -contains $_.Profile } | ForEach-Object { "'$(& $name $_.Profile)'" })
         $others = @($Outcomes | Where-Object { $Added -notcontains $_.Profile } | ForEach-Object { $_.Open })
         if ($Partly) {
             $ways = @()
@@ -2268,7 +2462,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         }
         if (-not $profiles.Count) { return "To get started, open $(Join-Done $others 'or')." }
         $text = 'Open Windows Terminal to get started'
-        if ($Default -and $Added -contains $Default) { $text += ": new tabs open '$(Get-TerminalProfileName $Default)'" }
+        if ($Default -and $Added -contains $Default) { $text += ": new tabs open '$(& $name $Default)'" }
         else { $text += ", then choose $(Join-Done $profiles 'or') (the arrow next to the tabs)" }
         if ($others.Count) { $text += ". Or open $(Join-Done $others 'or')" }
         return "$text."
@@ -3484,6 +3678,10 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     # one made the default for new tabs.
     $added = @()
     $defaultProfile = ''
+    # Windows Terminal's own profiles used for a distribution (#109): the
+    # name the Terminal shows and the GUID, by distribution.
+    $profileLabels = @{}
+    $profileGuids = @{}
     try {
         # Stage first so that even an interrupted first install has recovery;
         # the previous active copy stays until deployment has completed.
@@ -3538,6 +3736,29 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                 if (Test-WindowsTerminal) {
                     $zshProfiles = @()
                     foreach ($item in $ready) {
+                        # Windows Terminal's own profile for a distribution
+                        # when it opens SSC's Zsh (#109, #93): SSC adds only
+                        # its font, not a second entry.
+                        $reuse = if ($item.Zsh) { Get-WslTerminalReuse $wsl $item.Name } else { @{ Native = $null; Why = '' } }
+                        if ($reuse.Native) {
+                            $label = $reuse.Native.Label
+                            if (Read-SscRoutine "Use the MesloLGS NF font in Windows Terminal's own profile '$label'?" $true '') {
+                                $reused = Install-TerminalNativeProfile $item.Name $record $reuse.Native
+                                if ($reused.Path) {
+                                    Say "Windows Terminal profile '$label' uses the MesloLGS NF font now and opens SSC's Zsh." Green
+                                    foreach ($note in $reused.Notes) { Say $note DarkGray }
+                                    $added += $item.Name
+                                    $profileLabels[$item.Name] = $label
+                                    $profileGuids[$item.Name] = $reuse.Native.Guid
+                                    $zshProfiles += $item.Name
+                                } else {
+                                    Say "A different file is already in $(Get-TerminalFolder) for $($item.Name); SSC leaves it and changes no profile." Yellow
+                                }
+                            }
+                            continue
+                        }
+                        if ($reuse.Why) { Say "$($reuse.Why) SSC adds its own profile for $($item.Name)." DarkGray }
+                        if ($item.Zsh) { Remove-TerminalNativeFragment $item.Name $record }
                         if (Read-SscRoutine "Add a Windows Terminal profile '$(Get-TerminalProfileName $item.Name)' with that font?" $true '') {
                             if (Install-TerminalProfile $item.Name $record $item.CommandLine $item.File) {
                                 Say "Windows Terminal profile added: '$(Get-TerminalProfileName $item.Name)'." Green
@@ -3553,13 +3774,15 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                     # A separate question, never implied by the setup chosen:
                     # SSC's Zsh as the default for new windows and tabs.
                     if ($zshProfiles.Count) {
-                        $default = Read-TerminalDefaultChoice $zshProfiles
+                        $default = Read-TerminalDefaultChoice $zshProfiles $profileLabels
                         if ($default) {
-                            $problem = Set-TerminalDefaultProfile $record $default (Get-TerminalProfileGuid $default)
+                            $guid = if ($profileGuids.ContainsKey($default)) { $profileGuids[$default] } else { Get-TerminalProfileGuid $default }
+                            $label = if ($profileLabels.ContainsKey($default)) { $profileLabels[$default] } else { Get-TerminalProfileName $default }
+                            $problem = Set-TerminalDefaultProfile $record $default $guid $label
                             if ($problem) { Say $problem Yellow }
                             else {
                                 $defaultProfile = $default
-                                Say "New Windows Terminal windows and tabs open '$(Get-TerminalProfileName $default)' now; PowerShell is still in the list (the arrow next to the tabs, or Ctrl+Shift+Space). To set the earlier default back: $(Get-SscCommand '-DefaultShell restore')" Green
+                                Say "New Windows Terminal windows and tabs open '$label' now; PowerShell is still in the list (the arrow next to the tabs, or Ctrl+Shift+Space). To set the earlier default back: $(Get-SscCommand '-DefaultShell restore')" Green
                             }
                         } else {
                             Say 'Windows Terminal keeps its default profile.' DarkGray
@@ -3607,7 +3830,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     # failure, since what worked stays.
     $failed = @($outcomes | Where-Object { -not $_.Ok })
     $open = @($outcomes | Where-Object { $_.Ok -and $_.Open })
-    if ($open.Count) { Say (Get-DoneText $open $added -Partly:($failed.Count -gt 0) -Default $defaultProfile) Green }
+    if ($open.Count) { Say (Get-DoneText $open $added -Partly:($failed.Count -gt 0) -Default $defaultProfile -Labels $profileLabels) Green }
     if ($failed.Count -and -not $summary) { Say "Not finished: $(Join-Done @($failed | ForEach-Object { $_.Label })). Fix what is shown above, then run SSC again." Yellow }
     # Brief restore guidance (#108): the short command first; the checksum-
     # verified installer copy, which also works offline and for internal

@@ -1330,10 +1330,14 @@ function global:Get-SscTerminalDefaultZsh {
     try { $record = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $SscData 'windows.json'))) } catch { return '' }
     foreach ($entry in @($record.profiles)) {
         if (-not $entry.PSObject.Properties['guid'] -or "$($entry.guid)" -ne $guid) { continue }
-        if (-not $entry.PSObject.Properties['target'] -or ($entry.PSObject.Properties['kind'] -and "$($entry.kind)" -cne 'wsl')) { return '' }
+        $kind = if ($entry.PSObject.Properties['kind']) { "$($entry.kind)" } else { '' }
+        if (-not $entry.PSObject.Properties['target'] -or ($kind -and $kind -cne 'wsl' -and $kind -cne 'wsl-native')) { return '' }
         try {
             $item = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$($entry.file)"))).profiles)[0]
-            if ("$($item.guid)" -ne $guid -or "$($item.commandline)" -cne "wsl.exe --distribution $($entry.target) --cd ~ --exec /usr/bin/zsh -l") { return '' }
+            if ($kind -ceq 'wsl-native') {
+                # Windows Terminal's own profile, with SSC's font (#109).
+                if ("$($item.updates)" -ne $guid) { return '' }
+            } elseif ("$($item.guid)" -ne $guid -or "$($item.commandline)" -cne "wsl.exe --distribution $($entry.target) --cd ~ --exec /usr/bin/zsh -l") { return '' }
         } catch { return '' }
         return [string]$entry.target
     }

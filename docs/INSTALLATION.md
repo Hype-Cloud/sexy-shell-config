@@ -254,9 +254,17 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
   this command with `-Restore` and the release's URL, ready to paste.
 - When Windows Terminal is installed, SSC offers a profile for each
   environment, with the MesloLGS NF font: **SSC - PowerShell 7**, which
-  starts in your home folder, and **SSC - Ubuntu** (or your distribution's
-  name). Profiles from before v1.2.0, called *Sexy Shell Config - …*, are
-  renamed when you run SSC again and add them.
+  starts in your home folder, and for a WSL distribution Windows
+  Terminal's own profile (**Ubuntu**, with its name and icon) when that
+  profile opens your login shell and it is Zsh. SSC then only adds the
+  font to it, so the list has no second entry, and an earlier **SSC -
+  Ubuntu** that SSC made and you did not change is removed (a default SSC
+  set to it moves along; a default you chose keeps it). SSC adds its own
+  **SSC - Ubuntu** (or your distribution's name) only when the Terminal's
+  profile cannot open SSC's Zsh: another login shell, a hidden profile or a
+  changed command line, and says why. Restoring removes only SSC's font,
+  never the Terminal's own profile. Profiles from before v1.2.0, called
+  *Sexy Shell Config - …*, are renamed when you run SSC again and add them.
 
 To review it first, download it and check it against the release's
 `SHA256SUMS`. This block runs nothing it downloads, and it stops with an error

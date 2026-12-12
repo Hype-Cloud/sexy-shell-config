@@ -1665,6 +1665,171 @@ Describe 'Scoped restore removes SSC''s Windows Terminal profiles (#107, simulat
     }
 }
 
+Describe 'Windows Terminal''s own WSL profile instead of a duplicate (#109, #93, simulated folders)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:DryRun = $false
+        Mock Write-Host { }
+        $script:regId = '{0f0f0f0f-1111-2222-3333-444455556666}'
+        Mock Get-WslRegistrationIds { [pscustomobject]@{ Guid = $script:regId; Name = 'Ubuntu' } }
+        Mock Get-WslRegistration { [pscustomobject]@{ PSChildName = $script:regId; DistributionName = 'Ubuntu' } }
+        $script:settings = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json'
+        New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
+        $script:native = '{2c4de342-38b7-51cf-b940-2309a097f518}'
+        $script:ssc = Get-TerminalProfileGuid 'Ubuntu'
+        $script:writeSettings = { param($Default = '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', $NativeEntry = "{ `"guid`": `"$native`", `"hidden`": false, `"name`": `"Ubuntu`", `"source`": `"Windows.Terminal.Wsl`" }", $Extra = '')
+            $script:original = @"
+{
+    "defaultProfile": "$Default",$Extra
+    "profiles": {
+        "list": [
+            { "guid": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "name": "Windows PowerShell", "hidden": false },
+            $NativeEntry,
+            { "guid": "$ssc", "hidden": false, "name": "SSC - Ubuntu", "source": "Sexy Shell Config" }
+        ]
+    }
+}
+"@
+            [IO.File]::WriteAllText($settings, $script:original)
+        }
+        & $writeSettings
+        $script:record = @{ fonts = @(); profiles = @() }
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It 'knows the GUID Windows Terminal''s WSL generator gives a distribution' {
+        Get-WslGeneratorGuid 'Ubuntu' | Should -BeExactly '{2c4de342-38b7-51cf-b940-2309a097f518}'
+        Get-WslGeneratorGuid 'Debian' | Should -BeExactly '{58ad8b0c-3ef8-5f4d-bc6f-13e4c00f2530}'
+    }
+    It 'finds the generated profile, and says when it cannot be used (<Case>)' -ForEach @(
+        @{ Case = 'usable'; Entry = ''; Extra = ''; Problem = '' }
+        @{ Case = 'hidden'; Entry = '{ "guid": "{2c4de342-38b7-51cf-b940-2309a097f518}", "hidden": true, "name": "Ubuntu", "source": "Windows.Terminal.Wsl" }'; Extra = ''; Problem = 'it is hidden in Windows Terminal' }
+        @{ Case = 'changed command line'; Entry = '{ "guid": "{2c4de342-38b7-51cf-b940-2309a097f518}", "commandline": "wsl.exe -d Ubuntu -- bash", "name": "Ubuntu" }'; Extra = ''; Problem = 'its command line was changed in Windows Terminal''s settings' }
+        @{ Case = 'source turned off'; Entry = ''; Extra = "`n    `"disabledProfileSources`": [ `"Windows.Terminal.Wsl`" ],"; Problem = 'Windows Terminal''s WSL profiles are turned off in its settings' }
+    ) {
+        if ($Entry) { & $writeSettings -NativeEntry $Entry -Extra $Extra } else { & $writeSettings -Extra $Extra }
+        $found = Get-WslNativeProfile 'Ubuntu'
+        $found.Guid | Should -BeExactly $native
+        $found.Label | Should -BeExactly 'Ubuntu'
+        $found.Source | Should -Be 'generator'
+        $found.Problem | Should -BeExactly $Problem
+        # Not yet shown by the Terminal (it adds it when it starts): usable.
+        [IO.File]::WriteAllText($settings, '{ "defaultProfile": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "profiles": { "list": [] } }')
+        (Get-WslNativeProfile 'Ubuntu').Problem | Should -BeExactly ''
+        Mock Get-WslRegistration { $null }
+        Get-WslNativeProfile 'Ubuntu' | Should -BeNullOrEmpty
+    }
+    It 'finds the profile WSL wrote for a modern distribution by its registration, with the name the Terminal shows' {
+        $fragment = Join-Path $TestDrive 'wsl-fragment.json'
+        $script:wslFragment = $fragment
+        Set-Content -LiteralPath $fragment -Value (ConvertTo-Json -Depth 4 @{ profiles = @(@{ guid = '{abcdefab-1111-2222-3333-444455556666}'; name = 'Ubuntu 24.04 LTS'; commandline = "wsl.exe --distribution-id $regId" }) })
+        Mock Get-WslRegistration { [pscustomobject]@{ PSChildName = $script:regId; TerminalProfilePath = $script:wslFragment } }
+        $found = Get-WslNativeProfile 'Ubuntu'
+        $found.Guid | Should -BeExactly '{abcdefab-1111-2222-3333-444455556666}'
+        $found.Label | Should -BeExactly 'Ubuntu 24.04 LTS'
+        $found.Source | Should -Be 'fragment'
+        $found.Problem | Should -BeExactly ''
+        # Another registration's profile, or one without a GUID: not guessed.
+        Set-Content -LiteralPath $fragment -Value (ConvertTo-Json -Depth 4 @{ profiles = @(@{ name = 'Ubuntu'; commandline = "wsl.exe --distribution-id $regId" }) })
+        (Get-WslNativeProfile 'Ubuntu').Problem | Should -Match 'cannot tell which'
+        Set-Content -LiteralPath $fragment -Value (ConvertTo-Json -Depth 4 @{ profiles = @(@{ guid = '{abcdefab-1111-2222-3333-444455556666}'; commandline = 'wsl.exe --distribution-id {99999999-1111-2222-3333-444455556666}' }) })
+        (Get-WslNativeProfile 'Ubuntu').Problem | Should -Match 'cannot tell which'
+    }
+    It 'uses the native profile only when it opens Zsh as the login shell' {
+        Mock Invoke-WslText { @{ Code = 0; Lines = @('/bin/bash') } }
+        $reuse = Get-WslTerminalReuse 'wsl.exe' 'Ubuntu'
+        $reuse.Native | Should -BeNullOrEmpty
+        $reuse.Why | Should -BeExactly "Windows Terminal's own 'Ubuntu' profile opens your login shell (Bash), not Zsh."
+        Mock Invoke-WslText { @{ Code = 0; Lines = @('/usr/bin/zsh') } }
+        (Get-WslTerminalReuse 'wsl.exe' 'Ubuntu').Native.Guid | Should -BeExactly $native
+        & $writeSettings -NativeEntry "{ `"guid`": `"$native`", `"hidden`": true, `"name`": `"Ubuntu`" }"
+        $reuse = Get-WslTerminalReuse 'wsl.exe' 'Ubuntu'
+        $reuse.Native | Should -BeNullOrEmpty
+        $reuse.Why | Should -Match 'hidden'
+    }
+    It 'adds only SSC''s font to the native profile, removes SSC''s duplicate and moves the default SSC set' {
+        $old = Install-TerminalProfile 'Ubuntu' $record
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $ssc)
+        $found = Get-WslNativeProfile 'Ubuntu'
+        $result = Install-TerminalNativeProfile 'Ubuntu' $record $found
+        $result.Path | Should -Not -BeNullOrEmpty
+        $item = @((Get-Content -Raw $result.Path | ConvertFrom-Json).profiles)[0]
+        $item.updates | Should -BeExactly $native
+        $item.font.face | Should -Be 'MesloLGS NF'
+        @($item.PSObject.Properties.Name | Sort-Object) | Should -Be @('font', 'updates')
+        Test-Path $old | Should -BeFalse
+        $now = [IO.File]::ReadAllText($settings)
+        $now | Should -Not -Match ([regex]::Escape($ssc))
+        $now | Should -Match ('"defaultProfile": "' + [regex]::Escape($native) + '"')
+        $now | Should -Match '"name": "Ubuntu", "source": "Windows.Terminal.Wsl"'
+        $saved = Get-Content -Raw $recordPath | ConvertFrom-Json
+        @($saved.profiles).Count | Should -Be 1
+        $saved.profiles[0].kind | Should -Be 'wsl-native'
+        $saved.profiles[0].guid | Should -BeExactly $native
+        $saved.profiles[0].registration | Should -BeExactly $regId
+        $saved.terminal.previous | Should -BeExactly '"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"'
+        $result.Notes | Should -Contain "Removed SSC's duplicate profile 'SSC - Ubuntu'."
+        # The default-shell targets name the Terminal's own profile.
+        $target = @(Get-SscProfileTargets $record)
+        $target.Count | Should -Be 1
+        $target[0].Label | Should -BeExactly 'Ubuntu'
+        $target[0].Guid | Should -BeExactly $native
+        $target[0].Kind | Should -Be 'wsl-native'
+        # Again: the same file, nothing else changes.
+        $again = Install-TerminalNativeProfile 'Ubuntu' $record $found
+        $again.Path | Should -BeExactly $result.Path
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $now
+    }
+    It 'keeps SSC''s profile while it is the default the user chose, or has the user''s changes' {
+        & $writeSettings -Default $ssc
+        $old = Install-TerminalProfile 'Ubuntu' $record
+        $result = Install-TerminalNativeProfile 'Ubuntu' $record (Get-WslNativeProfile 'Ubuntu')
+        Test-Path $old | Should -BeTrue
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+        $result.Notes | Should -Contain "SSC keeps its profile 'SSC - Ubuntu': new Windows Terminal tabs open it, as you chose."
+        & $writeSettings
+        Add-Content -LiteralPath $old -Value ' '
+        $result = Install-TerminalNativeProfile 'Ubuntu' $record (Get-WslNativeProfile 'Ubuntu')
+        Test-Path $old | Should -BeTrue
+        $result.Notes | Should -Contain "SSC keeps its profile 'SSC - Ubuntu': it has your changes."
+    }
+    It 'leaves a file it did not write' {
+        $path = Join-Path (Get-TerminalFolder) ('native-' + $ssc.Trim('{', '}') + '.json')
+        New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+        Set-Content -LiteralPath $path -Value 'mine'
+        (Install-TerminalNativeProfile 'Ubuntu' $record (Get-WslNativeProfile 'Ubuntu')).Path | Should -BeNullOrEmpty
+        Get-Content -Raw $path | Should -Match 'mine'
+    }
+    It 'restore removes only SSC''s font fragment, never the Terminal''s own profile, and sets SSC''s default back' {
+        $result = Install-TerminalNativeProfile 'Ubuntu' $record (Get-WslNativeProfile 'Ubuntu')
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $native 'Ubuntu')
+        Restore-WindowsSetup 'wsl' 'Ubuntu'
+        Test-Path $result.Path | Should -BeFalse
+        $now = [IO.File]::ReadAllText($settings)
+        $now | Should -Match '"name": "Ubuntu", "source": "Windows.Terminal.Wsl"'
+        $now | Should -Match '"defaultProfile": "\{61c54bbd-c2c6-5271-96e7-009a87ff44bf\}"'
+        @((Get-Content -Raw $recordPath | ConvertFrom-Json).profiles | Where-Object { $_ }).Count | Should -Be 0
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'removes its font fragment when SSC adds its own profile for the distribution instead' {
+        $result = Install-TerminalNativeProfile 'Ubuntu' $record (Get-WslNativeProfile 'Ubuntu')
+        Remove-TerminalNativeFragment 'Ubuntu' $record
+        Test-Path $result.Path | Should -BeFalse
+        @((Get-Content -Raw $recordPath | ConvertFrom-Json).profiles | Where-Object { $_ }).Count | Should -Be 0
+    }
+    It 'restore removes the font fragment also while new tabs open the native profile the user chose' {
+        $result = Install-TerminalNativeProfile 'Ubuntu' $record (Get-WslNativeProfile 'Ubuntu')
+        & $writeSettings -Default $native
+        Restore-WindowsSetup 'wsl' 'Ubuntu'
+        Test-Path $result.Path | Should -BeFalse
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+    }
+}
+
 Describe 'Ownership of the Windows changes (audit SSC-A02, simulated folders)' {
     BeforeEach {
         $script:savedAppData = $env:LOCALAPPDATA
@@ -1861,6 +2026,9 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Test-WindowsTerminal { $true }
         Mock Read-YesNo { $true }
         Mock Install-TerminalProfile { $global:SscSteps.Add("fragment:$Name"); $true }
+        Mock Get-WslTerminalReuse { @{ Native = $null; Why = '' } }
+        Mock Remove-TerminalNativeFragment { }
+        Mock Install-TerminalNativeProfile { $global:SscSteps.Add("native:$Name"); @{ Path = 'native.json'; Notes = @("Removed SSC's duplicate profile 'SSC - $Name'.") } }
         Mock Read-TerminalDefaultChoice { '' }
         Mock Set-TerminalDefaultProfile { $global:SscSteps.Add("default:$Name"); '' }
         Mock Get-ResumeDistribution { '' }
@@ -1958,6 +2126,25 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^Not finished: ' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^To use what SSC set up, ' -and $ForegroundColor -eq 'Green' }
         $LASTEXITCODE | Should -Be 1
+    }
+    It 'uses Windows Terminal''s own profile when it opens SSC''s Zsh, and names it truthfully (#109)' {
+        Mock Get-WslTerminalReuse { @{ Native = [pscustomobject]@{ Guid = '{2c4de342-38b7-51cf-b940-2309a097f518}'; Label = 'Ubuntu'; Source = 'generator'; Problem = '' }; Why = '' } }
+        Mock Read-TerminalDefaultChoice { 'Ubuntu' }
+        Invoke-GetMain
+        $global:SscSteps | Should -Be @('powershell', 'wsl:Ubuntu', 'fragment:PowerShell 7', 'native:Ubuntu', 'default:Ubuntu')
+        Should -Invoke Read-TerminalDefaultChoice -Times 1 -ParameterFilter { $Labels['Ubuntu'] -eq 'Ubuntu' }
+        Should -Invoke Set-TerminalDefaultProfile -Times 1 -ParameterFilter { $Guid -eq '{2c4de342-38b7-51cf-b940-2309a097f518}' -and $Label -eq 'Ubuntu' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "Windows Terminal profile 'Ubuntu' uses the MesloLGS NF font now and opens SSC's Zsh." }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "Removed SSC's duplicate profile 'SSC - Ubuntu'." }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match "SSC - Ubuntu'\.?$" -and "$Object" -notmatch 'duplicate' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "Open Windows Terminal to get started: new tabs open 'Ubuntu'." }
+    }
+    It 'adds SSC''s own profile and says why when the native one does not open Zsh (#109)' {
+        Mock Get-WslTerminalReuse { @{ Native = $null; Why = "Windows Terminal's own 'Ubuntu' profile opens your login shell (Bash), not Zsh." } }
+        Invoke-GetMain
+        $global:SscSteps | Should -Contain 'fragment:Ubuntu'
+        $global:SscSteps | Should -Not -Contain 'native:Ubuntu'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "Windows Terminal's own 'Ubuntu' profile opens your login shell (Bash), not Zsh. SSC adds its own profile for Ubuntu." }
     }
     It 'separates the environments in the summary by one blank line, the login shell readable under its status (#108)' {
         Mock Get-WslChoices { @((New-Choice 'Ubuntu'), (New-Choice 'Debian')) }

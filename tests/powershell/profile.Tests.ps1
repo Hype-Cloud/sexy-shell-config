@@ -1970,3 +1970,30 @@ $SscTestResult.Timeout = Invoke-SscProbe $engine @('-NoProfile', '-NonInteractiv
         $run.Result.Timeout | Should -BeFalse
     }
 }
+
+Describe 'The Zsh profile that new Terminal tabs open (#94, #109)' -Skip:(-not $IsWindows) {
+    It 'finds <Case>' -ForEach @(
+        @{ Case = 'Windows Terminal''s own profile with SSC''s font'; Kind = 'wsl-native'; Fragment = 'updates'; Expected = 'Ubuntu' }
+        @{ Case = 'nothing when the font fragment updates another profile'; Kind = 'wsl-native'; Fragment = 'other'; Expected = '' }
+        @{ Case = 'SSC''s own profile'; Kind = 'wsl'; Fragment = 'own'; Expected = 'Ubuntu' }
+    ) {
+        $setup = New-TestSetup
+        $native = '{2c4de342-38b7-51cf-b940-2309a097f518}'
+        $settings = Join-Path $setup.LocalAppData 'Microsoft\Windows Terminal\settings.json'
+        New-Item -ItemType Directory -Force (Split-Path $settings), $setup.Data | Out-Null
+        $guid = if ($Kind -eq 'wsl') { '{11111111-2222-3333-4444-555555555555}' } else { $native }
+        [IO.File]::WriteAllText($settings, "{ `"defaultProfile`": `"$guid`", `"profiles`": { `"list`": [] } }")
+        $fragment = Join-Path $setup.Base 'fragment.json'
+        $item = switch ($Fragment) {
+            'updates' { @{ updates = $native; font = @{ face = 'MesloLGS NF' } } }
+            'other' { @{ updates = '{58ad8b0c-3ef8-5f4d-bc6f-13e4c00f2530}'; font = @{ face = 'MesloLGS NF' } } }
+            'own' { @{ guid = $guid; name = 'SSC - Ubuntu'; commandline = 'wsl.exe --distribution Ubuntu --cd ~ --exec /usr/bin/zsh -l' } }
+        }
+        @{ profiles = @($item) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $fragment
+        @{ profiles = @(@{ file = $fragment; sha256 = ''; target = 'Ubuntu'; guid = $guid; kind = $Kind }) } |
+            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $setup.Data 'windows.json')
+        $run = Invoke-Profile $setup -After '$SscTestResult.Target = Get-SscTerminalDefaultZsh'
+        $run.Code | Should -Be 0
+        "$($run.Result.Target)" | Should -BeExactly $Expected
+    }
+}
