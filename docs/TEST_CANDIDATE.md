@@ -9,8 +9,8 @@ and the [repository handoff](https://github.com/Hype-Cloud/sexy-shell-config/blo
 ## Verify and start
 
 Extract the `ssc-test` ZIP (version v0.0.0) or an internal build's
-`ssc-internal-v1.2.0-beta.N` ZIP (#108) from the Release workflow on
-`claude/eager-faraday-6pa8sb`. It contains the archive, rendered installers,
+`ssc-internal-v1.2.0-beta.N` ZIP (#108) from the Release workflow run that
+the handoff or #72 names (the branch is in that run). It contains the archive, rendered installers,
 `SHA256SUMS`, `BUILD.txt`, this checklist and the matching `Start-GetPs1.ps1`.
 For a regular v0.0.0 build, compare `BUILD.txt` with the Actions run's
 source commit. A reserved internal build deliberately checks out the source
@@ -205,7 +205,10 @@ see "Disposable named WSL instances" below.
   Windows run with PowerShell 7 and without `-WithTools`, one
   `Optional: jq, ripgrep, fd, bat and lazygit ...` line.
 
-### New since the 2026-12-12 round (beta.4 candidate)
+### New since the 2026-12-12 round (first internal build since beta.3)
+
+beta.4 was reserved but never built (its Release stopped at the macOS
+startup check); the next internal build after it contains everything below.
 
 None physically verified yet. Record `BUILD.txt` first. Use a disposable
 instance where a step installs or restores.
