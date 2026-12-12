@@ -768,7 +768,8 @@ Describe 'Zsh as login shell of an account SSC set up (#93, simulated WSL)' {
         Mock Read-YesNo { $true }
     }
     It 'changes it as root for the default user, confirms it as that user and says what it was' {
-        Mock Invoke-NativeConsole { 0 }
+        $script:markers = @()
+        Mock Invoke-NativeConsole { $script:markers += "$OutputFile"; 0 }
         Mock Invoke-WslText { @{ Code = 0; Lines = @('uid=1000', 'shell=/usr/bin/zsh', 'home=own', 'decision=changed /bin/bash /usr/bin/zsh') } }
         $note = Set-WslLoginShell 'wsl.exe' 'Ubuntu'
         $note.Status | Should -Be 'changed'
@@ -781,7 +782,9 @@ Describe 'Zsh as login shell of an account SSC set up (#93, simulated WSL)' {
         # One line in the summary; first-run.sh's markers (changed=/bin/bash)
         # go to a file that is removed, not to the screen (#108).
         $note.Short | Should -BeExactly 'Login shell: Zsh now (it was /bin/bash)'
-        Should -Invoke Invoke-NativeConsole -Times 1 -Exactly -ParameterFilter { $OutputFile -and -not (Test-Path -LiteralPath $OutputFile) }
+        $script:markers.Count | Should -Be 1
+        $script:markers[0] | Should -Not -BeNullOrEmpty
+        Test-Path -LiteralPath $script:markers[0] | Should -BeFalse
     }
     It 'says so when Zsh already was its login shell' {
         Mock Invoke-NativeConsole { 0 }

@@ -92,7 +92,13 @@ function Linux([string]$Command) {
     # As the distribution's default user (the one get.ps1 installed for).
     return Invoke-Wsl @('--distribution', $Distribution, '--exec', 'bash', '-c', $Command)
 }
-function Run-GetPs1([string]$Phase, [hashtable[]]$Steps, [switch]$Restore) {
+function Run-GetPs1([string]$Phase, [hashtable[]]$Steps, [switch]$Restore,
+    [ValidateSet('custom', 'recommended')][string]$Mode = 'custom') {
+    # Recommended or Custom (#115), asked once after the targets: Custom keeps
+    # every routine question for the steps below; Recommended is Enter.
+    if (-not $Restore) {
+        $Steps = @(@{ Expect = 'Your choice \[1/2/X, Enter for 1\]:'; Send = $(if ($Mode -eq 'custom') { '2' } else { '' }); Optional = $true }) + @($Steps)
+    }
     Write-Host "`n=== $Phase ($Shell)" -ForegroundColor Magenta
     $exitFile = Join-Path $env:RUNNER_TEMP "ssc-exit-$([guid]::NewGuid().ToString('N')).txt"
     $arguments = @('-NoProfile', '-File', "`"$runner`"", '-GetPs1', "`"$getPs1`"", '-Artifacts', "`"$launchArtifacts`"",
@@ -129,7 +135,8 @@ Set-ItemProperty -Path $runOnce -Name SexyShellConfigResume -Value 'powershell.e
 
 # 1. Fresh install.
 $fresh = Run-GetPs1 'Fresh install' @(
-    @{ Expect = "Install $Distribution in WSL now\?"; Send = 'y' },
+    # Chosen with -Distribution: no second question since #93 (kept optional).
+    @{ Expect = "Install $Distribution in WSL now\?"; Send = 'y'; Optional = $true },
     # Ubuntu suggests the Windows user name: backspaces clear it first.
     @{ Expect = '(Enter new UNIX username|Create a default Unix user account):'; Send = ("`b" * 40) + $user },
     @{ Expect = 'New password:'; Send = $password; Secret = $true },
@@ -139,7 +146,7 @@ $fresh = Run-GetPs1 'Fresh install' @(
     # No Linux prompt to leave: the shell after the account setup ends by itself.
     @{ Expect = 'Your Linux account is ready\. The Sexy Shell Config setup continues in Windows\.'; NoInput = $true },
     @{ Expect = 'Install curl in .* with apt'; Send = 'y'; Optional = $true },
-    @{ Expect = 'Your choice \[1/2/X\]'; Send = '1' },
+    @{ Expect = 'Your choice \[1/2/X, Enter for 1\] \(Ctrl'; Send = '1' },
     @{ Expect = 'Use Nano as your default terminal editor\?'; Send = '' },
     @{ Expect = 'Install it with APT now\?'; Send = 'y'; Optional = $true },
     @{ Expect = 'Install the MesloLGS NF fonts'; Send = 'y' },
@@ -232,14 +239,17 @@ Check 'the earlier automatic continuation was cleared at start' {
 $guid = (Get-Content -Raw $fragment | ConvertFrom-Json).profiles[0].guid
 
 # 3. The same installation again.
+# Recommended setup (#115), taken with Enter: get.ps1 hands it to get.sh,
+# so neither asks its routine questions; the Terminal default still asks.
 $again = Run-GetPs1 'Second install' @(
-    @{ Expect = 'Your choice \[1/2/X\]'; Send = '1' },
-    @{ Expect = 'Use Nano as your default terminal editor\?'; Send = '' },
-    @{ Expect = 'Add a Windows Terminal profile'; Send = 'y' },
     @{ Expect = 'the default profile for new Windows Terminal windows'; Send = ''; Optional = $true }
-)
+) -Mode recommended
+Check 'Recommended setup reached get.sh: no install menu, no Nano or profile question' {
+    $again.Text -match 'Recommended setup: installing or updating SSC' -and
+        $again.Text -notmatch 'Use Nano as your default terminal editor\?|Add a Windows Terminal profile|Your choice \[1/2/X, Enter for 1\] \(Ctrl'
+}
 Check 'the second run did not ask about fonts again' { $again.Text -notmatch 'Install the MesloLGS NF fonts' }
-Check 'the second run did not reinstall the distribution' { $again.Text -notmatch "Install $Distribution in WSL now" }
+Check 'the second run did not reinstall the distribution' { $again.Text -notmatch "Install $Distribution in WSL now|SSC installs $Distribution from Microsoft" }
 Check 'the second run left the login shell as decided' { $again.Text -notmatch 'Zsh is now the login shell' }
 Check 'the fragment keeps its GUID' { (Get-Content -Raw $fragment | ConvertFrom-Json).profiles[0].guid -eq $guid }
 Check 'the record still lists four fonts and one fragment' {
@@ -323,7 +333,7 @@ $savedTmp = $env:TMPDIR; $savedWslEnv = $env:WSLENV
 $env:TMPDIR = $tmp
 $env:WSLENV = (@($env:WSLENV, 'TMPDIR/u') | Where-Object { $_ }) -join ':'
 try {
-    $cancel = Run-GetPs1 'Cancel on an installed distribution' @(@{ Expect = 'Your choice \[1/2/X\]'; Send = 'x' })
+    $cancel = Run-GetPs1 'Cancel on an installed distribution' @(@{ Expect = 'Your choice \[1/2/X, Enter for 1\] \(Ctrl'; Send = 'x' })
 } finally { $env:TMPDIR = $savedTmp; $env:WSLENV = $savedWslEnv }
 Check 'the cancel says so and offers no Windows changes' {
     $cancel.Text -match "Canceled in $Distribution" -and $cancel.Text -notmatch 'Add a Windows Terminal profile|Install the MesloLGS NF fonts|Done\.'
@@ -336,7 +346,7 @@ Check 'explicit cancel discarded this setup intent without leaving unfinished pe
 
 # 4. Restore inside Linux, through get.ps1 and get.sh's option 2.
 $linuxRestore = Run-GetPs1 'Restore in Linux' @(
-    @{ Expect = 'Your choice \[1/2/X\]'; Send = '2' },
+    @{ Expect = 'Your choice \[1/2/X, Enter for 1\] \(Ctrl'; Send = '2' },
     @{ Expect = 'Restore your original shell configuration\? \[y/N\]'; Send = 'y' },
     # Asked by get.ps1 before it changes the login shell back (#93).
     @{ Expect = 'Set /bin/bash back as its login shell\? \[Y/n\]'; Send = 'y' }
