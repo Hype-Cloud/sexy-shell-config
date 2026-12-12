@@ -3,7 +3,8 @@
 ## Continuation on `claude/stoic-pascal-al34dh` (2026-12-12)
 
 Branch `claude/stoic-pascal-al34dh` = `claude/project-thread-i7nqql`
-(b1e669c) + origin/main's two docs commits + the commits below. That thread's
+(b1e669c, later merged up to a06f3fc) + origin/main's two docs commits + the
+commits below. That thread's
 work (#107, #94, #93/#115, #108, #109 logo, Terminal (Admin) limitation) is
 not repeated here. Do not change `claude/project-thread-i7nqql`.
 
@@ -16,7 +17,8 @@ not repeated here. Do not change `claude/project-thread-i7nqql`.
 
 | d0c505a | #72 follow-up: f4cf980's hosted run moved the Windows PATH listing into OMP init (158 -> 310 ms) while the missing-tool lookups fell 89/41/41 -> ~1 ms. The listing is now .NET (Linq Select into HashSets; one set for the usual negative answer, folders in PATH order for the first match, file's own spelling). Hosted windows-2025 load median 535 ms (baseline 583 in the same job). |
 | c927431 | TEST_CANDIDATE focused checklist: markers, tool lookup, logo, SSC profile names (#108, #72, #109). |
-| 1f2687f | Reservation only: **v1.2.0-beta.4 = c927431e81a50d6728dcd986348c16fb889af714**. |
+| 1f2687f | Reservation of beta.4 for c927431, **withdrawn**: the thread session had reserved beta.4 for 1032922 five minutes earlier (a06f3fc). Release 49022028178 was cancelled while pending, before any job ran; c927431 has no version and no artifact. |
+| b31b4e8 | Merge of `claude/project-thread-i7nqql` (1032922 + a06f3fc): its harness/marker fixes (same defects) and its `Setup [1/2/X, Enter for 1]` mode prompt are taken; the ledger now reads beta.4 = 1032922. |
 | (next) | CI startup-time: unbuffered, 5 runs on macOS (harness; it hit the 20-minute limit on every run since 6c68d56, so it never gave a result). |
 
 Verification: local pwsh 7.5.4 + Pester 5.7.1 installed in this container
@@ -31,8 +33,22 @@ Hosted on c927431: CI 49019623664 all jobs success except startup-time
 (including the thread's b1e669c); Windows integration 49019639631: all 7
 jobs success (native x64/ARM64 with a Recommended second run; Debian and
 Ubuntu WSL2 from 5.1 and 7, Recommended second install through get.sh).
-Release 49022028178 (beta.4, dispatched with internal_version/source) is
-pending: verify BUILD.txt = c927431, SHA256SUMS, skipped draft release.
+**Concurrent session:** the thread session on `claude/project-thread-i7nqql`
+was active at the same time and built beta.4 from its own branch (Release
+49021533552 on a06f3fc, source 1032922). That artifact is the candidate for
+the maintainer; this branch does not build another beta.4. This branch adds
+on top: #72 tool lookup without Get-Command (f4cf980, d0c505a), the
+startup-time CI fix (06294d2) and checklist items; they go into the next
+candidate (beta.5 or higher), after CI and integration on one head.
+
+Next:
+1. Check the thread's beta.4 Release 49021533552 (BUILD.txt = 1032922,
+   SHA256SUMS); do not change that branch.
+2. CI and a Windows integration dispatch on this branch's head (merge
+   b31b4e8 or later); compare the #72 startup table with 1032922's.
+3. Only if the maintainer wants these additions before the beta.4 round
+   ends: reserve beta.5 for a green head here. Otherwise keep them for the
+   candidate after the beta.4 physical round.
 
 Physical build of the 2026-12-12 round: c29fafb (beta.3) or 375fe0a, not
 established; either way it predates the #72 hosted 1870 -> 605 ms work, so
