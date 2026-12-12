@@ -206,6 +206,16 @@ _ssc_name() {
 _ssc_command() {
   local command=${1-help}
   (( $# == 0 )) || shift
+  # Help for one command (#94), before the command sees anything: ssc help
+  # TOPIC, ssc TOPIC help and ssc TOPIC --help only show text.
+  if [[ $command == (help|-h|--help) && $# -eq 1 ]] || [[ $# -eq 1 && $1 == (help|--help) ]]; then
+    local topic=$command
+    [[ $command != (help|-h|--help) ]] || topic=$1
+    if (( $+functions[_ssc_help_topic] )); then
+      _ssc_help_topic "$topic"
+      return
+    fi
+  fi
   case $command in
     tips|aliases)
       if (( ! $+functions[_ssc_$command] )); then

@@ -73,6 +73,13 @@ exit codes pass through unchanged.
   alias, function, builtin, keyword or `PATH` command, and not in
   `ssc_skip_shortcuts`). The first entry for a name wins, so the main
   configuration's entries come before `extras.zsh`.
+- Every SSC command ships with its help (#94): a topic in `_ssc_help_topic`
+  (`config/tips.zsh`) and in `Show-SscHelpTopic`
+  (`config/powershell/profile.ps1`), with only the forms that work on that
+  platform, and a row in `ssc help`. `ssc help TOPIC`, `ssc TOPIC help` and
+  `ssc TOPIC --help` reach it before the command runs, so help never has a
+  side effect. Wrappers that pass arguments to other programs (`o`, `ll`)
+  are not routed.
 - `ls` and `cd` are the only names SSC replaces on purpose. Keep that list
   short; a new unqualified name needs a reason, and a new command belongs
   under `ssc` first.

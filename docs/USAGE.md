@@ -24,6 +24,7 @@ Ctrl+X or q closes it. `aliases` shows just the alias table.
 | `ssc-update` | Update SSC to the latest release |
 | `ssc-restore` | Restore your original shell configuration |
 | `ssc help` | Every SSC command, with the shortcut that works in this shell |
+| `ssc help COMMAND` | Help for one command: its forms and what they do (also `ssc COMMAND help` or `--help`, and `tips help`, `reload help`... for SSC's own shortcuts). It only shows text. |
 
 ### SSC commands
 

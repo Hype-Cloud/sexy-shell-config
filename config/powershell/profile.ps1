@@ -463,6 +463,15 @@ function global:Invoke-SscLogo {
 function global:Invoke-SscCommand {
     $command = if ($args.Count) { [string]$args[0] } else { 'help' }
     $rest = @($args | Select-Object -Skip 1)
+    # Help for one command (#94), before the command sees anything: ssc help
+    # TOPIC, ssc TOPIC help and ssc TOPIC --help only show text. A WSL
+    # distribution's shortcut (debian help) is ssc shell zsh NAME help.
+    $last = if ($rest.Count) { [string]$rest[-1] } else { '' }
+    if ($command -cin 'help', '-h', '--help' -and $rest.Count -eq 1) { Show-SscHelpTopic $last; return }
+    if ($last -cin 'help', '--help' -and ($rest.Count -eq 1 -or ($command -ceq 'shell' -and $rest.Count -le 3))) {
+        Show-SscHelpTopic $command
+        return
+    }
     switch -CaseSensitive ($command) {
         { $_ -in 'help', '-h', '--help' } { Show-SscHelp; break }
         'tips' { Show-SscTips @rest; break }
@@ -671,6 +680,111 @@ function global:Show-SscHelp {
         "$($c.head)Shortcuts$($c.reset)"
         Format-SscRows $shortcuts $c.name
     }
+    ''
+}
+
+function global:Show-SscHelpTopic([string]$Topic) {
+    # ssc help TOPIC (#94): one command family, with its forms here. Read
+    # only: nothing runs, asks or writes. A shortcut gives its command's help.
+    $win = [bool]$IsWindows
+    $unix = Test-SscUnix
+    $name = switch -CaseSensitive ($Topic) {
+        { $_ -in 'ec', 'zshconfig' } { 'edit'; break }
+        { $_ -in 'zsh', 'pwsh', 'ps' } { 'shell'; break }
+        { $_ -in '-h', '--help' } { 'help'; break }
+        default { if ($Topic -and (Get-SscShellTarget $Topic)) { 'shell' } else { $Topic } }
+    }
+    $rows = @()
+    switch -CaseSensitive ($name) {
+        'tips' {
+            $purpose = 'Tips for SSC: shortcuts, keys and commands'
+            $rows = @(, @('ssc tips', 'Show the commands, shortcuts and keys that work here.'),
+                , @('ssc tips on|off', 'Show a tip when PowerShell starts, or stop it. Kept for new shells.'))
+        }
+        'aliases' { $purpose = 'The list of SSC''s shortcuts'; $rows = @(, @('ssc aliases', 'Show each shortcut SSC set up here, with what it does.')) }
+        'status' {
+            $purpose = 'The system overview (Fastfetch)'
+            $rows = @(, @('ssc status', 'Show the overview now.'), , @('ssc status on|off', 'Show it when PowerShell starts, or stop it. Kept for new shells.'))
+        }
+        'logo' {
+            $purpose = 'The logo in the prompt'
+            $rows = @(, @('ssc logo', 'Show both settings.'), , @('ssc logo color on|off', 'The logo in color, or monochrome.'),
+                , @('ssc logo background on|off', 'A colored badge, or the colored glyph on gray.'))
+        }
+        'edit' {
+            $purpose = 'Your own PowerShell settings'
+            $rows = @(, @('ssc edit', 'Open profile.local.ps1 in your editor. It is read after SSC''s settings and is never replaced.'),
+                , @('Shortcut', 'ec, where the name is free.'))
+        }
+        'reload' { $purpose = 'Load changed settings'; $rows = @(, @('ssc reload', 'Load SSC''s settings again in this PowerShell.')) }
+        'shell' {
+            if ($win) {
+                $purpose = 'SSC''s Zsh in WSL, in this tab'
+                $rows = @(, @('ssc shell zsh [distribution]', 'SSC''s Zsh in WSL in this tab; exit (or ssc pwsh there) comes back here.'),
+                    , @('zsh, ssc zsh, ssc NAME', 'The same; NAME is a WSL distribution (debian, ubuntu...). A bare name works where it is free.'),
+                    , @('ssc shell zsh --list', 'Where SSC''s Zsh is set up, and which one opens. Checking can start a stopped distribution.'),
+                    , @('ssc shell zsh --default [name]', 'Show or choose the distribution it opens; --reset-default goes back to WSL''s default.'))
+            } elseif ($unix) {
+                $purpose = 'Switch this tab between PowerShell 7 and Zsh'
+                $rows = @(, @('ssc shell zsh', 'Zsh in this tab; its ssc shell pwsh (or exit) comes back.'), , @('ssc shell pwsh', 'Back to the PowerShell this tab came from.'))
+            } else { $purpose = 'Not available here'; $rows = @(, @('ssc shell', 'Switching shells needs Windows, macOS or Linux.')) }
+        }
+        'default-shell' {
+            if ($win) {
+                $purpose = 'The profile new Windows Terminal tabs open'
+                $rows = @(, @('ssc default-shell [show]', 'Show it, with the name Windows Terminal shows.'),
+                    , @('ssc default-shell pwsh', 'SSC''s PowerShell 7 profile.'),
+                    , @('ssc default-shell zsh [distribution]', 'SSC''s Zsh in WSL (also: ssc default-shell NAME).'),
+                    , @('ssc default-shell restore', 'Set back the default from before SSC, unless you changed it since.'))
+            } else {
+                $purpose = 'The shell new terminal tabs start in'
+                $rows = @(, @('ssc default-shell [show]', 'Show it.'), , @('ssc default-shell pwsh|zsh', 'Choose PowerShell 7 or Zsh. Add --login for your account''s login shell.'),
+                    , @('ssc default-shell restore', 'Set back what was there before SSC, unless you changed it since.'))
+            }
+        }
+        'update' {
+            $purpose = 'Update SSC, check for a release'
+            if ($win) {
+                $rows = @(, @('ssc update', 'Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose.'),
+                    , @('ssc update --current|--all', 'Only this PowerShell, or all without asking.'),
+                    , @('ssc update --wsl NAME', 'Only SSC''s Zsh in that distribution.'))
+            } else {
+                $rows = @(, @('ssc update', 'Update SSC, or change a setting such as --no-powershell.'))
+            }
+            $rows += @(, @('ssc update check', 'Ask GitHub now whether a newer release is out.'),
+                , @('ssc update dismiss', 'Stop showing the notice for the release it names.'),
+                , @('ssc update notify [on|off]', 'Show, or turn on or off, the daily check and its notice.'))
+        }
+        'restore' {
+            if ($win) {
+                $purpose = 'Undo SSC on Windows'
+                $rows = @(, @('ssc restore', 'After a yes, remove SSC''s PowerShell 7 setup. WSL, Zsh and the fonts stay.'),
+                    , @('ssc restore --all', 'After a yes, remove everything SSC changed on Windows: also its Terminal profiles, the default profile and the fonts. WSL distributions stay unless you choose otherwise.'),
+                    , @('--offline', 'Use only SSC''s verified local copy of its installer, never a download.'),
+                    , @('ssc default-shell restore', 'Only the Windows Terminal default profile.'),
+                    , @('Without SSC', 'The command in %LOCALAPPDATA%\Sexy Shell Config\installer\RECOVERY.txt (no network needed).'))
+            } else {
+                $purpose = 'Your shell from before SSC'
+                $rows = @(, @('ssc restore [--offline]', 'After a yes, put back your shell configuration from before SSC, with the installer copy SSC keeps (never a download).'))
+            }
+        }
+        'touch-id' {
+            if (-not $IsMacOS) { Write-Error 'ssc touch-id is for macOS.'; return }
+            $purpose = 'Touch ID for sudo'
+            $rows = @(, @('ssc touch-id [status]', 'Whether sudo accepts Touch ID.'), , @('ssc touch-id on|off', 'Use Touch ID for sudo, or stop using it.'))
+        }
+        'help' { $purpose = 'SSC''s commands'; $rows = @(, @('ssc help', 'The list of commands.'), , @('ssc help COMMAND', 'Help for one command (also: ssc COMMAND help, or --help).')) }
+        default {
+            $topics = 'tips, status, logo, aliases, edit, reload, shell, default-shell, update, restore' + $(if ($IsMacOS) { ', touch-id' } else { '' })
+            Write-Error "No help for $Topic. Commands: $topics. All: ssc help"
+            return
+        }
+    }
+    $c = Get-SscColors
+    ''
+    "  $($c.title)ssc $name$($c.reset)  $($c.dim)$purpose$($c.reset)"
+    ''
+    Format-SscRows $rows $c.name
     ''
 }
 
@@ -2010,20 +2124,7 @@ function global:Invoke-SscRestore {
         $text = "$argument"
         if ($text -ceq '--offline') { $offline = $true }
         elseif ($text -ceq '--all' -and $IsWindows) { $all = $true }
-        elseif ($text -in 'help', '--help') {
-            if ($IsWindows) {
-                'Usage: ssc restore [--all] [--offline]'
-                '  ssc restore            remove SSC''s PowerShell 7 setup on Windows; WSL, Zsh and the fonts stay'
-                '  ssc restore --all      remove everything SSC changed on Windows: also its Terminal profiles,'
-                '                         the default profile and the fonts; WSL distributions stay unless you choose'
-                '  --offline              use only SSC''s verified local copy of its installer, never a download'
-                'Without SSC: the command in %LOCALAPPDATA%\Sexy Shell Config\installer\RECOVERY.txt'
-            } else {
-                'Usage: ssc restore [--offline]'
-                '  Restore your shell configuration from before SSC, with the installer copy SSC keeps (no download).'
-            }
-            return
-        }
+        elseif ($text -in 'help', '--help') { Show-SscHelpTopic restore; return }
         elseif ($IsWindows) {
             Write-Error "Usage: ssc restore [--all] [--offline] ($text is not an option; nothing was changed)"
             $global:LASTEXITCODE = 2
@@ -2078,8 +2179,8 @@ $SscShortcuts = [ordered]@{
     ssc = { Invoke-SscCommand @args }
     tips = { Invoke-SscCommand tips @args }
     reload = { Invoke-SscCommand reload @args }
-    status = { Invoke-SscStatus @args }
-    logo = { Invoke-SscLogo @args }
+    status = { Invoke-SscCommand status @args }
+    logo = { Invoke-SscCommand logo @args }
     # Listings: eza with icons where installed, else Get-ChildItem's objects.
     ll = { if ($SscEza) { & $SscEza.Source -l --icons=auto @args } else { Get-ChildItem @args } }
     la = { if ($SscEza) { & $SscEza.Source -la --icons=auto @args } else { Get-ChildItem -Force @args } }

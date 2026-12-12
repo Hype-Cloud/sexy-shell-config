@@ -462,8 +462,36 @@ class ShellTests(unittest.TestCase):
         self.assertEqual((result.returncode, result.stderr.strip()), (2, "Usage: ssc shell pwsh or ssc shell zsh"))
         self.assertEqual(self.zsh("ssc shell zsh").stdout.strip(), "This tab is already in Zsh.")
         self.assertTrue((self.home / ".ssc-default-shell.sh").is_file())
-        result = self.zsh("ssc default-shell help")
-        self.assertEqual((result.returncode, result.stdout.strip()), (0, "Usage: ssc default-shell [show|pwsh|zsh [distribution]|DISTRIBUTION|restore] [--login]"))
+        # Help for one command (#94): ssc help TOPIC, ssc TOPIC help and
+        # --help give the same text, a shortcut that of its command, and
+        # nothing runs: no reload, no editor, no update.
+        result = self.zsh("COLUMNS=200 ssc default-shell help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ssc default-shell  The shell new terminal tabs start in", result.stdout)
+        self.assertIn("ssc default-shell restore", result.stdout)
+        for topic, forms in (("tips", "ssc tips on|off"), ("status", "ssc status on|off"),
+                             ("logo", "ssc logo background on|off"), ("aliases", "ssc aliases"),
+                             ("edit", "ssc edit"), ("reload", "ssc reload"), ("shell", "ssc shell pwsh"),
+                             ("update", "ssc update notify [on|off]"), ("restore", "ssc restore --offline"),
+                             ("help", "ssc help COMMAND")):
+            outputs = set()
+            for command in (f"ssc help {topic}", f"ssc {topic} help", f"ssc {topic} --help"):
+                result = self.zsh(f"COLUMNS=200 {command}")
+                self.assertEqual(result.returncode, 0, command + result.stderr)
+                self.assertIn(forms, result.stdout, command)
+                outputs.add(result.stdout)
+            self.assertEqual(len(outputs), 1, topic)
+        for shortcut, topic in (("ec help", "ssc edit"), ("reload --help", "ssc reload"),
+                                ("ssc-update help", "ssc update"), ("ssc-restore help", "ssc restore"),
+                                ("tips help", "ssc tips")):
+            result = self.zsh(f"COLUMNS=200 {shortcut}")
+            self.assertEqual(result.returncode, 0, shortcut + result.stderr)
+            self.assertIn(f"  {topic}  ", result.stdout, shortcut)
+        result = self.zsh("ssc help nosuch")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("No help for nosuch.", result.stderr)
+        # reload help did not start Zsh again: the line after it runs.
+        self.assertIn("still-here", self.zsh("reload help; print -r -- still-here").stdout)
         result = self.zsh("ssc default-shell pwsh")
         self.assertEqual(result.returncode, 3)
         self.assertIn("never change real terminal", result.stderr)

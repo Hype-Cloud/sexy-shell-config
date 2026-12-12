@@ -497,3 +497,90 @@ _ssc_help() {
     print -r -- "Both ssc and sexy-shell-config belong to other commands here, so use _ssc_command."
   print -r -- ""
 }
+
+# ssc help TOPIC, ssc TOPIC help, ssc TOPIC --help (#94): one command family,
+# with its forms and what they do. Read only: nothing runs, nothing is asked
+# or written. A shortcut gives the help of its command (ec: edit).
+_ssc_help_topic() {
+  _ssc_tips_colors
+  local ns topic=$1 purpose
+  local -a rows
+  _ssc_name; ns=$REPLY
+  case $topic in
+    ssc-update) topic=update ;;
+    ssc-restore) topic=restore ;;
+    ec|zshconfig) topic=edit ;;
+    zsh|pwsh|ps|debian|ubuntu) topic=shell ;;
+    -h|--help) topic=help ;;
+  esac
+  case $topic in
+    tips)
+      purpose='Tips for SSC: shortcuts, keys and commands'
+      rows=("$ns tips" "Show all tips (in a pager when they do not fit)."
+            "$ns tips on|off" "Show a tip when a terminal opens, or stop it. Kept for new terminals.") ;;
+    aliases)
+      purpose="The table of SSC's aliases"
+      rows=("$ns aliases" "Show each alias SSC set up here, with what it runs.") ;;
+    status)
+      purpose='The system overview (Fastfetch)'
+      rows=("$ns status" "Show the overview now."
+            "$ns status on|off" "Show it when a terminal opens, or stop it. Kept for new terminals.") ;;
+    logo)
+      purpose="The Linux logo in the prompt"
+      rows=("$ns logo" "Show both settings."
+            "$ns logo color on|off" "The logo in its distribution's color, or monochrome."
+            "$ns logo background on|off" "A colored segment, or a colored logo on a neutral segment.") ;;
+    edit)
+      purpose='Your own shell settings'
+      rows=("$ns edit" "Open ~/.zshrc.local in your editor. It is read after SSC's settings and is never replaced."
+            "Shortcuts" "ec, zshconfig, where the names are free.") ;;
+    reload)
+      purpose='Load changed settings'
+      rows=("$ns reload" "Start this Zsh again, in this tab, with the current settings.") ;;
+    shell)
+      purpose='Switch this tab between Zsh and PowerShell 7'
+      rows=("$ns shell pwsh" "PowerShell 7 in this tab; its ssc shell zsh (or exit) comes back to this Zsh."
+            "$ns shell zsh" "Back to the Zsh this tab came from.")
+      [[ -z ${WSL_DISTRO_NAME-} ]] || rows+=(
+            "pwsh, $ns pwsh" "In WSL: PowerShell 7 on Windows, unless this distribution has a pwsh of its own."
+            "$ns NAME" "SSC's Zsh in the WSL distribution NAME (debian, ubuntu...), in this tab; exit comes back.") ;;
+    default-shell)
+      purpose='The shell new terminal tabs start in'
+      rows=("$ns default-shell [show]" "Show it."
+            "$ns default-shell pwsh|zsh" "Choose PowerShell 7 or Zsh. Add --login to change your account's login shell instead.")
+      [[ -z ${WSL_DISTRO_NAME-} ]] || rows+=(
+            "$ns default-shell zsh NAME" "In WSL: Windows Terminal's new tabs open SSC's Zsh in distribution NAME (also: $ns default-shell NAME).")
+      rows+=("$ns default-shell restore" "Set back what was there before SSC changed it, unless you changed it since.") ;;
+    update)
+      purpose='Update SSC, check for a release, change a setting'
+      rows=("$ns update" "Update SSC to the latest release. Shortcut: ssc-update."
+            "$ns update --extras|--no-extras" "Also turn the extra aliases on or off (and --import-aliases, --force-nano, --powershell, each with --no-)."
+            "$ns update check" "Ask GitHub now whether a newer release is out."
+            "$ns update dismiss" "Stop showing the notice for the release it names."
+            "$ns update notify [on|off]" "Show, or turn on or off, the daily check and its notice.") ;;
+    restore)
+      purpose='Your shell from before SSC'
+      rows=("$ns restore" "After a yes, put back your shell configuration from before SSC, with the installer copy SSC keeps (no download). Shortcut: ssc-restore."
+            "$ns restore --offline" "The same: restore here never downloads anything."
+            "Without SSC" "~/.local/share/ssc/installer/install.sh restore")
+      [[ -z ${WSL_DISTRO_NAME-} ]] || rows+=(
+            "Windows" "SSC's Windows Terminal profile for this distribution goes too. PowerShell, fonts and the rest on Windows: ssc restore in PowerShell.") ;;
+    touch-id)
+      [[ $_ssc_platform == Darwin ]] || { print -u2 -r -- "$ns touch-id is for macOS."; return 2; }
+      purpose='Touch ID for sudo'
+      rows=("$ns touch-id [status]" "Whether sudo accepts Touch ID."
+            "$ns touch-id on|off" "Use Touch ID for sudo, or stop using it.") ;;
+    help)
+      purpose="SSC's commands"
+      rows=("$ns help" "The list of commands."
+            "$ns help COMMAND" "Help for one command (also: $ns COMMAND help, or --help).") ;;
+    *)
+      print -u2 -r -- "No help for $topic. Commands: tips, status, logo, aliases, edit, reload, shell, default-shell, update, restore${${(M)_ssc_platform:#Darwin}:+, touch-id}. All: $ns help"
+      return 2 ;;
+  esac
+  print -r -- ""
+  print -r -- "  $_ssc_c[title]$ns $topic$_ssc_c[reset]  $_ssc_c[dim]$purpose$_ssc_c[reset]"
+  print -r -- ""
+  _ssc_tips_rows "${rows[@]}"
+  print -r -- ""
+}

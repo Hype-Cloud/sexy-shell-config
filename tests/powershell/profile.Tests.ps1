@@ -469,7 +469,7 @@ $SscTestResult.Aliases = @(ssc aliases)
             $help | Should -Not -Match 'ssc shell|touch-id'
             $help | Should -Match 'ssc default-shell'
             $help | Should -Match 'ssc update +Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose'
-            $help | Should -Match 'ssc restore +Remove SSC''s PowerShell 7 setup; WSL and Zsh stay'
+            $help | Should -Match 'ssc restore \[--all\] \[--offline\] +Remove SSC''s PowerShell 7 setup \(--all: everything on Windows\); WSL stays'
         } else {
             $help | Should -Match 'ssc default-shell'
             $help | Should -Match 'ssc update'
@@ -530,6 +530,46 @@ $SscTestResult.Checks = @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdl
         $run.Result.Checks | Should -Be 1
     }
 
+    It 'gives help for one command in three equal forms, and runs nothing for it (#94)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$global:SscRan = @()
+function global:Invoke-SscReload { $global:SscRan += 'reload' }
+function global:Edit-SscLocal { $global:SscRan += 'edit' }
+function global:Invoke-SscUpdate { $global:SscRan += 'update' }
+function global:Invoke-SscDefaultShell { $global:SscRan += 'default-shell' }
+function global:Show-SscStatus { $global:SscRan += 'status' }
+foreach ($topic in 'tips', 'aliases', 'status', 'logo', 'edit', 'reload', 'shell', 'default-shell', 'update', 'restore', 'help') {
+    $SscTestResult["$topic-a"] = @(ssc help $topic) -join "`n"
+    $SscTestResult["$topic-b"] = @(ssc $topic help) -join "`n"
+    $SscTestResult["$topic-c"] = @(ssc $topic --help) -join "`n"
+}
+$SscTestResult.Ec = @(ec help) -join "`n"
+$SscTestResult.Reload = @(reload --help) -join "`n"
+$SscTestResult.Status = @(status help) -join "`n"
+$SscTestResult.Ran = $global:SscRan
+$ErrorActionPreference = 'Continue'
+$Error.Clear()
+$null = ssc help nosuch 2>$null
+$SscTestResult.Unknown = @($Error | ForEach-Object { "$_" }) -join ' '
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $plain = { param($Text) $Text -replace "$([char]27)\[[0-9;]*m", '' }
+        foreach ($topic in 'tips', 'aliases', 'status', 'logo', 'edit', 'reload', 'shell', 'default-shell', 'update', 'restore', 'help') {
+            $a = $run.Result."$topic-a"
+            $a | Should -Not -BeNullOrEmpty
+            (& $plain $a) | Should -Match "(?m)^  ssc $([regex]::Escape($topic))  "
+            $run.Result."$topic-b" | Should -BeExactly $a
+            $run.Result."$topic-c" | Should -BeExactly $a
+        }
+        (& $plain $run.Result.'restore-a') | Should -Match '--offline'
+        (& $plain $run.Result.'update-a') | Should -Match 'ssc update notify \[on\|off\]'
+        (& $plain $run.Result.Ec) | Should -Match '(?m)^  ssc edit  '
+        (& $plain $run.Result.Reload) | Should -Match '(?m)^  ssc reload  '
+        (& $plain $run.Result.Status) | Should -Match '(?m)^  ssc status  '
+        @($run.Result.Ran).Count | Should -Be 0
+        $run.Result.Unknown | Should -Match 'No help for nosuch\. Commands: tips, status'
+    }
     It 'starts no program for help, tips or the prompt label at startup' {
         $setup = New-TestSetup
         $logs = foreach ($name in 'zsh', 'ps', 'sh', 'curl', 'python3') { New-FakeTool $setup $name }
