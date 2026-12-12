@@ -241,8 +241,23 @@ instance where a step installs or restores.
   aligned `Summary: N of M environments ready` block, each line in its own
   color; the "To use what SSC set up" line green even when one failed; no
   `changed=/bin/bash`; the restore command on its own line.
+- [ ] **#108 no markers.** In a fresh-instance setup and in a WSL restore
+  that sets the earlier login shell back, no `changed=...` or
+  `restored=...` line appears anywhere on the screen (fixed in this build:
+  earlier builds still printed them).
+- [ ] **#72 tools found.** In SSC's PowerShell 7: the prompt (Oh My Posh),
+  `z`/`zi` (zoxide), Ctrl+T/Ctrl+R (fzf), `ll` with icons (eza) and the
+  Fastfetch greeting all work as before; SSC now finds these programs
+  without Get-Command. If one is missing, say which.
 - [ ] **#109 logo.** `ssc logo` alone shows the color and background
-  settings.
+  settings; `ssc logo background off`/`on` and `ssc logo color off`/`on`
+  each say what was saved and survive a new tab.
+- [ ] **#109 SSC names.** Open the Terminal dropdown and Settings, Profiles:
+  write down the exact names of SSC's profiles (expected `SSC - PowerShell
+  7`, `SSC - Debian`...). Then run `ssc default-shell show` in SSC's
+  PowerShell 7 and note the names it lists (it says when Terminal's own
+  settings give a profile another name). Both help find why the last round
+  showed no SSC names.
 - [ ] **#94 Terminal (Admin).** Expected limitation: with an SSC Zsh profile
   as Terminal's default, Win+X Terminal (Admin) opens it elevated; `admin`
   in PowerShell 7 opens an elevated PowerShell 7. Nothing to fix in SSC
