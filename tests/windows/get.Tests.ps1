@@ -1354,6 +1354,132 @@ Describe 'Windows Terminal fragment and -Restore (simulated folders)' {
     }
 }
 
+Describe 'Scoped restore removes SSC''s Windows Terminal profiles (#107, simulated folders)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:DryRun = $false
+        Remove-Item $fontRegistry -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -Path $fontRegistry -Force | Out-Null
+        Mock Write-Host { }
+        Mock Get-WslRegistrationIds { }
+        $script:settings = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json'
+        New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
+        $script:debian = Get-TerminalProfileGuid 'Debian'
+        $script:ubuntu = Get-TerminalProfileGuid 'Ubuntu'
+        $script:pwshGuid = Get-TerminalProfileGuid 'PowerShell 7'
+        # Windows Terminal's own copies, as it writes them when it first shows a fragment profile.
+        $script:original = @"
+// comment stays
+{
+    "defaultProfile": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}",
+    "profiles": {
+        "defaults": {},
+        "list": [
+            { "guid": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "name": "Windows PowerShell", "hidden": false },
+            { "guid": "$debian", "hidden": false, "name": "SSC - Debian", "source": "Sexy Shell Config" },
+            { "guid": "$ubuntu", "hidden": false, "name": "SSC - Ubuntu", "source": "Sexy Shell Config" },
+            { "guid": "$pwshGuid", "hidden": false, "name": "SSC - PowerShell 7", "source": "Sexy Shell Config" }
+        ]
+    }
+}
+"@
+        [IO.File]::WriteAllText($settings, $original)
+        $script:record = @{ fonts = @(); profiles = @() }
+        $script:debianFile = Install-TerminalProfile 'Debian' $record
+        $script:ubuntuFile = Install-TerminalProfile 'Ubuntu' $record
+        $script:pwshFile = Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json'
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It '-Restore -Distribution removes only that distribution''s fragment and Terminal entry' {
+        Restore-WindowsSetup 'wsl' 'Debian'
+        Test-Path $debianFile | Should -BeFalse
+        Test-Path $ubuntuFile | Should -BeTrue
+        Test-Path $pwshFile | Should -BeTrue
+        $now = [IO.File]::ReadAllText($settings)
+        $now | Should -Not -Match ([regex]::Escape($debian))
+        $now | Should -Match ([regex]::Escape($ubuntu))
+        $now | Should -Match 'comment stays'
+        { $now -replace '(?m)^//.*$', '' | ConvertFrom-Json } | Should -Not -Throw
+        $saved = Get-Content -Raw $recordPath | ConvertFrom-Json
+        @($saved.profiles).Count | Should -Be 2
+        $LASTEXITCODE | Should -Be 0
+        # Again: nothing left to do, nothing else changes.
+        Restore-WindowsSetup 'wsl' 'Debian'
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $now
+    }
+    It 'removes the last entry of the list without leaving a trailing comma' {
+        Restore-WindowsSetup 'powershell'
+        Test-Path $pwshFile | Should -BeFalse
+        $now = [IO.File]::ReadAllText($settings)
+        $now | Should -Not -Match ([regex]::Escape($pwshGuid))
+        { $now -replace '(?m)^//.*$', '' | ConvertFrom-Json } | Should -Not -Throw
+        Test-Path $debianFile | Should -BeTrue
+    }
+    It 'full restore removes every SSC entry and keeps the native ones' {
+        Restore-WindowsSetup
+        $now = [IO.File]::ReadAllText($settings)
+        foreach ($guid in $debian, $ubuntu, $pwshGuid) { $now | Should -Not -Match ([regex]::Escape($guid)) }
+        $now | Should -Match 'Windows PowerShell'
+        { $now -replace '(?m)^//.*$', '' | ConvertFrom-Json } | Should -Not -Throw
+    }
+    It 'keeps an entry the user renamed or changed, and says how to remove it' {
+        $mine = $original -replace '"name": "SSC - Debian"', '"name": "My Debian"'
+        [IO.File]::WriteAllText($settings, $mine)
+        Restore-WindowsSetup 'wsl' 'Debian'
+        Test-Path $debianFile | Should -BeFalse
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $mine
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'has your own changes' }
+    }
+    It 'removes the entry left by an earlier restore that removed only the fragment' {
+        Remove-Item $debianFile
+        Restore-WindowsSetup 'wsl' 'Debian'
+        [IO.File]::ReadAllText($settings) | Should -Not -Match ([regex]::Escape($debian))
+    }
+    It 'never leaves the default pointing at a removed profile' {
+        $default = $original -replace '"defaultProfile": "\{61c54bbd-c2c6-5271-96e7-009a87ff44bf\}"', "`"defaultProfile`": `"$debian`""
+        [IO.File]::WriteAllText($settings, $default)
+        Restore-WindowsSetup 'wsl' 'Debian'
+        Test-Path $debianFile | Should -BeTrue
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $default
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "New Windows Terminal tabs open 'SSC - Debian', so SSC keeps it" }
+        $LASTEXITCODE | Should -Be 1
+    }
+    It 'sets the default back first when SSC made that profile the default' {
+        [void](Set-TerminalDefaultProfile $record 'Debian' $debian)
+        Restore-WindowsSetup 'wsl' 'Debian'
+        Test-Path $debianFile | Should -BeFalse
+        $now = [IO.File]::ReadAllText($settings)
+        $now | Should -Match '"defaultProfile": "\{61c54bbd-c2c6-5271-96e7-009a87ff44bf\}"'
+        $now | Should -Not -Match ([regex]::Escape($debian))
+    }
+    It 'keeps the default SSC set for another distribution' {
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $ubuntu)
+        Restore-WindowsSetup 'wsl' 'Debian'
+        [IO.File]::ReadAllText($settings) | Should -Match ('"defaultProfile": "' + [regex]::Escape($ubuntu) + '"')
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal.value | Should -BeExactly "`"$ubuntu`""
+    }
+    It 'changes nothing in a dry run' {
+        $script:DryRun = $true
+        Restore-WindowsSetup 'wsl' 'Debian'
+        Test-Path $debianFile | Should -BeTrue
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "Would remove Windows Terminal's entry for 'SSC - Debian'" }
+    }
+    It 'removes a zsh-distribution preference only when it names this distribution' {
+        $preference = Join-Path $stateFolder 'zsh-distribution'
+        [IO.File]::WriteAllText($preference, "Ubuntu`n")
+        Restore-WindowsSetup 'wsl' 'Debian'
+        Test-Path $preference | Should -BeTrue
+        Restore-WindowsSetup 'wsl' 'Ubuntu'
+        Test-Path $preference | Should -BeFalse
+    }
+}
+
 Describe 'Ownership of the Windows changes (audit SSC-A02, simulated folders)' {
     BeforeEach {
         $script:savedAppData = $env:LOCALAPPDATA

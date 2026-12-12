@@ -27,6 +27,28 @@ spec.loader.exec_module(installer)
 
 
 
+class WindowsProfileAfterWslRestoreTests(unittest.TestCase):
+    """#107: a restore inside WSL also removes that distribution's own
+    Windows Terminal profile, through the scoped Windows restore only."""
+
+    def test_runs_the_scoped_bridge_only_in_wsl_and_not_for_get_ps1(self):
+        calls = []
+        run = lambda argv: calls.append(argv)
+        which = lambda name: "/mnt/c/Windows/powershell.exe"
+        self.assertTrue(installer.remove_windows_profile({"WSL_DISTRO_NAME": "Debian"}, run, which))
+        self.assertEqual(calls, [["/bin/sh", str(installer.ROOT / "config" / "default-shell.sh"), "restore-profile"]])
+        calls.clear()
+        self.assertFalse(installer.remove_windows_profile({}, run, which))
+        self.assertFalse(installer.remove_windows_profile({"WSL_DISTRO_NAME": "Debian", "SSC_RESULT": "/tmp/r"}, run, which))
+        self.assertEqual(calls, [])
+
+    def test_without_interop_it_says_where_to_remove_the_profile(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertFalse(installer.remove_windows_profile({"WSL_DISTRO_NAME": "Debian"}, None, lambda name: None))
+        self.assertIn("ssc restore", output.getvalue())
+
+
 class KeptInstallerTests(unittest.TestCase):
     """The installer copy get.sh hands over and install.py keeps (#48, SSC-A03)."""
     def setUp(self):

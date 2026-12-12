@@ -1275,6 +1275,65 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         $result.Hidden = [regex]::IsMatch($own, '"hidden"\s*:\s*true')
         return $result
     }
+    # After SSC removes its fragment for NAME (#107): Windows Terminal's own
+    # copy of that profile in settings.json, which it wrote when it first
+    # showed the profile, goes too, so the profile does not stay in the list.
+    # Only the one entry with SSC's GUID for NAME, and only while it holds
+    # nothing of the user's: its keys are guid, name (SSC's name, old or new),
+    # hidden (false) and source, nothing else. Backed up first and written
+    # only while the file still has what SSC read. Returns @{ Status; Text }:
+    # Status none (no entry), removed, kept (the user's changes are in it) or
+    # failed; Text says what to do by hand, or ''.
+    function Remove-TerminalProfileStub([string]$Name, [string]$Guid) {
+        if (-not $Guid) { $Guid = Get-TerminalProfileGuid $Name }
+        $names = @((Get-TerminalProfileName $Name), "Sexy Shell Config - $Name")
+        $result = @{ Status = 'none'; Text = '' }
+        $guidValue = '"guid"\s*:\s*"' + [regex]::Escape($Guid) + '"'
+        $pattern = '\{(?:[^{}]|\{[^{}]*\})*' + $guidValue + '(?:[^{}]|\{[^{}]*\})*\}'
+        foreach ($path in @(Get-TerminalSettingsFiles)) {
+            try { $read = Read-ProfileText $path } catch { continue }
+            if (-not [regex]::IsMatch($read.Text, $guidValue, 'IgnoreCase')) { continue }
+            $manual = "In Windows Terminal: Settings, the profile '$($names[0])', Delete profile."
+            $objects = @([regex]::Matches($read.Text, $pattern, 'IgnoreCase'))
+            if ($objects.Count -ne 1 -or @([regex]::Matches($read.Text, $guidValue, 'IgnoreCase')).Count -ne 1) {
+                return @{ Status = 'kept'; Text = "SSC cannot tell its profile entry in $path apart, so it stays. $manual" }
+            }
+            $object = $objects[0]
+            $stub = $false
+            try {
+                $item = ConvertFrom-Json -InputObject $object.Value -ErrorAction Stop
+                $keys = @($item.PSObject.Properties.Name)
+                $stub = -not @($keys | Where-Object { $_ -notin 'guid', 'name', 'hidden', 'source' }).Count -and
+                    $names -contains [string]$item.name -and
+                    (-not $item.PSObject.Properties['hidden'] -or $item.hidden -eq $false) -and
+                    (-not $item.PSObject.Properties['source'] -or $item.source -is [string])
+            } catch { $stub = $false }
+            if (-not $stub) {
+                return @{ Status = 'kept'; Text = "Windows Terminal's entry for '$($names[0])' has your own changes, so it stays. $manual" }
+            }
+            # The entry and one comma next to it, so the list stays valid
+            # JSON; anything but white space next to it, and SSC leaves it.
+            $start = $object.Index; $end = $object.Index + $object.Length
+            $after = [regex]::Match($read.Text.Substring($end), '^\s*,')
+            if ($after.Success) { $end += $after.Length }
+            else {
+                $before = [regex]::Match($read.Text.Substring(0, $start), ',\s*$')
+                if ($before.Success) { $start = $before.Index }
+                elseif (-not [regex]::IsMatch($read.Text.Substring(0, $start), '\[\s*$') -or -not [regex]::IsMatch($read.Text.Substring($end), '^\s*\]')) {
+                    return @{ Status = 'kept'; Text = "SSC cannot remove its profile entry from $path safely, so it stays. $manual" }
+                }
+            }
+            if ($DryRun) { return @{ Status = 'removed'; Text = "Would remove Windows Terminal's entry for '$($names[0])' from $path" } }
+            try {
+                $backups = Join-Path $stateFolder 'terminal'
+                New-Item -ItemType Directory -Path $backups -Force | Out-Null
+                Copy-Item -LiteralPath $path -Destination (Join-Path $backups ('settings-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-profile.json')) -Force
+                Write-ProfileText $path ($read.Text.Substring(0, $start) + $read.Text.Substring($end)) $read.Encoding $read.Sha256
+                $result = @{ Status = 'removed'; Text = '' }
+            } catch { return @{ Status = 'failed'; Text = "SSC could not remove its profile entry from $($path): $($_.Exception.Message) $manual" } }
+        }
+        return $result
+    }
     # Windows Terminal's settings.json files that exist: the Store version,
     # its Preview, an unpackaged install (Microsoft's documented places).
     function Get-TerminalSettingsCandidates {
@@ -1542,12 +1601,47 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             return $items.Count -eq 1 -and $items[0].guid -eq (Get-TerminalProfileGuid 'PowerShell 7')
         } catch { return $false }
     }
-    function Restore-WindowsSetup([string]$Scope = 'all') {
+    # A record entry that is SSC's Terminal profile for WSL distribution NAME:
+    # by its recorded target and kind, or for a legacy entry by its unchanged
+    # fragment with SSC's GUID for NAME. Never by the label alone.
+    function Test-SscWslProfileEntry($Entry, [string]$Name) {
+        if (-not (Test-InFolder "$($Entry.file)" (Get-TerminalFolder) '.json')) { return $false }
+        $target = Get-SscProfileField $Entry 'target'
+        $kind = Get-SscProfileField $Entry 'kind'
+        if ($target) { return $target -ceq $Name -and (-not $kind -or $kind -ceq 'wsl') -and $Name -ne 'PowerShell 7' }
+        try {
+            if ((Get-Sha256 $Entry.file) -ne $Entry.sha256) { return $false }
+            $items = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Entry.file))).profiles)
+            return $items.Count -eq 1 -and $items[0].guid -eq (Get-TerminalProfileGuid $Name) -and
+                "$($items[0].commandline)" -ceq "wsl.exe --distribution $Name --cd ~ --exec /usr/bin/zsh -l"
+        } catch { return $false }
+    }
+    # The GUID of a record entry's profile: recorded, else from its fragment.
+    function Get-SscEntryGuid($Entry) {
+        $guid = Get-SscProfileField $Entry 'guid'
+        if ($guid) { return [string]$guid }
+        try { return [string]@((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$($Entry.file)"))).profiles)[0].guid } catch { return '' }
+    }
+    function Get-SscEntryTarget($Entry) {
+        $target = Get-SscProfileField $Entry 'target'
+        if ($target) { return [string]$target }
+        $guid = Get-SscEntryGuid $Entry
+        if ($guid -eq (Get-TerminalProfileGuid 'PowerShell 7')) { return 'PowerShell 7' }
+        try {
+            $line = "$(@((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$($Entry.file)"))).profiles)[0].commandline)"
+            if ($line -match '^wsl\.exe --distribution ([A-Za-z0-9._-]+) ' -and (Get-TerminalProfileGuid $Matches[1]) -eq $guid) { return $Matches[1] }
+        } catch { }
+        return ''
+    }
+    function Restore-WindowsSetup([string]$Scope = 'all', [string]$Name) {
         $powershellOnly = $Scope -eq 'powershell'
         # terminal: only Windows Terminal's default profile (ssc default-shell restore).
         $terminalOnly = $Scope -eq 'terminal'
+        # wsl: only the Windows Terminal profile of distribution NAME, after
+        # SSC was restored inside it (#107); what others use stays.
+        $wslOnly = $Scope -eq 'wsl'
         $pending = [bool]((Get-ItemProperty -Path $runOnce -ErrorAction SilentlyContinue).$resumeName -or (Test-Path -LiteralPath (Get-SscPendingPath)))
-        if ($powershellOnly -or $terminalOnly) { }
+        if ($powershellOnly -or $terminalOnly -or $wslOnly) { }
         elseif ($pending -and $DryRun) { Say 'Would cancel the automatic continuation after the next sign-in' }
         elseif ($pending) { Clear-ResumeAfterReboot }
         try { $record = Read-SscRecord } catch {
@@ -1576,6 +1670,25 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             $record.fonts = @()
             $record.terminal = $null
             $record.profiles = @($record.profiles | Where-Object { Test-SscNativePowerShellProfile $_ })
+        }
+        if ($wslOnly) {
+            $stay.fonts = @($record.fonts)
+            $stay.packages = @($record.packages)
+            $stay.powershell = $record.powershell
+            $stay.profiles = @($record.profiles | Where-Object { -not (Test-SscWslProfileEntry $_ $Name) })
+            $record.profiles = @($record.profiles | Where-Object { Test-SscWslProfileEntry $_ $Name })
+            $record.fonts = @()
+            $record.packages = @()
+            $record.powershell = $null
+            # The default goes back only when SSC made this profile the default.
+            $own = @($record.profiles | ForEach-Object { Get-SscEntryGuid $_ } | Where-Object { $_ })
+            $stay.terminal = $record.terminal
+            $record.terminal = $null
+            if ($stay.terminal -and @($own | Where-Object { "$($stay.terminal.value)" -eq ('"' + $_ + '"') }).Count) {
+                $record.terminal = $stay.terminal
+                $stay.terminal = $null
+            }
+            if (-not $record.profiles.Count) { Say "SSC has no Windows Terminal profile for $Name, so there is nothing to remove in Windows." }
         }
         # -Restore -PowerShell removes SSC's PowerShell 7 profile. While new
         # Terminal tabs open that profile, they need another one (#107): the
@@ -1624,13 +1737,40 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                 }
             }
         }
+        # Which profile new tabs open now, after the step above: SSC does not
+        # remove the profile they open, so the default never points to nothing.
+        $defaultNow = $null
+        $settingsFiles = @(Get-TerminalSettingsFiles)
+        if ($settingsFiles.Count -eq 1) {
+            try { $defaultNow = Find-JsoncTopLevelString (Read-ProfileText $settingsFiles[0]).Text 'defaultProfile' } catch { }
+        }
+        $manualNotes = @()
+        $defaultKept = 0
         foreach ($entry in $record.profiles) {
             $path = "$($entry.file)"
             if (-not (Test-InFolder $path (Get-TerminalFolder) '.json')) { Say "Skipped a record entry outside SSC's Terminal folder: $path" Yellow; continue }
-            if (-not (Test-Path -LiteralPath $path)) { continue }
-            if ((Get-Sha256 $path) -ne "$($entry.sha256)") { $kept += $path; continue }
-            if ($DryRun) { Say "Would remove $path"; continue }
-            try { Remove-Item -LiteralPath $path -Force -ErrorAction Stop } catch { $left.profiles += $entry }
+            $guid = Get-SscEntryGuid $entry
+            $target = Get-SscEntryTarget $entry
+            if ($guid -and $defaultNow -and $defaultNow.Raw -eq ('"' + $guid + '"') -and -not ($DryRun -and $record.terminal)) {
+                $label = if ($target) { Get-TerminalProfileName $target } else { $path }
+                Say "New Windows Terminal tabs open '$label', so SSC keeps it. Choose another default profile in Windows Terminal (Settings, Startup, Default profile), then run the restore again." Yellow
+                $left.profiles += $entry
+                $defaultKept += 1
+                continue
+            }
+            if (Test-Path -LiteralPath $path) {
+                if ((Get-Sha256 $path) -ne "$($entry.sha256)") { $kept += $path; continue }
+                if ($DryRun) { Say "Would remove $path" }
+                else {
+                    try { Remove-Item -LiteralPath $path -Force -ErrorAction Stop } catch { $left.profiles += $entry; continue }
+                }
+            }
+            # Windows Terminal's own copy of the profile (#107), also when
+            # an earlier restore already removed the fragment.
+            if ($target -and $guid) {
+                $stub = Remove-TerminalProfileStub $target $guid
+                if ($stub.Text) { if ($DryRun) { Say $stub.Text } else { $manualNotes += $stub.Text } }
+            }
         }
         foreach ($entry in $record.fonts) {
             $file = "$($entry.file)"
@@ -1686,7 +1826,12 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         # The distribution chosen with ssc shell zsh --default (#94): SSC's
         # own setting for a profile command that goes with the profile.
         $preference = Join-Path $stateFolder 'zsh-distribution'
-        if ((Test-Path -LiteralPath $preference -PathType Leaf)) {
+        $preferenceGoes = Test-Path -LiteralPath $preference -PathType Leaf
+        if ($preferenceGoes -and $wslOnly) {
+            # Only when it names the distribution that no longer has SSC.
+            $preferenceGoes = "$(try { [IO.File]::ReadAllText($preference) } catch { '' })".Trim() -ceq $Name
+        }
+        if ($preferenceGoes) {
             if ($DryRun) { Say "Would remove $preference" }
             else { Remove-Item -LiteralPath $preference -Force -ErrorAction SilentlyContinue }
         }
@@ -1694,7 +1839,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         # a link in their place is not followed.
         $updates = Join-Path $stateFolder 'updates'
         $updatesItem = Get-Item -LiteralPath $updates -Force -ErrorAction SilentlyContinue
-        if ($updatesItem -and $updatesItem.PSIsContainer -and -not ($updatesItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        if (-not $wslOnly -and $updatesItem -and $updatesItem.PSIsContainer -and -not ($updatesItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             if ($DryRun) { Say "Would remove $updates" }
             else { Remove-Item -LiteralPath $updates -Recurse -Force -ErrorAction SilentlyContinue }
         }
@@ -1702,16 +1847,17 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
         }
         foreach ($item in $kept) { Say "Left: $item changed after SSC added it, so it is yours now." Yellow }
+        foreach ($item in $manualNotes) { Say $item Yellow }
         if ($powershellOnly -and ($stay.profiles.Count -or $stay.fonts.Count -or $stay.terminal -or $pending)) {
             Say "Kept for Zsh in WSL: its Windows Terminal profiles, the default profile, the fonts and a pending continuation. To remove them too (also offline): $(Get-SscCommand '-Restore')" DarkGray
         }
         # The programs SSC installed: after the restore, apart from it (#111).
         $notes = @(Get-SscPackageNotes @($record.packages))
         if ($DryRun) {
-            if (-not $powershellOnly -and -not $terminalOnly) {
+            if (-not $powershellOnly -and -not $terminalOnly -and -not $wslOnly) {
                 foreach ($name in @(Get-SscRemovableNames)) { Say "Would then ask whether to remove the distribution $name, which SSC installed (No unless you choose otherwise)" }
             }
-            if (-not $powershellOnly -and -not $terminalOnly -and $record.installer) {
+            if (-not $powershellOnly -and -not $terminalOnly -and -not $wslOnly -and $record.installer) {
                 Say "Would remove SSC's local copy of get.ps1, $(Join-Path (Get-InstallerFolder) $record.installer.file)"
             }
             Show-SscPackageNotes $notes
@@ -1724,7 +1870,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             installer = $record.installer; installerPending = $record.installerPending; installerPrevious = $record.installerPrevious
         }
         if (Test-RecordEmpty $left) {
-            if ((Test-RecordEmpty $save) -and -not (($powershellOnly -or $terminalOnly) -and $pending)) {
+            if ((Test-RecordEmpty $save) -and -not (($powershellOnly -or $terminalOnly -or $wslOnly) -and $pending)) {
                 # Nothing of SSC is left to undo, so its copy of get.ps1 goes too.
                 foreach ($entry in @($record.installer, $record.installerPending, $record.installerPrevious)) {
                     $copy = Remove-InstallerCopy $entry
@@ -1740,6 +1886,10 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             }
             $global:LASTEXITCODE = 0
             if ($terminalOnly) { }
+            elseif ($wslOnly) {
+                if ($record.profiles.Count) { Say "SSC's Windows Terminal profile for $Name is removed. Close and reopen Windows Terminal to see the change." Green }
+                return
+            }
             elseif ($powershellOnly) { Say "SSC's PowerShell 7 changes on Windows are removed. WSL and your Linux distributions are unchanged." Green }
             else { Say "SSC's Windows changes are removed. WSL and your Linux distributions are unchanged." Green }
             if (-not $terminalOnly) {
@@ -1752,7 +1902,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             return
         }
         try { Save-SscRecord $save } catch { Say "SSC could not update $recordPath ($($_.Exception.Message))." Yellow }
-        if ($left.fonts.Count -or $left.profiles.Count) { Say 'Some files or registry values could not be removed (a font in use, say). Close Windows Terminal (or sign out), then run -Restore again.' Yellow }
+        if ($left.fonts.Count -or $left.profiles.Count -gt $defaultKept) { Say 'Some files or registry values could not be removed (a font in use, say). Close Windows Terminal (or sign out), then run -Restore again.' Yellow }
         if ($left.powershell) { Say "Some of SSC's PowerShell 7 changes are still there (see above). Once that is sorted out, run -Restore again." Yellow }
         if ($left.terminal) { Say "Windows Terminal's default profile is still SSC's (see above). Close Windows Terminal, then run -Restore again." Yellow }
         Show-SscPackageNotes $notes
@@ -2864,6 +3014,8 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             80 {
                 Say "SSC's configuration in $name is restored, so no Windows fonts or Terminal profile are offered for it.$before" DarkGray
                 if (Test-SscFirstRun $Wsl $name) { Restore-WslLoginShell $Wsl $name }
+                # Its Windows Terminal profile goes with it (#107); others stay.
+                Restore-WindowsSetup 'wsl' $name
                 $result.Ok = $true; $result.Code = 0; $result.Status = 'restored'; return $result
             }
             81 { Say "Canceled in $name.$before"; $result.Ok = $true; $result.Code = 0; $result.Status = 'canceled'; return $result }
@@ -2923,7 +3075,13 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         return Invoke-DefaultShell $DefaultShell
     }
     if ($Restore) {
-        if ($Distribution) { return Stop-Ssc 'To restore SSC in a distribution, run ssc restore inside it. -Restore -PowerShell removes only the PowerShell 7 part on Windows.' }
+        # -Restore -Distribution NAME: only that distribution's Windows
+        # Terminal profile, after SSC was restored inside it (#107). SSC in
+        # the distribution itself is restored there: ssc restore.
+        if ($Distribution) {
+            if ($PowerShell -or $Distribution -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { return Stop-Ssc 'Use -Restore -Distribution NAME (one WSL distribution) or -Restore -PowerShell, not both.' }
+            return Restore-WindowsSetup 'wsl' $Distribution
+        }
         return Restore-WindowsSetup $(if ($PowerShell) { 'powershell' } else { 'all' })
     }
     $pending = $null

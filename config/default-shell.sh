@@ -235,6 +235,8 @@ windows_terminal() {
 $ErrorActionPreference = 'Stop'
 try {
     $folder = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Sexy Shell Config'
+    # No Windows record: SSC added nothing in Windows to remove.
+    if ($choice -ceq 'restore-profile' -and -not (Test-Path -LiteralPath (Join-Path $folder 'windows.json'))) { exit 0 }
     $record = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $folder 'windows.json')))
     # The version marker exists with SSC's PowerShell 7 part; a WSL-only
     # setup has none, and then its current promoted copy is the installed one.
@@ -250,8 +252,13 @@ try {
     $hash = [Security.Cryptography.SHA256]::Create()
     try { $actual = ([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant() } finally { $hash.Dispose() }
     if ($actual -cne $copy.sha256) { throw 'Windows recovery installer checksum mismatch; nothing was run.' }
-    $options = @{ DefaultShell = $choice }
-    if ($distribution) { $options.Distribution = $distribution }
+    # restore-profile: after ssc restore in this distribution, its Windows
+    # Terminal profile, through the same scoped -Restore (#107).
+    if ($choice -ceq 'restore-profile') { $options = @{ Restore = $true; Distribution = $distribution } }
+    else {
+        $options = @{ DefaultShell = $choice }
+        if ($distribution) { $options.Distribution = $distribution }
+    }
     $global:LASTEXITCODE = 0
     & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($bytes))) @options
     exit $LASTEXITCODE
@@ -261,7 +268,9 @@ POWERSHELL
   windows_code="\$choice = '$choice'; \$distribution = '$distribution';""$windows_code"
   powershell.exe -NoLogo -NoProfile -Command "$windows_code"
   code=$?
-  if [ "$code" -ne 0 ]; then
+  if [ "$code" -ne 0 ] && [ "$choice" = restore-profile ]; then
+    echo "SSC's Windows Terminal profile for $distribution may still be there. To remove it, run in native SSC PowerShell: ssc restore, or close Windows Terminal and run ssc default-shell restore-profile here again." >&2
+  elif [ "$code" -ne 0 ]; then
     echo 'Windows default selection did not complete. In native SSC PowerShell run: ssc default-shell [pwsh|zsh [distribution]|restore]. Repair the installed local recovery copy if needed; no automatic download was attempted.' >&2
   fi
   return "$code"
@@ -275,6 +284,8 @@ for argument in "$@"; do
     --login) login=1 ;;
     show|pwsh|zsh|restore) [ -z "$choice" ] || { echo "$usage" >&2; exit 2; }; choice=$argument ;;
     -h|--help|help) echo "$usage"; exit 0 ;;
+    # Internal, run by the installer after a restore in WSL (#107).
+    restore-profile) [ -z "$choice" ] || { echo "$usage" >&2; exit 2; }; choice=$argument ;;
     *)
       if [ "$choice" = zsh ] && [ -z "$distribution" ]; then
         case $argument in ''|*[!A-Za-z0-9._-]*) echo "$usage" >&2; exit 2 ;; esac
@@ -288,6 +299,13 @@ if [ -n "${SSC_TEST_SANDBOX:-}" ] && { [ -z "${SSC_DEFAULTS:-}" ] || [ -z "${SSC
   exit 3
 fi
 
+if [ "$choice" = restore-profile ]; then
+  if [ "$login" != 0 ] || [ -n "$distribution" ] || [ -z "${WSL_DISTRO_NAME:-}" ]; then echo "$usage" >&2; exit 2; fi
+  case $WSL_DISTRO_NAME in ''|*[!A-Za-z0-9._-]*) echo "ssc default-shell: $WSL_DISTRO_NAME is not a name SSC can pass on." >&2; exit 2 ;; esac
+  distribution=$WSL_DISTRO_NAME
+  windows_terminal
+  exit $?
+fi
 if [ "$login" = 0 ] && [ -n "${WSL_DISTRO_NAME:-}" ]; then
   [ -n "$choice" ] || choice=show
   windows_terminal

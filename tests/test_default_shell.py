@@ -189,6 +189,26 @@ esac
         self.run_script("zsh", "Debian'; throw 'bad", wsl=True, code=2)
         self.assertFalse(log.exists())
 
+    def test_restore_profile_runs_the_scoped_windows_restore_for_this_distribution(self):
+        # #107: after a restore inside WSL, the distribution's own Terminal
+        # profile goes through get.ps1 -Restore -Distribution, nothing broader.
+        log = self.root / "windows-command"
+        self.tool("powershell.exe", f'printf \'%s\\n\' "$@" > \'{log}\'')
+        self.run_script("restore-profile", wsl=True)
+        script = log.read_text()
+        self.assertIn("$choice = 'restore-profile'", script)
+        self.assertIn("$distribution = 'TestDistro'", script)
+        self.assertIn("@{ Restore = $true; Distribution = $distribution }", script)
+        self.assertIn("$actual -cne $copy.sha256", script)
+        log.unlink()
+        # Only in WSL, never with another name or --login.
+        self.run_script("restore-profile", code=2)
+        self.run_script("restore-profile", "Other", wsl=True, code=2)
+        self.run_script("restore-profile", "--login", wsl=True, code=2)
+        self.assertFalse(log.exists())
+        self.tool("powershell.exe", "exit 1")
+        self.assertIn("may still be there", self.run_script("restore-profile", wsl=True, code=1))
+
     def test_wsl_login_option_remains_an_explicit_unix_operation(self):
         self.run_script("zsh", "--login", wsl=True)
         self.assertFalse((self.root / "windows-command").exists())

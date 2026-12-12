@@ -768,6 +768,27 @@ def offer_wsl_login_shell(original, interactive, from_windows, ask=None, run=sub
     return [f"Zsh stays your login shell. To use {original} again later: {command}", ZSH_NEW_USER], "zsh"
 
 
+def remove_windows_profile(environ=os.environ, run=subprocess.run, which=shutil.which):
+    """After SSC is restored inside a WSL distribution by hand (#107): its
+    Windows Terminal profile goes too, through the Windows installer's own
+    scoped restore (config/default-shell.sh restore-profile), which removes
+    only this distribution's profile. get.ps1, which runs a restore itself
+    (SSC_RESULT), does that on its side. Returns whether it ran."""
+    if not environ.get("WSL_DISTRO_NAME") or environ.get("SSC_RESULT"):
+        return False
+    script = ROOT / "config" / "default-shell.sh"
+    if not which("powershell.exe") or not script.is_file():
+        print("If Windows Terminal still lists SSC's profile for this distribution, remove it in "
+              "native SSC PowerShell with ssc restore, or in Windows Terminal's settings.")
+        return False
+    try:
+        run(["/bin/sh", str(script), "restore-profile"])
+    except OSError as error:
+        print(f"SSC's Windows Terminal profile for this distribution was not removed ({error}).")
+        return False
+    return True
+
+
 def restore_instructions(data):
     script = shlex.quote(str(ROOT / "install.sh"))
     if kept_installer(data):
@@ -1727,6 +1748,7 @@ def main():
                                              bool(os.environ.get("SSC_RESULT")))
             for line in lines:
                 print(line)
+        remove_windows_profile()
     else:
         print("Done.")
     if alias_note:
