@@ -1,5 +1,31 @@
 # Development handoff: v1.2.0
 
+## Continuation on `claude/stoic-pascal-al34dh` (2026-12-12)
+
+Branch `claude/stoic-pascal-al34dh` = `claude/project-thread-i7nqql`
+(b1e669c) + origin/main's two docs commits + the commits below. That thread's
+work (#107, #94, #93/#115, #108, #109 logo, Terminal (Admin) limitation) is
+not repeated here. Do not change `claude/project-thread-i7nqql`.
+
+| Commit | Change |
+| --- | --- |
+| 3a4cd7c | Windows integration stopped at the new Recommended/Custom question (#115) and expected get.sh's old menu prompt. Runs answer Custom by default; native "Second run" and WSL "Second install" use Recommended (Enter) and check that no routine question is asked, through get.sh too. The `-Distribution` install has no second question since #93 (step optional). |
+| d79296e | Real #108 defect, found by fixing a Pester filter that failed in PowerShell 7: `Invoke-FirstRunScript`'s local `$arguments` replaced its `$Arguments` parameter (names ignore case), so first-run.sh's `changed=`/`restored=` markers still reached the screen. The 2026-12-12 integration log showed both. |
+| f4cf980 | #72: `Get-SscTool` no longer calls Get-Command (about 10 ms a name, also when present); Windows answers from the session's one PATH listing (`Get-SscPathIndex`, PATH then PATHEXT order), Unix from the first file someone may run. Local Linux noninteractive load without tools, n=10: 310 -> 258 ms median. Pester compares with Get-Command. |
+| dc6e09d | WSL integration: since c2e6cbb the Linux restore through get.ps1 removes that distribution's SSC fragment (record and fonts stay); harness updated; checks no marker on screen. |
+
+Verification: local pwsh 7.5.4 + Pester 5.7.1 installed in this container
+(not in the repository): tests/powershell 73 passed, 14 platform skips.
+Windows-only Pester files run on Linux only for targeted cases (registry and
+drive letters fail there). CI and integration on dc6e09d: see State.
+
+Physical build of the 2026-12-12 round: c29fafb (beta.3) or 375fe0a, not
+established; either way it predates the #72 hosted 1870 -> 605 ms work, so
+the ~2 s physical profile load says nothing about this source. Hosted
+windows-2025 on b1e669c: load 559 ms median; OMP init 158, shortcut
+registration 105, zoxide 89, PSFzf 41, file listing 41 ms; the prompt
+function (OMP render) 189 ms per prompt.
+
 ## Thread checkpoint on `claude/project-thread-i7nqql` (2026-12-12)
 
 Branch `claude/project-thread-i7nqql`, from `claude/eager-faraday-6pa8sb`

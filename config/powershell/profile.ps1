@@ -51,9 +51,13 @@ function global:Find-SscProgram([string]$Name) {
     # run, as a shell picks it (Get-Command also returns one nobody may run).
     if (-not $Name -or $Name.IndexOfAny([char[]]'\/*?[]:') -ge 0) { return $null }
     if ($IsWindows) {
-        $path = $null
-        if (-not (Get-SscPathIndex).Programs.TryGetValue($Name, [ref]$path)) { return $null }
-        return [pscustomobject]@{ Name = [IO.Path]::GetFileName($path); Source = $path }
+        # A name with a PATHEXT extension is looked for as it is; any other
+        # name with each PATHEXT extension in turn.
+        $extensions = (Get-SscPathIndex).Extensions
+        $own = [IO.Path]::GetExtension($Name)
+        $path = Find-SscPathFile $Name $(if ($own -and $extensions -contains $own) { @('') } else { $extensions })
+        if ($path) { return [pscustomobject]@{ Name = [IO.Path]::GetFileName($path); Source = $path } }
+        return $null
     }
     foreach ($folder in ($env:PATH -split [IO.Path]::PathSeparator)) {
         if (-not $folder) { continue }
@@ -68,42 +72,46 @@ function global:Find-SscProgram([string]$Name) {
 }
 
 function global:Get-SscPathIndex {
-    # Windows: every PATH folder listed once per PATH value and kept for this
-    # session (#72). Names: what Test-SscOnPath answers from (a file's name,
-    # and its name without a PATHEXT or .ps1 extension). Programs: name ->
-    # the first program, by PATH order and then PATHEXT order, as Get-Command
-    # -CommandType Application picks it. One directory query per name and
-    # folder took about 180 ms for 15 names on a hosted runner, and the
-    # names of WSL distributions add more (#94).
+    # Windows: the file names of every PATH folder, listed once per PATH
+    # value and kept for this session (#72). One directory query per name and
+    # folder took about 180 ms for 15 names on a hosted runner, and the names
+    # of WSL distributions add more (#94); a PowerShell loop over every file
+    # took as long on the runner's long PATH. The names are collected by .NET
+    # (Select, HashSet), so a lookup is a few set queries: All answers "not
+    # on PATH", the usual case, and Folders, in PATH order, which one first.
     $known = Get-Variable -Name SscPathNames -Scope Global -ValueOnly -ErrorAction Ignore
     if ($known -and $known.Path -ceq $env:PATH) { return $known }
-    $order = @($env:PATHEXT -split ';' | Where-Object { $_ })
-    $rank = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::OrdinalIgnoreCase)
-    for ($i = 0; $i -lt $order.Count; $i++) { if (-not $rank.ContainsKey($order[$i])) { $rank[$order[$i]] = $i } }
-    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $programs = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $comparer = [StringComparer]::OrdinalIgnoreCase
+    $all = [Collections.Generic.HashSet[string]]::new($comparer)
+    $folders = [Collections.Generic.List[object]]::new()
+    $leaf = [Func[string, string]][IO.Path]::GetFileName
     foreach ($folder in ($env:PATH -split [IO.Path]::PathSeparator)) {
         if (-not $folder) { continue }
-        $best = @{}
-        try {
-            foreach ($file in [IO.Directory]::EnumerateFiles($folder)) {
-                $leaf = [IO.Path]::GetFileName($file)
-                [void]$names.Add("=$leaf")
-                $extension = [IO.Path]::GetExtension($leaf)
-                if (-not $extension) { continue }
-                if ($extension -eq '.ps1' -or $rank.ContainsKey($extension)) { [void]$names.Add([IO.Path]::GetFileNameWithoutExtension($leaf)) }
-                if (-not $rank.ContainsKey($extension)) { continue }
-                if (-not $programs.ContainsKey($leaf)) { $programs[$leaf] = $file }
-                $base = [IO.Path]::GetFileNameWithoutExtension($leaf)
-                $current = $best[$base]
-                if (-not $current -or $rank[$extension] -lt $current[0]) { $best[$base] = @($rank[$extension], $file) }
-            }
-        } catch { }
-        foreach ($base in $best.Keys) { if (-not $programs.ContainsKey($base)) { $programs[$base] = $best[$base][1] } }
+        try { $names = [Collections.Generic.HashSet[string]]::new([Linq.Enumerable]::Select([IO.Directory]::EnumerateFiles($folder), $leaf), $comparer) }
+        catch { continue }
+        $all.UnionWith($names)
+        $folders.Add([pscustomobject]@{ Folder = $folder; Names = $names })
     }
-    $known = @{ Path = $env:PATH; Names = $names; Programs = $programs }
+    $extensions = @($env:PATHEXT -split ';' | Where-Object { $_ } | Select-Object -Unique)
+    $known = @{ Path = $env:PATH; All = $all; Folders = $folders; Extensions = $extensions }
     $global:SscPathNames = $known
     return $known
+}
+
+function global:Find-SscPathFile([string]$Name, [string[]]$Extensions) {
+    # Windows: the first PATH file NAME+EXTENSION, by PATH order and then the
+    # order of EXTENSIONS ('' for NAME itself), or $null.
+    $known = Get-SscPathIndex
+    $candidates = @(foreach ($extension in $Extensions) { if ($known.All.Contains($Name + $extension)) { $Name + $extension } })
+    if (-not $candidates.Count) { return $null }
+    foreach ($folder in $known.Folders) {
+        foreach ($candidate in $candidates) {
+            # The file's own spelling of the name, as Get-Command gives it.
+            $actual = $null
+            if ($folder.Names.TryGetValue($candidate, [ref]$actual)) { return [IO.Path]::Combine($folder.Folder, $actual) }
+        }
+    }
+    return $null
 }
 
 function global:Test-SscOnPath([string]$Name) {
@@ -112,7 +120,8 @@ function global:Test-SscOnPath([string]$Name) {
     # below are usually not there.
     if ($IsWindows) {
         $known = Get-SscPathIndex
-        return $known.Names.Contains($Name) -or $known.Names.Contains("=$Name")
+        foreach ($extension in @('', '.ps1') + $known.Extensions) { if ($known.All.Contains($Name + $extension)) { return $true } }
+        return $false
     }
     foreach ($folder in ($env:PATH -split [IO.Path]::PathSeparator)) {
         if (-not $folder) { continue }
