@@ -358,7 +358,11 @@ Check 'the account has its login shell from before SSC again' {
 }
 Check 'SSC files are gone from the home folder' { (Linux 'test ! -e ~/.p10k.zsh').Code -eq 0 }
 Check 'the backups are kept' { (Linux 'ls ~/"SSC Backups"').Code -eq 0 }
-Check 'the Windows parts are untouched by the Linux restore' { (Test-Path $fragment) -and (Test-Path $record) }
+# #107: restoring this distribution removes its own Terminal profile only;
+# the record and the fonts stay for the full Windows restore below.
+Check 'the Linux restore removed only this distribution''s Terminal profile' {
+    -not (Test-Path $fragment) -and (Test-Path $record) -and (Get-ChildItem $fontFolder -Filter 'MesloLGS NF*' -ErrorAction Ignore)
+}
 
 # 5. Restore the Windows parts.
 Run-GetPs1 'Restore in Windows' @() -Restore | Out-Null
