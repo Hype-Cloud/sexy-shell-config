@@ -1830,6 +1830,109 @@ Describe 'Windows Terminal''s own WSL profile instead of a duplicate (#109, #93,
     }
 }
 
+Describe 'Restoring the default never opens Command Prompt under another name (#107, #94 P0, simulated folders)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:DryRun = $false
+        Mock Write-Host { }
+        Mock Reset-TerminalInputMode { }
+        $script:regId = '{0f0f0f0f-1111-2222-3333-444455556666}'
+        Mock Get-WslRegistrationIds { [pscustomobject]@{ Guid = $script:regId; Name = 'Ubuntu' } }
+        Mock Get-WslRegistration { [pscustomobject]@{ PSChildName = $script:regId; DistributionName = 'Ubuntu' } }
+        $script:settings = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json'
+        New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
+        # The physical report: the default from before SSC was a WSL profile
+        # whose distribution is gone; Terminal keeps its entry, named Ubuntu.
+        $script:stale = '{b54598cd-9ac8-5817-82bd-0d295be9e38f}'
+        $script:native = '{2c4de342-38b7-51cf-b940-2309a097f518}'
+        $script:ssc = Get-TerminalProfileGuid 'Ubuntu'
+        $script:writeSettings = { param($Default, $Stale = "{ `"guid`": `"$stale`", `"hidden`": false, `"name`": `"Ubuntu`", `"source`": `"Microsoft.WSL`" }")
+            [IO.File]::WriteAllText($settings, @"
+{
+    "defaultProfile": "$Default",
+    "profiles": {
+        "list": [
+            { "guid": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "name": "Windows PowerShell", "commandline": "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "hidden": false },
+            $Stale,
+            { "guid": "$native", "hidden": false, "name": "Ubuntu", "source": "Windows.Terminal.Wsl" }
+        ]
+    }
+}
+"@)
+        }
+        $script:record = @{ fonts = @(); profiles = @() }
+        [void](Install-TerminalProfile 'Ubuntu' $record)
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It 'tells a leftover WSL entry from a working profile (<Case>)' -ForEach @(
+        @{ Case = 'distribution gone'; Guid = '{b54598cd-9ac8-5817-82bd-0d295be9e38f}'; Ok = $false; Name = 'Ubuntu'; Why = 'its WSL distribution is no longer registered' }
+        @{ Case = 'registered distribution'; Guid = '{2c4de342-38b7-51cf-b940-2309a097f518}'; Ok = $true; Name = 'Ubuntu'; Why = '' }
+        @{ Case = 'a command line'; Guid = '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'; Ok = $true; Name = 'Windows PowerShell'; Why = '' }
+        @{ Case = 'unknown GUID'; Guid = '{12345678-1111-2222-3333-444455556666}'; Ok = $false; Name = ''; Why = 'no profile with it' }
+        @{ Case = 'SSC''s profile, still there'; Guid = 'SSC'; Ok = $true; Name = ''; Why = '' }
+    ) {
+        & $writeSettings -Default $native
+        $value = if ($Guid -eq 'SSC') { $ssc } else { $Guid }
+        $check = Resolve-TerminalProfile ('"' + $value + '"')
+        $check.Ok | Should -Be $Ok
+        if ($Name) { $check.Name | Should -BeExactly $Name }
+        if ($Why) { $check.Why | Should -Match ([regex]::Escape($Why)) }
+    }
+    It 'a profile entry without a command line or source opens Command Prompt: not OK' {
+        & $writeSettings -Default $native -Stale "{ `"guid`": `"$stale`", `"name`": `"Ubuntu`" }"
+        (Resolve-TerminalProfile "`"$stale`"").Why | Should -Match 'no command line'
+        & $writeSettings -Default $native -Stale "{ `"guid`": `"$stale`", `"name`": `"Ubuntu`", `"hidden`": true, `"commandline`": `"wsl.exe -d Ubuntu`" }"
+        (Resolve-TerminalProfile "`"$stale`"").Why | Should -Match 'hidden'
+        # A name or two settings files: the user's, not checked.
+        (Resolve-TerminalProfile '"Ubuntu"').Ok | Should -BeTrue
+    }
+    It 'keeps the current default, says why and keeps the record when the earlier default is a leftover' {
+        & $writeSettings -Default $stale
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $ssc)
+        $before = [IO.File]::ReadAllText($settings)
+        Mock Read-Host { '' }
+        Restore-WindowsSetup 'terminal'
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $before
+        $before | Should -Match ('"defaultProfile": "' + [regex]::Escape($ssc) + '"')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "^SSC does not set the default from before SSC back: 'Ubuntu' no longer works, because its WSL distribution is no longer registered" -and $ForegroundColor -eq 'Yellow' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'b54598cd' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'Close Windows Terminal, then run' }
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal.previous | Should -BeExactly "`"$stale`""
+        $LASTEXITCODE | Should -Be 1
+    }
+    It 'sets a valid replacement the user chooses, by number' {
+        & $writeSettings -Default $stale
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $ssc)
+        Mock Read-Host { '2' }
+        Restore-WindowsSetup 'terminal'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  1) Windows PowerShell' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  2) Ubuntu' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  3) Keep the current default for now (default)' }
+        [IO.File]::ReadAllText($settings) | Should -Match ('"defaultProfile": "' + [regex]::Escape($native) + '"')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "New Windows Terminal tabs open 'Ubuntu' now." }
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal | Should -BeNullOrEmpty
+    }
+    It 'sets a working earlier default back and names it, not its GUID' {
+        & $writeSettings -Default $native
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $ssc)
+        Restore-WindowsSetup 'terminal'
+        [IO.File]::ReadAllText($settings) | Should -Match ('"defaultProfile": "' + [regex]::Escape($native) + '"')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "New Windows Terminal tabs open 'Ubuntu' again, as before SSC." }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '\{[0-9a-f-]{36}\}' }
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'default-shell show says when the default does not work' {
+        & $writeSettings -Default $stale
+        Invoke-DefaultShell 'show'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "^New Windows Terminal tabs open 'Ubuntu', which does not work: its WSL distribution is no longer registered" }
+    }
+}
+
 Describe 'Ownership of the Windows changes (audit SSC-A02, simulated folders)' {
     BeforeEach {
         $script:savedAppData = $env:LOCALAPPDATA
