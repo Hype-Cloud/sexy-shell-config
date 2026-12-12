@@ -2291,7 +2291,10 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         foreach ($item in $kept) { Say "Left: $item changed after SSC added it, so it is yours now." Yellow }
         foreach ($item in $manualNotes) { Say $item Yellow }
         if ($powershellOnly -and ($stay.profiles.Count -or $stay.fonts.Count -or $stay.terminal -or $pending)) {
-            Say "Kept for Zsh in WSL: its Windows Terminal profiles, the default profile, the fonts and a pending continuation. To remove them too (also offline): $(Get-SscCommand '-Restore')" DarkGray
+            # The verified command is in RECOVERY.txt when SSC wrote it (#108).
+            $note = Get-RecoveryNotePath
+            $how = if (Test-Path -LiteralPath $note) { "run the command in $note" } else { Get-SscCommand '-Restore' }
+            Say "Kept for Zsh in WSL: its Windows Terminal profiles, the default profile, the fonts and a pending continuation. To remove them too (also offline): $how" DarkGray
         }
         # The programs SSC installed: after the restore, apart from it (#111).
         $notes = @(Get-SscPackageNotes @($record.packages))
@@ -2318,6 +2321,10 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                 foreach ($entry in @($record.installer, $record.installerPending, $record.installerPrevious)) {
                     $copy = Remove-InstallerCopy $entry
                     if ($copy) { Say "Left: $copy, SSC's copy of get.ps1 (changed since SSC wrote it, or in use). Delete it yourself if you do not need it." Yellow }
+                }
+                $copies = Get-InstallerFolder
+                if ((Test-Path -LiteralPath $copies) -and -not @(Get-ChildItem -LiteralPath $copies -Force).Count) {
+                    Remove-Item -LiteralPath $copies -Force -ErrorAction SilentlyContinue
                 }
                 Remove-Item -LiteralPath $recordPath -Force -ErrorAction SilentlyContinue
             } else {
