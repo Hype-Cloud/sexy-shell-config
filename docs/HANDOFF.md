@@ -56,8 +56,18 @@ physically verified):
 | 0be98b2 | Profile Pester: -ForEach key shadowed by a local variable (case-insensitive) in the new test. |
 | 8f223de | **P0 #107/#94**: restore wrote the recorded earlier default back unchecked. Most likely cause of "CMD under the Ubuntu name": that GUID is a settings.json entry left from a WSL distribution that is no longer registered (removed or reinstalled); without a command line Terminal opens CMD under the entry's name. `Resolve-TerminalProfile` checks it first; invalid -> keep current, say why by name, numbered valid replacement (Enter keeps, record stays). Not physically confirmed: ask for the settings.json entry of the restored GUID (keys only) on retest. |
 | 2054d30, b3787a4 | #72 (after beta.6): cherry-picked from the parallel `claude/stoic-pascal-al34dh` (f4cf980, d0c505a): `Get-SscTool` without Get-Command, one .NET PATH name index per session (hosted: missing-tool lookups 89/41/41 -> ~1 ms). That branch's ledger reserves beta.4 for c927431, which conflicts with this branch's ledger: never merge its ledger. |
+| 60744c7 | `ssc default-shell NAME` shorthand for `zsh NAME`. |
+| bbf46e0, e805906 | #108 (beta.6 feedback, issue body 2026-12-13): the default-profile picker lists WSL profiles, then PowerShell (SSC's PS7 profile, else Terminal's single visible PowershellCore profile, labelled "without SSC"), then "Keep the current default (<name from the effective defaultProfile>; default)". e805906 fixes `$powershell` shadowing the -PowerShell switch. |
+| 2780e28, 23de015 | #108 final screen: after a success, `ssc restore` / `ssc default-shell restore` and the path of `RECOVERY.txt` (verified offline command, next to the installer copy, removed by a full restore); the ready line comes last; the full command only after a failure. |
+| 23f9789 | #107: `ssc restore --offline` (local verified copy only, fails closed) and `--all` (full Windows restore) in PowerShell; strict options; Zsh accepts `--offline`. |
+| 3832bc1 | #94 (required for v1.2): `ssc help COMMAND`, `ssc COMMAND help`, `--help` in Zsh (`_ssc_help_topic`) and PowerShell (`Show-SscHelpTopic`), routed before the command runs. |
+
+Open from the 2026-12-13 issue bodies: #94 optional `ssc pwsh win|local`
+(non-blocking, not started); #108 version in the keep label (omitted).
 
 Next, in order:
+0. Green CI + Windows integration on the newest commit, then reserve and
+   build **v1.2.0-beta.7**.
 1. **v1.2.0-beta.6** reserved for 8f223de (CI 49034620817 and Windows
    integration 49034633841 all green, macOS startup-time included);
    Release run 49036279594, artifact `ssc-internal-v1.2.0-beta.6` (id
