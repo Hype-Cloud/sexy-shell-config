@@ -270,6 +270,46 @@ $SscTestResult.OnPath = @('la', 'll', 'docs', 'myip' | Where-Object { Test-SscOn
         @($run.Result.Functions) | Should -Contain 'docs'
     }
 
+    It 'finds tools as Get-Command -CommandType Application does, without it (#72)' {
+        $setup = New-TestSetup
+        $first = Join-Path $setup.Base 'first'
+        New-Item -ItemType Directory -Force $setup.Bin, $first, (Join-Path $first 'fzf') | Out-Null
+        if ($IsWindows) {
+            # PATHEXT's order inside a folder, the first folder before a later
+            # one; a script or another extension is no program.
+            foreach ($file in 'zoxide.cmd', 'zoxide.exe', 'eza.ps1', 'fastfetch.txt') { Set-Content -LiteralPath (Join-Path $first $file) -Value '@echo off' }
+            foreach ($file in 'zoxide.exe', 'eza.exe', 'fastfetch.exe', 'fzf.exe') { Set-Content -LiteralPath (Join-Path $setup.Bin $file) -Value '@echo off' }
+            $environment = @{ PATHEXT = '.COM;.EXE;.BAT;.CMD'; SSC_TEST_FIRST = $first }
+        } else {
+            # A file that nobody may run is no program; a folder neither.
+            foreach ($file in 'zoxide', 'eza', 'fastfetch') { Set-Content -LiteralPath (Join-Path $first $file) -Value '#!/bin/sh' }
+            foreach ($file in 'zoxide', 'eza', 'fastfetch', 'fzf') { Set-Content -LiteralPath (Join-Path $setup.Bin $file) -Value '#!/bin/sh' }
+            & chmod 755 (Join-Path $first 'zoxide') (Join-Path $setup.Bin 'zoxide') (Join-Path $setup.Bin 'eza') (Join-Path $setup.Bin 'fastfetch') (Join-Path $setup.Bin 'fzf')
+            & chmod 644 (Join-Path $first 'eza') (Join-Path $first 'fastfetch')
+            $environment = @{ SSC_TEST_FIRST = $first }
+        }
+        $run = Invoke-Profile $setup -Environment $environment -Before '$env:PATH = $env:SSC_TEST_FIRST + [IO.Path]::PathSeparator + $env:PATH' -After @'
+$SscTestResult.Found = [ordered]@{}
+foreach ($name in 'zoxide', 'eza', 'fastfetch', 'fzf', 'nothing-here', 'a/b') {
+    $mine = Find-SscProgram $name
+    $theirs = Get-Command -Name $name -CommandType Application -ErrorAction Ignore | Select-Object -First 1
+    $SscTestResult.Found[$name] = @("$(if ($mine) { $mine.Source })", "$(if ($theirs) { $theirs.Source })")
+}
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        # Get-Command also returns a file nobody may run (eza and fastfetch in
+        # the first folder elsewhere than Windows); a shell skips it, so SSC does.
+        $same = if ($IsWindows) { 'zoxide', 'eza', 'fastfetch', 'fzf', 'nothing-here', 'a/b' } else { 'zoxide', 'fzf', 'nothing-here', 'a/b' }
+        foreach ($name in $same) {
+            $pair = @($run.Result.Found.$name)
+            $pair[0] | Should -Be $pair[1] -Because $name
+        }
+        $expected = if ($IsWindows) { Join-Path $first 'zoxide.exe' } else { Join-Path $first 'zoxide' }
+        @($run.Result.Found.zoxide)[0] | Should -Be $expected
+        @($run.Result.Found.eza)[0] | Should -Be (Join-Path $setup.Bin $(if ($IsWindows) { 'eza.exe' } else { 'eza' }))
+        @($run.Result.Found.'nothing-here')[0] | Should -BeNullOrEmpty
+    }
+
     It 'searches installed modules only for Verb-Noun names at load, not for short ones (#72)' {
         $setup = New-TestSetup
         # Installed, not imported: its short function name no longer costs a
