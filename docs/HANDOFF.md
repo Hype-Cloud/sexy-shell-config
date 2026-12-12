@@ -14,10 +14,25 @@ not repeated here. Do not change `claude/project-thread-i7nqql`.
 | f4cf980 | #72: `Get-SscTool` no longer calls Get-Command (about 10 ms a name, also when present); Windows answers from the session's one PATH listing (`Get-SscPathIndex`, PATH then PATHEXT order), Unix from the first file someone may run. Local Linux noninteractive load without tools, n=10: 310 -> 258 ms median. Pester compares with Get-Command. |
 | dc6e09d | WSL integration: since c2e6cbb the Linux restore through get.ps1 removes that distribution's SSC fragment (record and fonts stay); harness updated; checks no marker on screen. |
 
+| d0c505a | #72 follow-up: f4cf980's hosted run moved the Windows PATH listing into OMP init (158 -> 310 ms) while the missing-tool lookups fell 89/41/41 -> ~1 ms. The listing is now .NET (Linq Select into HashSets; one set for the usual negative answer, folders in PATH order for the first match, file's own spelling). Hosted windows-2025 load median 535 ms (baseline 583 in the same job). |
+| c927431 | TEST_CANDIDATE focused checklist: markers, tool lookup, logo, SSC profile names (#108, #72, #109). |
+| 1f2687f | Reservation only: **v1.2.0-beta.4 = c927431e81a50d6728dcd986348c16fb889af714**. |
+| (next) | CI startup-time: unbuffered, 5 runs on macOS (harness; it hit the 20-minute limit on every run since 6c68d56, so it never gave a result). |
+
 Verification: local pwsh 7.5.4 + Pester 5.7.1 installed in this container
 (not in the repository): tests/powershell 73 passed, 14 platform skips.
 Windows-only Pester files run on Linux only for targeted cases (registry and
-drive letters fail there). CI and integration on dc6e09d: see State.
+drive letters fail there). Local Python suite (zsh, shellcheck, fzf from
+apt): 414 tests, 23 skips, 2 known container-tool failures (ShellCheck 0.9
+SC2015 in wsl/first-run.sh; old fzf).
+
+Hosted on c927431: CI 49019623664 all jobs success except startup-time
+(macos-15), cancelled at its 20-minute limit as on every run since 6c68d56
+(including the thread's b1e669c); Windows integration 49019639631: all 7
+jobs success (native x64/ARM64 with a Recommended second run; Debian and
+Ubuntu WSL2 from 5.1 and 7, Recommended second install through get.sh).
+Release 49022028178 (beta.4, dispatched with internal_version/source) is
+pending: verify BUILD.txt = c927431, SHA256SUMS, skipped draft release.
 
 Physical build of the 2026-12-12 round: c29fafb (beta.3) or 375fe0a, not
 established; either way it predates the #72 hosted 1870 -> 605 ms work, so
