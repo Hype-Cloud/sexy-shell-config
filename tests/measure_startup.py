@@ -110,11 +110,19 @@ def wait_ready(fd, shell, began, then=None, marker=READY):
 
 
 def stop(pid, fd):
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    os.waitpid(pid, 0)
+    # The shell itself and its process group: on macOS the shell can leave
+    # the group it started in, and then waiting for it after killing only
+    # the group never returned (the macOS hang of #72).
+    for kill in (lambda: os.killpg(pid, signal.SIGKILL), lambda: os.kill(pid, signal.SIGKILL)):
+        try:
+            kill()
+        except (ProcessLookupError, PermissionError):
+            pass
+    deadline = time.perf_counter() + 10
+    while os.waitpid(pid, os.WNOHANG) == (0, 0):
+        if time.perf_counter() > deadline:
+            raise RuntimeError(f"shell {pid} did not end after SIGKILL")
+        time.sleep(0.01)
     os.close(fd)
 
 
