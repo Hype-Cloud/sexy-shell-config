@@ -2309,6 +2309,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         if (Test-RecordEmpty $left) {
             if ((Test-RecordEmpty $save) -and -not (($powershellOnly -or $terminalOnly -or $wslOnly) -and $pending)) {
                 # Nothing of SSC is left to undo, so its copy of get.ps1 goes too.
+                Remove-Item -LiteralPath (Get-RecoveryNotePath) -Force -ErrorAction SilentlyContinue
                 foreach ($entry in @($record.installer, $record.installerPending, $record.installerPrevious)) {
                     $copy = Remove-InstallerCopy $entry
                     if ($copy) { Say "Left: $copy, SSC's copy of get.ps1 (changed since SSC wrote it, or in use). Delete it yourself if you do not need it." Yellow }
@@ -3192,6 +3193,30 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         return ''
     }
 
+    # RECOVERY.txt next to SSC's copy of get.ps1 (#108): the verified
+    # command that undoes SSC's Windows changes without the network, kept
+    # where it can be found instead of printed after every success. Its
+    # path, or '' when there is no local copy or it cannot be written.
+    function Get-RecoveryNotePath { return Join-Path (Get-InstallerFolder) 'RECOVERY.txt' }
+    function Write-SscRecoveryNote {
+        if (-not $installerCopy.Name) { return '' }
+        $path = Get-RecoveryNotePath
+        $text = @(
+            'Sexy Shell Config: undo SSC''s changes on Windows',
+            '',
+            'In an SSC shell: ssc restore',
+            'Only the Windows Terminal default profile: ssc default-shell restore',
+            '',
+            'Without SSC or without the network, paste this into PowerShell. It checks',
+            'the SHA-256 of SSC''s local copy of get.ps1 before it runs it:',
+            '',
+            (Get-SscCommand '-Restore'),
+            ''
+        ) -join "`r`n"
+        try { Write-SscFile $path ([Text.Encoding]::ASCII.GetBytes($text)) } catch { return '' }
+        return $path
+    }
+
     # PowerShell 7's own view: its architecture, its profile path, its
     # execution policy and its version, from pwsh itself: a pwsh that starts
     # and answers, not only a package WinGet lists as installed (#108).
@@ -3982,19 +4007,29 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     # failure, since what worked stays.
     $failed = @($outcomes | Where-Object { -not $_.Ok })
     $open = @($outcomes | Where-Object { $_.Ok -and $_.Open })
-    if ($open.Count) { Say (Get-DoneText $open $added -Partly:($failed.Count -gt 0) -Default $defaultProfile -Labels $profileLabels) Green }
     if ($failed.Count -and -not $summary) { Say "Not finished: $(Join-Done @($failed | ForEach-Object { $_.Label })). Fix what is shown above, then run SSC again." Yellow }
-    # Brief restore guidance (#108): the short command first; the checksum-
-    # verified installer copy, which also works offline and for internal
-    # builds, apart on its own line.
-    if ($open.Count -or $failed.Count) {
-        Say ''
-        Say 'To undo later: ssc restore in an SSC shell removes SSC from that shell. Everything SSC changed on Windows, also offline:' DarkGray
-        Say "  $(Get-SscCommand '-Restore')" Cyan
-    }
     # Optional tools that exist already (#108): one line, nothing asked.
     if (-not $WithTools -and @($open | Where-Object { $_.Profile -eq 'PowerShell 7' }).Count) {
         Say 'Optional: jq, ripgrep, fd, bat and lazygit for PowerShell 7 come with -WithTools when you run SSC again.' DarkGray
+    }
+    # How to undo it (#108): SSC's own commands. The checksum-verified
+    # offline command is kept in a file, not printed, after a success; after
+    # a failure it is shown in full, since that is when it is needed.
+    if ($open.Count -or $failed.Count) {
+        $note = if (-not $failed.Count) { Write-SscRecoveryNote } else { '' }
+        Say ''
+        if ($note) {
+            Say 'To undo later: ssc restore in an SSC shell. Only the default profile: ssc default-shell restore.' DarkGray
+            Say "Without SSC or offline: the command in $note" DarkGray
+        } else {
+            Say 'To undo later: ssc restore in an SSC shell removes SSC from that shell. Everything SSC changed on Windows, also offline:' DarkGray
+            Say "  $(Get-SscCommand '-Restore')" Cyan
+        }
+    }
+    # Where to start, last (#108): also after a failure, since what worked stays.
+    if ($open.Count) {
+        Say ''
+        Say (Get-DoneText $open $added -Partly:($failed.Count -gt 0) -Default $defaultProfile -Labels $profileLabels) Green
     }
     if ($failed.Count) {
         $global:LASTEXITCODE = $(if ($failed[0].Code) { $failed[0].Code } else { 1 })

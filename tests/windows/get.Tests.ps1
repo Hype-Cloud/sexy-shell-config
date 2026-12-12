@@ -2167,6 +2167,7 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Get-ResumeStage { '' }
         Mock Show-SscSetupChoices { }
         Mock Save-SscInstallerCopy { }
+        Mock Write-SscRecoveryNote { 'C:\SSC\installer\RECOVERY.txt' }
         # Orchestration tests isolate persistence; the real state contract is
         # exercised separately below, including write and identity failures.
         Mock Read-SscPending { $null }
@@ -2233,10 +2234,23 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^To use what SSC set up, ' -and $ForegroundColor -eq 'Green' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^To undo later: ssc restore in an SSC shell' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^  & \{ ' -and "$Object" -match ' -Restore \}$' }
+        Should -Invoke Write-SscRecoveryNote -Times 0
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^Done\.' }
         # The optional tools that exist, in one line (#108).
         Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'Optional: jq, ripgrep, fd, bat and lazygit for PowerShell 7 come with -WithTools when you run SSC again.' }
         $LASTEXITCODE | Should -Be 7
+    }
+    It 'ends a success with SSC''s own undo commands and the ready line last, no raw recovery command (#108)' {
+        $global:SscSaid = [Collections.Generic.List[string]]::new()
+        Mock Write-Host { $global:SscSaid.Add("$Object") }
+        Invoke-GetMain
+        $LASTEXITCODE | Should -Be 0
+        $said = @($global:SscSaid | Where-Object { $_ })
+        $said | Should -Contain 'To undo later: ssc restore in an SSC shell. Only the default profile: ssc default-shell restore.'
+        $said | Should -Contain 'Without SSC or offline: the command in C:\SSC\installer\RECOVERY.txt'
+        @($said | Where-Object { $_ -match '^  & \{ ' -or $_ -match 'checksum mismatch' }).Count | Should -Be 0
+        $said[-1] | Should -Match '^Open Windows Terminal to get started'
+        Remove-Variable -Name SscSaid -Scope Global
     }
     It 'isolates a WSL target that throws: the next distribution still runs and PowerShell stays done (#108)' {
         Mock Get-WslChoices { @((New-Choice 'Ubuntu'), (New-Choice 'Debian')) }

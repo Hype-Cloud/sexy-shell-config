@@ -619,6 +619,17 @@ Describe "SSC's local copy of get.ps1 (#107, simulated archive)" {
         Test-Path $recordPath | Should -BeFalse
         $installerCopy.Name | Should -Be ''
     }
+    It 'keeps the verified offline restore command in RECOVERY.txt next to the copy (#108)' {
+        Write-SscRecoveryNote | Should -Be ''
+        Save-SscInstallerCopy $record
+        $note = Write-SscRecoveryNote
+        $note | Should -Be (Join-Path (Get-InstallerFolder) 'RECOVERY.txt')
+        $text = [IO.File]::ReadAllText($note)
+        $text | Should -Match 'ssc restore'
+        $text.Contains((Get-SscCommand '-Restore')) | Should -BeTrue
+        $bytes = [IO.File]::ReadAllBytes($note)
+        @($bytes | Where-Object { $_ -gt 127 }).Count | Should -Be 0
+    }
     It 'gives a pinned restore command that works offline and refuses changed bytes before execution' {
         Save-SscInstallerCopy $record
         $command = Get-SscCommand '-Restore'
@@ -1060,7 +1071,8 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
         Restore-WindowsSetup 'powershell'
         Test-Path $copy | Should -BeTrue
         (Get-Content -Raw $recordPath | ConvertFrom-Json).installer.file | Should -Be 'get-v9.9.9.ps1'
-        # A full -Restore leaves nothing, the copy and its folder included.
+        # A full -Restore leaves nothing, the copy, RECOVERY.txt (#108) and its folder included.
+        Set-Content (Get-RecoveryNotePath) 'recovery'
         Restore-WindowsSetup
         $LASTEXITCODE | Should -Be 0
         Test-Path $recordPath | Should -BeFalse

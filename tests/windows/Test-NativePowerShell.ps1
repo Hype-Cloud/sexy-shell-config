@@ -151,9 +151,17 @@ Check 'the local copy is the release''s get.ps1, byte for byte' { (Get-Sha256 $c
 Check 'the record names the local copy with its SHA-256' {
     $recorded.installer.file -match '^get-v0\.0\.0-[0-9a-f]{12}\.ps1$' -and $recorded.installer.version -eq 'v0.0.0' -and $recorded.installer.sha256 -eq (Get-Sha256 $copy)
 }
-Check 'the closing lines give a restore command that runs the local copy' {
-    ($fresh.Text -replace '\s', '').Contains($recorded.installer.sha256) -and
-        ($fresh.Text -replace '\s', '').Contains('SSCrecoveryinstallerchecksummismatch;nothingwasrun.')
+# After a success the verified offline command is kept in RECOVERY.txt,
+# not printed (#108); the closing lines name SSC's commands and the file.
+$recovery = Join-Path (Split-Path $copy) 'RECOVERY.txt'
+Check 'RECOVERY.txt holds a restore command that runs the local copy' {
+    $note = if (Test-Path $recovery) { [IO.File]::ReadAllText($recovery) } else { '' }
+    ($note -replace '\s', '').Contains($recorded.installer.sha256) -and
+        ($note -replace '\s', '').Contains('SSCrecoveryinstallerchecksummismatch;nothingwasrun.')
+}
+Check 'the closing lines name ssc restore and RECOVERY.txt, without the raw command' {
+    $fresh.Text -match 'To undo later: ssc restore' -and ($fresh.Text -replace '\s', '').Contains(($recovery -replace '\s', '')) -and
+        -not $fresh.Text.Contains('SSC recovery installer checksum mismatch')
 }
 
 # 3. Again: nothing new to install or ask.

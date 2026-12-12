@@ -250,8 +250,10 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
   profile, the fonts and a pending continuation. `-DefaultShell
   show|pwsh|zsh|restore` shows or sets which of SSC's profiles new Windows
   Terminal tabs open (`ssc default-shell` in PowerShell runs it). With `irm | iex`, pass options like this:
-  `& ([scriptblock]::Create((irm URL))) -DryRun`. At the end, SSC prints
-  this command with `-Restore` and the release's URL, ready to paste.
+  `& ([scriptblock]::Create((irm URL))) -DryRun`. At the end, SSC names
+  `ssc restore`, `ssc default-shell restore` and `RECOVERY.txt` (see
+  [Offline recovery on Windows](#offline-recovery-on-windows)); when a step
+  failed, it prints the full verified `-Restore` command instead.
 - When Windows Terminal is installed, SSC offers a profile for each
   environment, with the MesloLGS NF font: **SSC - PowerShell 7**, which
   starts in your home folder, and for a WSL distribution Windows
@@ -311,10 +313,11 @@ or publisher.
 
 `ssc restore` uses that copy with `-Restore -PowerShell`, and
 `ssc default-shell` uses it for Terminal settings. Both verify its SHA-256
-and installed version before running the bytes they checked. The closing
-installer message also gives a command with its checksum embedded: keep
-that whole command for recovery without a working SSC profile. It works
-without the network, including unpublished test builds.
+and installed version before running the bytes they checked. Next to the
+copy, `RECOVERY.txt` holds a command with its checksum embedded, for
+recovery without a working SSC profile; after a failed step the installer
+prints it in full. It works without the network, including unpublished test
+builds. A full `-Restore` removes the file with the copy.
 
 Updates stage a separate immutable copy before deployment, promote the
 record atomically, and retain the previous copy. An interruption before the
