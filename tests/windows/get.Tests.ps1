@@ -778,6 +778,10 @@ Describe 'Zsh as login shell of an account SSC set up (#93, simulated WSL)' {
         Should -Invoke Invoke-NativeConsole -Times 1 -Exactly -ParameterFilter {
             ($ArgumentList -join ' ') -eq '--distribution Ubuntu --user root --exec sh -s -- login-shell 1000' -and $InputFile -like '*\wsl\first-run.sh'
         }
+        # One line in the summary; first-run.sh's markers (changed=/bin/bash)
+        # go to a file that is removed, not to the screen (#108).
+        $note.Short | Should -BeExactly 'Login shell: Zsh now (it was /bin/bash)'
+        Should -Invoke Invoke-NativeConsole -Times 1 -Exactly -ParameterFilter { $OutputFile -and -not (Test-Path -LiteralPath $OutputFile) }
     }
     It 'says so when Zsh already was its login shell' {
         Mock Invoke-NativeConsole { 0 }
@@ -1873,13 +1877,17 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Invoke-GetMain
         $global:SscSteps | Should -Be @('powershell', 'wsl:Ubuntu', 'fragment:PowerShell 7')
         Should -Invoke Save-SscInstallerCopy -Times 1 -Exactly
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows): done' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2): not finished (see above)' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows)  done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2)       not finished: fix what is shown above, then run SSC again' }
         Should -Invoke Read-TerminalDefaultChoice -Times 0
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'Summary: 1 of 2 environments ready' }
         # What works, what did not, and how to undo it (#108).
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "To use what SSC set up, choose 'SSC - PowerShell 7' in Windows Terminal (the arrow next to the tabs)." }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Not finished: Zsh (Ubuntu WSL2). Fix what is shown above, then run SSC again.' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "^To undo SSC's Windows changes later, run in PowerShell: " }
+        # Said once, in the summary; what works stays in the success color (#108).
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^Not finished: ' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^To use what SSC set up, ' -and $ForegroundColor -eq 'Green' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^To undo later: ssc restore in an SSC shell' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^  & \{ ' -and "$Object" -match ' -Restore \}$' }
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^Done\.' }
         # The optional tools that exist, in one line (#108).
         Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'Optional: jq, ripgrep, fd, bat and lazygit for PowerShell 7 come with -WithTools when you run SSC again.' }
@@ -1898,10 +1906,12 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         $global:SscSteps | Should -Contain 'fragment:Debian'
         $global:SscSteps | Should -Not -Contain 'fragment:Ubuntu'
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2): simulated failure in Ubuntu' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows): done' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2): not finished (see above)' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Debian WSL2): done' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Not finished: Zsh (Ubuntu WSL2). Fix what is shown above, then run SSC again.' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows)  done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2)       not finished: fix what is shown above, then run SSC again' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Debian WSL2)       done' }
+        # Said once, in the summary; what works stays in the success color (#108).
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^Not finished: ' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^To use what SSC set up, ' -and $ForegroundColor -eq 'Green' }
         $LASTEXITCODE | Should -Be 1
     }
     It 'starts no target when it cannot preserve the recovery installer (#107, #90)' {
@@ -1969,8 +1979,8 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Set-TerminalDefaultProfile { throw 'Access to the path is denied.' }
         Invoke-GetMain
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^A Windows step did not finish: Access to the path is denied' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows): done' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2): done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows)  done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2)       done' }
         $LASTEXITCODE | Should -Be 0
     }
     It 'changes nothing in a dry run of the recommended setup' {

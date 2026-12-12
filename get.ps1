@@ -164,7 +164,9 @@ param(
     # console (so /dev/tty works inside WSL and get.sh can ask its questions)
     # and returns its exit code. Also doubles trailing backslashes. INPUTFILE,
     # if given, becomes its standard input (a script for sh -s, say).
-    function Invoke-NativeConsole([string]$FilePath, [string[]]$ArgumentList, [string]$InputFile) {
+    # OUTPUTFILE takes standard output (a script's markers for SSC, #108):
+    # errors still show.
+    function Invoke-NativeConsole([string]$FilePath, [string[]]$ArgumentList, [string]$InputFile, [string]$OutputFile) {
         # Every WinGet, WSL and App Installer change goes through here. The
         # Pester tests set SSC_TEST_SANDBOX and mock what they test: a call
         # that reaches this point in a test stops instead of changing Windows.
@@ -172,6 +174,7 @@ param(
         $start = @{ FilePath = $FilePath; NoNewWindow = $true; Wait = $true; PassThru = $true }
         if ($ArgumentList) { $start.ArgumentList = (@($ArgumentList | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' ') }
         if ($InputFile) { $start.RedirectStandardInput = $InputFile }
+        if ($OutputFile) { $start.RedirectStandardOutput = $OutputFile }
         $process = Start-Process @start
         Reset-TerminalInputMode
         return $process.ExitCode
@@ -1005,9 +1008,15 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     # the release archive, whose SHA-256 is pinned), run as root with ARGUMENTS.
     # The script goes in on standard input, so no Windows path has to be
     # visible inside Linux. Returns its exit code.
+    # The login shell steps print markers for SSC (changed=/bin/bash), not
+    # for the reader: their standard output is dropped (#108).
     function Invoke-FirstRunScript([string]$Wsl, [string]$Name, [string[]]$Arguments) {
         $script = Join-Path (Get-SscArchive) 'wsl\first-run.sh'
-        return Invoke-NativeConsole $Wsl (@('--distribution', $Name, '--user', 'root', '--exec', 'sh', '-s', '--') + $Arguments) $script
+        $arguments = @('--distribution', $Name, '--user', 'root', '--exec', 'sh', '-s', '--') + $Arguments
+        if ($Arguments[0] -notin 'login-shell', 'restore-login-shell') { return Invoke-NativeConsole $Wsl $arguments $script }
+        $markers = [IO.Path]::GetTempFileName()
+        try { return Invoke-NativeConsole $Wsl $arguments $script $markers }
+        finally { Remove-Item -LiteralPath $markers -Force -ErrorAction SilentlyContinue }
     }
 
     # The first run of a distribution whose own setup has not run yet (#93):
@@ -1067,8 +1076,10 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     function Test-SscFirstRun([string]$Wsl, [string]$Name) {
         return (Invoke-WslText $Wsl @('--distribution', $Name, '--exec', 'test', '-f', '/var/lib/sexy-shell-config/wsl-first-run')).Code -eq 0
     }
-    function New-LoginShellNote([string]$Status, [string]$Text) {
-        return [pscustomobject]@{ Status = $Status; Text = $Text }
+    # TEXT is said once, when it happens; SHORT is its line in the summary (#108).
+    function New-LoginShellNote([string]$Status, [string]$Text, [string]$Short) {
+        if (-not $Short) { $Short = $Text }
+        return [pscustomobject]@{ Status = $Status; Text = $Text; Short = $Short }
     }
 
     # After SSC is installed and checked in a distribution whose first run
@@ -1086,10 +1097,10 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         $code = Invoke-FirstRunScript $Wsl $Name @('login-shell', "$uid")
         switch ($code) {
             0 { }
-            4 { return (New-LoginShellNote 'kept' "Your account in $Name has a login shell of its own, so SSC left it. Start SSC with: zsh -l") }
+            4 { return (New-LoginShellNote 'kept' "Your account in $Name has a login shell of its own, so SSC left it. Start SSC with: zsh -l" 'Login shell: your own, kept (start SSC with zsh -l)') }
             5 { return (New-LoginShellNote 'skipped' '') }
             6 { return (New-LoginShellNote 'decided' '') }
-            default { return (New-LoginShellNote 'failed' "SSC could not make Zsh the login shell in $Name (exit code $code). To do it yourself: chsh -s /usr/bin/zsh") }
+            default { return (New-LoginShellNote 'failed' "SSC could not make Zsh the login shell in $Name (exit code $code). To do it yourself: chsh -s /usr/bin/zsh" 'Login shell: not changed (see above)') }
         }
         # Checked as that account: not root, its own HOME, Zsh as login
         # shell; and what it had before, from first-run.sh's state.
@@ -1098,14 +1109,14 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         $values = @{}
         foreach ($line in $probe.Lines) { if ($line -match '^(uid|shell|home|decision)=(.*)$') { $values[$Matches[1]] = $Matches[2].Trim() } }
         if ($values.uid -ne "$uid" -or $values.home -ne 'own' -or $values.shell -notmatch '/zsh$') {
-            return (New-LoginShellNote 'failed' "SSC could not confirm Zsh as the login shell of your account in $Name.")
+            return (New-LoginShellNote 'failed' "SSC could not confirm Zsh as the login shell of your account in $Name." 'Login shell: not confirmed (see above)')
         }
         if ("$($values.decision)" -match '^changed (\S+) ') {
             $original = $Matches[1]
             return (New-LoginShellNote 'changed' ("Zsh is now the login shell of the account created in $Name's first run (it was $original), so opening $Name starts SSC. " +
-                "SSC changed only this new account. To go back: chsh -s $original (restoring SSC in $Name with this installer does it for you)."))
+                "SSC changed only this new account. To go back: chsh -s $original (restoring SSC in $Name with this installer does it for you).") "Login shell: Zsh now (it was $original)")
         }
-        return (New-LoginShellNote 'already' "Zsh is the login shell of the account created in $Name's first run.")
+        return (New-LoginShellNote 'already' "Zsh is the login shell of the account created in $Name's first run." 'Login shell: Zsh')
     }
 
     # After SSC was restored in a distribution whose first run SSC did: the
@@ -3189,7 +3200,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             $note = Set-WslLoginShell $Wsl $name
             if ($note.Text) {
                 Say $note.Text $(if ($note.Status -in @('changed', 'already')) { 'Green' } else { 'Yellow' })
-                $result.LoginShell = $note.Text
+                $result.LoginShell = $note.Short
             }
         }
         return $result
@@ -3513,24 +3524,37 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     }
 
     $loginShells = @($outcomes | Where-Object { $_.PSObject.Properties['LoginShell'] -and $_.LoginShell })
-    if ($outcomes.Count -gt 1 -or $loginShells.Count) {
-        Say 'Summary:'
+    # The summary (#108): one aligned line per environment, each in the
+    # color of its own result, so what worked reads as success also when
+    # another environment failed; not finished is said once, there.
+    $summary = $outcomes.Count -gt 1 -or $loginShells.Count
+    if ($summary) {
+        Say ''
+        Say "Summary: $(@($outcomes | Where-Object { $_.Ok }).Count) of $($outcomes.Count) environments ready" Magenta
+        $width = ($outcomes | ForEach-Object { $_.Label.Length } | Measure-Object -Maximum).Maximum
         foreach ($outcome in $outcomes) {
-            $status = if ($outcome.Status) { $outcome.Status } else { 'done' }
-            if ($outcome.Ok) { Say "  $($outcome.Label): $status" Green } else { Say "  $($outcome.Label): not finished (see above)" Yellow }
+            $label = "  $($outcome.Label.PadRight($width))  "
+            if ($outcome.Ok) { Say "$label$(if ($outcome.Status) { $outcome.Status } else { 'done' })" Green }
+            else { Say "${label}not finished: fix what is shown above, then run SSC again" Yellow }
             # What SSC did with the login shell (#93): only ever the account
             # created in SSC's first run of a distribution.
-            if ($outcome.PSObject.Properties['LoginShell'] -and $outcome.LoginShell) { Say "    Login shell: $($outcome.LoginShell)" }
+            if ($outcome.PSObject.Properties['LoginShell'] -and $outcome.LoginShell) { Say "$(' ' * ($width + 4))$($outcome.LoginShell)" DarkGray }
         }
+        Say ''
     }
     # What works now, what did not, and how to undo it (#108): also after a
     # failure, since what worked stays.
     $failed = @($outcomes | Where-Object { -not $_.Ok })
     $open = @($outcomes | Where-Object { $_.Ok -and $_.Open })
-    if ($open.Count) { Say (Get-DoneText $open $added -Partly:($failed.Count -gt 0)) $(if ($failed.Count) { 'Yellow' } else { 'Green' }) }
-    if ($failed.Count) { Say "Not finished: $(Join-Done @($failed | ForEach-Object { $_.Label })). Fix what is shown above, then run SSC again." Yellow }
+    if ($open.Count) { Say (Get-DoneText $open $added -Partly:($failed.Count -gt 0)) Green }
+    if ($failed.Count -and -not $summary) { Say "Not finished: $(Join-Done @($failed | ForEach-Object { $_.Label })). Fix what is shown above, then run SSC again." Yellow }
+    # Brief restore guidance (#108): the short command first; the checksum-
+    # verified installer copy, which also works offline and for internal
+    # builds, apart on its own line.
     if ($open.Count -or $failed.Count) {
-        Say "To undo SSC's Windows changes later, run in PowerShell: $(Get-SscCommand '-Restore')" DarkGray
+        Say ''
+        Say 'To undo later: ssc restore in an SSC shell removes SSC from that shell. Everything SSC changed on Windows, also offline:' DarkGray
+        Say "  $(Get-SscCommand '-Restore')" Cyan
     }
     # Optional tools that exist already (#108): one line, nothing asked.
     if (-not $WithTools -and @($open | Where-Object { $_.Profile -eq 'PowerShell 7' }).Count) {
