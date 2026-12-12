@@ -1973,9 +1973,9 @@ $SscTestResult.Timeout = Invoke-SscProbe $engine @('-NoProfile', '-NonInteractiv
 
 Describe 'The Zsh profile that new Terminal tabs open (#94, #109)' -Skip:(-not $IsWindows) {
     It 'finds <Case>' -ForEach @(
-        @{ Case = 'Windows Terminal''s own profile with SSC''s font'; Kind = 'wsl-native'; Fragment = 'updates'; Expected = 'Ubuntu' }
-        @{ Case = 'nothing when the font fragment updates another profile'; Kind = 'wsl-native'; Fragment = 'other'; Expected = '' }
-        @{ Case = 'SSC''s own profile'; Kind = 'wsl'; Fragment = 'own'; Expected = 'Ubuntu' }
+        @{ Case = 'Windows Terminal''s own profile with SSC''s font'; Kind = 'wsl-native'; Shape = 'updates'; Expected = 'Ubuntu' }
+        @{ Case = 'nothing when the font fragment updates another profile'; Kind = 'wsl-native'; Shape = 'other'; Expected = '' }
+        @{ Case = 'SSC''s own profile'; Kind = 'wsl'; Shape = 'own'; Expected = 'Ubuntu' }
     ) {
         $setup = New-TestSetup
         $native = '{2c4de342-38b7-51cf-b940-2309a097f518}'
@@ -1984,7 +1984,7 @@ Describe 'The Zsh profile that new Terminal tabs open (#94, #109)' -Skip:(-not $
         $guid = if ($Kind -eq 'wsl') { '{11111111-2222-3333-4444-555555555555}' } else { $native }
         [IO.File]::WriteAllText($settings, "{ `"defaultProfile`": `"$guid`", `"profiles`": { `"list`": [] } }")
         $fragment = Join-Path $setup.Base 'fragment.json'
-        $item = switch ($Fragment) {
+        $item = switch ($Shape) {
             'updates' { @{ updates = $native; font = @{ face = 'MesloLGS NF' } } }
             'other' { @{ updates = '{58ad8b0c-3ef8-5f4d-bc6f-13e4c00f2530}'; font = @{ face = 'MesloLGS NF' } } }
             'own' { @{ guid = $guid; name = 'SSC - Ubuntu'; commandline = 'wsl.exe --distribution Ubuntu --cd ~ --exec /usr/bin/zsh -l' } }
