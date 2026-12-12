@@ -139,7 +139,7 @@ function global:Test-SscOwned([string]$Name) {
     [bool]($function -and $owned -and $function.ScriptBlock.ToString() -eq $owned)
 }
 
-function global:Test-SscNameTaken([string]$Name, [switch]$LoadedOnly) {
+function global:Test-SscNameTaken([string]$Name, [switch]$LoadedOnly, [switch]$PreferenceSet) {
     # Whether an alias, function, cmdlet, script or program has NAME, apart
     # from SSC's own shortcut of an earlier load (ssc reload). A cmdlet's
     # name is always Verb-Noun, so a name without a hyphen is looked up
@@ -152,7 +152,10 @@ function global:Test-SscNameTaken([string]$Name, [switch]$LoadedOnly) {
     # for this one lookup and put back exactly as it was (or unset) after.
     # LoadedOnly: a WSL distribution's name (#94), such as Ubuntu-24.04, is
     # no Verb-Noun cmdlet name either, though it has a hyphen.
+    # PreferenceSet: the caller already set the preference to None for a
+    # whole list of names, once instead of once per name (#72).
     if ($Name.Contains('-') -and -not $LoadedOnly) { $found = $ExecutionContext.InvokeCommand.GetCommand($Name, 'Alias, Function, Filter, Cmdlet') }
+    elseif ($PreferenceSet) { $found = $ExecutionContext.InvokeCommand.GetCommand($Name, 'Alias, Function, Filter, Cmdlet') }
     else {
         $saved = Get-Variable -Name PSModuleAutoLoadingPreference -Scope Global -ErrorAction Ignore
         $global:PSModuleAutoLoadingPreference = 'None'
@@ -2090,8 +2093,26 @@ if ((Test-Path -LiteralPath $SscLocal) -and (Get-Variable -Name SscReloading -Sc
 
 $SscSkip = if (Test-Path Variable:SscSkipShortcuts) { @($SscSkipShortcuts) } else { @() }
 $SscDefined = @{}
+# Which names are taken: those searched among loaded commands only with the
+# module auto-loading preference set once for all of them (#72); a Verb-Noun
+# name keeps the full search, outside that.
+$SscTaken = @{}
+$SscSavedPreference = Get-Variable -Name PSModuleAutoLoadingPreference -Scope Global -ErrorAction Ignore
+$global:PSModuleAutoLoadingPreference = 'None'
+try {
+    foreach ($SscName in $SscShortcuts.Keys) {
+        if ($SscName.Contains('-') -and $SscWslShortcutNames -notcontains $SscName) { continue }
+        $SscTaken[$SscName] = Test-SscNameTaken $SscName -LoadedOnly -PreferenceSet
+    }
+} finally {
+    if ($SscSavedPreference) { $global:PSModuleAutoLoadingPreference = $SscSavedPreference.Value }
+    else { Remove-Variable -Name PSModuleAutoLoadingPreference -Scope Global -ErrorAction Ignore }
+}
 foreach ($SscName in $SscShortcuts.Keys) {
-    if ($SscSkip -contains $SscName -or (Test-SscNameTaken $SscName -LoadedOnly:($SscWslShortcutNames -contains $SscName))) { continue }
+    if (-not $SscTaken.ContainsKey($SscName)) { $SscTaken[$SscName] = Test-SscNameTaken $SscName }
+}
+foreach ($SscName in $SscShortcuts.Keys) {
+    if ($SscSkip -contains $SscName -or $SscTaken[$SscName]) { continue }
     Set-Item -Path "Function:global:$SscName" -Value $SscShortcuts[$SscName]
     $SscDefined[$SscName] = $SscShortcuts[$SscName].ToString()
 }
@@ -2142,7 +2163,7 @@ if ($SscDefined.Count -and (Get-Module -Name PSReadLine)) {
         }
     } catch { Remove-Variable -Name SscIdleShortcuts -Scope Global -ErrorAction Ignore }
 }
-Remove-Variable -Name SscName, SscSkip, SscShortcuts, SscLocal, SscDefined, SscBefore, SscItem, SscOldIdle, SscWsl -ErrorAction Ignore
+Remove-Variable -Name SscName, SscSkip, SscShortcuts, SscLocal, SscDefined, SscBefore, SscItem, SscOldIdle, SscWsl, SscTaken, SscSavedPreference -ErrorAction Ignore
 
 # The overview and a tip only in an interactive PowerShell: not for a command
 # or script, and not when its input or output is a pipe or file.
