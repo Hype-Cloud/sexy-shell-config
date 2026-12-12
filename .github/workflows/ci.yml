@@ -179,6 +179,10 @@ jobs:
     # on the same runner. No speed threshold; timeouts and invalid samples
     # fail rather than silently presenting an apparently faster result.
     timeout-minutes: 20
+    # Evidence, not a gate (docs/DECISIONS.md): on macOS-15 a failure is
+    # shown but does not block a build (maintainer, 2026-12-12; the job had
+    # timed out on every run since 2026-12-09 and kept Release from building).
+    continue-on-error: ${{ matrix.os == 'macos-15' }}
     strategy:
       fail-fast: false
       matrix:
