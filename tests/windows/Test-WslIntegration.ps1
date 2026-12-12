@@ -145,7 +145,8 @@ $fresh = Run-GetPs1 'Fresh install' @(
     @{ Expect = 'Use Nano as your default terminal editor\?'; Send = '' },
     @{ Expect = 'Install it with APT now\?'; Send = 'y'; Optional = $true },
     @{ Expect = 'Install the MesloLGS NF fonts'; Send = 'y' },
-    @{ Expect = 'Add a Windows Terminal profile'; Send = 'y' },
+    # Windows Terminal's own profile when it opens Zsh, else SSC's (#109).
+    @{ Expect = 'Add a Windows Terminal profile|Use the MesloLGS NF font in Windows Terminal''s own profile'; Send = 'y' },
     # Asked only when Windows Terminal's settings exist; declined (the default).
     @{ Expect = 'the default profile for new Windows Terminal windows'; Send = ''; Optional = $true }
 )
@@ -207,11 +208,24 @@ Check 'the font files are the ones in the SSC archive' {
     (Get-FileHash (Join-Path $fontFolder 'MesloLGS NF Regular.ttf')).Hash -eq
         (Get-FileHash (Join-Path $archived 'ssc-v0.0.0\fonts\meslo\MesloLGS NF Regular.ttf')).Hash
 }
+# Which profile SSC used (#109): Windows Terminal's own, with SSC's font
+# only, when SSC could identify it; else SSC's own. The runner decides
+# (whether WSL wrote a profile with a GUID for the registration).
+$entry = @((Get-Content -Raw $record | ConvertFrom-Json).profiles)[0]
+$native = "$($entry.kind)" -eq 'wsl-native'
+Write-Host "Terminal profile used: $(if ($native) { "Windows Terminal's own ($($entry.label))" } else { "SSC's own" })"
+if ($native) { $fragment = "$($entry.file)" }
+$profileLabel = if ($native) { "$($entry.label)" } else { "SSC - $Distribution" }
 Check 'the Terminal fragment is valid and complete' {
     $json = Get-Content -Raw $fragment | ConvertFrom-Json
     $item = @($json.profiles)[0]
-    $item.guid -match '^\{[0-9a-f-]{36}\}$' -and $item.name -eq "SSC - $Distribution" -and
-        $item.commandline -eq "wsl.exe --distribution $Distribution --cd ~ --exec /usr/bin/zsh -l" -and $item.font.face -eq 'MesloLGS NF'
+    if ($native) {
+        "$($item.updates)" -eq "$($entry.guid)" -and $item.font.face -eq 'MesloLGS NF' -and @($item.PSObject.Properties).Count -eq 2 -and
+            $fresh.Text -match ([regex]::Escape("Windows Terminal profile '$profileLabel' uses the MesloLGS NF font now")) -and $fresh.Text -notmatch "Windows Terminal profile added: 'SSC - "
+    } else {
+        $item.guid -match '^\{[0-9a-f-]{36}\}$' -and $item.name -eq "SSC - $Distribution" -and
+            $item.commandline -eq "wsl.exe --distribution $Distribution --cd ~ --exec /usr/bin/zsh -l" -and $item.font.face -eq 'MesloLGS NF'
+    }
 }
 Check 'the record lists four fonts and the fragment' {
     $saved = Get-Content -Raw $record | ConvertFrom-Json
@@ -231,7 +245,7 @@ Check 'declining the default profile left the Terminal default alone' {
 Check 'the earlier automatic continuation was cleared at start' {
     -not (Get-ItemProperty $runOnce -ErrorAction Ignore).SexyShellConfigResume
 }
-$guid = (Get-Content -Raw $fragment | ConvertFrom-Json).profiles[0].guid
+$guid = "$($entry.guid)"
 
 # 3. The same installation again.
 # Recommended (#115, Enter): no routine question here or in get.sh; the
@@ -246,7 +260,7 @@ Check 'Recommended reached get.sh: no menu or Nano question there' {
     $again.Text -match 'Recommended setup: installing or updating SSC\.' -and $again.Text -notmatch 'Your choice \[1/2/X|Use Nano as your default terminal editor\?'
 }
 Check 'the second run left the login shell as decided' { $again.Text -notmatch 'Zsh is now the login shell' }
-Check 'the fragment keeps its GUID' { (Get-Content -Raw $fragment | ConvertFrom-Json).profiles[0].guid -eq $guid }
+Check 'the profile keeps its GUID' { (Test-Path $fragment) -and "$(@((Get-Content -Raw $record | ConvertFrom-Json).profiles)[0].guid)" -eq $guid }
 Check 'the record still lists four fonts and one fragment' {
     $saved = Get-Content -Raw $record | ConvertFrom-Json
     @($saved.fonts).Count -eq 4 -and @($saved.profiles).Count -eq 1
@@ -293,7 +307,7 @@ Check 'native default-shell zsh asked once and made SSC''s profile the Terminal 
 $shown = Linux 'sh ~/.ssc-default-shell.sh show'
 Write-Host $shown.Text
 Check 'from WSL, default-shell show names SSC''s profile through native Windows' {
-    $shown.Code -eq 0 -and $shown.Text -match ([regex]::Escape("New Windows Terminal tabs open 'SSC - $Distribution'"))
+    $shown.Code -eq 0 -and $shown.Text -match ([regex]::Escape("New Windows Terminal tabs open '$profileLabel'"))
 }
 $back = Linux 'sh ~/.ssc-default-shell.sh restore'
 Write-Host $back.Text
