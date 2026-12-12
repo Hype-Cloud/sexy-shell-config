@@ -205,7 +205,7 @@ see "Disposable named WSL instances" below.
   Windows run with PowerShell 7 and without `-WithTools`, one
   `Optional: jq, ripgrep, fd, bat and lazygit ...` line.
 
-### New since the 2026-12-12 round (beta.4 candidate)
+### New since the 2026-12-12 round (v1.2.0-beta.5)
 
 None physically verified yet. Record `BUILD.txt` first. Use a disposable
 instance where a step installs or restores.

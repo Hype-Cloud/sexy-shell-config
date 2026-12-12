@@ -26,15 +26,31 @@ stale tests and 1 help-row issue, fixed in 36f56cb (CI pending). Nothing
 here is physically verified.
 
 Open, needs the maintainer: zoxide init caching would write a cache at
-startup (the profile changes nothing outside the session today), so it is
-not done (#72). #111 gate needs physical review and sign-off.
+startup; the maintainer decides after their own speed test (#72). #111
+gate needs physical review and sign-off.
+
+**Candidate: v1.2.0-beta.5**, source `16b04504116e6bdd200cd2c2c584ad5e89392fa7`
+(product identical to 1032922: Windows integration run 49021510866, all 7
+jobs pass), [Release run 49027832298](https://github.com/Hype-Cloud/sexy-shell-config/actions/runs/49027832298),
+artifact `ssc-internal-v1.2.0-beta.5` (id 16640800950); BUILD.txt and all
+six SHA256SUMS entries verified after download. beta.4 is reserved for
+1032922 but was never built: the Release checks' macOS startup measurement
+hung (since 2026-12-09, which also explains earlier unbuilt betas). That
+job is now continue-on-error and step-bounded (maintainer approval
+2026-12-12); faulthandler located the hang in `stop()` (fixed after the
+candidate). Not physically verified.
+
+After the candidate (not in beta.5): #90/#108 WSL platform UX (retry after
+a yes, early status line in the continuation file, restart warning,
+execution-policy check before scheduling the -File continuation).
 
 Next, in order:
-1. CI and a Windows integration dispatch on the newest head; fix failures.
-2. When all hosted jobs pass on one source: reserve beta.4, run Release
-   with `internal_version`, verify BUILD.txt and SHA256SUMS, update
-   TEST_CANDIDATE.md (focused checklist) and #72.
-3. Physical retest: the checklist in TEST_CANDIDATE.md.
+1. CI on the newest head; fix failures.
+2. #90: under the default Restricted policy the -File continuation cannot
+   run; now detected and not scheduled. A policy-respecting automatic
+   continuation needs a maintainer decision if -File is not enough.
+3. #109 effective Terminal labels (ask for `ssc default-shell show`
+   output), WSL2 visual identity; #72 further PowerShell startup.
 
 ## Resumed Claude session checkpoint (after abfca5f, 2026-12-09)
 
