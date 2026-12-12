@@ -44,13 +44,25 @@ After the candidate (not in beta.5): #90/#108 WSL platform UX (retry after
 a yes, early status line in the continuation file, restart warning,
 execution-policy check before scheduling the -File continuation).
 
+After the candidate, second batch (fc606af..c006b31, not in beta.5, not
+physically verified):
+
+| Commit | Change |
+| --- | --- |
+| fc606af | #108: keep-current default profile is the next number and Enter (no K); one blank line before every menu heading; summary with a blank line between environments and plain `Login shell: Bash -> Zsh` (exact path for other shells); closing `Open Windows Terminal to get started` with the actual default; Recommended prints no Nano explanation; get.sh/install.py run by get.ps1 (SSC_RESULT) leave the next step and restore text to the Windows summary. |
+| 647d020 | #72 CI: `stop()` keeps reading the pty until the killed shell exits (macOS waits for unread terminal output on exit; the job now failed with "did not end after SIGKILL" instead of hanging). |
+| 8e5d8b2 | #109/#93: Windows Terminal's own WSL profile (WSL-written fragment GUID for the registration, else the generator v5 GUID) gets only SSC's font through an `updates` fragment (`native-<ssc guid>.json`, record kind `wsl-native`) when it is usable and the login shell is Zsh; otherwise `SSC - NAME`, with the reason. Unchanged earlier SSC duplicate removed with its stub; SSC-set default migrates; user default keeps it. Restore removes only the font fragment. default-shell, labels and profile.ps1 lookup follow. DECISIONS row. |
+| c006b31 | Windows integration accepts either profile path (the runner decides). |
+
 Next, in order:
-1. CI on the newest head; fix failures.
+1. CI and Windows integration on c006b31; fix failures. Then the next
+   internal prebuild (v1.2.0-beta.6; beta.4 and beta.5 are consumed).
 2. #90: under the default Restricted policy the -File continuation cannot
    run; now detected and not scheduled. A policy-respecting automatic
    continuation needs a maintainer decision if -File is not enough.
-3. #109 effective Terminal labels (ask for `ssc default-shell show`
-   output), WSL2 visual identity; #72 further PowerShell startup.
+3. #109 retest needed physically: one entry per distribution, native
+   name/icon, font applied by the `updates` fragment, restore keeps the
+   native profile. WSL2 visual identity; #72 further PowerShell startup.
 
 ## Resumed Claude session checkpoint (after abfca5f, 2026-12-09)
 
