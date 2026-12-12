@@ -1837,15 +1837,20 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         $files = @(Get-TerminalSettingsFiles)
         if ($files.Count -ne 1) { return $null }
         try { $text = (Read-ProfileText $files[0]).Text } catch { return $null }
+        # Profile objects, with one level of nesting such as a font, and
+        # GUIDs, which have braces too, inside them.
         $found = @()
-        foreach ($object in [regex]::Matches($text, '\{[^{}]*"source"\s*:\s*"Windows\.Terminal\.PowershellCore"[^{}]*\}')) {
-            try { $item = ConvertFrom-Json -InputObject $object.Value } catch { continue }
-            if (-not $item.PSObject.Properties['guid'] -or ($item.PSObject.Properties['hidden'] -and $item.hidden -eq $true)) { continue }
-            $found += $item
+        $pattern = '\{(?:[^{}]|\{[^{}]*\})*"source"\s*:\s*"Windows\.Terminal\.PowershellCore"(?:[^{}]|\{[^{}]*\})*\}'
+        foreach ($object in [regex]::Matches($text, $pattern)) {
+            $guids = @([regex]::Matches($object.Value, '"guid"\s*:\s*"(\{[0-9A-Fa-f-]{36}\})"'))
+            if ($guids.Count -ne 1) { continue }
+            $entry = Get-TerminalProfileOverride $guids[0].Groups[1].Value
+            if (-not $entry -or $entry.Ambiguous -or $entry.Hidden) { continue }
+            $found += @{ Guid = $guids[0].Groups[1].Value; Name = $entry.Name }
         }
         if ($found.Count -ne 1) { return $null }
-        $name = if ($found[0].PSObject.Properties['name'] -and "$($found[0].name)".Trim()) { "$($found[0].name)" } else { 'PowerShell' }
-        return @{ Name = '#pwsh'; Label = "$name (Windows Terminal's own, without SSC)"; Guid = "$($found[0].guid)" }
+        $name = if ("$($found[0].Name)".Trim()) { "$($found[0].Name)" } else { 'PowerShell' }
+        return @{ Name = '#pwsh'; Label = "$name (Windows Terminal's own, without SSC)"; Guid = $found[0].Guid }
     }
     function Read-TerminalDefaultChoice([string[]]$Names, [hashtable]$Labels = @{}, [string]$Current) {
         $display = { param($Name) if ($Labels.ContainsKey($Name)) { $Labels[$Name] } else { Get-TerminalProfileName $Name } }
@@ -3945,11 +3950,12 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                     # PowerShell, last before keeping the current one (#108).
                     if ($zshProfiles.Count) {
                         $choices = @($zshProfiles)
-                        $powershell = Get-TerminalPowerShellChoice $record $added
-                        if ($powershell) {
-                            $choices += $powershell.Name
-                            $profileLabels[$powershell.Name] = $powershell.Label
-                            $profileGuids[$powershell.Name] = $powershell.Guid
+                        # Not $powershell: that is the -PowerShell switch.
+                        $pwshChoice = Get-TerminalPowerShellChoice $record $added
+                        if ($pwshChoice) {
+                            $choices += $pwshChoice.Name
+                            $profileLabels[$pwshChoice.Name] = $pwshChoice.Label
+                            $profileGuids[$pwshChoice.Name] = $pwshChoice.Guid
                         }
                         $default = Read-TerminalDefaultChoice $choices $profileLabels (Get-TerminalCurrentDefault)
                         if ($default) {
