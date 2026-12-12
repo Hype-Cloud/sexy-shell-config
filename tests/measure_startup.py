@@ -118,11 +118,18 @@ def stop(pid, fd):
             kill()
         except (ProcessLookupError, PermissionError):
             pass
+    # Keep reading the terminal while waiting: on macOS a process that exits
+    # waits for its unread terminal output to drain, so it does not end
+    # while nothing reads it, not even after SIGKILL (#72).
     deadline = time.perf_counter() + 10
     while os.waitpid(pid, os.WNOHANG) == (0, 0):
         if time.perf_counter() > deadline:
             raise RuntimeError(f"shell {pid} did not end after SIGKILL")
-        time.sleep(0.01)
+        try:
+            if select.select([fd], [], [], 0.01)[0]:
+                os.read(fd, 65536)
+        except OSError:
+            time.sleep(0.01)
     os.close(fd)
 
 
