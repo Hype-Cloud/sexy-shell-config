@@ -39,7 +39,7 @@ function Add-ProfilePhaseTiming([string]$Text) {
             elseif ($code -match 'Import-Module PSFzf') { 'PSFzf integration' }
             elseif ($code -match 'Terminal-Icons|global:SscEza') { 'file listing integration' }
             elseif ($code -match 'SscLocal|profile[.]local[.]ps1') { 'local override handling' }
-            elseif ($code -match '^foreach.*Ssc(Name|Owned)' -or $code -match 'SscTaken|SscSavedPreference') { 'shortcut registration' }
+            elseif ($code -match '^foreach.*Ssc(Name|Owned)') { 'shortcut registration' }
             elseif ($code -match '^if.*Get-Module -Name PSReadLine') { 'PSReadLine configuration' }
             elseif ($code -match 'Show-SscStartup') { 'startup display gate' }
             else {
