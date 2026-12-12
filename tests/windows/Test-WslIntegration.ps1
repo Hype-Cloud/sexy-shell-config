@@ -355,12 +355,20 @@ Check 'the Linux restore did not offer Windows fonts or a profile' {
     $linuxRestore.Text -match 'is restored, so no Windows fonts' -and $linuxRestore.Text -notmatch 'Add a Windows Terminal profile'
 }
 Check 'SSC state is gone after the restore' { (Linux 'test -e ~/.local/share/ssc/state.json').Code -ne 0 }
+Check 'no first-run marker reached the screen (#108)' { $linuxRestore.Text -notmatch '(?m)^\s*\|?\s*(restored|changed)=' }
 Check 'the account has its login shell from before SSC again' {
     $linuxRestore.Text -match 'login shell from before SSC again' -and (Linux "getent passwd $user | cut -d: -f7").Text.Trim() -eq '/bin/bash'
 }
 Check 'SSC files are gone from the home folder' { (Linux 'test ! -e ~/.p10k.zsh').Code -eq 0 }
 Check 'the backups are kept' { (Linux 'ls ~/"SSC Backups"').Code -eq 0 }
-Check 'the Windows parts are untouched by the Linux restore' { (Test-Path $fragment) -and (Test-Path $record) }
+# #107: restoring a distribution also removes its own SSC Terminal profile;
+# the fonts and the record stay for the Windows restore below.
+Check 'the Linux restore removed this distribution''s SSC Terminal profile and said so' {
+    -not (Test-Path $fragment) -and $linuxRestore.Text -match "SSC's Windows Terminal profile for $Distribution is removed"
+}
+Check 'the Linux restore kept the fonts and the record for the Windows restore' {
+    (Test-Path $record) -and (Get-ChildItem $fontFolder -Filter 'MesloLGS NF*' -ErrorAction Ignore)
+}
 
 # 5. Restore the Windows parts.
 Run-GetPs1 'Restore in Windows' @() -Restore | Out-Null
