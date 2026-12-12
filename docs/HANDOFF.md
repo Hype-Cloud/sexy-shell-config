@@ -53,10 +53,13 @@ physically verified):
 | 647d020 | #72 CI: `stop()` keeps reading the pty until the killed shell exits (macOS waits for unread terminal output on exit; the job now failed with "did not end after SIGKILL" instead of hanging). |
 | 8e5d8b2 | #109/#93: Windows Terminal's own WSL profile (WSL-written fragment GUID for the registration, else the generator v5 GUID) gets only SSC's font through an `updates` fragment (`native-<ssc guid>.json`, record kind `wsl-native`) when it is usable and the login shell is Zsh; otherwise `SSC - NAME`, with the reason. Unchanged earlier SSC duplicate removed with its stub; SSC-set default migrates; user default keeps it. Restore removes only the font fragment. default-shell, labels and profile.ps1 lookup follow. DECISIONS row. |
 | c006b31 | Windows integration accepts either profile path (the runner decides). |
+| 0be98b2 | Profile Pester: -ForEach key shadowed by a local variable (case-insensitive) in the new test. |
+| 8f223de | **P0 #107/#94**: restore wrote the recorded earlier default back unchecked. Most likely cause of "CMD under the Ubuntu name": that GUID is a settings.json entry left from a WSL distribution that is no longer registered (removed or reinstalled); without a command line Terminal opens CMD under the entry's name. `Resolve-TerminalProfile` checks it first; invalid -> keep current, say why by name, numbered valid replacement (Enter keeps, record stays). Not physically confirmed: ask for the settings.json entry of the restored GUID (keys only) on retest. |
 
 Next, in order:
-1. CI and Windows integration on c006b31; fix failures. Then the next
-   internal prebuild (v1.2.0-beta.6; beta.4 and beta.5 are consumed).
+1. **v1.2.0-beta.6** reserved for 8f223de (CI 49034620817 and Windows
+   integration 49034633841 all green, macOS startup-time included);
+   Release run 49036279594. Next internal version: beta.7.
 2. #90: under the default Restricted policy the -File continuation cannot
    run; now detected and not scheduled. A policy-respecting automatic
    continuation needs a maintainer decision if -File is not enough.
