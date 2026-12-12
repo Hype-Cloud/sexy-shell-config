@@ -255,6 +255,11 @@ where its name is free; starting PowerShell downloads nothing.
   color and without). `ssc tips` there lists a few commands that need an
   administrator PowerShell (`sfc`, `DISM`); SSC never runs them or elevates
   by itself.
+- **Terminal (Admin)** in the Win+X menu opens Windows Terminal's default
+  profile as administrator: Zsh, when an SSC Zsh profile is the default.
+  Windows Terminal cannot give elevated windows a default of their own yet
+  (microsoft/terminal#13284), and SSC does not change the Win+X menu. Use
+  `admin` in PowerShell 7 for an elevated PowerShell 7.
 
 #### Switching between Zsh and PowerShell 7 (macOS, Linux)
 
@@ -323,6 +328,9 @@ change WSL's default distro or the `ssc shell zsh` preference.
 | `ssc shell zsh` | Without a name: the distribution chosen with `--default`, else WSL's default distribution when SSC's Zsh is set up there, else a choice among those that have it (in a script it stops and names them). A named or chosen distribution that does not work is reported, never replaced by another. |
 | `ssc shell zsh --list` | The registered distributions, which one is WSL's default and which one `ssc shell zsh` opens, and where SSC's Zsh is set up (checking can start a stopped distribution). |
 | `ssc shell zsh --default [distribution]` / `--reset-default` | Shows or chooses the distribution `ssc shell zsh` opens, or goes back to WSL's default. Only SSC's own choice changes: WSL's default, Windows Terminal and login shells stay. |
+| `zsh`, `ssc zsh` | The same as `ssc shell zsh`, without a name. When no distribution was chosen with `--default`, an SSC Zsh profile that new Windows Terminal tabs open comes before WSL's default. |
+| `debian`, `ubuntu`, `NAME` / `ssc debian`, `ssc NAME` | The same as `ssc shell zsh NAME`, for each WSL2 distribution registered under that name. The bare name is defined only where no command, alias or function has it already (`ps` stays PowerShell's); `ssc NAME` always works. |
+| `pwsh` / `ssc pwsh` in SSC's Zsh in WSL | Back to the PowerShell this Zsh was opened from (`exit` does the same); otherwise PowerShell 7 on Windows (`pwsh.exe`) in this tab. `ssc NAME` there opens another distribution's Zsh. |
 
 Each command downloads that release's `get.ps1` from GitHub over HTTPS (the
 file the install command runs) and runs it only if it matches the release's

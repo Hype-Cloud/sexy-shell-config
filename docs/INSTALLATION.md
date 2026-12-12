@@ -241,7 +241,10 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
 - Options: `-DryRun` changes nothing, `-PowerShell` and `-Distribution NAME`
   choose without asking (both together: both), `-WithTools` adds jq, ripgrep, fd, bat and
   lazygit, and `-Restore` removes SSC's Windows changes (WinGet packages stay,
-  with conservative notes and no uninstall commands). `-Restore -PowerShell` removes only the
+  with conservative notes and no uninstall commands). `-Restore -Distribution NAME` removes only SSC's Windows Terminal profile
+  for that distribution (Linux is restored inside it with `ssc restore`,
+  which does this for you); a profile that new tabs open stays until you
+  choose another default. `-Restore -PowerShell` removes only the
   PowerShell 7 part (its profile block and files and its Terminal profile)
   and keeps what Zsh in WSL uses: its Terminal profiles, the default
   profile, the fonts and a pending continuation. `-DefaultShell

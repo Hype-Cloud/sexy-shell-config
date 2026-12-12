@@ -499,7 +499,7 @@ $global:SscShortcutText = [ordered]@{
     gp = 'Push commits to your Git remote (git push)'
     myip = 'Show your local and public IPv4 address (asks api.ipify.org)'
     admin = 'Open PowerShell 7 as administrator in a new window; exit closes it'
-    zsh = 'SSC''s Zsh in WSL in this tab (as ssc shell zsh); exit comes back'
+    zsh = 'SSC''s Zsh in WSL in this tab; exit or pwsh there comes back'
     'sexy-shell-config' = 'SSC''s commands under their full name, where ssc is taken'
 }
 
@@ -586,7 +586,9 @@ function global:Get-SscCommandRows {
 function global:Get-SscShortcutRows {
     # SSC's shortcuts in this PowerShell: [name, description]. Names your own
     # commands have are not SSC's here, and neither are skipped ones.
-    foreach ($name in @('ll', 'la', 'l', 'docs', 'o', 'ec', 'gp', 'myip', 'admin', 'zsh') + @($SscWslShortcutNames)) {
+    # zsh only where WSL has a distribution (help is asked for: no startup cost).
+    $zsh = if ($IsWindows -and -not @(Get-SscWslDistributions).Count) { @() } else { @('zsh') }
+    foreach ($name in @('ll', 'la', 'l', 'docs', 'o', 'ec', 'gp', 'myip', 'admin') + $zsh + @($SscWslShortcutNames)) {
         if (Test-SscOwned $name) {
             $text = $SscShortcutText[$name]
             if ($name -in 'll', 'la', 'l') { $text += $(if ($SscEza) { ' (eza)' } else { ' (Get-ChildItem)' }) }

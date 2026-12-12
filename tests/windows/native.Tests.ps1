@@ -66,16 +66,22 @@ Describe 'The list of environments' {
             @($result) | Should -Be @($Expected | ForEach-Object { [int]$_ })
         }
     }
+    # The WSL menu (#93) reads its answer with ConvertFrom-SscSelection.
+    BeforeAll {
+        function New-MenuChoices([int]$Count) {
+            for ($i = 1; $i -le $Count; $i++) { [pscustomobject]@{ Name = "d$i"; Default = $false; Note = ''; Action = 'check' } }
+        }
+    }
     It 'asks again after an invalid answer and runs nothing typed' {
         Mock Write-Host { }
         Mock Reset-TerminalInputMode { }
         $script:answers = [Collections.Queue]::new(@('$(Set-Variable pwned 1 -Scope Global)', '9', '3,1'))
         Mock Read-Host { $script:answers.Dequeue() }
-        # Collected as get.ps1 collects them: a flat list of numbers.
-        $numbers = @(Read-SscSelection @('PowerShell 7 (Windows)', 'Zsh (Ubuntu WSL2)', 'Zsh (Debian WSL2)'))
-        $numbers.Count | Should -Be 2
-        $numbers[0] | Should -Be 1
-        $numbers[1] | Should -Be 3
+        # Collected as get.ps1 collects them: a flat list of indexes.
+        $indexes = @(Read-SscWslSelection @(New-MenuChoices 3))
+        $indexes.Count | Should -Be 2
+        $indexes[0] | Should -Be 0
+        $indexes[1] | Should -Be 2
         Should -Invoke Read-Host -Times 3 -Exactly
         Should -Invoke Write-Host -Times 2 -Exactly -ParameterFilter { "$Object" -match 'Enter numbers from the list' }
         Get-Variable pwned -Scope Global -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
@@ -84,29 +90,29 @@ Describe 'The list of environments' {
         Mock Write-Host { }
         Mock Reset-TerminalInputMode { }
         Mock Read-Host { $null }
-        @(Read-SscSelection @('a', 'b')).Count | Should -Be 0
+        @(Read-SscWslSelection @(New-MenuChoices 2)).Count | Should -Be 0
     }
     It 'cancels with X' {
         Mock Write-Host { }
         Mock Reset-TerminalInputMode { }
         Mock Read-Host { 'x' }
-        @(Read-SscSelection @('a', 'b')).Count | Should -Be 0
+        @(Read-SscWslSelection @(New-MenuChoices 2)).Count | Should -Be 0
     }
-    It 'selects one entry as a list of one number' {
+    It 'selects one entry as a list of one index' {
         Mock Write-Host { }
         Mock Reset-TerminalInputMode { }
         Mock Read-Host { '2' }
-        $numbers = @(Read-SscSelection @('a', 'b'))
-        $numbers.Count | Should -Be 1
-        $numbers[0] | Should -Be 2
+        $indexes = @(Read-SscWslSelection @(New-MenuChoices 2))
+        $indexes.Count | Should -Be 1
+        $indexes[0] | Should -Be 1
     }
     It 'explains the rule for ten or more entries' {
         Mock Write-Host { }
         Mock Reset-TerminalInputMode { }
         Mock Read-Host { '12' }
-        $numbers = @(Read-SscSelection @(1..12 | ForEach-Object { "entry $_" }))
-        $numbers.Count | Should -Be 1
-        $numbers[0] | Should -Be 12
+        $indexes = @(Read-SscWslSelection @(New-MenuChoices 12))
+        $indexes.Count | Should -Be 1
+        $indexes[0] | Should -Be 11
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '12 means entry 12' }
     }
 }
@@ -752,9 +758,11 @@ Describe 'WSL distributions in the list (simulated WSL and registry)' {
         Add-Registration 'rootonly' @{ DefaultUid = 0; Flavor = 'ubuntu' }
         Add-Registration 'oldone' @{ DefaultUid = 1000 }
         $choices = @(Get-WslChoices 'wsl.exe' '')
-        @($choices | ForEach-Object Name) | Should -Be @('Ubuntu', 'mydev', 'Debian')
-        @($choices | ForEach-Object Action) | Should -Be @('check', 'check', 'open')
-        @($choices | ForEach-Object Note) | Should -Be @('', 'system checked when chosen', 'not set up yet')
+        # Then a fresh instance of each catalog distribution, under a name of
+        # its own where one is installed already (#93).
+        @($choices | ForEach-Object Name) | Should -Be @('Ubuntu', 'mydev', 'Debian', 'Ubuntu-2', 'Debian-2')
+        @($choices | ForEach-Object Action) | Should -Be @('check', 'check', 'open', 'install', 'install')
+        @($choices | ForEach-Object Note) | Should -Be @('', 'system checked when chosen', 'not set up yet', '', '')
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'Fedora: fedora is not supported' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'rootonly: its default user is root' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'oldone: WSL1' }

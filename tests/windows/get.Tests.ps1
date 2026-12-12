@@ -523,9 +523,9 @@ Describe 'Removing a distribution that SSC installed (#107, simulated WSL)' {
         # A name that WSL has already is refused before wsl --install (#93):
         # never reused as a fresh installation, and never noted as SSC's.
         [void](Add-Registration 'Ubuntu')
-        Mock Invoke-NativeConsole { 0 }
+        $script:native.Clear()
         Install-NewDistro 'wsl.exe' 'ubuntu' | Should -BeFalse
-        Should -Invoke Invoke-NativeConsole -Times 0 -Exactly
+        $script:native.Count | Should -Be 0
         @(Read-SscCreated).name | Should -Be @('Debian')
         Get-SscCreatedMatch 'Ubuntu' | Should -BeNullOrEmpty
     }

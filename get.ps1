@@ -2304,6 +2304,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         }
         $example = if ($Choices.Count -gt 1) { "one or more numbers (for example 1,$($Choices.Count))" } else { '1' }
         Say "Enter $example$(if ($existing.Count) { ', A' }) or X." DarkGray
+        if ($Choices.Count -ge 10) { Say 'Separate numbers with commas or spaces: 12 means entry 12.' DarkGray }
         return $existing
     }
     function Read-SscWslSelection([object[]]$Choices) {
