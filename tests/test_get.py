@@ -527,15 +527,16 @@ class GetScriptTests(GetScriptBase):
         self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
         env = dict(self.env, PATH=f"{self.bin}:{os.environ['PATH']}", HOMEBREW_PREFIX=str(self.root / "no-brew"))
 
-        def restore(answer):
-            return subprocess.run(["zsh", "-ic", "ssc-restore"], input=answer, text=True, env=env,
+        def restore(answer, command="ssc-restore"):
+            return subprocess.run(["zsh", "-ic", command], input=answer, text=True, env=env,
                                   capture_output=True, timeout=120)
 
         result = restore("n\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("Canceled.", result.stdout)
         self.assertNotEqual((self.home / ".zshrc").read_text(), "# original\n")
-        result = restore("y\n")
+        # --offline (#107): restore here is local anyway, so it is accepted.
+        result = restore("y\n", "ssc restore --offline")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.home / ".zshrc").read_text(), "# original\n")
         self.assertFalse((data / "state.json").exists())

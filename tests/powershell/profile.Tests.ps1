@@ -720,6 +720,48 @@ $SscTestResult.NewerCalls = $global:SscCalls
         $run.Result.NewerCalls | Should -Be @('get ')
     }
 
+    It 'ssc restore reads --all and --offline strictly; --offline never downloads (#107)' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        Set-Content -LiteralPath (Join-Path $setup.Data 'version') 'v1.2.0'
+        $run = Invoke-Profile $setup -After @'
+$global:SscCalls = @()
+function global:Get-SscWindowsInstaller([string]$Version) { $global:SscCalls += "download $Version"; @{ Version = $Version; Text = 'param([switch]$Restore, [switch]$PowerShell) $global:SscCalls += "run $Restore $PowerShell"' } }
+function global:Read-Host { $global:SscCalls += 'asked'; 'y' }
+$ErrorActionPreference = 'Continue'
+# No local copy: --offline refuses, without a download and before running anything.
+$Error.Clear()
+$null = ssc restore --offline 2>$null
+$SscTestResult.Offline = @($Error | ForEach-Object { "$_" }) -join ' '
+$SscTestResult.OfflineCode = $LASTEXITCODE
+$SscTestResult.OfflineCalls = $global:SscCalls
+# A typo is refused before any question.
+$global:SscCalls = @()
+$Error.Clear()
+$null = ssc restore --ofline 2>$null
+$SscTestResult.Typo = @($Error | ForEach-Object { "$_" }) -join ' '
+$SscTestResult.TypoCode = $LASTEXITCODE
+$SscTestResult.TypoCalls = $global:SscCalls
+# Help is read-only.
+$SscTestResult.Help = @(ssc restore help) -join "`n"
+$SscTestResult.HelpCalls = $global:SscCalls
+# Without --offline the same release may be downloaded; --all is the full restore.
+$null = ssc restore 3>$null
+$null = ssc restore --all 3>$null
+$SscTestResult.Calls = $global:SscCalls
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Offline | Should -Match 'SSC restore --offline: .*Nothing was downloaded and nothing was changed'
+        $run.Result.OfflineCode | Should -Be 1
+        $run.Result.OfflineCalls | Should -Be @('asked')
+        $run.Result.Typo | Should -Match 'Usage: ssc restore \[--all\] \[--offline\] \(--ofline is not an option'
+        $run.Result.TypoCode | Should -Be 2
+        @($run.Result.TypoCalls).Count | Should -Be 0
+        $run.Result.Help | Should -Match 'ssc restore --all'
+        $run.Result.Help | Should -Match 'RECOVERY\.txt'
+        @($run.Result.HelpCalls).Count | Should -Be 0
+        $run.Result.Calls | Should -Be @('asked', 'download v1.2.0', 'run True True', 'asked', 'download v1.2.0', 'run True False')
+    }
+
     It 'default-shell refuses a missing local copy without a network fallback' {
         $setup = New-TestSetup
         $run = Invoke-Profile $setup -After @'

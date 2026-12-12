@@ -1115,6 +1115,9 @@ _ssc_default_shell() {
 #   ~/.local/share/ssc/installer/install.sh restore
 _ssc_restore() {
   local -a options=(restore --yes)
+  # --offline (#107): restore here uses only the installer copy SSC keeps,
+  # never a download, so it is accepted and changes nothing.
+  argv=(${argv:#--offline})
   local installer
   _ssc_installer; installer=$REPLY
   if [[ ! -r $installer/install.sh ]]; then

@@ -622,7 +622,7 @@ function global:Get-SscCommandRows {
         $rows += , @('ssc update', 'Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose', '')
         $rows += , @('ssc update --current|--all', 'Update only this PowerShell, or all without asking', '')
         $rows += , @('ssc update --wsl NAME', 'Update only SSC''s Zsh in that distribution', '')
-        $rows += , @('ssc restore', 'Remove SSC''s PowerShell 7 setup; WSL and Zsh stay', '')
+        $rows += , @('ssc restore [--all] [--offline]', 'Remove SSC''s PowerShell 7 setup (--all: everything on Windows); WSL stays', '')
     }
     if ($unix -or $IsWindows) {
         $rows += , @('ssc update check', 'Ask GitHub now whether a newer SSC release is out', '')
@@ -1215,10 +1215,11 @@ function global:Get-SscLocalInstaller([string]$Version) {
     @{ Problem = $problem }
 }
 
-function global:Invoke-SscWindowsInstaller([string]$Version, [hashtable]$Options) {
+function global:Invoke-SscWindowsInstaller([string]$Version, [hashtable]$Options, [switch]$Offline) {
     # Runs the installed release's get.ps1 with OPTIONS in this PowerShell,
     # as irm | iex does: SSC's local copy, else the same release from GitHub.
     # Never another release (#107): without a known version, nothing runs.
+    # OFFLINE (ssc restore --offline): only the local copy, never a download.
     if (-not $Version) {
         Write-Error "SSC: SSC cannot tell which release is installed ($(Join-Path $SscData 'version') is missing). Run get.ps1 as INSTALLATION.md (Windows) describes."
         $global:LASTEXITCODE = 1
@@ -1229,6 +1230,11 @@ function global:Invoke-SscWindowsInstaller([string]$Version, [hashtable]$Options
         if ($Options.ContainsKey('DefaultShell')) {
             $global:LASTEXITCODE = 1
             Write-Error "SSC default-shell: $($installer.Problem) Repair the installed local recovery copy with the matching verified build. No installer was downloaded and no Terminal setting was changed."
+            return
+        }
+        if ($Offline) {
+            $global:LASTEXITCODE = 1
+            Write-Error "SSC restore --offline: $($installer.Problem) Nothing was downloaded and nothing was changed. Run ssc restore without --offline to download the same release, or run the get.ps1 of SSC $Version (the same build) with -Restore."
             return
         }
         Write-Warning "SSC: $($installer.Problem) Downloading the installer of SSC $Version from GitHub instead."
@@ -1996,12 +2002,44 @@ function global:Invoke-SscUpdate {
 
 function global:Invoke-SscRestore {
     # ssc restore: the installer's own restore, as in Zsh.
+    # --offline (#107): only SSC's verified local copy of its installer runs,
+    # never a download. Restore is local already outside Windows. Options
+    # are read strictly, so a typo never runs a restore of another scope.
+    $offline = $false; $all = $false; $rest = @()
+    foreach ($argument in $args) {
+        $text = "$argument"
+        if ($text -ceq '--offline') { $offline = $true }
+        elseif ($text -ceq '--all' -and $IsWindows) { $all = $true }
+        elseif ($text -in 'help', '--help') {
+            if ($IsWindows) {
+                'Usage: ssc restore [--all] [--offline]'
+                '  ssc restore            remove SSC''s PowerShell 7 setup on Windows; WSL, Zsh and the fonts stay'
+                '  ssc restore --all      remove everything SSC changed on Windows: also its Terminal profiles,'
+                '                         the default profile and the fonts; WSL distributions stay unless you choose'
+                '  --offline              use only SSC''s verified local copy of its installer, never a download'
+                'Without SSC: the command in %LOCALAPPDATA%\Sexy Shell Config\installer\RECOVERY.txt'
+            } else {
+                'Usage: ssc restore [--offline]'
+                '  Restore your shell configuration from before SSC, with the installer copy SSC keeps (no download).'
+            }
+            return
+        }
+        elseif ($IsWindows) {
+            Write-Error "Usage: ssc restore [--all] [--offline] ($text is not an option; nothing was changed)"
+            $global:LASTEXITCODE = 2
+            return
+        } else { $rest += $argument }
+    }
     if ($IsWindows) {
         # get.ps1 -Restore -PowerShell of the installed release: only what SSC
         # changed for PowerShell 7; WSL, Zsh, the fonts and your own settings stay.
-        $answer = Read-Host 'Remove SSC''s PowerShell 7 setup on Windows? WSL, Zsh and profile.local.ps1 stay. [y/N]'
+        # --all: get.ps1 -Restore, everything SSC changed on Windows.
+        $question = if ($all) { 'Remove everything SSC changed on Windows (PowerShell 7 setup, Terminal profiles, default profile, fonts)? WSL distributions stay unless you choose otherwise. [y/N]' }
+        else { 'Remove SSC''s PowerShell 7 setup on Windows? WSL, Zsh and profile.local.ps1 stay. [y/N]' }
+        $answer = Read-Host $question
         if ($answer -notin 'y', 'Y', 'yes', 'YES') { 'Canceled.'; return }
-        Invoke-SscWindowsInstaller (Get-SscInstalledVersion) @{ Restore = $true; PowerShell = $true }
+        $options = if ($all) { @{ Restore = $true } } else { @{ Restore = $true; PowerShell = $true } }
+        Invoke-SscWindowsInstaller (Get-SscInstalledVersion) $options -Offline:$offline
         return
     }
     $installer = Get-SscInstaller
@@ -2013,7 +2051,7 @@ function global:Invoke-SscRestore {
     if ($answer -notin 'y', 'Y', 'yes', 'YES') { 'Canceled.'; return }
     $options = @('restore', '--yes')
     if ($IsMacOS) { $options += '--macos-terminal' }
-    & /bin/bash (Join-Path $installer 'install.sh') @options @args
+    & /bin/bash (Join-Path $installer 'install.sh') @options @rest
 }
 
 function global:Invoke-SscTouchId {
