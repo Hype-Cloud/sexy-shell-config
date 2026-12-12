@@ -62,7 +62,19 @@ def start(shell, argv):
         os.chdir(Path.home())
         os.execv(shutil.which(shell) or shell, argv)
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+    # Never block on a write: macOS keeps about 1 KB of terminal input, and a
+    # blocked write while the shell waits to print its output (which nobody
+    # reads then) deadlocked the macOS measurement until the job's time limit.
+    fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) | os.O_NONBLOCK)
     return pid, fd
+
+
+def send(fd, data):
+    """Type DATA if the terminal takes it now; dropped when its input is full."""
+    try:
+        os.write(fd, data)
+    except BlockingIOError:
+        pass
 
 
 def wait_ready(fd, shell, began, then=None, marker=READY):
@@ -70,25 +82,27 @@ def wait_ready(fd, shell, began, then=None, marker=READY):
     With THEN, that text is typed first and timing starts after it."""
     output = bytearray()
     if then:
-        os.write(fd, then)
+        send(fd, then)
     last_typed = 0.0
     while time.perf_counter() - began < TIMEOUT:
         now = time.perf_counter()
         if now - last_typed >= 0.025:
-            os.write(fd, TYPED[shell].replace(READY.rsplit(b"_", 1)[1], marker.rsplit(b"_", 1)[1]))
+            send(fd, TYPED[shell].replace(READY.rsplit(b"_", 1)[1], marker.rsplit(b"_", 1)[1]))
             last_typed = now
         ready, _, _ = select.select([fd], [], [], 0.005)
         if not ready:
             continue
         try:
             chunk = os.read(fd, 65536)
+        except BlockingIOError:
+            continue
         except OSError:
             return None
         if not chunk:
             return None
         output.extend(chunk)
         if b"\x1b[6n" in chunk:
-            os.write(fd, b"\x1b[1;1R")
+            send(fd, b"\x1b[1;1R")
         if marker in output:
             return (time.perf_counter() - began) * 1000
     return None
