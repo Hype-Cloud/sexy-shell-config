@@ -525,7 +525,12 @@ ensure_python() {
     "$SSC_BREW" install python3 <&3 || fail 'Homebrew could not install Python. Read the messages above and run the SSC installer again.'
     [[ -n $had ]] || got_by_get+=(python-brew)
   else
-    ask 'The installer needs Python 3.9 or later. Install it with APT now? It uses sudo. [Y/n] '
+    if recommended; then
+      explain 'Recommended setup: installing Python 3 with APT for the installer (it uses sudo).'
+      answer=y
+    else
+      ask 'The installer needs Python 3.9 or later. Install it with APT now? It uses sudo. [Y/n] '
+    fi
     case "$answer" in
       ''|y|Y|yes|YES)
         local had=''
@@ -675,6 +680,11 @@ offer_powershell() {
     case $argument in --powershell | --no-powershell) return 0 ;; esac
   done
   [[ ! -e $data/powershell.json ]] && native_pwsh && interactive || return 0
+  if recommended; then
+    explain 'Recommended setup: PowerShell 7 in Linux is not set up (ssc update --powershell adds it).'
+    options+=(--no-powershell)
+    return 0
+  fi
   printf '\n'
   explain 'New in this release: PowerShell 7 is installed, and SSC can set it up too:'
   explain 'the same prompt, shortcuts and system overview. Zsh stays your shell.'
@@ -705,6 +715,11 @@ expand_powershell() {
   printf '%sPowerShell 7 was not set up.%s Your SSC update is complete and stays as it is.\n' "$S_WARN" "$S_RESET"
   printf 'To try again: %sssc update --powershell%s\n' "$S_CMD" "$S_RESET"
 }
+
+# get.ps1's Recommended setup (#115): its routine questions take their
+# default here too, each said in one line. Consent and safety questions
+# still ask. Custom, or get.sh run on its own, asks everything.
+recommended() { [[ ${SSC_SETUP_MODE:-} == recommended ]]; }
 
 ask() {  # ask PROMPT -> sets $answer; Ctrl+D cancels.
   printf '%s' "$1"
@@ -771,12 +786,18 @@ main() {
     offer_powershell
   else
     banner
-    printf '  1) Install or update\n'
-    printf '  2) Restore your original shell configuration\n'
-    printf '  X) Cancel\n\n'
-    ask 'Your choice [1/2/X] (Ctrl+C to cancel): '
+    if recommended; then
+      # get.ps1 was asked to set this environment up: no second menu.
+      explain 'Recommended setup: installing or updating SSC.'
+      answer=1
+    else
+      printf '  1) Install or update (default)\n'
+      printf '  2) Restore your original shell configuration\n'
+      printf '  X) Cancel\n\n'
+      ask 'Your choice [1/2/X, Enter for 1] (Ctrl+C to cancel): '
+    fi
     case "$answer" in
-      1) action=install ;;
+      ''|1) action=install ;;
       2) action=restore ;;
       *) printf 'Canceled.\n'; result canceled; exit 0 ;;
     esac
@@ -802,8 +823,13 @@ main() {
     explain 'Nano is a terminal text editor so simple even your grandma can quit it.'
     explain 'Yes uses Nano in your shell, Git and sudoedit.'
     explain 'No keeps your current editor preferences.'
-    explain "If you're unsure, press Enter."
-    ask 'Use Nano as your default terminal editor? [Y/n] (X or Ctrl+C to cancel) '
+    if recommended; then
+      explain 'Recommended setup: Nano is your default terminal editor.'
+      answer=y
+    else
+      explain "If you're unsure, press Enter."
+      ask 'Use Nano as your default terminal editor? [Y/n] (X or Ctrl+C to cancel) '
+    fi
     case "$answer" in
       ''|y|Y|yes|YES) options+=(--force-nano) ;;
       n|N|no|NO) options+=(--no-force-nano) ;;
@@ -841,7 +867,10 @@ main() {
     for argument in ${passed[@]+"${passed[@]}"}; do
       case $argument in --powershell | --no-powershell) chosen=yes ;; esac
     done
-    if [[ -z $chosen && ! -e $data/powershell.json ]] && native_pwsh; then
+    if [[ -z $chosen && ! -e $data/powershell.json ]] && native_pwsh && recommended; then
+      explain 'Recommended setup: PowerShell 7 in Linux is not set up (ssc update --powershell adds it).'
+      options+=(--no-powershell)
+    elif [[ -z $chosen && ! -e $data/powershell.json ]] && native_pwsh; then
       printf '\n'
       explain 'PowerShell 7 is installed. SSC can set it up too: the same prompt,'
       explain 'shortcuts and system overview. Zsh stays your shell.'

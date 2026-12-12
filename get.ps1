@@ -102,15 +102,54 @@ param(
 
     # Adapted from Microsoft's Read-YesNo: no -NonInteractive mode, because
     # every change to Windows needs an answer from the person at the keyboard.
+    # Enter takes the default (the capital letter); the end of input is no
+    # answer, so it is No (#115), never the default.
     function Read-YesNo([string]$Prompt, [bool]$Default) {
         $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
         Reset-TerminalInputMode
         while ($true) {
-            $answer = "$(Read-Host "$Prompt $hint")".Trim()
+            $raw = Read-Host "$Prompt $hint"
+            if ($null -eq $raw) { Say '  No answer (end of input): No.' DarkGray; return $false }
+            $answer = "$raw".Trim()
             if (-not $answer) { return $Default }
             if ($answer -match '^(y|yes)$') { return $true }
             if ($answer -match '^(n|no)$') { return $false }
             Say '  Please answer y or n.' Yellow
+        }
+    }
+
+    # Recommended or Custom setup (#115). Recommended answers SSC's routine
+    # questions with their default and says so in one line (APPLIED);
+    # Custom, or no mode chosen, asks. Only for questions classified as
+    # routine in docs/INSTALLATION.md: consent, scope and safety questions
+    # always use Read-YesNo.
+    function Test-SscRecommended { return "$(Get-Variable -Name setupMode -ValueOnly -ErrorAction SilentlyContinue)" -eq 'recommended' }
+    function Read-SscRoutine([string]$Prompt, [bool]$Default, [string]$Applied) {
+        if (Test-SscRecommended) {
+            if ($Applied) { Say "  $Applied" DarkGray }
+            return $Default
+        }
+        return Read-YesNo $Prompt $Default
+    }
+    # Returns recommended or custom; '' to cancel (X, or the end of input).
+    function Read-SscSetupMode {
+        Say ''
+        Say 'How would you like to configure SSC?'
+        Say '  1) Recommended setup (default)'
+        Say '     Apply recommended settings. Only ask when your input is needed.' DarkGray
+        Say '  2) Custom setup'
+        Say '     Review individual settings and optional configuration.' DarkGray
+        Say '  X) Cancel'
+        while ($true) {
+            Reset-TerminalInputMode
+            $answer = Read-Host 'Your choice [1/2/X, Enter for 1]'
+            if ($null -eq $answer) { return '' }
+            switch -Regex ("$answer".Trim()) {
+                '^1?$' { return 'recommended' }
+                '^2$' { return 'custom' }
+                '^[Xx]$' { return '' }
+            }
+            Say '  Enter 1 or 2 (Enter for 1), or X to cancel.' Yellow
         }
     }
 
@@ -658,6 +697,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         foreach ($target in @($saved.remaining)) {
             if ($target.kind -notin 'powershell', 'wsl', 'wsl-platform') { throw 'Unknown pending target.' }
             if (($target.kind -eq 'wsl' -or ($target.kind -eq 'wsl-platform' -and $target.name)) -and $target.name -notmatch '^[A-Za-z0-9._-]+$') { throw 'Invalid pending distribution.' }
+            if ($target.PSObject.Properties['catalog'] -and $newDistributions -cnotcontains $target.catalog) { throw 'Invalid pending catalog distribution.' }
             if ($target.kind -eq 'wsl' -and -not $target.guid) {
                 $now = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $target.name })
                 if ($now.Count) {
@@ -689,13 +729,20 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                 $registration = @(Get-WslRegistrationIds | Where-Object { $_.Name -ceq $name })
                 if ($registration.Count -eq 1) { $guid = $registration[0].Guid }
             }
-            [pscustomobject]@{ kind = $target.Kind; name = $name; guid = $guid }
+            $entry = [pscustomobject]@{ kind = $target.Kind; name = $name; guid = $guid }
+            # A fresh instance under a name of its own (#93) keeps its catalog
+            # distribution, so a resume installs the same one.
+            if ($target.Kind -eq 'wsl' -and $target.Choice.PSObject.Properties['Catalog'] -and $target.Choice.Catalog -and $target.Choice.Action -eq 'install') {
+                $entry | Add-Member -NotePropertyName catalog -NotePropertyValue ([string]$target.Choice.Catalog)
+            }
+            $entry
         })
         $previous = Read-SscPending
         $completed = @(if ($previous) { $previous.completed })
         $saved = [pscustomobject]@{ schema = 1; account = Get-SscAccountSid; version = $version
             archive = $archiveSha256; get = $getSha256; installer = $copy
-            remaining = $remaining; completed = $completed; stage = 'install'; tools = [bool](Get-Variable -Name WithTools -ValueOnly -ErrorAction SilentlyContinue) }
+            remaining = $remaining; completed = $completed; stage = 'install'; tools = [bool](Get-Variable -Name WithTools -ValueOnly -ErrorAction SilentlyContinue)
+            mode = "$(Get-Variable -Name setupMode -ValueOnly -ErrorAction SilentlyContinue)" }
         Write-SscPending $saved
     }
     function Set-SscPendingStage([string]$Stage) {
@@ -887,16 +934,51 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         }
     }
 
+    # A registration name for a fresh CATALOG instance (#93) that none of
+    # TAKEN has: Ubuntu-2, Ubuntu-3... (WSL compares names without case).
+    function Get-SscFreshName([string]$Catalog, [string[]]$Taken) {
+        for ($i = 2; ; $i++) {
+            $name = "$Catalog-$i"
+            if (-not @($Taken | Where-Object { $_ -eq $name }).Count) { return $name }
+        }
+    }
+    # Whether NAME can be a new WSL registration's name: WSL's own
+    # characters, and no registration has it (any case).
+    function Test-SscFreshName([string]$Name, [string[]]$Taken) {
+        return $Name -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -and -not @($Taken | Where-Object { $_ -eq $Name }).Count
+    }
+    # Whether this WSL installs a catalog distribution under a name of its
+    # own (wsl --install --name, WSL 2.4.4 and later): its help lists it.
+    # Option names are not translated.
+    function Test-WslNamedInstall([string]$Wsl) {
+        $help = Invoke-WslText $Wsl @('--help')
+        return [bool](@($help.Lines) -match '--name\b').Count
+    }
     # Adapted from Microsoft's Install-NewDistro: installs without opening it
     # and checks that WSL lists it; Ubuntu and Debian instead of Ubuntu only.
-    # SSC notes the new registration as its own (#107) only when no
-    # distribution had that name before.
-    function Install-NewDistro([string]$Wsl, [string]$Name) {
+    # NAME is the new registration, CATALOG the catalog distribution (NAME
+    # when empty). A name that WSL has already is refused (#93): SSC never
+    # reuses an existing distribution as a fresh one, so every registration
+    # it installs is noted as its own (#107).
+    function Install-NewDistro([string]$Wsl, [string]$Name, [string]$Catalog) {
+        if (-not $Catalog) { $Catalog = $Name }
         $before = @(Get-WslRegistrationIds)
         $free = -not @($before | Where-Object { $_.Name -eq $Name }).Count
+        if (-not $free) {
+            Say "Error: a WSL distribution named $Name exists already. SSC never reuses it for a fresh installation; run SSC again and choose another name." Red
+            return $false
+        }
+        $arguments = @('--install', '--distribution', $Catalog, '--no-launch')
+        if ($Name -cne $Catalog) {
+            if (-not (Test-WslNamedInstall $Wsl)) {
+                Say "Error: this WSL cannot install a second $Catalog under its own name ($Name). Update WSL (wsl --update; WSL 2.4.4 or later), then run SSC again. Your existing distributions were not changed." Red
+                return $false
+            }
+            $arguments += @('--name', $Name)
+        }
         for ($attempt = 1; $attempt -le 3; $attempt++) {
-            Say "Installing $Name from Microsoft's WSL catalog..." Cyan
-            $code = Invoke-NativeConsole $Wsl @('--install', '--distribution', $Name, '--no-launch')
+            Say "Installing $Name ($Catalog from Microsoft's WSL catalog)..." Cyan
+            $code = Invoke-NativeConsole $Wsl $arguments
             if (@(Get-WslDistributions $Wsl | Where-Object { $_.Name -eq $Name }).Count) {
                 if ($free) {
                     Add-SscCreated $Name @($before | ForEach-Object { $_.Guid })
@@ -2175,22 +2257,74 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         return , @($chosen)
     }
 
-    # Shows the menu and asks until the answer is valid. Writes the chosen
-    # numbers to the pipeline, or nothing to cancel (X, or the end of input):
-    # callers collect them with @(...).
-    function Read-SscSelection([string[]]$Labels, [string]$Question = 'Which environments would you like to configure?', [string]$Prompt = 'Select environments') {
-        Say $Question
-        for ($i = 0; $i -lt $Labels.Count; $i++) { Say "  $($i + 1)) $($Labels[$i])" }
-        Say '  A) All available targets'
+    # The WSL targets (#93): existing distributions to configure apart from
+    # fresh instances to install, the syntax before the first answer, A for
+    # every existing one only. CHOICES are Get-WslChoices' targets. Writes
+    # the chosen indexes (from 0) to the pipeline, nothing to cancel.
+    function Show-SscWslMenu([object[]]$Choices) {
+        Say 'Which WSL environments would you like to set up?'
+        $existing = @(for ($i = 0; $i -lt $Choices.Count; $i++) { if ($Choices[$i].Action -ne 'install') { $i } })
+        $fresh = @(for ($i = 0; $i -lt $Choices.Count; $i++) { if ($Choices[$i].Action -eq 'install') { $i } })
+        if ($existing.Count) {
+            Say ''
+            Say 'Configure existing WSL distributions' Cyan
+            foreach ($i in $existing) {
+                $notes = @()
+                if ($Choices[$i].Default) { $notes += 'WSL default' }
+                if ($Choices[$i].Note) { $notes += $Choices[$i].Note }
+                Say "  $($i + 1)) $($Choices[$i].Name)$(if ($notes) { " ($($notes -join ', '))" })"
+            }
+        }
+        if ($fresh.Count) {
+            Say ''
+            Say 'Install a new WSL distribution with SSC' Cyan
+            foreach ($i in $fresh) {
+                $catalog = if ($Choices[$i].PSObject.Properties['Catalog'] -and $Choices[$i].Catalog) { $Choices[$i].Catalog } else { $Choices[$i].Name }
+                Say "  $($i + 1)) Fresh $catalog installation"
+            }
+        }
+        Say ''
+        if ($existing.Count) { Say '  A) Configure all existing distributions' }
         Say '  X) Cancel'
-        if ($Labels.Count -ge 10) { Say '  Separate numbers with commas or spaces: 12 means entry 12.' DarkGray }
+        Say ''
+        if ($existing.Count -and $fresh.Count) {
+            Say 'Existing distributions keep their files and applications.' DarkGray
+            Say 'Fresh installations create separate WSL instances.' DarkGray
+        }
+        $example = if ($Choices.Count -gt 1) { "one or more numbers (for example 1,$($Choices.Count))" } else { '1' }
+        Say "Enter $example$(if ($existing.Count) { ', A' }) or X." DarkGray
+        return $existing
+    }
+    function Read-SscWslSelection([object[]]$Choices) {
+        $existing = @(Show-SscWslMenu $Choices)
         while ($true) {
             Reset-TerminalInputMode
-            $answer = Read-Host $Prompt
+            $answer = Read-Host 'Select environments'
             if ($null -eq $answer) { return }
-            $numbers = ConvertFrom-SscSelection $answer $Labels.Count
-            if ($null -ne $numbers) { return $numbers }
-            Say '  Enter numbers from the list (for example 1,2), A for all, or X to cancel.' Yellow
+            $value = "$answer".Trim()
+            if ($value -cmatch '^[Aa]$' -and $existing.Count) { return $existing }
+            if ($value -cnotmatch '^[Aa]$') {
+                $numbers = ConvertFrom-SscSelection $value $Choices.Count
+                if ($null -ne $numbers) { return @($numbers | ForEach-Object { $_ - 1 }) }
+            }
+            Say "  Enter numbers from the list (for example 1,2)$(if ($existing.Count) { ', A for all existing ones' }), or X to cancel." Yellow
+        }
+    }
+    # The name of a fresh instance of a distribution that is installed
+    # already (#93): suggested, or the user's own, checked before anything
+    # changes. $null to cancel.
+    function Read-SscFreshName($Choice, [string[]]$Taken) {
+        Say ''
+        Say "Fresh $($Choice.Catalog) installation" Cyan
+        Say "$($Choice.Catalog) is already installed. SSC will create a separate $($Choice.Catalog) instance without modifying the existing one."
+        while ($true) {
+            Reset-TerminalInputMode
+            $answer = Read-Host "Enter a name [$($Choice.Name)]"
+            if ($null -eq $answer) { return $null }
+            $value = "$answer".Trim()
+            if (-not $value) { return $Choice.Name }
+            if (Test-SscFreshName $value $Taken) { return $value }
+            Say '  Use letters, digits, ., _ or - (up to 64), a name no WSL distribution has yet.' Yellow
         }
     }
 
@@ -2723,7 +2857,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             $winget = Get-WinGetPath
             if (-not $winget) {
                 Say 'WinGet (the Windows Package Manager in App Installer) is not available for your account.' Yellow
-                if (Read-YesNo 'Register App Installer for your account now? Nothing is downloaded.' $true) { $winget = Register-WinGet }
+                if (Read-SscRoutine 'Register App Installer for your account now? Nothing is downloaded.' $true 'Registering App Installer for your account (nothing is downloaded).') { $winget = Register-WinGet }
                 if (-not $winget) {
                     $guidance = 'Install App Installer as Microsoft describes at https://learn.microsoft.com/windows/package-manager/winget/ and run SSC again.'
                     if ($required) {
@@ -2912,11 +3046,15 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                 $choices += [pscustomobject]@{ Name = $item.Name; Default = $item.Default; Action = 'check'; Note = $note }
             }
         }
+        # A fresh instance of each distribution SSC can install (#93), also
+        # when one is installed already: then under a name of its own.
         foreach ($name in $newDistributions) {
             if ($Only -and $name -ne $Only) { continue }
-            if (-not ($installed | Where-Object { $_.Name -eq $name })) {
-                $choices += [pscustomobject]@{ Name = $name; Default = $false; Action = 'install'; Note = 'install it' }
-            }
+            $taken = [bool]($installed | Where-Object { $_.Name -eq $name })
+            # -Distribution NAME names one registration: never a second one.
+            if ($Only -and $taken) { continue }
+            $choices += [pscustomobject]@{ Name = $(if ($taken) { Get-SscFreshName $name @($installed | ForEach-Object { $_.Name }) } else { $name })
+                Catalog = $name; Default = $false; Action = 'install'; Note = ''; NeedsName = $taken }
         }
         # Windows PowerShell 5.1 does not keep the order of equal items, so the list position is the last key.
         for ($i = 0; $i -lt $choices.Count; $i++) { $choices[$i] | Add-Member -NotePropertyName Order -NotePropertyValue $i }
@@ -2934,7 +3072,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         return 'set -f; IFS=; trap rm\ -f\ --\ \$f\ \$r EXIT; f=$(mktemp) && r=$(mktemp) || exit 1; ' +
             "curl -fsSL --proto =https --tlsv1.2 -o `$f $Url && " +
             "{ [ `$(sha256sum < `$f | cut -c1-64) = $Sha256 ] || { echo SSC: get.sh does not match its checksum, not run. >&2; false; }; } && " +
-            'SSC_RESULT=$r bash $f; s=$?; [ $s -eq 0 ] || exit $s; ' +
+            $(if (Test-SscRecommended) { 'SSC_SETUP_MODE=recommended ' } else { '' }) + 'SSC_RESULT=$r bash $f; s=$?; [ $s -eq 0 ] || exit $s; ' +
             'case $(cat $r) in install|update) exit 0 ;; restore) exit 80 ;; canceled) exit 81 ;; esac; exit 82'
     }
 
@@ -2942,7 +3080,9 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         $name = $Chosen.Name
         switch ($Chosen.Action) {
             'install' {
-                Say "  ask to install $name (wsl --install --distribution $name --no-launch), prepare it as root (system check, curl),"
+                $catalog = if ($Chosen.PSObject.Properties['Catalog'] -and $Chosen.Catalog) { $Chosen.Catalog } else { $name }
+                $named = if ($catalog -cne $name) { " --name $name" } else { '' }
+                Say "  install $name (wsl --install --distribution $catalog$named --no-launch), prepare it as root (system check, curl),"
                 Say "  then run its own first-run setup, where you create your Linux account"
             }
             'open' { Say "  prepare $name as root (system check, curl), then run its own first-run setup, where you create your Linux account" }
@@ -2965,8 +3105,9 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         if ($Chosen.Action -eq 'install') {
             Say "SSC installs $name from Microsoft's WSL catalog, prepares it, and you create your Linux account in its own setup."
             Say "Then SSC is installed for that account and Zsh becomes its login shell." DarkGray
-            if (-not (Read-YesNo "Install $name in WSL now?" $true)) { Say "Nothing was changed in WSL." Yellow; return $result }
-            if (-not (Install-NewDistro $Wsl $name)) { return $result }
+            # Chosen in the menu as a fresh installation (#93): no second question.
+            $catalog = if ($Chosen.PSObject.Properties['Catalog'] -and $Chosen.Catalog) { $Chosen.Catalog } else { $name }
+            if (-not (Install-NewDistro $Wsl $name $catalog)) { return $result }
             $done += "installed $name in WSL"
             $Chosen.Action = 'open'
         }
@@ -3001,7 +3142,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         }
         if ($Chosen.Action -eq 'curl') {
             Say "$name has no curl, which SSC's installer needs."
-            if (-not (Read-YesNo "Install curl in $name with apt (as root inside $name)?" $true)) {
+            if (-not (Read-SscRoutine "Install curl in $name with apt (as root inside $name)?" $true "Installing curl in $name with apt.")) {
                 $before = if ($done) { "This run $(Join-Done $done)." } else { 'Nothing was changed.' }
                 Say "Error: $before Install curl yourself (wsl -d $name -- sudo apt install curl), then run SSC again." Red
                 return $result
@@ -3187,23 +3328,48 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             if ($setup -eq 'zsh') { return Stop-Ssc 'No WSL distribution is ready for SSC (see above). Nothing was changed.' }
             Say 'No WSL distribution is ready for SSC (see above), so only PowerShell 7 is configured.' Yellow
         }
+        # A pending fresh instance under its own name that WSL does not have
+        # yet (#93): installed again from its recorded catalog distribution.
+        if ($pending) {
+            $registered = @(Get-WslRegistrationIds | ForEach-Object { $_.Name })
+            foreach ($target in @($pending.remaining | Where-Object { $_.kind -eq 'wsl' -and $_.PSObject.Properties['catalog'] })) {
+                if (@($zsh | Where-Object { $_.Choice.Name -ceq $target.name }).Count -or $registered -contains $target.name) { continue }
+                $choice = [pscustomobject]@{ Name = $target.name; Catalog = $target.catalog; Default = $false; Action = 'install'; Note = ''; NeedsName = $false }
+                $zsh += [pscustomobject]@{ Kind = 'wsl'; Label = "Zsh ($($target.name) WSL2)"; Note = ''; Choice = $choice }
+            }
+        }
         # Which distributions, when there is more than one to choose from.
         if ($pending -and -not @($pending.remaining | Where-Object { $_.kind -eq 'wsl-platform' }).Count) {
             $allowed = @($pending.remaining | Where-Object { $_.kind -eq 'wsl' } | ForEach-Object { $_.name })
             $zsh = @($zsh | Where-Object { $allowed -ccontains $_.Choice.Name })
         }
-        if ($zsh.Count -gt 1 -and -not $Distribution -and -not $pending) {
-            $labels = @($zsh | ForEach-Object { if ($_.Note) { "$($_.Label) - $($_.Note)" } else { $_.Label } })
+        # The menu also for a single entry (#93): configuring an existing
+        # distribution and installing a fresh one are different choices.
+        if ($zsh.Count -and -not $Distribution -and -not $pending -and @($zsh | Where-Object { $_.Kind -eq 'wsl' }).Count) {
+            $choices = @($zsh | ForEach-Object { $_.Choice })
             if ($DryRun) {
-                Say 'Which WSL distributions would you like to set up with Zsh?'
-                for ($i = 0; $i -lt $labels.Count; $i++) { Say "  $($i + 1)) $($labels[$i])" }
+                [void](Show-SscWslMenu $choices)
+                $zsh = @($zsh | Where-Object { $_.Choice.Action -ne 'install' -or -not $_.Choice.NeedsName })
             } else {
-                $numbers = @(Read-SscSelection $labels 'Which WSL distributions would you like to set up with Zsh?' 'Select distributions')
-                if (-not $numbers.Count) {
-                    if ($setup -eq 'zsh') { Say 'Canceled. Nothing was changed.'; $global:LASTEXITCODE = 0; return }
-                    Say 'No distribution chosen, so only PowerShell 7 is configured.' Yellow
+                $indexes = @(Read-SscWslSelection $choices)
+                $taken = @(Get-WslRegistrationIds | ForEach-Object { $_.Name })
+                $picked = @()
+                foreach ($index in $indexes) {
+                    $item = $zsh[$index]
+                    if ($item.Choice.Action -eq 'install' -and $item.Choice.NeedsName) {
+                        $name = Read-SscFreshName $item.Choice $taken
+                        if (-not $name) { $indexes = @(); $picked = @(); break }
+                        $item.Choice.Name = $name
+                        $item.Label = "Zsh ($name WSL2)"
+                        $taken += $name
+                    }
+                    $picked += $item
                 }
-                $zsh = @($numbers | ForEach-Object { $zsh[$_ - 1] })
+                if (-not $picked.Count) {
+                    if ($setup -eq 'zsh') { Say 'Canceled. Nothing was changed.'; $global:LASTEXITCODE = 0; return }
+                    Say 'No WSL environment chosen, so only PowerShell 7 is configured.' Yellow
+                }
+                $zsh = $picked
             }
         }
     }
@@ -3231,6 +3397,15 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         Say "  keep a copy of this release's get.ps1 in $(Get-InstallerFolder), so that -Restore also works without the network"
         $global:LASTEXITCODE = 0
         return
+    }
+    # Recommended or Custom (#115): asked once, after what to set up, and
+    # kept for a continuation; a missing or unknown saved mode asks again.
+    $setupMode = if ($pending -and $pending.PSObject.Properties['mode'] -and "$($pending.mode)" -in 'recommended', 'custom') { [string]$pending.mode } else { Read-SscSetupMode }
+    if (-not $setupMode) { Say 'Canceled. Nothing was changed.'; $global:LASTEXITCODE = 0; return }
+    if ($setupMode -eq 'recommended') {
+        Say 'Recommended setup: SSC adds the fonts and a Windows Terminal profile for each environment, and in WSL' DarkGray
+        Say 'installs curl and Python if missing, uses Nano as the editor and imports your aliases. It still asks before' DarkGray
+        Say 'installing Windows packages (their licenses) or WSL, restarting, and changing your default Terminal profile.' DarkGray
     }
     Say "Configuring: $(Join-Done @($selected | ForEach-Object { $_.Label }))" Cyan
 
@@ -3291,14 +3466,14 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         if ($ready.Count) {
             try {
                 if (-not (Test-FontsPresent) -and
-                        (Read-YesNo 'Install the MesloLGS NF fonts for your Windows account (for the prompt icons)?' $true)) {
+                        (Read-SscRoutine 'Install the MesloLGS NF fonts for your Windows account (for the prompt icons)?' $true 'Installing the MesloLGS NF fonts for your Windows account.')) {
                     Install-SscFonts $record
                     Say 'Fonts installed. Restart Windows Terminal to use them.' Green
                 }
                 if (Test-WindowsTerminal) {
                     $zshProfiles = @()
                     foreach ($item in $ready) {
-                        if (Read-YesNo "Add a Windows Terminal profile '$(Get-TerminalProfileName $item.Name)' with that font?" $true) {
+                        if (Read-SscRoutine "Add a Windows Terminal profile '$(Get-TerminalProfileName $item.Name)' with that font?" $true '') {
                             if (Install-TerminalProfile $item.Name $record $item.CommandLine $item.File) {
                                 Say "Profile added. Open Windows Terminal and choose '$(Get-TerminalProfileName $item.Name)'." Green
                                 $added += $item.Name

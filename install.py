@@ -1172,6 +1172,12 @@ def import_command(data, home):
     return shlex.join([str(ROOT / "install.sh"), "update", "--import-aliases"])
 
 
+def recommended_setup(environ=None):
+    """Whether get.ps1's Recommended setup (#115) runs this installer: routine
+    questions take their default. Only get.sh passes it on, from get.ps1."""
+    return (os.environ if environ is None else environ).get("SSC_SETUP_MODE") == "recommended"
+
+
 def ask_choice(prompt, choices):
     """One of CHOICES (the first is the default) for the answer, or None to cancel."""
     while True:
@@ -1288,7 +1294,11 @@ def plan_alias_import(home, data, previous, originals, choice, interactive, dry_
             print(f"{plural(len(skipped), 'other alias definition')} cannot be imported safely "
                   "(conditional, computed or unclear); the file lists them by line.")
         print("Your aliases load after SSC's shortcuts and plugins. Nothing from your old configuration runs.")
-        if conflicts - local:
+        if recommended_setup():
+            # Recommended setup (#115, chosen in get.ps1): the default, said once.
+            print("Recommended setup: your aliases are imported, and yours win.")
+            answer = "y"
+        elif conflicts - local:
             print("Y imports them and yours win; S imports them, but SSC's version of the names above wins "
                   "(yours stay in the file, turned off); N imports nothing.")
             answer = ask_choice("Import your aliases? [Y/s/n] (X or Ctrl+C to cancel): ", ("y", "s", "n"))

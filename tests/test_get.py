@@ -180,7 +180,7 @@ class GetScriptTests(GetScriptBase):
                                                 + output.decode(errors="replace"))
             os.write(fd, text)
 
-        answer(b"Your choice [1/2/X]", b"1\r")
+        answer(b"Your choice [1/2/X, Enter for 1]", b"1\r")
         answer(b"Use Nano as your default terminal editor?", b"\r")
         still_running = pump(30)
         if still_running:
@@ -591,6 +591,30 @@ class GetScriptTests(GetScriptBase):
         result_file.unlink()
         self.assertEqual(self.run_get("x\n").returncode, 0)  # Without SSC_RESULT nothing is written.
         self.assertFalse(result_file.exists())
+
+    def test_enter_in_the_menu_installs(self):
+        result_file = self.root / "result"
+        result = self.run_get("\n\n", "--skip-deps", env={"SSC_RESULT": str(result_file)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Your choice [1/2/X, Enter for 1]", result.stdout)
+        self.assertEqual(result_file.read_text(), "install\n")
+
+    def test_recommended_setup_from_windows_asks_no_routine_question(self):
+        # get.ps1's Recommended setup (#115): no menu, Nano, PowerShell 7 in
+        # Linux left off; each default said in one line.
+        self.fake_mac()
+        self.tool("pwsh", "exit 0\n")
+        env = {"TERM_PROGRAM": "iTerm.app", "SSC_SETUP_MODE": "recommended"}
+        result = self.run_get("", env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Your choice", result.stdout)
+        self.assertNotIn("[Y/n]", result.stdout)
+        self.assertIn("Recommended setup: Nano is your default terminal editor.", result.stdout)
+        self.assertIn("Recommended setup: PowerShell 7 in Linux is not set up", result.stdout)
+        self.assertEqual(self.calls(), ["install --yes --force-nano --fonts --iterm2-profile --no-powershell"])
+        # Any other value is Custom: the menu asks.
+        result = self.run_get("x\n", env=dict(env, SSC_SETUP_MODE="custom"))
+        self.assertIn("Your choice [1/2/X, Enter for 1]", result.stdout)
 
     def test_powershell_7_is_offered_once_where_pwsh_is_installed(self):
         self.fake_mac()
@@ -1379,6 +1403,18 @@ class BootstrapTests(GetScriptBase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("does not run on macOS 26.1", result.stderr)
         self.assertIn("Software Update", result.stderr)
+
+    def test_recommended_setup_installs_python_with_apt_without_asking(self):
+        self.log_tool("sudo", 'exec "$@"\n')
+        self.log_tool("id", 'echo 1000\n')
+        self.log_tool("apt-get", f'[ "$1" = install ] && printf "#!/bin/sh\\nexit 0\\n" > "{self.bin}/python3" '
+                                 f'&& /bin/chmod +x "{self.bin}/python3"; exit 0\n')
+        result = self.source("SSC_SETUP_MODE=recommended; system=Linux; ensure_python; echo \"python=$python\"", "",
+                             path=str(self.bin))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("[Y/n]", result.stdout)
+        self.assertIn("Recommended setup: installing Python 3 with APT", result.stdout)
+        self.assertIn(f"python={self.bin / 'python3'}", result.stdout)
 
     def test_missing_python_on_ubuntu_is_installed_with_apt_after_consent(self):
         self.log_tool("sudo", 'exec "$@"\n')

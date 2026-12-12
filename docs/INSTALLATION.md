@@ -147,8 +147,39 @@ you update it yourself.
 | 2) PowerShell only | PowerShell 7 on Windows. WSL is not used or changed. |
 | 3) Zsh only | Zsh in WSL2. Your PowerShell profile is not changed. |
 
-With more than one WSL distribution to choose from, it then asks which ones.
-You can add the other environment later by running it again. Run it in
+For Zsh it then shows the WSL targets in two groups (#93): existing
+distributions to configure (they keep their files and applications), and a
+fresh Ubuntu or Debian installation. A fresh installation of a distribution
+you have already is a separate WSL instance under a name of its own (SSC
+suggests one, such as `Debian-2`, and checks yours before anything changes);
+it needs `wsl --install --name`, WSL 2.4.4 or later. `A` takes every existing
+distribution, never a fresh one; choosing a fresh installation is the consent
+to install it, so SSC does not ask again.
+
+Then it asks once how to configure (#115):
+
+| Choice | What it does |
+| --- | --- |
+| 1) Recommended setup (Enter) | Routine questions take their default, each said in one line. |
+| 2) Custom setup | Every question is asked. |
+
+Questions and how Recommended answers them:
+
+| Question | Kind | Recommended |
+| --- | --- | --- |
+| Setup (Zsh + PowerShell, PowerShell, Zsh), WSL targets, fresh instance name | Scope | Asked |
+| Install WinGet packages, accept their licenses | Consent | Asked |
+| Install WSL, restart, restart into UEFI | Consent, safety | Asked |
+| Make an SSC profile the Windows Terminal default | Consent | Asked (No by default) |
+| Register App Installer, install curl in WSL, MesloLGS NF fonts, Terminal profile per environment | Routine | Yes |
+| `get.sh` in WSL: Install or update menu, Nano as editor, Python with APT | Routine | Install, Yes, Yes |
+| `get.sh` in WSL: set up PowerShell 7 in Linux | Routine | No |
+| `install.py`: import your aliases | Routine | Yes (yours win) |
+| Restore, removing a distribution, discarding pending work | Consent, safety | Asked |
+
+In every menu Enter takes the default shown in brackets, and the end of input
+answers No to a yes/no question, never Yes. You can add the other
+environment later by running it again. Run it in
 Windows PowerShell or PowerShell 7 as yourself, not as administrator:
 
 ```powershell

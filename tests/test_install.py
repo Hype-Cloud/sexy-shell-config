@@ -992,6 +992,18 @@ class InstallerTests(unittest.TestCase):
         found = self.shell_aliases(["reload", "ll", "gp", "o"])
         self.assertEqual(found, {"reload": "_ssc_command reload", "ll": "ls -la", "gp": "git push", "o": "echo local wins"})
 
+    def test_recommended_setup_imports_without_asking(self):
+        # get.ps1's Recommended setup (#115): the default (Y), said in one line.
+        (self.home / ".zshrc").write_text("alias reload='echo mine'\nalias ll='ls -la'\n")
+        self.env["SSC_SETUP_MODE"] = "recommended"
+        output, prompts = self.main_with("install", "--yes", "--force-nano")
+        self.assertEqual(prompts, [])
+        self.assertIn("Recommended setup: your aliases are imported, and yours win.", output)
+        self.assertEqual(self.shell_aliases(["reload", "ll"]), {"reload": "echo mine", "ll": "ls -la"})
+        self.assertTrue(installer.recommended_setup({"SSC_SETUP_MODE": "recommended"}))
+        self.assertFalse(installer.recommended_setup({"SSC_SETUP_MODE": "custom"}))
+        self.assertFalse(installer.recommended_setup({}))
+
     def test_yours_win_over_ssc_and_zshrc_local_wins_over_yours(self):
         (self.home / ".zshrc").write_text("alias reload='echo mine'\nalias o='echo mine'\n")
         (self.home / ".zshrc.local").write_text("alias o='echo local'\n")

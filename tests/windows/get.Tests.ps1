@@ -498,7 +498,11 @@ Describe 'Removing a distribution that SSC installed (#107, simulated WSL)' {
                 if ($script:exportCode -eq 0) { Set-Content -LiteralPath $ArgumentList[2] -Value 'tar' }
                 return $script:exportCode
             }
-            if ($ArgumentList[0] -eq '--install') { $script:installedGuid = Add-Registration $ArgumentList[2]; return 0 }
+            if ($ArgumentList[0] -eq '--install') {
+                $named = [array]::IndexOf([string[]]$ArgumentList, '--name')
+                $script:installedGuid = Add-Registration $(if ($named -ge 0) { $ArgumentList[$named + 1] } else { $ArgumentList[2] })
+                return 0
+            }
             throw "unexpected wsl call: $($ArgumentList -join ' ')"
         }
         $script:unregisterCode = 0
@@ -516,12 +520,29 @@ Describe 'Removing a distribution that SSC installed (#107, simulated WSL)' {
         $entry[0].name | Should -BeExactly 'Debian'
         $entry[0].guid | Should -Be $script:installedGuid
         (Get-SscCreatedMatch 'Debian').guid | Should -Be $script:installedGuid
-        # A name that WSL had before: not SSC's, even after an install.
+        # A name that WSL has already is refused before wsl --install (#93):
+        # never reused as a fresh installation, and never noted as SSC's.
         [void](Add-Registration 'Ubuntu')
         Mock Invoke-NativeConsole { 0 }
-        Install-NewDistro 'wsl.exe' 'Ubuntu' | Should -BeTrue
+        Install-NewDistro 'wsl.exe' 'ubuntu' | Should -BeFalse
+        Should -Invoke Invoke-NativeConsole -Times 0 -Exactly
         @(Read-SscCreated).name | Should -Be @('Debian')
         Get-SscCreatedMatch 'Ubuntu' | Should -BeNullOrEmpty
+    }
+    It 'installs a fresh instance of an installed distribution under its own name, and notes it (#93)' {
+        [void](Add-Registration 'Debian')
+        Mock Invoke-WslText { @{ Code = 0; Lines = @('    --name <Name>', '        Installs the distribution under a custom name.') } }
+        Install-NewDistro 'wsl.exe' 'Debian-2' 'Debian' | Should -BeTrue
+        $script:native | Should -Contain '--install|--distribution|Debian|--no-launch|--name|Debian-2'
+        (Get-SscCreatedMatch 'Debian-2').guid | Should -Be $script:installedGuid
+        Get-SscCreatedMatch 'Debian' | Should -BeNullOrEmpty
+    }
+    It 'changes nothing when WSL is too old to install under another name (#93)' {
+        [void](Add-Registration 'Debian')
+        Mock Invoke-WslText { @{ Code = 0; Lines = @('    --distribution, -d <Distro>') } }
+        Install-NewDistro 'wsl.exe' 'Debian-2' 'Debian' | Should -BeFalse
+        $script:native.Count | Should -Be 0
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'Update WSL \(wsl --update; WSL 2\.4\.4 or later\)' }
     }
     It 'trusts only the exact registration it noted' {
         $guid = Add-Registration 'Debian'
@@ -884,6 +905,121 @@ Describe 'Read-YesNo' {
     It 'reads no' {
         Mock Read-Host { 'N' }
         Read-YesNo 'Go?' $true | Should -BeFalse
+    }
+    It 'reads the end of input as No, never as the default (#115)' {
+        Mock Read-Host { $null }
+        Read-YesNo 'Go?' $true | Should -BeFalse
+        Should -Invoke Read-Host -Times 1 -Exactly
+    }
+}
+
+# Recommended or Custom (#115): one question, Enter for Recommended; in
+# Recommended only routine questions take their default, said in one line.
+Describe 'Recommended and Custom setup (#115)' {
+    BeforeEach { Mock Write-Host { }; Mock Reset-TerminalInputMode { }; $script:setupMode = '' }
+    AfterAll { $script:setupMode = '' }
+    It 'reads Enter and 1 as Recommended, 2 as Custom, and X or the end of input as cancel' {
+        $script:replies = [Collections.Queue]::new(@('', ' 1 ', '2', 'x', '3', 'X'))
+        Mock Read-Host { $script:replies.Dequeue() }
+        Read-SscSetupMode | Should -BeExactly 'recommended'
+        Read-SscSetupMode | Should -BeExactly 'recommended'
+        Read-SscSetupMode | Should -BeExactly 'custom'
+        Read-SscSetupMode | Should -BeExactly ''
+        Read-SscSetupMode | Should -BeExactly ''  # 3 is asked again, then X.
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'Enter 1 or 2 \(Enter for 1\), or X to cancel' }
+        Should -Invoke Read-Host -ParameterFilter { $Prompt -eq 'Your choice [1/2/X, Enter for 1]' }
+        Mock Read-Host { $null }
+        Read-SscSetupMode | Should -BeExactly ''
+    }
+    It 'answers a routine question with its default only in Recommended, and says so' {
+        Mock Read-YesNo { $false }
+        Read-SscRoutine 'Add fonts?' $true 'Fonts: added.' | Should -BeFalse
+        Should -Invoke Read-YesNo -Times 1 -Exactly
+        $script:setupMode = 'recommended'
+        Read-SscRoutine 'Add fonts?' $true 'Fonts: added.' | Should -BeTrue
+        Read-SscRoutine 'Something optional?' $false '' | Should -BeFalse
+        Should -Invoke Read-YesNo -Times 1 -Exactly
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq '  Fonts: added.' }
+    }
+    It 'passes Recommended to get.sh in WSL, and nothing in Custom' {
+        $script:setupMode = 'custom'
+        Get-LinuxCommand 'https://example.invalid/get.sh' ('a' * 64) | Should -Not -Match 'SSC_SETUP_MODE'
+        $script:setupMode = 'recommended'
+        Get-LinuxCommand 'https://example.invalid/get.sh' ('a' * 64) | Should -Match ' SSC_SETUP_MODE=recommended SSC_RESULT=\$r bash \$f;'
+    }
+}
+
+# Existing distributions apart from fresh instances (#93).
+Describe 'Choosing WSL targets: existing distributions and fresh instances (#93)' {
+    BeforeEach {
+        Mock Write-Host { }
+        Mock Reset-TerminalInputMode { }
+        $script:newDistributions = @('Ubuntu', 'Debian')
+        $script:supportedIds = @('ubuntu', 'debian')
+        Mock Get-WslDefaultUid { 1000 }
+        Mock Get-WslFlavor { 'debian' }
+        Mock Get-WslDistributions { [pscustomobject]@{ Name = 'Debian'; Default = $true; Version = 2 }; [pscustomobject]@{ Name = 'debian-2'; Default = $false; Version = 2 } }
+    }
+    It 'offers a fresh instance of every catalog distribution, under a free name when one is installed' {
+        $choices = @(Get-WslChoices 'wsl.exe' '')
+        $choices.Name | Should -Be @('Debian', 'debian-2', 'Ubuntu', 'Debian-3')
+        $choices.Action | Should -Be @('check', 'check', 'install', 'install')
+        $choices[3].Catalog | Should -BeExactly 'Debian'
+        $choices[3].NeedsName | Should -BeTrue
+        $choices[2].NeedsName | Should -BeFalse
+    }
+    It 'never offers a second registration of a named distribution' {
+        @(Get-WslChoices 'wsl.exe' 'Debian').Name | Should -Be @('Debian')
+        @(Get-WslChoices 'wsl.exe' 'Ubuntu').Action | Should -Be @('install')
+    }
+    It 'checks fresh names: WSL''s characters, and no name taken in any case' {
+        Test-SscFreshName 'Debian-dev' @('Debian') | Should -BeTrue
+        Test-SscFreshName 'DEBIAN' @('Debian') | Should -BeFalse
+        Test-SscFreshName '-x' @() | Should -BeFalse
+        Test-SscFreshName 'my debian' @() | Should -BeFalse
+        Test-SscFreshName ('a' * 65) @() | Should -BeFalse
+        Get-SscFreshName 'Ubuntu' @('Ubuntu', 'ubuntu-2') | Should -BeExactly 'Ubuntu-3'
+    }
+    It 'shows existing distributions and fresh installations apart; A takes every existing one only' {
+        $choices = @(Get-WslChoices 'wsl.exe' '')
+        $script:replies = [Collections.Queue]::new(@('a'))
+        Mock Read-Host { $script:replies.Dequeue() }
+        @(Read-SscWslSelection $choices) | Should -Be @(0, 1)
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Configure existing WSL distributions' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Install a new WSL distribution with SSC' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  1) Debian (WSL default)' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  4) Fresh Debian installation' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  A) Configure all existing distributions' }
+    }
+    It 'reads numbers as indexes, asks again after a wrong answer, and cancels on X or the end of input' {
+        $choices = @(Get-WslChoices 'wsl.exe' '')
+        $script:replies = [Collections.Queue]::new(@('5', '1,4'))
+        Mock Read-Host { $script:replies.Dequeue() }
+        @(Read-SscWslSelection $choices) | Should -Be @(0, 3)
+        Should -Invoke Read-Host -Times 2 -Exactly
+        Mock Read-Host { 'x' }
+        @(Read-SscWslSelection $choices).Count | Should -Be 0
+        Mock Read-Host { $null }
+        @(Read-SscWslSelection $choices).Count | Should -Be 0
+    }
+    It 'offers no A when there is no existing distribution, also for one entry' {
+        Mock Get-WslDistributions { }
+        $choices = @(Get-WslChoices 'wsl.exe' 'Ubuntu')
+        $script:replies = [Collections.Queue]::new(@('A', '1'))
+        Mock Read-Host { $script:replies.Dequeue() }
+        @(Read-SscWslSelection $choices) | Should -Be @(0)
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^  A\)' }
+    }
+    It 'suggests a fresh name, takes Enter for it and refuses a taken one' {
+        $choice = @(Get-WslChoices 'wsl.exe' '')[3]
+        $script:replies = [Collections.Queue]::new(@('debian', 'Debian work', 'Debian-work'))
+        Mock Read-Host { $script:replies.Dequeue() }
+        Read-SscFreshName $choice @('Debian', 'debian-2') | Should -BeExactly 'Debian-work'
+        Should -Invoke Read-Host -Times 3 -Exactly -ParameterFilter { $Prompt -eq 'Enter a name [Debian-3]' }
+        Mock Read-Host { '' }
+        Read-SscFreshName $choice @('Debian') | Should -BeExactly 'Debian-3'
+        Mock Read-Host { $null }
+        Read-SscFreshName $choice @('Debian') | Should -BeNullOrEmpty
     }
 }
 
@@ -1666,7 +1802,8 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Get-WslChoices { New-Choice 'Ubuntu' }
         Mock Find-SscTool { 'C:\Program Files\PowerShell\7\pwsh.exe' }
         Mock Read-SscSetupChoice { 'both' }
-        Mock Read-SscSelection { @(1) }
+        Mock Read-SscWslSelection { @(0) }
+        Mock Read-SscSetupMode { 'custom' }
         Mock Read-SscRecord { [pscustomobject]@{ } }
         Mock Install-PowerShellTarget { $global:SscSteps.Add('powershell'); [pscustomobject]@{ Ok = $true; Configured = $true; Problems = @(); Notes = @() } }
         Mock Install-WslTarget { $global:SscSteps.Add("wsl:$($Chosen.Name)"); New-WslResult $global:SscWslOk[$Chosen.Name] }
@@ -1750,7 +1887,7 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
     }
     It 'isolates a WSL target that throws: the next distribution still runs and PowerShell stays done (#108)' {
         Mock Get-WslChoices { @((New-Choice 'Ubuntu'), (New-Choice 'Debian')) }
-        Mock Read-SscSelection { @(1, 2) }
+        Mock Read-SscWslSelection { @(0, 1) }
         Mock Install-WslTarget {
             $global:SscSteps.Add("wsl:$($Chosen.Name)")
             if ($Chosen.Name -eq 'Ubuntu') { throw 'simulated failure in Ubuntu' }
@@ -1812,7 +1949,7 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
     }
     It 'offers only verified Zsh profiles, and sets the one chosen' {
         Mock Get-WslChoices { New-Choice 'Ubuntu'; New-Choice 'Debian'; New-Choice 'Kali' }
-        Mock Read-SscSelection { @(1, 2, 3) }
+        Mock Read-SscWslSelection { @(0, 1, 2) }
         $global:SscWslOk.Kali = $false
         Mock Read-TerminalDefaultChoice { 'Debian' }
         Invoke-GetMain
@@ -1821,7 +1958,7 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
     }
     It 'offers no default for a distribution whose profile was declined or not written' {
         Mock Get-WslChoices { New-Choice 'Ubuntu'; New-Choice 'Debian' }
-        Mock Read-SscSelection { @(1, 2) }
+        Mock Read-SscWslSelection { @(0, 1) }
         Mock Read-YesNo { $Prompt -notmatch "'SSC - Ubuntu'" }
         Mock Install-TerminalProfile { $Name -ne 'Debian' }
         Invoke-GetMain
@@ -1846,6 +1983,51 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Read-SscRecord -Times 0
         Should -Invoke Show-WslPlan -Times 1
         Should -Invoke Save-SscInstallerCopy -Times 0
+        Should -Invoke Read-SscSetupMode -Times 0
+    }
+    It 'asks Recommended or Custom once, after the targets, and changes nothing on cancel (#115)' {
+        Mock Read-SscSetupMode { '' }
+        Invoke-GetMain
+        Should -Invoke Read-SscSetupMode -Times 1 -Exactly
+        Should -Invoke Read-SscWslSelection -Times 1 -Exactly
+        $global:SscSteps.Count | Should -Be 0
+        Should -Invoke Save-SscInstallerCopy -Times 0
+        Should -Invoke Save-SscPendingTargets -Times 0
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Canceled. Nothing was changed.' }
+    }
+    It 'keeps the mode of a continuation instead of asking again (#115)' {
+        Mock Get-WslChoices { New-Choice $Only }
+        Mock Read-SscPending { [pscustomobject]@{ version = 'v9.9.9'; archive = '0' * 64; get = '0' * 64; mode = 'recommended'
+            stage = 'wsl-restart'; tools = $false; completed = @('powershell')
+            remaining = @([pscustomobject]@{ kind = 'wsl'; name = 'Debian'; guid = '' }) } }
+        Invoke-GetMain -Resume
+        Should -Invoke Read-SscSetupMode -Times 0
+        $global:SscSteps | Should -Contain 'wsl:Debian'
+    }
+    It 'shows the menu for one entry too, and installs a fresh instance under the name given (#93)' {
+        Mock Get-WslChoices {
+            [pscustomobject]@{ Name = 'Debian'; Default = $true; Note = ''; Action = 'check' }
+            [pscustomobject]@{ Name = 'Debian-2'; Catalog = 'Debian'; Default = $false; Note = ''; Action = 'install'; NeedsName = $true }
+        }
+        Mock Get-WslRegistrationIds { [pscustomobject]@{ Name = 'Debian'; Guid = '{00000000-0000-0000-0000-00000000000a}' } }
+        Mock Read-SscWslSelection { @(1) }
+        Mock Read-SscFreshName { 'Debian-dev' }
+        Mock Install-WslTarget { $global:SscSteps.Add("wsl:$($Chosen.Name):$($Chosen.Catalog)"); New-WslResult $true }
+        Invoke-GetMain
+        Should -Invoke Read-SscFreshName -Times 1 -Exactly -ParameterFilter { @($Taken) -contains 'Debian' }
+        $global:SscSteps | Should -Contain 'wsl:Debian-dev:Debian'
+        $global:SscSteps | Should -Not -Contain 'wsl:Debian:'
+    }
+    It 'changes nothing when the name of a fresh instance is not given (#93)' {
+        Mock Get-WslChoices { [pscustomobject]@{ Name = 'Debian-2'; Catalog = 'Debian'; Default = $false; Note = ''; Action = 'install'; NeedsName = $true } }
+        Mock Get-WslRegistrationIds { }
+        Mock Read-SscSetupChoice { 'zsh' }
+        Mock Read-SscWslSelection { @(0) }
+        Mock Read-SscFreshName { $null }
+        Invoke-GetMain
+        $global:SscSteps.Count | Should -Be 0
+        Should -Invoke Read-SscSetupMode -Times 0
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Canceled. Nothing was changed.' }
     }
 }
 
