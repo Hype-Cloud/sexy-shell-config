@@ -38,40 +38,80 @@ if ($IsWindows -and "$env:SSC_SHELL_PARENT" -match '^wsl:([A-Za-z0-9][A-Za-z0-9.
 function global:Get-SscTool([string]$Name) {
     # A program on PATH, never a function or alias of the same name. Looked up
     # once per load: the profile asks for some tools more than once.
-    if (-not $global:SscTools.ContainsKey($Name)) {
-        $global:SscTools[$Name] = Get-Command -Name $Name -CommandType Application -ErrorAction Ignore |
-            Select-Object -First 1
-    }
+    if (-not $global:SscTools.ContainsKey($Name)) { $global:SscTools[$Name] = Find-SscProgram $Name }
     $global:SscTools[$Name]
+}
+
+function global:Find-SscProgram([string]$Name) {
+    # What Get-Command -CommandType Application finds first for NAME (its
+    # Source), without Get-Command: that took about 10 ms a name, also for a
+    # program that is there, and the profile looks up five or more (#72). On
+    # Windows from the session's PATH listing (Get-SscPathIndex), with
+    # PATHEXT's order inside a folder; elsewhere the first file someone may
+    # run, as a shell picks it (Get-Command also returns one nobody may run).
+    if (-not $Name -or $Name.IndexOfAny([char[]]'\/*?[]:') -ge 0) { return $null }
+    if ($IsWindows) {
+        $path = $null
+        if (-not (Get-SscPathIndex).Programs.TryGetValue($Name, [ref]$path)) { return $null }
+        return [pscustomobject]@{ Name = [IO.Path]::GetFileName($path); Source = $path }
+    }
+    foreach ($folder in ($env:PATH -split [IO.Path]::PathSeparator)) {
+        if (-not $folder) { continue }
+        $path = [IO.Path]::Combine($folder, $Name)
+        if (-not [IO.File]::Exists($path)) { continue }
+        # .NET 7 and later read the mode directly; PowerShell 7.2 has no such
+        # call, and takes the file as Get-Command does.
+        $executable = try { ([int][IO.File]::GetUnixFileMode($path) -band 73) -ne 0 } catch { $true }
+        if ($executable) { return [pscustomobject]@{ Name = $Name; Source = $path } }
+    }
+    return $null
+}
+
+function global:Get-SscPathIndex {
+    # Windows: every PATH folder listed once per PATH value and kept for this
+    # session (#72). Names: what Test-SscOnPath answers from (a file's name,
+    # and its name without a PATHEXT or .ps1 extension). Programs: name ->
+    # the first program, by PATH order and then PATHEXT order, as Get-Command
+    # -CommandType Application picks it. One directory query per name and
+    # folder took about 180 ms for 15 names on a hosted runner, and the
+    # names of WSL distributions add more (#94).
+    $known = Get-Variable -Name SscPathNames -Scope Global -ValueOnly -ErrorAction Ignore
+    if ($known -and $known.Path -ceq $env:PATH) { return $known }
+    $order = @($env:PATHEXT -split ';' | Where-Object { $_ })
+    $rank = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::OrdinalIgnoreCase)
+    for ($i = 0; $i -lt $order.Count; $i++) { if (-not $rank.ContainsKey($order[$i])) { $rank[$order[$i]] = $i } }
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $programs = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($folder in ($env:PATH -split [IO.Path]::PathSeparator)) {
+        if (-not $folder) { continue }
+        $best = @{}
+        try {
+            foreach ($file in [IO.Directory]::EnumerateFiles($folder)) {
+                $leaf = [IO.Path]::GetFileName($file)
+                [void]$names.Add("=$leaf")
+                $extension = [IO.Path]::GetExtension($leaf)
+                if (-not $extension) { continue }
+                if ($extension -eq '.ps1' -or $rank.ContainsKey($extension)) { [void]$names.Add([IO.Path]::GetFileNameWithoutExtension($leaf)) }
+                if (-not $rank.ContainsKey($extension)) { continue }
+                if (-not $programs.ContainsKey($leaf)) { $programs[$leaf] = $file }
+                $base = [IO.Path]::GetFileNameWithoutExtension($leaf)
+                $current = $best[$base]
+                if (-not $current -or $rank[$extension] -lt $current[0]) { $best[$base] = @($rank[$extension], $file) }
+            }
+        } catch { }
+        foreach ($base in $best.Keys) { if (-not $programs.ContainsKey($base)) { $programs[$base] = $best[$base][1] } }
+    }
+    $known = @{ Path = $env:PATH; Names = $names; Programs = $programs }
+    $global:SscPathNames = $known
+    return $known
 }
 
 function global:Test-SscOnPath([string]$Name) {
     # Whether a program or script NAME is on PATH. Get-Command looks for a
     # name that is not there slowly (about 15 ms on macOS), and the shortcuts
-    # below are usually not there. On Windows each PATH folder is listed once
-    # per PATH value and kept for this session's lookups: one directory query
-    # per name and folder took about 180 ms for 15 names on a hosted runner
-    # (#72), and the names of WSL distributions add more (#94).
+    # below are usually not there.
     if ($IsWindows) {
-        $known = Get-Variable -Name SscPathNames -Scope Global -ValueOnly -ErrorAction Ignore
-        if (-not $known -or $known.Path -cne $env:PATH) {
-            $extensions = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-            foreach ($extension in @('.ps1') + @($env:PATHEXT -split ';' | Where-Object { $_ })) { [void]$extensions.Add($extension) }
-            $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-            foreach ($folder in ($env:PATH -split [IO.Path]::PathSeparator)) {
-                if (-not $folder) { continue }
-                try {
-                    foreach ($file in [IO.Directory]::EnumerateFiles($folder)) {
-                        $leaf = [IO.Path]::GetFileName($file)
-                        [void]$names.Add("=$leaf")
-                        $extension = [IO.Path]::GetExtension($leaf)
-                        if ($extension -and $extensions.Contains($extension)) { [void]$names.Add([IO.Path]::GetFileNameWithoutExtension($leaf)) }
-                    }
-                } catch { }
-            }
-            $known = @{ Path = $env:PATH; Names = $names }
-            $global:SscPathNames = $known
-        }
+        $known = Get-SscPathIndex
         return $known.Names.Contains($Name) -or $known.Names.Contains("=$Name")
     }
     foreach ($folder in ($env:PATH -split [IO.Path]::PathSeparator)) {
