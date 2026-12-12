@@ -205,8 +205,12 @@ jobs:
               export XDG_CACHE_HOME="$test_home/.cache" TERM=xterm-256color
               unset ZDOTDIR
               printf '# original\n' > "$HOME/.zshrc"
+              # Progress with times: on macOS-15 this step has hit the job's
+              # time limit since 2026-12-09 without saying where (#72).
+              echo "Installing ($(date -u +%H:%M:%S))..."
               ./install.sh install --yes --powershell > "$RUNNER_TEMP/install.log" 2>&1 || { tail -20 "$RUNNER_TEMP/install.log"; exit 1; }
-              python3 "$GITHUB_WORKSPACE/tests/measure_startup.py" --runs 10
+              echo "Installed ($(date -u +%H:%M:%S)); measuring."
+              PYTHONUNBUFFERED=1 python3 "$GITHUB_WORKSPACE/tests/measure_startup.py" --runs 10
             )
             rm -rf -- "$test_home"
           }

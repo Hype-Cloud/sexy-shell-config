@@ -154,6 +154,7 @@ def sample(shell, runs, cold=False, reload=False):
     for _ in range(runs):
         if cold:
             clear_caches(shell)
+        print(f"  {shell}{' cold' if cold else ''}{' reload' if reload else ''} sample {len(times) + 1}/{runs}", flush=True)
         result = once(shell, reload=reload)
         if result is None:
             raise RuntimeError(f"{shell}: sample {len(times) + 1}/{runs} did not reach readiness within {TIMEOUT:.0f} s")
