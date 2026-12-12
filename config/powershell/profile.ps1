@@ -368,21 +368,36 @@ function global:Invoke-SscStatus {
 }
 
 function global:Invoke-SscLogo {
-    # logo color off / on: the prompt's logo in its system's color or monochrome.
-    param([string]$What, [string]$Choice)
-    if ($What -eq 'background') {
-        if (-not $Choice) {
-            'Logo background is ' + $(if (Test-Path -LiteralPath (Join-Path $SscData 'logo-background-on')) { 'on.' } else { 'off.' })
-            return
+    # logo [color|background] [on|off] (#109): without a choice, how the
+    # logo looks now and how to change it; a wrong word gets the usage line,
+    # not a PowerShell error record.
+    param([string]$What, [string]$Choice, [Parameter(ValueFromRemainingArguments)][object[]]$Rest)
+    $logo = Get-SscName 'logo' 'logo'
+    $usage = "Usage: $logo color|background [on|off]"
+    if ($Rest -or ($What -and $What -notin 'color', 'background') -or ($Choice -and $Choice -notin 'on', 'off')) {
+        $Host.UI.WriteErrorLine($usage)
+        $global:LASTEXITCODE = 2
+        return
+    }
+    $background = Test-Path -LiteralPath (Join-Path $SscData 'logo-background-on')
+    $colorOff = Test-Path -LiteralPath (Join-Path $SscData 'logo-color-off')
+    if (-not $Choice) {
+        if ($What -ne 'background') {
+            if ($colorOff) { "Logo color: off (monochrome). To color it: $logo color on" }
+            elseif (Test-SscNoColor) { 'Logo color: on, but monochrome while NO_COLOR is set.' }
+            else { "Logo color: on (the system's color). To turn it off: $logo color off" }
         }
-        if ($Choice -notin @('on', 'off')) { Write-Error 'Usage: logo background on or logo background off'; return }
+        if ($What -ne 'color') {
+            if ($background) { "Logo background: on (a colored badge). For the colored glyph on gray: $logo background off" }
+            else { "Logo background: off (the colored glyph on gray). For a colored badge: $logo background on" }
+        }
+        return
+    }
+    if ($What -eq 'background') {
         if (-not (Set-SscMarker 'logo-background-on' ($Choice -eq 'on'))) { return }
         if ($Choice -eq 'on') { $env:SSC_LOGO_BACKGROUND = '1' } else { Remove-Item Env:SSC_LOGO_BACKGROUND -ErrorAction Ignore }
         'Saved. Logo background is ' + $Choice + '.'
-        return
-    }
-    if ($What -ne 'color' -or $Choice -notin @('on', 'off')) {
-        Write-Error 'Usage: logo color on|off or logo background [on|off]'
+        if ($colorOff -or (Test-SscNoColor)) { 'The logo stays monochrome while logo color is off or NO_COLOR is set.' }
         return
     }
     if (-not (Set-SscMarker 'logo-color-off' ($Choice -eq 'off'))) { return }

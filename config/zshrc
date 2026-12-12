@@ -453,6 +453,10 @@ _ssc_logo() {
         print -r -- "The prompt's logo has its Linux distribution's color where SSC knows it. To turn that off, run: $logo color off"
       fi
       return 0 ;;
+    " ")
+      # Bare logo (#109): both settings, as PowerShell shows them.
+      _ssc_logo color && _ssc_logo background
+      return ;;
     *)
       print -u2 -r -- "Usage: $logo color|background [on|off]"
       return 2 ;;

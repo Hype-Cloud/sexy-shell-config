@@ -2057,6 +2057,13 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             $current = @($all | Where-Object { $token -and $token.Raw -eq ('"' + $_.Guid + '"') })
             if ($current.Count) { Say "New Windows Terminal tabs open '$($current[0].Label)'." }
             else { Say 'New Windows Terminal tabs open a profile that is not one of SSC''s.' }
+            # SSC's profiles as the Terminal shows them (#109): a name changed
+            # in the Terminal's own settings wins over SSC's and is said so.
+            foreach ($item in $all) {
+                $note = if ($item.Label -cne (Get-TerminalProfileName $item.Target)) { " (shown as '$($item.Label)': a name set in Windows Terminal's settings)" } else { '' }
+                $why = if ($item.Problem) { "; not offered, because $($item.Problem)" } else { '' }
+                Say "  SSC's profile for $($item.Target): '$(Get-TerminalProfileName $item.Target)'$note$why" DarkGray
+            }
             Say 'Choose with: ssc default-shell pwsh, ssc default-shell zsh, or ssc default-shell restore' DarkGray
             return
         }

@@ -383,6 +383,23 @@ $SscTestResult.PS = $theme.blocks[0].segments[1].background
         $again = Invoke-Profile $setup -After '$SscTestResult.Background = $env:SSC_LOGO_BACKGROUND'
         $again.Result.Background | Should -Be '1'
     }
+    It 'bare logo and logo color show the settings; a wrong word gets the usage line only (#109)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Bare = @(ssc logo) -join "`n"
+$SscTestResult.Color = @(ssc logo color) -join "`n"
+$SscTestResult.Background = @(ssc logo background) -join "`n"
+$SscTestResult.Wrong = @(ssc logo colour on 2>&1 | ForEach-Object { "$_" }) -join "`n"
+$SscTestResult.Code = $LASTEXITCODE
+'@
+        $run.Result.Bare | Should -Match 'Logo color: on'
+        $run.Result.Bare | Should -Match 'Logo background: off \(the colored glyph on gray\)'
+        $run.Result.Color | Should -Not -Match 'background'
+        $run.Result.Background | Should -Not -Match 'Logo color'
+        $run.Result.Code | Should -Be 2
+        $run.Errors | Should -Match 'Usage: logo color\|background \[on\|off\]'
+        $run.Errors | Should -Not -Match 'Invoke-SscLogo|line:|CategoryInfo'
+    }
 }
 
 Describe 'ssc commands (#88)' {

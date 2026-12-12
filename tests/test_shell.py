@@ -921,7 +921,11 @@ esac""")
         self.assertIn("keeps them", result.stdout)
         self.assertEqual(result.stdout.split()[-2:], ["15", "4"])
         self.assertEqual(self.zsh("logo colour").returncode, 2)
-        self.assertEqual(self.zsh("logo").returncode, 2)
+        # Bare logo (#109): both settings and how to change them, no usage error.
+        bare = self.zsh("logo")
+        self.assertEqual(bare.returncode, 0, bare.stderr)
+        self.assertIn("logo color", bare.stdout)
+        self.assertIn("Logo background:", bare.stdout)
 
     def test_logo_color_says_monochrome_while_no_color_is_set(self):
         self.install()
