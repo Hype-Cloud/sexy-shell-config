@@ -1012,10 +1012,12 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     # for the reader: their standard output is dropped (#108).
     function Invoke-FirstRunScript([string]$Wsl, [string]$Name, [string[]]$Arguments) {
         $script = Join-Path (Get-SscArchive) 'wsl\first-run.sh'
-        $arguments = @('--distribution', $Name, '--user', 'root', '--exec', 'sh', '-s', '--') + $Arguments
-        if ($Arguments[0] -notin 'login-shell', 'restore-login-shell') { return Invoke-NativeConsole $Wsl $arguments $script }
+        # Not $arguments: PowerShell names ignore case, so that would replace
+        # $Arguments, and the markers went to the screen (#108).
+        $wslArguments = @('--distribution', $Name, '--user', 'root', '--exec', 'sh', '-s', '--') + $Arguments
+        if ($Arguments[0] -notin 'login-shell', 'restore-login-shell') { return Invoke-NativeConsole $Wsl $wslArguments $script }
         $markers = [IO.Path]::GetTempFileName()
-        try { return Invoke-NativeConsole $Wsl $arguments $script $markers }
+        try { return Invoke-NativeConsole $Wsl $wslArguments $script $markers }
         finally { Remove-Item -LiteralPath $markers -Force -ErrorAction SilentlyContinue }
     }
 
