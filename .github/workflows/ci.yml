@@ -206,7 +206,10 @@ jobs:
               unset ZDOTDIR
               printf '# original\n' > "$HOME/.zshrc"
               ./install.sh install --yes --powershell > "$RUNNER_TEMP/install.log" 2>&1 || { tail -20 "$RUNNER_TEMP/install.log"; exit 1; }
-              python3 "$GITHUB_WORKSPACE/tests/measure_startup.py" --runs 10
+              # Unbuffered: a run stopped by the time limit still shows what
+              # it measured. macOS also measures pwsh and installs with
+              # Homebrew, twice; with ten runs it never finished in 20 minutes.
+              python3 -u "$GITHUB_WORKSPACE/tests/measure_startup.py" --runs "$([[ $RUNNER_OS == macOS ]] && echo 5 || echo 10)"
             )
             rm -rf -- "$test_home"
           }
