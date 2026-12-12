@@ -1,61 +1,39 @@
 # Development handoff: v1.2.0
 
-## Continuation on `claude/stoic-pascal-al34dh` (2026-12-12)
+## Parallel session on `claude/stoic-pascal-al34dh` (2026-12-12)
 
-Branch `claude/stoic-pascal-al34dh` = `claude/project-thread-i7nqql`
-(b1e669c, later merged up to a06f3fc) + origin/main's two docs commits + the
-commits below. That thread's
-work (#107, #94, #93/#115, #108, #109 logo, Terminal (Admin) limitation) is
-not repeated here. Do not change `claude/project-thread-i7nqql`.
+A second session worked at the same time as the thread session (which talks
+to the maintainer and owns the candidates). Both found and fixed the same
+defects independently: the integration harness for #115, the case-insensitive
+`$arguments` that leaked first-run markers (#108), the WSL restore profile
+check (#107) and the macOS startup-measurement deadlock (a blocking write
+into a full PTY input queue; the stack dump in CI 49023892463 showed it).
+This branch's beta.4 reservation (1f2687f, c927431) was withdrawn before any
+job ran; the ledger here equals the thread's. **The candidates are the
+thread's (beta.5 = 16b0450, Release 49025057331); do not build from here.**
+
+This branch = `claude/project-thread-i7nqql` (merged up to 5707531) plus
+only these, for the candidate after beta.5:
 
 | Commit | Change |
 | --- | --- |
-| 3a4cd7c | Windows integration stopped at the new Recommended/Custom question (#115) and expected get.sh's old menu prompt. Runs answer Custom by default; native "Second run" and WSL "Second install" use Recommended (Enter) and check that no routine question is asked, through get.sh too. The `-Distribution` install has no second question since #93 (step optional). |
-| d79296e | Real #108 defect, found by fixing a Pester filter that failed in PowerShell 7: `Invoke-FirstRunScript`'s local `$arguments` replaced its `$Arguments` parameter (names ignore case), so first-run.sh's `changed=`/`restored=` markers still reached the screen. The 2026-12-12 integration log showed both. |
-| f4cf980 | #72: `Get-SscTool` no longer calls Get-Command (about 10 ms a name, also when present); Windows answers from the session's one PATH listing (`Get-SscPathIndex`, PATH then PATHEXT order), Unix from the first file someone may run. Local Linux noninteractive load without tools, n=10: 310 -> 258 ms median. Pester compares with Get-Command. |
-| dc6e09d | WSL integration: since c2e6cbb the Linux restore through get.ps1 removes that distribution's SSC fragment (record and fonts stay); harness updated; checks no marker on screen. |
+| f4cf980, d0c505a | #72: `Get-SscTool` without Get-Command (about 10 ms a name on Linux, 40-90 ms for a missing tool on hosted Windows). Windows answers from one PATH listing built by .NET (Linq Select into HashSets; one set for the usual "not on PATH", folders in PATH order, then PATHEXT order, for the first match with the file's own spelling), shared with the shortcut check; Unix takes the first PATH file someone may run. Pester compares with Get-Command. |
+| (tests) | WSL integration: no `changed=`/`restored=` marker on the screen after the Linux restore; get.Tests captures the marker file in the mock. |
+| c927431, 6e5b2fc | TEST_CANDIDATE items: markers, tools found, logo settings, SSC profile names (`ssc default-shell show`). |
 
-| d0c505a | #72 follow-up: f4cf980's hosted run moved the Windows PATH listing into OMP init (158 -> 310 ms) while the missing-tool lookups fell 89/41/41 -> ~1 ms. The listing is now .NET (Linq Select into HashSets; one set for the usual negative answer, folders in PATH order for the first match, file's own spelling). Hosted windows-2025 load median 535 ms (baseline 583 in the same job). |
-| c927431 | TEST_CANDIDATE focused checklist: markers, tool lookup, logo, SSC profile names (#108, #72, #109). |
-| 1f2687f | Reservation of beta.4 for c927431, **withdrawn**: the thread session had reserved beta.4 for 1032922 five minutes earlier (a06f3fc). Release 49022028178 was cancelled while pending, before any job ran; c927431 has no version and no artifact. |
-| b31b4e8 | Merge of `claude/project-thread-i7nqql` (1032922 + a06f3fc): its harness/marker fixes (same defects) and its `Setup [1/2/X, Enter for 1]` mode prompt are taken; the ledger now reads beta.4 = 1032922. |
-| (next) | CI startup-time: unbuffered, 5 runs on macOS (harness; it hit the 20-minute limit on every run since 6c68d56, so it never gave a result). |
+Evidence for f4cf980/d0c505a, hosted windows-2025 noninteractive, n=10
+medians: b1e669c (before) load 559 ms with zoxide 89, PSFzf 41 and file
+listing 41 ms (all lookups of tools the runner does not have); d0c505a load
+535 ms (583 ms for the previous commit in the same job) with those three at
+0-3 ms. The PATH listing (~120 ms on the runner's long PATH) moved into the
+first lookup (OMP init 281 ms). Linux local, no tools: 310 -> 258 ms. Profile
+Pester passed on Windows, macOS and Ubuntu x64/ARM64 (CI on c927431), and
+locally (73 passed, 14 platform skips). Windows integration 49023207551 on
+0edafd7 (with these changes) passed all 7 jobs. Not physically measured.
 
-Verification: local pwsh 7.5.4 + Pester 5.7.1 installed in this container
-(not in the repository): tests/powershell 73 passed, 14 platform skips.
-Windows-only Pester files run on Linux only for targeted cases (registry and
-drive letters fail there). Local Python suite (zsh, shellcheck, fzf from
-apt): 414 tests, 23 skips, 2 known container-tool failures (ShellCheck 0.9
-SC2015 in wsl/first-run.sh; old fzf).
-
-Hosted on c927431: CI 49019623664 all jobs success except startup-time
-(macos-15), cancelled at its 20-minute limit as on every run since 6c68d56
-(including the thread's b1e669c); Windows integration 49019639631: all 7
-jobs success (native x64/ARM64 with a Recommended second run; Debian and
-Ubuntu WSL2 from 5.1 and 7, Recommended second install through get.sh).
-**Concurrent session:** the thread session on `claude/project-thread-i7nqql`
-was active at the same time and built beta.4 from its own branch (Release
-49021533552 on a06f3fc, source 1032922). That artifact is the candidate for
-the maintainer; this branch does not build another beta.4. This branch adds
-on top: #72 tool lookup without Get-Command (f4cf980, d0c505a), the
-startup-time CI fix (06294d2) and checklist items; they go into the next
-candidate (beta.5 or higher), after CI and integration on one head.
-
-Next:
-1. Check the thread's beta.4 Release 49021533552 (BUILD.txt = 1032922,
-   SHA256SUMS); do not change that branch.
-2. CI and a Windows integration dispatch on this branch's head (merge
-   b31b4e8 or later); compare the #72 startup table with 1032922's.
-3. Only if the maintainer wants these additions before the beta.4 round
-   ends: reserve beta.5 for a green head here. Otherwise keep them for the
-   candidate after the beta.4 physical round.
-
-Physical build of the 2026-12-12 round: c29fafb (beta.3) or 375fe0a, not
-established; either way it predates the #72 hosted 1870 -> 605 ms work, so
-the ~2 s physical profile load says nothing about this source. Hosted
-windows-2025 on b1e669c: load 559 ms median; OMP init 158, shortcut
-registration 105, zoxide 89, PSFzf 41, file listing 41 ms; the prompt
-function (OMP render) 189 ms per prompt.
+Next for whoever continues: after the beta.5 round, merge or cherry-pick
+f4cf980 and d0c505a (and the two test checks) into the candidate branch,
+run CI and Windows integration, and compare the #72 startup table.
 
 ## Thread checkpoint on `claude/project-thread-i7nqql` (2026-12-12)
 

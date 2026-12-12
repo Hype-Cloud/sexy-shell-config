@@ -25,7 +25,6 @@ back; a timed-out sample fails the measurement rather than biasing the median.
     python3 tests/measure_startup.py [--runs N]
 """
 import argparse
-import faulthandler
 import fcntl
 import math
 import os
@@ -63,21 +62,19 @@ def start(shell, argv):
         os.chdir(Path.home())
         os.execv(shutil.which(shell) or shell, argv)
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
-    # Non-blocking: the typed command is repeated until the shell reads it.
-    # A blocking write waits once the terminal's input queue is full (small
-    # on macOS), while the shell waits for its output to be read: neither
-    # goes on (#72).
+    # Never block on a write: macOS keeps about 1 KB of terminal input, and a
+    # blocked write while the shell waits to print its output (which nobody
+    # reads then) deadlocked the macOS measurement until the job's time limit.
     fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) | os.O_NONBLOCK)
     return pid, fd
 
 
-def type_text(fd, text):
-    """Type TEXT unless the terminal's input queue is full; False then."""
+def send(fd, data):
+    """Type DATA if the terminal takes it now; dropped when its input is full."""
     try:
-        os.write(fd, text)
-        return True
-    except (BlockingIOError, InterruptedError):
-        return False
+        os.write(fd, data)
+    except BlockingIOError:
+        pass
 
 
 def wait_ready(fd, shell, began, then=None, marker=READY):
@@ -85,29 +82,19 @@ def wait_ready(fd, shell, began, then=None, marker=READY):
     With THEN, that text is typed first and timing starts after it."""
     output = bytearray()
     if then:
-        while not type_text(fd, then):
-            if time.perf_counter() - began >= TIMEOUT:
-                return None
-            # Read meanwhile, so the shell is never stuck on its output.
-            if select.select([fd], [], [], 0.005)[0]:
-                try:
-                    output.extend(os.read(fd, 65536))
-                except (BlockingIOError, InterruptedError):
-                    pass
-                except OSError:
-                    return None
+        send(fd, then)
     last_typed = 0.0
     while time.perf_counter() - began < TIMEOUT:
         now = time.perf_counter()
         if now - last_typed >= 0.025:
-            type_text(fd, TYPED[shell].replace(READY.rsplit(b"_", 1)[1], marker.rsplit(b"_", 1)[1]))
+            send(fd, TYPED[shell].replace(READY.rsplit(b"_", 1)[1], marker.rsplit(b"_", 1)[1]))
             last_typed = now
         ready, _, _ = select.select([fd], [], [], 0.005)
         if not ready:
             continue
         try:
             chunk = os.read(fd, 65536)
-        except (BlockingIOError, InterruptedError):
+        except BlockingIOError:
             continue
         except OSError:
             return None
@@ -115,7 +102,7 @@ def wait_ready(fd, shell, began, then=None, marker=READY):
             return None
         output.extend(chunk)
         if b"\x1b[6n" in chunk:
-            type_text(fd, b"\x1b[1;1R")
+            send(fd, b"\x1b[1;1R")
         if marker in output:
             return (time.perf_counter() - began) * 1000
     return None
@@ -160,8 +147,6 @@ def drain(fd):
         try:
             if not os.read(fd, 65536):
                 raise RuntimeError("shell closed before reload measurement")
-        except (BlockingIOError, InterruptedError):
-            continue
         except OSError as error:
             raise RuntimeError("shell closed before reload measurement") from error
 
@@ -183,11 +168,8 @@ def sample(shell, runs, cold=False, reload=False):
     for _ in range(runs):
         if cold:
             clear_caches(shell)
+        print(f"  {shell}{' cold' if cold else ''}{' reload' if reload else ''} sample {len(times) + 1}/{runs}", flush=True)
         result = once(shell, reload=reload)
-        # Progress on stderr, so a run stopped by a time limit shows how far
-        # it got and how long each sample took (#72).
-        print(f"  {shell}{' cold' if cold else ''}{' reload' if reload else ''} sample {len(times) + 1}/{runs}: "
-              f"{'timeout' if result is None else f'{result:.0f} ms'}", file=sys.stderr, flush=True)
         if result is None:
             raise RuntimeError(f"{shell}: sample {len(times) + 1}/{runs} did not reach readiness within {TIMEOUT:.0f} s")
         times.append(result)
@@ -253,8 +235,6 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=10)
     args = parser.parse_args()
-    # Where it is stuck, if it is: every five minutes the stack of each thread.
-    faulthandler.dump_traceback_later(300, repeat=True, file=sys.stderr)
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     pwsh_profile = config / "powershell/Microsoft.PowerShell_profile.ps1"
     shells = ["zsh"] + (["pwsh"] if shutil.which("pwsh") and pwsh_profile.exists() else [])
