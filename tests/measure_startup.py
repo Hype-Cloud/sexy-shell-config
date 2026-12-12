@@ -25,6 +25,7 @@ back; a timed-out sample fails the measurement rather than biasing the median.
     python3 tests/measure_startup.py [--runs N]
 """
 import argparse
+import faulthandler
 import fcntl
 import math
 import os
@@ -155,6 +156,10 @@ def sample(shell, runs, cold=False, reload=False):
         if cold:
             clear_caches(shell)
         result = once(shell, reload=reload)
+        # Progress on stderr, so a run stopped by a time limit shows how far
+        # it got and how long each sample took (#72).
+        print(f"  {shell}{' cold' if cold else ''}{' reload' if reload else ''} sample {len(times) + 1}/{runs}: "
+              f"{'timeout' if result is None else f'{result:.0f} ms'}", file=sys.stderr, flush=True)
         if result is None:
             raise RuntimeError(f"{shell}: sample {len(times) + 1}/{runs} did not reach readiness within {TIMEOUT:.0f} s")
         times.append(result)
@@ -220,6 +225,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=10)
     args = parser.parse_args()
+    # Where it is stuck, if it is: every five minutes the stack of each thread.
+    faulthandler.dump_traceback_later(300, repeat=True, file=sys.stderr)
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     pwsh_profile = config / "powershell/Microsoft.PowerShell_profile.ps1"
     shells = ["zsh"] + (["pwsh"] if shutil.which("pwsh") and pwsh_profile.exists() else [])
