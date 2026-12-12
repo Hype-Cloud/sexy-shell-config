@@ -214,7 +214,9 @@ jobs:
               echo "Installing ($(date -u +%H:%M:%S))..."
               ./install.sh install --yes --powershell > "$RUNNER_TEMP/install.log" 2>&1 || { tail -20 "$RUNNER_TEMP/install.log"; exit 1; }
               echo "Installed ($(date -u +%H:%M:%S)); measuring."
-              PYTHONUNBUFFERED=1 python3 "$GITHUB_WORKSPACE/tests/measure_startup.py" --runs 10 --limit 420
+              # --limit where the measured source has it (a Release builds an older source).
+              limit=(); grep -q -- '"--limit"' "$GITHUB_WORKSPACE/tests/measure_startup.py" && limit=(--limit 420)
+              PYTHONUNBUFFERED=1 python3 "$GITHUB_WORKSPACE/tests/measure_startup.py" --runs 10 "${limit[@]}"
             )
             rm -rf -- "$test_home"
           }
