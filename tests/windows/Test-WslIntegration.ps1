@@ -176,7 +176,7 @@ Check 'SSC noted the new account and the shell it had' {
 Check 'the summary says what SSC did with the login shell' {
     # Said once in full, then one line in the summary; no internal marker (#108).
     $fresh.Text -match 'Zsh is now the login shell of the account created' -and $fresh.Text -match 'SSC changed only this new account' -and
-        $fresh.Text -match 'Login shell: Zsh now \(it was (/usr)?/bin/bash\)' -and $fresh.Text -notmatch '(?m)^changed='
+        $fresh.Text -match 'Login shell: Bash -> Zsh' -and $fresh.Text -notmatch '(?m)^changed='
 }
 Check 'a plain wsl session (the ordinary way in) starts Zsh as a login shell' {
     $probe = (Invoke-Wsl @('--distribution', $Distribution) "echo SSC-PROBE:`$0:`$(id -un)`nexit`n" 120).Text

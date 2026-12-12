@@ -654,6 +654,8 @@ update_summary() {
   else
     printf 'Your configuration files did not change, so no backup was needed.\n'
   fi
+  # get.ps1's own summary says how to start, for every environment (#108).
+  [[ -z ${SSC_RESULT:-} ]] || return 0
   section 'Next step'
   printf '%sRun this command to load the update:%s\n' "$S_BOLD" "$S_RESET"
   printf '  %sexec zsh -l%s\n' "$S_CMD" "$S_RESET"
@@ -820,13 +822,14 @@ main() {
       explain 'missing) and the MesloLGS NF fonts for your account.'
     fi
     printf '\n'
-    explain 'Nano is a terminal text editor so simple even your grandma can quit it.'
-    explain 'Yes uses Nano in your shell, Git and sudoedit.'
-    explain 'No keeps your current editor preferences.'
     if recommended; then
+      # Not asked, so not explained (#108): only what was chosen.
       explain 'Recommended setup: Nano is your default terminal editor.'
       answer=y
     else
+      explain 'Nano is a terminal text editor so simple even your grandma can quit it.'
+      explain 'Yes uses Nano in your shell, Git and sudoedit.'
+      explain 'No keeps your current editor preferences.'
       explain "If you're unsure, press Enter."
       ask 'Use Nano as your default terminal editor? [Y/n] (X or Ctrl+C to cancel) '
     fi

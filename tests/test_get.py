@@ -610,6 +610,9 @@ class GetScriptTests(GetScriptBase):
         self.assertNotIn("Your choice", result.stdout)
         self.assertNotIn("[Y/n]", result.stdout)
         self.assertIn("Recommended setup: Nano is your default terminal editor.", result.stdout)
+        # Not asked, so not explained (#108).
+        self.assertNotIn("grandma", result.stdout)
+        self.assertNotIn("No keeps your current editor", result.stdout)
         self.assertIn("Recommended setup: PowerShell 7 in Linux is not set up", result.stdout)
         self.assertEqual(self.calls(), ["install --yes --force-nano --fonts --iterm2-profile --no-powershell"])
         # Any other value is Custom: the menu asks.

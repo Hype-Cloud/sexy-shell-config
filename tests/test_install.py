@@ -300,6 +300,18 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(list(self.home.iterdir()), [])
         self.assertNotIn("SSC aliases", result.stdout)
 
+    def test_install_run_by_windows_leaves_the_next_step_to_its_summary(self):
+        # get.ps1 (SSC_RESULT) shows how to start and restore once, for every
+        # environment (#108).
+        self.env["SSC_RESULT"] = str(self.home.parent / "result")
+        result = self.execute("install", "--yes")
+        self.assertIn("Installation complete\nYour shell configuration is ready.\n", result.stdout)
+        self.assertNotIn("Next step", result.stdout)
+        self.assertNotIn("exec zsh -l", result.stdout)
+        self.assertNotIn("Make yourself at home", result.stdout)
+        self.assertTrue(installer.orchestrated({"SSC_RESULT": "/tmp/r"}))
+        self.assertFalse(installer.orchestrated({}))
+
     def test_install_ends_with_the_next_step_and_the_first_commands(self):
         config = self.repo / "config" / "zshrc"
         with config.open("a") as file:

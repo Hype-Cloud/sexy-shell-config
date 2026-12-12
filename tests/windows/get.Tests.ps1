@@ -816,7 +816,7 @@ Describe 'Zsh as login shell of an account SSC set up (#93, simulated WSL)' {
         }
         # One line in the summary; first-run.sh's markers (changed=/bin/bash)
         # go to a file that is removed, not to the screen (#108).
-        $note.Short | Should -BeExactly 'Login shell: Zsh now (it was /bin/bash)'
+        $note.Short | Should -BeExactly 'Login shell: Bash -> Zsh'
         Should -Invoke Invoke-NativeConsole -Times 1 -Exactly -ParameterFilter { $OutputFile -and -not (Test-Path -LiteralPath $OutputFile) }
     }
     It 'says so when Zsh already was its login shell' {
@@ -1447,11 +1447,20 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         Mock Reset-TerminalInputMode { }
         Mock Read-YesNo { $Default }
         Read-TerminalDefaultChoice @('Ubuntu') | Should -BeExactly ''
-        $script:replies = [Collections.Queue]::new(@('3', '2'))
+        $script:replies = [Collections.Queue]::new(@('4', 'K', '2'))
         Mock Read-Host { $script:replies.Dequeue() }
         Read-TerminalDefaultChoice @('Ubuntu', 'Debian') | Should -BeExactly 'Debian'
+        Should -Invoke Write-Host -Times 2 -ParameterFilter { "$Object" -eq '  Enter a number from 1 to 3 (Enter keeps the current default).' }
         Mock Read-Host { '' }
         Read-TerminalDefaultChoice @('Ubuntu', 'Debian') | Should -BeExactly ''
+    }
+    It 'numbers keeping the current default as the last choice, and Enter picks it (#108)' {
+        Mock Reset-TerminalInputMode { }
+        Mock Read-Host { '3' }
+        Read-TerminalDefaultChoice @('Ubuntu', 'Debian') | Should -BeExactly ''
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  3) Keep the current default (default)' }
+        Should -Invoke Read-Host -ParameterFilter { "$Prompt" -eq 'Default profile [1-3, Enter for 3]' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'K\)' }
     }
 }
 
@@ -1949,6 +1958,26 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^Not finished: ' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^To use what SSC set up, ' -and $ForegroundColor -eq 'Green' }
         $LASTEXITCODE | Should -Be 1
+    }
+    It 'separates the environments in the summary by one blank line, the login shell readable under its status (#108)' {
+        Mock Get-WslChoices { @((New-Choice 'Ubuntu'), (New-Choice 'Debian')) }
+        Mock Read-SscWslSelection { @(0, 1) }
+        Mock Install-WslTarget {
+            $result = New-WslResult $true
+            $result | Add-Member -Force NoteProperty LoginShell 'Login shell: Bash -> Zsh'
+            $result
+        }
+        $script:shown = [Collections.Generic.List[object]]::new()
+        Mock Write-Host { $script:shown.Add(@("$Object", "$ForegroundColor")) }
+        Invoke-GetMain
+        $lines = @($script:shown | ForEach-Object { $_[0] })
+        $start = [array]::IndexOf($lines, 'Summary: 3 of 3 environments ready')
+        $start | Should -BeGreaterThan -1
+        $lines[($start + 1)..($start + 8)] | Should -Be @(
+            '  PowerShell 7 (Windows)  done', '',
+            '  Zsh (Ubuntu WSL2)       done', '                          Login shell: Bash -> Zsh', '',
+            '  Zsh (Debian WSL2)       done', '                          Login shell: Bash -> Zsh', '')
+        $script:shown[$start + 4][1] | Should -BeExactly ''
     }
     It 'starts no target when it cannot preserve the recovery installer (#107, #90)' {
         Mock Save-SscInstallerCopy { $global:SscSteps.Add('installer-copy'); throw 'no network' }

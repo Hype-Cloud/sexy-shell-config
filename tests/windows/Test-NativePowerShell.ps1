@@ -143,7 +143,7 @@ Check 'the Terminal fragment starts pwsh in the home folder with the font' {
         $item.name -eq 'SSC - PowerShell 7' -and $item.startingDirectory -eq '%USERPROFILE%'
 }
 # The closing lines name the Terminal profile and a restore command one can type.
-Check 'the closing line names the Terminal profile' { $fresh.Text -match "Done\. To use SSC, choose 'SSC - PowerShell 7' in Windows Terminal" }
+Check 'the closing line names the Terminal profile' { $fresh.Text -match "Open Windows Terminal to get started, then choose 'SSC - PowerShell 7'" }
 # SSC's local copy of get.ps1 (#107): the release's own file, byte for byte.
 $copy = Join-Path (Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\installer') $recorded.installer.file
 Check 'SSC keeps a local copy of the release''s get.ps1' { Test-Path $copy }

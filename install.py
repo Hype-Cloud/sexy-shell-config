@@ -955,6 +955,13 @@ def cancel_hint(stage):
     heading(stage, "Ctrl+C to cancel and roll back configuration changes.")
 
 
+def orchestrated(environ=None):
+    """Whether get.ps1 runs this installer for a WSL distribution and shows
+    the next steps itself, in one summary for every environment (#108)."""
+    environ = os.environ if environ is None else environ
+    return bool(environ.get("SSC_RESULT"))
+
+
 def show_next_step(purpose="to start using SSC", window="Or open a new terminal window that starts Zsh."):
     # The installer cannot change the running shell, and on Linux a new window may
     # still start Bash, so the command comes first.
@@ -1804,7 +1811,9 @@ def main():
             ok = False
         if not ok:
             print("SSC is installed; Touch ID for sudo is not on. To try again: ssc touch-id on")
-    if args.command == "install":
+    # Run by get.ps1 for a WSL distribution (SSC_RESULT): Windows' own summary
+    # says how to start and how to restore, once for every environment (#108).
+    if args.command == "install" and not orchestrated():
         show_next_step()
         if kept_installer(data):
             restore = "ssc-restore"
