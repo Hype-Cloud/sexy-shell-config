@@ -1,5 +1,41 @@
 # Development handoff: v1.2.0
 
+## Thread checkpoint on `claude/project-thread-i7nqql` (2026-12-12)
+
+Branch `claude/project-thread-i7nqql`, from `claude/eager-faraday-6pa8sb`
+(a8aa1ae), after the 2026-12-12 physical Windows round. No merge, tag,
+release or reservation yet; beta.1-3 stay consumed, the next artifact is
+**v1.2.0-beta.4** or higher. The physically tested build was most likely
+375fe0a: its ~2 s PowerShell profile load predates 805bfce..d6e3ae5 (hosted
+1870 -> 605 ms), so the physical number is not evidence about this source.
+
+| Commit | Change |
+| --- | --- |
+| c2e6cbb | #107: `-Restore -Distribution NAME`, the orchestrated WSL restore and `ssc restore` in WSL Zsh remove that distribution's SSC fragment and Windows Terminal's persisted stub (pure stubs only, after a backup); a profile new tabs open is kept with a message. |
+| 03b272f, e25f50a | #94: `ssc shell pwsh`/`pwsh` in WSL Zsh returns to the PowerShell it came from, else runs `pwsh.exe`; `ssc NAME`/bare distribution names; `zsh`; Terminal-default SSC Zsh as step 2 of the Zsh precedence. #72: OMP init in one process; per-PATH name set. Strict-mode fix. |
+| (logo, help) | #109 bare `ssc logo` shows both settings; `default-shell show` lists SSC profiles with Terminal names. |
+| 0917e45 | #93 menu: existing distributions apart from fresh installs, fresh instance under its own name (`wsl --install --name`, WSL 2.4.4+), never reusing a name. #115 Recommended/Custom across get.ps1, get.sh (`SSC_SETUP_MODE`) and install.py; inventory in INSTALLATION.md. |
+| f9ec6d2 | #108 summary: counted, aligned, per-result colors, not-finished said once, short login-shell line, `changed=` markers hidden, short restore guidance with the verified offline command on its own line. |
+| 36f56cb | #94 Terminal (Admin): documented upstream limitation (microsoft/terminal#13284, #11111; both open, no supported mechanism); `admin` stays. Docs and test fixes. |
+
+Verification: local Python (test_get, test_install, test_shell,
+test_default_shell, test_colors, test_privacy) passes; shellcheck clean. No
+local pwsh: every PowerShell change relies on hosted Pester (5.1 and 7).
+CI on c2e6cbb was green apart from macOS capacity. 0917e45 Pester found 7
+stale tests and 1 help-row issue, fixed in 36f56cb (CI pending). Nothing
+here is physically verified.
+
+Open, needs the maintainer: zoxide init caching would write a cache at
+startup (the profile changes nothing outside the session today), so it is
+not done (#72). #111 gate needs physical review and sign-off.
+
+Next, in order:
+1. CI and a Windows integration dispatch on the newest head; fix failures.
+2. When all hosted jobs pass on one source: reserve beta.4, run Release
+   with `internal_version`, verify BUILD.txt and SHA256SUMS, update
+   TEST_CANDIDATE.md (focused checklist) and #72.
+3. Physical retest: the checklist in TEST_CANDIDATE.md.
+
 ## Resumed Claude session checkpoint (after abfca5f, 2026-12-09)
 
 Branch `claude/eager-faraday-6pa8sb`; this checkpoint is pushed with the

@@ -205,6 +205,49 @@ see "Disposable named WSL instances" below.
   Windows run with PowerShell 7 and without `-WithTools`, one
   `Optional: jq, ripgrep, fd, bat and lazygit ...` line.
 
+### New since the 2026-12-12 round (beta.4 candidate)
+
+None physically verified yet. Record `BUILD.txt` first. Use a disposable
+instance where a step installs or restores.
+
+- [ ] **#107 profile removal.** On a disposable instance with SSC: `ssc
+  restore` in its Zsh (yes) ends with SSC's Windows Terminal profile for it
+  gone after Terminal restarts; other profiles, PowerShell 7 and the fonts
+  stay. `-Restore -Distribution NAME` from PowerShell does the same. If that
+  profile is Terminal's default, SSC keeps it and says to choose another.
+- [ ] **#94 switching.** In SSC's PowerShell 7: `zsh` opens Zsh (the
+  Terminal-default SSC distribution when no `--default` is chosen); `pwsh`
+  or `exit` there comes back to the same PowerShell. `debian`/`ubuntu`
+  (or `ssc NAME`) open that distribution. In a Debian tab opened from
+  Terminal: `ssc shell pwsh` opens PowerShell 7 on Windows (no longer
+  "not installed"); `exit` comes back to Zsh. `ps` stays the usual command
+  on both sides.
+- [ ] **#72 startup.** Record `Measure-Command { pwsh -Command exit }` and
+  with `-NoProfile` five times each (mean) on PowerShell 7, and how soon a
+  typed command runs after the prompt appears. Compare with the ~2000 ms of
+  the previous round (an older build).
+- [ ] **#93 WSL menu.** With Debian installed: the menu shows it under
+  "Configure existing WSL distributions" and "Fresh Debian installation"
+  under the new group; choosing the fresh one asks a name (Enter for
+  `Debian-2`), refuses `debian`, and installs a separate instance without
+  touching the existing one. No "Install Debian in WSL now?" after the
+  choice. Disposable instances only; remove them afterwards.
+- [ ] **#115 Recommended.** The first question after the targets is
+  Recommended (Enter) or Custom. Recommended asks no font, profile, curl,
+  menu, Nano, Python or alias question (each says its default in one gray
+  line) but still asks before WinGet packages, WSL, restarts and the
+  Terminal default. Custom asks them all.
+- [ ] **#108 summary.** After a run with two or more environments: one
+  aligned `Summary: N of M environments ready` block, each line in its own
+  color; the "To use what SSC set up" line green even when one failed; no
+  `changed=/bin/bash`; the restore command on its own line.
+- [ ] **#109 logo.** `ssc logo` alone shows the color and background
+  settings.
+- [ ] **#94 Terminal (Admin).** Expected limitation: with an SSC Zsh profile
+  as Terminal's default, Win+X Terminal (Admin) opens it elevated; `admin`
+  in PowerShell 7 opens an elevated PowerShell 7. Nothing to fix in SSC
+  (microsoft/terminal#13284).
+
 ### Disposable named WSL instances
 
 To test without touching your working distributions, make a copy under a
