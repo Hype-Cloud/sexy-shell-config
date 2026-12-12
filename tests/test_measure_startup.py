@@ -22,7 +22,7 @@ class StartupMeasurementTests(unittest.TestCase):
     def test_reload_drain_has_a_deadline_for_continuous_output(self):
         with patch.object(measure_startup.select, 'select', return_value=([7], [], [])), \
              patch.object(measure_startup.os, 'read', return_value=b'noise'), \
-             patch.object(measure_startup.time, 'perf_counter', side_effect=[0, 1, 2]):
+             patch.object(measure_startup.time, 'perf_counter', side_effect=[0, 1, 6]):
             with self.assertRaisesRegex(RuntimeError, 'did not settle'):
                 measure_startup.drain(7)
 

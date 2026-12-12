@@ -155,8 +155,9 @@ def once(shell, reload=False):
 
 
 def drain(fd):
-    """Discard settled startup output, with a bound even for a noisy shell."""
-    deadline = time.perf_counter() + 2.0
+    """Discard settled startup output, with a bound even for a noisy shell.
+    Five seconds: two were once too short on a busy hosted Linux runner."""
+    deadline = time.perf_counter() + 5.0
     while select.select([fd], [], [], 0.05)[0]:
         if time.perf_counter() >= deadline:
             raise RuntimeError("startup output did not settle before reload measurement")
