@@ -114,8 +114,15 @@ function Out([string]$Text) { [Console]::Out.WriteLine($Text); [Console]::Out.Fl
 
 # Ends a process and everything it started (wsl.exe, conhost): taskkill /T
 # works in Windows PowerShell 5.1 and PowerShell 7 alike.
+# Started without the console: the driver may have left its console, and
+# then a console program cannot start in it ("The handle is invalid"), which
+# hid the real error of the step that stopped.
 function Stop-ProcessTree([int]$ProcessId) {
-    & "$env:SystemRoot\System32\taskkill.exe" /T /F /PID $ProcessId 2>&1 | Out-Null
+    try {
+        Start-Process -FilePath "$env:SystemRoot\System32\taskkill.exe" -ArgumentList @('/T', '/F', '/PID', "$ProcessId") -WindowStyle Hidden -Wait -ErrorAction Stop
+    } catch {
+        Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # Runs in a helper process of its own: attaching to the program's console

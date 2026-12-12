@@ -142,7 +142,7 @@ param(
         Say '  X) Cancel'
         while ($true) {
             Reset-TerminalInputMode
-            $answer = Read-Host 'Your choice [1/2/X, Enter for 1]'
+            $answer = Read-Host 'Setup [1/2/X, Enter for 1]'
             if ($null -eq $answer) { return '' }
             switch -Regex ("$answer".Trim()) {
                 '^1?$' { return 'recommended' }
@@ -1012,10 +1012,11 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     # for the reader: their standard output is dropped (#108).
     function Invoke-FirstRunScript([string]$Wsl, [string]$Name, [string[]]$Arguments) {
         $script = Join-Path (Get-SscArchive) 'wsl\first-run.sh'
-        $arguments = @('--distribution', $Name, '--user', 'root', '--exec', 'sh', '-s', '--') + $Arguments
-        if ($Arguments[0] -notin 'login-shell', 'restore-login-shell') { return Invoke-NativeConsole $Wsl $arguments $script }
+        # PowerShell names are case-insensitive: not $arguments, which is $Arguments.
+        $command = @('--distribution', $Name, '--user', 'root', '--exec', 'sh', '-s', '--') + $Arguments
+        if ($Arguments[0] -notin 'login-shell', 'restore-login-shell') { return Invoke-NativeConsole $Wsl $command $script }
         $markers = [IO.Path]::GetTempFileName()
-        try { return Invoke-NativeConsole $Wsl $arguments $script $markers }
+        try { return Invoke-NativeConsole $Wsl $command $script $markers }
         finally { Remove-Item -LiteralPath $markers -Force -ErrorAction SilentlyContinue }
     }
 

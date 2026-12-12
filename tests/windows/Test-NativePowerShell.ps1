@@ -92,7 +92,9 @@ foreach ($package in $packages) {
 }
 
 # 1. Install.
+# Custom (#115): every question is asked.
 $fresh = Run-GetPs1 'Install' @(
+    @{ Expect = 'Setup \[1/2/X, Enter for 1\]'; Send = '2' },
     @{ Expect = 'Register App Installer for your account now\?'; Send = 'y'; Optional = $true },
     @{ Expect = 'Install them now\?'; Send = 'y'; Optional = $true },
     @{ Expect = 'Install the MesloLGS NF fonts'; Send = 'y'; Optional = $true },
@@ -155,9 +157,11 @@ Check 'the closing lines give a restore command that runs the local copy' {
 }
 
 # 3. Again: nothing new to install or ask.
+# Recommended (#115, Enter): the profile question takes its default.
 $again = Run-GetPs1 'Second run' @(
-    @{ Expect = "Add a Windows Terminal profile 'SSC - PowerShell 7'"; Send = 'y' }
+    @{ Expect = 'Setup \[1/2/X, Enter for 1\]'; Send = '' }
 )
+Check 'Recommended asked no routine question' { $again.Text -notmatch "Add a Windows Terminal profile 'SSC - PowerShell 7'\?" }
 Check 'the second run installed nothing' { $again.Text -notmatch 'Install them now\?' }
 # Missing-only also inside WinGet: asked again for a package it installed in
 # step 1, it reports it as installed instead of upgrading it (#74).

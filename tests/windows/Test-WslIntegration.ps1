@@ -128,8 +128,10 @@ if (-not (Test-Path $runOnce)) { New-Item -Path $runOnce -Force | Out-Null }
 Set-ItemProperty -Path $runOnce -Name SexyShellConfigResume -Value 'powershell.exe -Command "exit"'
 
 # 1. Fresh install.
+# Custom (#115): every question is asked. -Distribution names the fresh
+# installation, which is its consent (#93): no install question.
 $fresh = Run-GetPs1 'Fresh install' @(
-    @{ Expect = "Install $Distribution in WSL now\?"; Send = 'y' },
+    @{ Expect = 'Setup \[1/2/X, Enter for 1\]'; Send = '2' },
     # Ubuntu suggests the Windows user name: backspaces clear it first.
     @{ Expect = '(Enter new UNIX username|Create a default Unix user account):'; Send = ("`b" * 40) + $user },
     @{ Expect = 'New password:'; Send = $password; Secret = $true },
@@ -139,7 +141,7 @@ $fresh = Run-GetPs1 'Fresh install' @(
     # No Linux prompt to leave: the shell after the account setup ends by itself.
     @{ Expect = 'Your Linux account is ready\. The Sexy Shell Config setup continues in Windows\.'; NoInput = $true },
     @{ Expect = 'Install curl in .* with apt'; Send = 'y'; Optional = $true },
-    @{ Expect = 'Your choice \[1/2/X\]'; Send = '1' },
+    @{ Expect = 'Your choice \[1/2/X, Enter for 1\]'; Send = '1' },
     @{ Expect = 'Use Nano as your default terminal editor\?'; Send = '' },
     @{ Expect = 'Install it with APT now\?'; Send = 'y'; Optional = $true },
     @{ Expect = 'Install the MesloLGS NF fonts'; Send = 'y' },
@@ -232,14 +234,17 @@ Check 'the earlier automatic continuation was cleared at start' {
 $guid = (Get-Content -Raw $fragment | ConvertFrom-Json).profiles[0].guid
 
 # 3. The same installation again.
+# Recommended (#115, Enter): no routine question here or in get.sh; the
+# Terminal default is still asked.
 $again = Run-GetPs1 'Second install' @(
-    @{ Expect = 'Your choice \[1/2/X\]'; Send = '1' },
-    @{ Expect = 'Use Nano as your default terminal editor\?'; Send = '' },
-    @{ Expect = 'Add a Windows Terminal profile'; Send = 'y' },
+    @{ Expect = 'Setup \[1/2/X, Enter for 1\]'; Send = '' },
     @{ Expect = 'the default profile for new Windows Terminal windows'; Send = ''; Optional = $true }
 )
 Check 'the second run did not ask about fonts again' { $again.Text -notmatch 'Install the MesloLGS NF fonts' }
-Check 'the second run did not reinstall the distribution' { $again.Text -notmatch "Install $Distribution in WSL now" }
+Check 'the second run did not reinstall the distribution' { $again.Text -notmatch "Installing $Distribution \(" }
+Check 'Recommended reached get.sh: no menu or Nano question there' {
+    $again.Text -match 'Recommended setup: installing or updating SSC\.' -and $again.Text -notmatch 'Your choice \[1/2/X|Use Nano as your default terminal editor\?'
+}
 Check 'the second run left the login shell as decided' { $again.Text -notmatch 'Zsh is now the login shell' }
 Check 'the fragment keeps its GUID' { (Get-Content -Raw $fragment | ConvertFrom-Json).profiles[0].guid -eq $guid }
 Check 'the record still lists four fonts and one fragment' {
@@ -323,7 +328,9 @@ $savedTmp = $env:TMPDIR; $savedWslEnv = $env:WSLENV
 $env:TMPDIR = $tmp
 $env:WSLENV = (@($env:WSLENV, 'TMPDIR/u') | Where-Object { $_ }) -join ':'
 try {
-    $cancel = Run-GetPs1 'Cancel on an installed distribution' @(@{ Expect = 'Your choice \[1/2/X\]'; Send = 'x' })
+    $cancel = Run-GetPs1 'Cancel on an installed distribution' @(
+        @{ Expect = 'Setup \[1/2/X, Enter for 1\]'; Send = '2' },
+        @{ Expect = 'Your choice \[1/2/X, Enter for 1\]'; Send = 'x' })
 } finally { $env:TMPDIR = $savedTmp; $env:WSLENV = $savedWslEnv }
 Check 'the cancel says so and offers no Windows changes' {
     $cancel.Text -match "Canceled in $Distribution" -and $cancel.Text -notmatch 'Add a Windows Terminal profile|Install the MesloLGS NF fonts|Done\.'
@@ -336,7 +343,8 @@ Check 'explicit cancel discarded this setup intent without leaving unfinished pe
 
 # 4. Restore inside Linux, through get.ps1 and get.sh's option 2.
 $linuxRestore = Run-GetPs1 'Restore in Linux' @(
-    @{ Expect = 'Your choice \[1/2/X\]'; Send = '2' },
+    @{ Expect = 'Setup \[1/2/X, Enter for 1\]'; Send = '2' },
+    @{ Expect = 'Your choice \[1/2/X, Enter for 1\]'; Send = '2' },
     @{ Expect = 'Restore your original shell configuration\? \[y/N\]'; Send = 'y' },
     # Asked by get.ps1 before it changes the login shell back (#93).
     @{ Expect = 'Set /bin/bash back as its login shell\? \[Y/n\]'; Send = 'y' }
