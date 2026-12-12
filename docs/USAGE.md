@@ -302,7 +302,9 @@ verification, not permission to switch to a different explicit/saved target.
 
 #### Choosing the Windows Terminal default from WSL
 
-In SSC Zsh under WSL, `ssc default-shell [show|pwsh|zsh [distribution]|restore]`
+In SSC Zsh under WSL, `ssc default-shell [show|pwsh|zsh [distribution]|DISTRIBUTION|restore]`
+(`ssc default-shell Debian` is short for `ssc default-shell zsh Debian`, also in
+native PowerShell)
 uses native Windows interop and the current Windows account's installed,
 checksum-verified recovery installer. It changes the same Terminal setting as
 the native PowerShell command. Linux PowerShell is unnecessary. The action

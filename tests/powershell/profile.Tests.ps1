@@ -701,6 +701,7 @@ function global:Read-Host { 'y' }
 $null = ssc update
 $null = ssc restore
 ssc default-shell zsh Debian
+ssc default-shell Ubuntu-24.04
 ssc default-shell
 $SscTestResult.Calls = $global:SscCalls
 Set-Content -LiteralPath (Join-Path $SscData 'version') 'v9.0.0'
@@ -713,6 +714,7 @@ $SscTestResult.NewerCalls = $global:SscCalls
             'get ', 'run True False [] []',
             'local v1.2.0', 'run True True [] []',
             'local v1.2.0', 'run False False [zsh] [Debian]',
+            'local v1.2.0', 'run False False [zsh] [Ubuntu-24.04]',
             'local v1.2.0', 'run False False [show] []')
         $run.Result.Newer | Should -Match 'SSC v9\.0\.0 is newer than the latest release, v1\.3\.0\. Nothing was changed\.'
         $run.Result.NewerCalls | Should -Be @('get ')

@@ -142,7 +142,8 @@ esac
     def test_a_missing_shell_and_bad_arguments(self):
         os.remove(self.pwsh)
         self.assertIn("pwsh) is not installed", self.run_script("pwsh", code=1))
-        for args in (("fish",), ("pwsh", "zsh"), ("--login",)):
+        # A distribution name means something only in WSL (#94).
+        for args in (("fish",), ("pwsh", "zsh"), ("--login",), ("Debian", "Ubuntu"), ("-x",)):
             with self.subTest(args=args):
                 self.assertIn("Usage: ssc default-shell", self.run_script(*args, code=2))
 
@@ -159,12 +160,14 @@ esac
         log = self.root / "windows-command"
         self.tool("powershell.exe", f'printf \'%s\\n\' "$@" > \'{log}\'')
         Path(self.pwsh).unlink()
-        for args, choice in [((), "show"), (("pwsh",), "pwsh"), (("zsh", "Debian-Test"), "zsh"), (("restore",), "restore")]:
+        # ssc default-shell Debian-Test is ssc default-shell zsh Debian-Test (#94).
+        for args, choice in [((), "show"), (("pwsh",), "pwsh"), (("zsh", "Debian-Test"), "zsh"), (("Debian-Test",), "zsh"),
+                             (("restore",), "restore")]:
             with self.subTest(args=args):
                 self.run_script(*args, wsl=True)
                 script = log.read_text()
                 self.assertIn(f"$choice = '{choice}'", script)
-                self.assertIn("$distribution = 'Debian-Test'" if len(args) == 2 else "$distribution = ''", script)
+                self.assertIn("$distribution = 'Debian-Test'" if "Debian-Test" in args else "$distribution = ''", script)
                 self.assertIn("-NoProfile", script)
                 self.assertIn("$actual -cne $copy.sha256", script)
                 self.assertIn("$record.$key.version -ceq $version", script)

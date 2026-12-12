@@ -618,7 +618,7 @@ function global:Get-SscCommandRows {
             $rows += , @('ssc shell zsh --list', 'Where SSC''s Zsh is set up, and which one opens', '')
             $rows += , @('ssc shell zsh --default [name]', 'Show or choose the distribution it opens; --reset-default', '')
         }
-        $rows += , @('ssc default-shell [pwsh|zsh|restore]', 'Show or choose SSC''s profile for new Windows Terminal tabs', '')
+        $rows += , @('ssc default-shell [pwsh|zsh|NAME|restore]', 'Show or choose the profile new Windows Terminal tabs open; NAME is a WSL distribution', '')
         $rows += , @('ssc update', 'Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose', '')
         $rows += , @('ssc update --current|--all', 'Update only this PowerShell, or all without asking', '')
         $rows += , @('ssc update --wsl NAME', 'Update only SSC''s Zsh in that distribution', '')
@@ -1524,12 +1524,19 @@ function global:Invoke-SscDefaultShell {
     if ($IsWindows) {
         # get.ps1 -DefaultShell of the installed release: one record with the setup.
         $choice = if ($args.Count) { [string]$args[0] } else { 'show' }
-        if ($choice -notin 'show', 'pwsh', 'zsh', 'restore' -or $args.Count -gt 2 -or ($args.Count -eq 2 -and $choice -ne 'zsh')) {
-            Write-Error 'Usage: ssc default-shell [pwsh|zsh [distribution]|restore]'
+        $names = @($args | ForEach-Object { [string]$_ })
+        # ssc default-shell Debian is ssc default-shell zsh Debian (#94): a
+        # WSL distribution's exact name; the subcommands keep their meaning.
+        if ($names.Count -eq 1 -and $choice -notin 'show', 'pwsh', 'zsh', 'restore' -and $choice -match '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
+            $names = @('zsh', $choice)
+            $choice = 'zsh'
+        }
+        if ($choice -notin 'show', 'pwsh', 'zsh', 'restore' -or $names.Count -gt 2 -or ($names.Count -eq 2 -and $choice -ne 'zsh')) {
+            Write-Error 'Usage: ssc default-shell [pwsh|zsh [distribution]|DISTRIBUTION|restore]'
             return
         }
         $options = @{ DefaultShell = $choice }
-        if ($args.Count -eq 2) { $options.Distribution = [string]$args[1] }
+        if ($names.Count -eq 2) { $options.Distribution = $names[1] }
         Invoke-SscWindowsInstaller (Get-SscInstalledVersion) $options
         return
     }

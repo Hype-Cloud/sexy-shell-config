@@ -16,7 +16,7 @@
 
 set -u
 
-usage='Usage: ssc default-shell [show|pwsh|zsh [distribution]|restore] [--login]'
+usage='Usage: ssc default-shell [show|pwsh|zsh [distribution]|DISTRIBUTION|restore] [--login]'
 data=${XDG_DATA_HOME:-$HOME/.local/share}/ssc
 record=$data/default-shell
 domain=com.apple.Terminal
@@ -287,8 +287,11 @@ for argument in "$@"; do
     # Internal, run by the installer after a restore in WSL (#107).
     restore-profile) [ -z "$choice" ] || { echo "$usage" >&2; exit 2; }; choice=$argument ;;
     *)
-      if [ "$choice" = zsh ] && [ -z "$distribution" ]; then
-        case $argument in ''|*[!A-Za-z0-9._-]*) echo "$usage" >&2; exit 2 ;; esac
+      if { [ "$choice" = zsh ] || [ -z "$choice" ]; } && [ -z "$distribution" ]; then
+        case $argument in ''|-*|*[!A-Za-z0-9._-]*) echo "$usage" >&2; exit 2 ;; esac
+        # ssc default-shell Debian is ssc default-shell zsh Debian (#94):
+        # only in WSL, where the distribution goes to Windows Terminal.
+        choice=zsh
         distribution=$argument
       else echo "$usage" >&2; exit 2; fi ;;
   esac
