@@ -178,7 +178,7 @@ jobs:
     # and the one before this push, each installed into its own scratch HOME
     # on the same runner. No speed threshold; timeouts and invalid samples
     # fail rather than silently presenting an apparently faster result.
-    timeout-minutes: 20
+    timeout-minutes: 30
     # Evidence, not a gate (docs/DECISIONS.md): on macOS-15 a failure is
     # shown but does not block a build (maintainer, 2026-12-12; the job had
     # timed out on every run since 2026-12-09 and kept Release from building).
@@ -216,7 +216,10 @@ jobs:
               echo "Installed ($(date -u +%H:%M:%S)); measuring."
               # --limit where the measured source has it (a Release builds an older source).
               limit=(); grep -q -- '"--limit"' "$GITHUB_WORKSPACE/tests/measure_startup.py" && limit=(--limit 420)
-              PYTHONUNBUFFERED=1 python3 "$GITHUB_WORKSPACE/tests/measure_startup.py" --runs 10 "${limit[@]}"
+              # A bound that every source has: the step fails (not the job's
+              # time limit, which cancels) after 9 minutes.
+              PYTHONUNBUFFERED=1 perl -e 'alarm shift @ARGV; exec @ARGV or die' 540 \
+                python3 "$GITHUB_WORKSPACE/tests/measure_startup.py" --runs 10 "${limit[@]}"
             )
             rm -rf -- "$test_home"
           }
