@@ -248,6 +248,38 @@ instance where a step installs or restores.
   in PowerShell 7 opens an elevated PowerShell 7. Nothing to fix in SSC
   (microsoft/terminal#13284).
 
+### New after beta.7 (2026-12-13 overnight; first in a build after beta.8)
+
+Implemented and covered by hosted tests; none physically verified. Not in
+beta.7 or beta.8.
+
+- [ ] **#94/#107 default-shell undo (release blocker).** From Windows
+  PowerShell 5.1 as default: `ssc default-shell pwsh`, then `ubuntu`, then
+  `debian`; `ssc default-shell restore` opens Ubuntu again (not 5.1); a
+  second restore says nothing is left to undo; `ssc default-shell restore
+  --original` gives 5.1 back. `ssc default shell ...` behaves the same in
+  PowerShell and Zsh. Without SSC loaded (plain Windows PowerShell 5.1),
+  the `-DefaultShell restore` command in `RECOVERY.txt` does the same.
+- [ ] **#93 WSL menu.** `A) All existing distributions above` sits under
+  the existing ones; `A,3` (and `a 3`) takes all existing plus fresh 3;
+  `A` alone never installs; `A,9` asks again with nothing done.
+- [ ] **#94 reload.** Repeat the beta.7 sequence (scoped restore, then the
+  setup in the same window): `reload` then shows Fastfetch and `status`
+  works without a new tab.
+- [ ] **#107 Enter.** `ssc restore` asks `[Y/n]`; Enter restores, `n`
+  cancels. `ssc restore --all` still asks `[y/N]`.
+- [ ] **#108 picker and summary.** The keep line reads `Keep the current
+  default (Windows PowerShell 5.1)` only when 5.1 is the default (another
+  default shows its own name); summary rows start at the heading's margin
+  without blank lines; `ssc reload` alone is colored in the reload hint.
+- [ ] **#115 WSL install.** In Recommended, `Install WSL now?` mentions the
+  one-shot continuation and no separate continuation question follows;
+  `Restart now?` is still asked.
+- [ ] **#110 paste.** Pending the hosted diagnostic: stock PowerShell 7 in
+  Windows Terminal runs a pasted multiline block line by line (reproduced on
+  the runner with PSReadLine 2.4.5); compare SSC's PowerShell with a stock
+  `pwsh -NoProfile` tab before judging SSC.
+
 ### Disposable named WSL instances
 
 To test without touching your working distributions, make a copy under a
