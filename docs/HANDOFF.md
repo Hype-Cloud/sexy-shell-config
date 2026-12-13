@@ -1,5 +1,23 @@
 # Development handoff: v1.2.0
 
+## Review pass on `claude/stoic-pascal-al34dh` (2026-12-13)
+
+This branch now has the same tree as `claude/project-thread-i7nqql` at
+2a6062f (819317b), plus the commit below. No reservation, build, tag or merge
+(the overnight instruction above still applies); next internal version stays
+beta.9.
+
+| Commit | Change |
+| --- | --- |
+| 3f8431f | #94 regression from f01c092: in WSL, plain `ssc pwsh` treated the default or saved target as typed, so a Zsh that a PowerShell had started (SSC's `ssc zsh`) opened another PowerShell inside it instead of going back, unlike USAGE.md. Only `ssc pwsh win`/`local` typed now skips the return. New test fails on the old code. |
+
+Independent review of 1280b87..2a6062f (profile.ps1, get.ps1 default-shell
+`last`/`original`, Explorer verb, WSL `A` selection, zshrc, get.sh editor
+preference): no other defect found. Local: Python 420 tests, the 2 known
+container-tool failures only; shellcheck clean; Pester tests/powershell on
+Linux pwsh 7.5 79 passed, 0 failed. Hosted CI and Windows integration on
+3f8431f: see the runs on this branch. To carry it over: cherry-pick 3f8431f.
+
 ## Overnight checkpoint (2026-12-13, after beta.7)
 
 Maintainer instruction 01:44: no beta builds, reservations, tags or
