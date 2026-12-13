@@ -1049,15 +1049,17 @@ fi
 # distribution's own pwsh (never a silent fallback).
 _ssc_shell() {
   # In WSL (#94): ssc pwsh win|local for one switch, --default win|local
-  # for this distribution's choice, --reset-default (Windows again).
-  local target=''
+  # for this distribution's choice, --reset-default (Windows again). Only
+  # a target typed now (explicit) keeps a tab from going back to the
+  # PowerShell it came from; the saved choice applies to new ones only.
+  local target='' explicit=''
   if [[ $1 == (pwsh|ps) && -n ${2-} ]] && (( $# <= 3 )); then
     if [[ -z ${WSL_DISTRO_NAME-} ]]; then
       print -u2 -- 'ssc pwsh win|local and --default are for WSL: elsewhere ssc pwsh opens the pwsh installed here.'
       return 2
     fi
     case $2:${3-} in
-      win:|local:) target=$2 ;;
+      win:|local:) target=$2 explicit=$2 ;;
       --default:|--default:(win|local)|--reset-default:) _ssc_pwsh_default "${@:2}"; return ;;
       *) print -u2 -- 'Usage: ssc pwsh [win|local], ssc pwsh --default [win|local] or ssc pwsh --reset-default'; return 2 ;;
     esac
@@ -1075,7 +1077,7 @@ _ssc_shell() {
     target=win
     [[ ! -r $_ssc_data/pwsh-target || "$(<$_ssc_data/pwsh-target)" != local ]] || target=local
   fi
-  if [[ ${SSC_SHELL_WINDOWS-} == $$ && $target != local ]]; then
+  if [[ ${SSC_SHELL_WINDOWS-} == $$ && $explicit != local ]]; then
     exit 0
   fi
   # The parent's program name (a login shell's starts with -). Not ${(f)...}[1]:
@@ -1083,10 +1085,10 @@ _ssc_shell() {
   local parent
   parent=$(command ps -o comm= -p $PPID 2>/dev/null)
   parent=${${${parent%%$'\n'*}:t}#-}
-  if [[ $parent == pwsh && ${SSC_SHELL_PARENT-} == $PPID && $target != win ]]; then
+  if [[ $parent == pwsh && ${SSC_SHELL_PARENT-} == $PPID && $explicit != win ]]; then
     exit 0
   fi
-  if [[ $parent == pwsh && $target != win ]]; then
+  if [[ $parent == pwsh && $explicit != win ]]; then
     print -r -- 'This Zsh was started from PowerShell 7 without SSC. Type exit to go back to it.'
     return 1
   fi

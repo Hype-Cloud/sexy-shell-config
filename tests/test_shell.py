@@ -595,6 +595,32 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(self.zsh("ssc pwsh --default local", env=wsl).returncode, 1)
         self.assertFalse((self.home / "data/ssc/pwsh-target").exists())
 
+    def test_wsl_goes_back_to_the_powershell_it_came_from_unless_another_is_typed(self):
+        # #94: a Zsh that a PowerShell started goes back to it on ssc pwsh,
+        # whatever the saved choice; only a target typed now opens another.
+        self.tool("pwsh.exe", 'printf "pwsh.exe %s\\n" "$*"')
+        self.tool("pwsh", 'printf "local pwsh %s\\n" "$*"')
+        self.install()
+        wsl = {"WSL_DISTRO_NAME": "Debian"}
+        # A parent process named pwsh that started this Zsh, as SSC does.
+        parent = self.home / "parent" / "pwsh"
+        parent.parent.mkdir()
+        parent.write_text('#!/bin/sh\nSSC_SHELL_PARENT=$$ zsh --no-globalrcs -ic "$1"\necho "back:$?"\n')
+        parent.chmod(0o755)
+
+        def from_local(command):
+            return subprocess.run([parent, command], env=dict(self.env, **wsl), stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=60)
+        result = from_local("ssc pwsh; echo still-here")
+        self.assertEqual(result.stdout.strip(), "back:0", result.stderr)
+        self.assertIn("pwsh.exe -NoLogo", from_local("ssc pwsh win").stdout)
+        # Started by Windows' PowerShell, with local saved: back to Windows'.
+        self.zsh("ssc pwsh --default local", env=wsl)
+        windows = dict(wsl, SSC_SHELL_PARENT="win:4242")
+        result = self.zsh("ssc pwsh; echo still-here", env=windows)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, ""))
+        self.assertIn("local pwsh -NoLogo", self.zsh("ssc pwsh local", env=windows).stdout)
+
     def test_wsl_opens_another_distribution_by_its_name(self):
         # #94: ssc NAME in WSL opens SSC's Zsh in that distribution, after
         # checking SSC there; any other unknown name stays an error.
