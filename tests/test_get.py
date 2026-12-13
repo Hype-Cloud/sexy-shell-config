@@ -628,6 +628,38 @@ class GetScriptTests(GetScriptBase):
         result = self.run_get("x\n", env=dict(env, SSC_SETUP_MODE="custom"))
         self.assertIn("Your choice [1/2/X, Enter for 1]", result.stdout)
 
+    def test_recommended_setup_keeps_the_editor_preference(self):
+        # #115: Recommended never overrides an editor of the account's own,
+        # nor an earlier answer; without either, Nano.
+        self.fake_mac()
+        base = {"TERM_PROGRAM": "iTerm.app", "SSC_SETUP_MODE": "recommended"}
+        cases = (
+            ({"EDITOR": "vim"}, "your editor (vim) stays; Nano is not forced.", " --no-force-nano"),
+            ({"VISUAL": "/usr/bin/nano -w"}, "Nano is your default terminal editor.", " --force-nano"),
+        )
+        for extra, said, option in cases:
+            with self.subTest(extra=extra):
+                (self.root / "python-calls").unlink(missing_ok=True)
+                result = self.run_get("", env=dict(base, **extra))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("Recommended setup: " + said, result.stdout)
+                self.assertNotIn("[Y/n]", result.stdout)
+                self.assertEqual(self.calls(), [f"install --yes{option} --fonts --iterm2-profile"])
+        # Git's own editor setting counts too.
+        (self.home / ".gitconfig").write_text("[core]\n\teditor = code --wait\n")
+        (self.root / "python-calls").unlink()
+        result = self.run_get("", env=base)
+        self.assertIn("your editor (code --wait) stays", result.stdout)
+        (self.home / ".gitconfig").unlink()
+        # An earlier installation's answer stays: install.py reads it.
+        data = self.home / ".local/share/ssc"
+        data.mkdir(parents=True, exist_ok=True)
+        (data / "state.json").write_text("{}")
+        (self.root / "python-calls").unlink()
+        result = self.run_get("", env=dict(base, EDITOR="vim"))
+        self.assertIn("Recommended setup: your earlier editor choice stays.", result.stdout)
+        self.assertEqual(self.calls(), ["install --yes --fonts --iterm2-profile"])
+
     def test_powershell_7_is_offered_once_where_pwsh_is_installed(self):
         self.fake_mac()
         env = {"TERM_PROGRAM": "iTerm.app"}

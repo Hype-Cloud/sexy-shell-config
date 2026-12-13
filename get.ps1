@@ -1835,6 +1835,15 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     # The profile new Terminal tabs open now, by what the Terminal would
     # really open (#108): its name, 'does not work', or '' when SSC cannot
     # tell. Read only.
+    # The GUID new tabs open now, lower case, from the one settings file;
+    # '' when there is none or it cannot be read. Reads only.
+    function Get-TerminalDefaultGuid {
+        $files = @(Get-TerminalSettingsFiles)
+        if ($files.Count -ne 1) { return '' }
+        try { $token = Find-JsoncTopLevelString (Read-ProfileText $files[0]).Text 'defaultProfile' } catch { return '' }
+        if (-not $token) { return '' }
+        try { return ([string](ConvertFrom-Json -InputObject $token.Raw)).ToLowerInvariant() } catch { return '' }
+    }
     function Get-TerminalCurrentDefault {
         $files = @(Get-TerminalSettingsFiles)
         if ($files.Count -ne 1) { return '' }
@@ -4067,7 +4076,23 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                             $profileLabels[$pwshChoice.Name] = $pwshChoice.Label
                             $profileGuids[$pwshChoice.Name] = $pwshChoice.Guid
                         }
-                        $default = Read-TerminalDefaultChoice $choices $profileLabels (Get-TerminalCurrentDefault)
+                        # Recommended skips a choice made already (#115):
+                        # new tabs open one of these Zsh profiles now.
+                        $current = Get-TerminalDefaultGuid
+                        $kept = ''
+                        if ($current -and (Test-SscRecommended)) {
+                            foreach ($name in $zshProfiles) {
+                                $guid = if ($profileGuids.ContainsKey($name)) { $profileGuids[$name] } else { Get-TerminalProfileGuid $name }
+                                if ("$guid".ToLowerInvariant() -ceq $current) { $kept = $name }
+                            }
+                        }
+                        if ($kept) {
+                            $shown = if ($profileLabels.ContainsKey($kept)) { $profileLabels[$kept] } else { Get-TerminalProfileName $kept }
+                            Say "  Recommended setup: new Windows Terminal tabs keep opening '$shown' (ssc default-shell changes it)." DarkGray
+                            $default = ''
+                        } else {
+                            $default = Read-TerminalDefaultChoice $choices $profileLabels (Get-TerminalCurrentDefault)
+                        }
                         if ($default) {
                             $guid = if ($profileGuids.ContainsKey($default)) { $profileGuids[$default] } else { Get-TerminalProfileGuid $default }
                             $label = if ($profileLabels.ContainsKey($default)) { $profileLabels[$default] } else { Get-TerminalProfileName $default }

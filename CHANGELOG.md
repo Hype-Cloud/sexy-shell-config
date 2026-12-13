@@ -199,6 +199,12 @@ never elevated itself, on Windows on x64 and ARM64.
 - PowerShell 7 on Windows keeps a pasted block of several lines as one
   input that runs once, instead of running each line with a new prompt
   (#110); `ssc shell paste off` keeps PowerShell's own behavior.
+- Recommended setup does not ask again which profile new Windows Terminal
+  tabs open when they open SSC's Zsh for a chosen environment already; it
+  says so and names `ssc default-shell` (#115). Custom still asks.
+- Recommended setup keeps your editor: an editor of your own (`VISUAL`,
+  `EDITOR` or Git's `core.editor`) or an earlier SSC answer stays, and Nano
+  becomes the editor only where neither exists (#115).
 - In SSC's Zsh in WSL, `ssc pwsh win` or `ssc pwsh local` opens PowerShell 7
   on Windows or the one installed in the distribution for one switch, and
   `ssc pwsh --default [win|local]` / `--reset-default` chooses which one

@@ -2316,6 +2316,7 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Get-WslTerminalReuse { @{ Native = $null; Why = '' } }
         Mock Remove-TerminalNativeFragment { }
         Mock Get-TerminalCurrentDefault { '' }
+        Mock Get-TerminalDefaultGuid { '' }
         Mock Get-TerminalPowerShellChoice { if ($Added -contains 'PowerShell 7') { @{ Name = 'PowerShell 7'; Label = 'SSC - PowerShell 7'; Guid = (Get-TerminalProfileGuid 'PowerShell 7') } } }
         Mock Install-TerminalNativeProfile { $global:SscSteps.Add("native:$Name"); @{ Path = 'native.json'; Notes = @("Removed SSC's duplicate profile 'SSC - $Name'.") } }
         Mock Read-TerminalDefaultChoice { '' }
@@ -2452,6 +2453,20 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "Removed SSC's duplicate profile 'SSC - Ubuntu'." }
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match "SSC - Ubuntu'\.?$" -and "$Object" -notmatch 'duplicate' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "Open Windows Terminal to get started: new tabs open 'Ubuntu'." }
+    }
+    It 'Recommended does not ask again for a Zsh default chosen already, Custom does (#115)' -ForEach @(
+        @{ Mode = 'recommended'; Current = 'Ubuntu'; Asked = 0 }
+        @{ Mode = 'custom'; Current = 'Ubuntu'; Asked = 1 }
+        @{ Mode = 'recommended'; Current = 'PowerShell 7'; Asked = 1 }
+        @{ Mode = 'recommended'; Current = ''; Asked = 1 }) {
+        Mock Read-SscSetupMode { $Mode }
+        $script:currentGuid = if ($Current) { (Get-TerminalProfileGuid $Current).ToLowerInvariant() } else { '' }
+        Mock Get-TerminalDefaultGuid { $script:currentGuid }
+        Invoke-GetMain
+        Should -Invoke Read-TerminalDefaultChoice -Times $Asked -Exactly
+        Should -Invoke Set-TerminalDefaultProfile -Times 0
+        $said = "  Recommended setup: new Windows Terminal tabs keep opening 'SSC - Ubuntu' (ssc default-shell changes it)."
+        Should -Invoke Write-Host -Times (1 - $Asked) -Exactly -ParameterFilter { "$Object" -eq $said }
     }
     It 'adds SSC''s own profile and says why when the native one does not open Zsh (#109)' {
         Mock Get-WslTerminalReuse { @{ Native = $null; Why = "Windows Terminal's own 'Ubuntu' profile opens your login shell (Bash), not Zsh." } }

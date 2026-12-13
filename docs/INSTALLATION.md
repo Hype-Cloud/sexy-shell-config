@@ -175,12 +175,23 @@ Questions and how Recommended answers them:
 | Install WinGet packages, accept their licenses | Consent | Asked |
 | Install WSL, restart, restart into UEFI | Consent, safety | Asked |
 | Continue SSC once after the restart (a window when you sign in; closing it skips it) | Routine | Yes, said in the Install WSL question |
-| Make an SSC profile the Windows Terminal default | Consent | Asked (No by default) |
+| Make an SSC profile the Windows Terminal default | Consent | Asked (No by default); not asked again when new tabs open one of SSC's Zsh profiles for the chosen environments already (said in one line) |
 | Register App Installer, install curl in WSL, MesloLGS NF fonts, Terminal profile per environment | Routine | Yes |
-| `get.sh` in WSL: Install or update menu, Nano as editor, Python with APT | Routine | Install, Yes, Yes |
+| `get.sh` in WSL: Install or update menu, Nano as editor, Python with APT | Routine | Install; Nano unless your account has an editor of its own (`VISUAL`, `EDITOR`, Git's `core.editor`) or an earlier SSC answer, which stay; Yes |
 | `get.sh` in WSL: set up PowerShell 7 in Linux | Routine | No |
 | `install.py`: import your aliases | Routine | Yes (yours win) |
 | Restore, removing a distribution, discarding pending work | Consent, safety | Asked |
+
+SSC's own questions per path, counted from the code (native Windows, WSL
+account setup, UAC and `sudo` prompts not counted; a question only where
+its step applies; not yet counted on hardware):
+
+| Path | Recommended | Custom (every routine question, as before #115) |
+| --- | --- | --- |
+| PowerShell only | 2-3: setup, mode, WinGet packages if any are missing | up to 6: also App Installer, fonts, the PowerShell 7 profile |
+| Zsh + PowerShell, one existing distribution | 3-5: setup, WSL targets, mode, WinGet packages, default profile (not when an SSC Zsh profile is the default already) | up to ~14: also App Installer, fonts, a profile per environment, curl, the continuation, and in Linux the menu, Nano, Python, PowerShell 7 in Linux, aliases |
+| Fresh distribution, WSL not installed yet | 5-7: setup, WSL targets, a name when that distribution exists, mode, Install WSL, Restart now, WinGet packages, default profile (+2 for UEFI when virtualization is off) | the same plus the routine questions above |
+| macOS or Linux (`get.sh` alone) | no modes: menu, Nano, PowerShell 7 where installed, aliases; on a Mac Homebrew, Command Line Tools, iTerm2 and Touch ID where they apply | the same |
 
 In every menu Enter takes the default shown in brackets, and the end of input
 answers No to a yes/no question, never Yes. You can add the other
