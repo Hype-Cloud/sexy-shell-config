@@ -22,11 +22,11 @@ $failures = [Collections.Generic.List[string]]::new()
 # output lines it looks for.
 $paste = "Write-Output ('P' + '1')`r`rWrite-Output ('P' + '2')`r`$h = @'`rinside`r'@`rWrite-Output (`$h + '3')"
 
-function Invoke-PasteVariant([string]$Name, [string]$Setup) {
+function Invoke-PasteVariant([string]$Name, [string]$Setup, [string]$Ready = '(?m)^READY>$') {
     Write-Host "`n=== $Name" -ForegroundColor Magenta
     $command = "function prompt { 'READY> ' }; Set-PSReadLineOption -PredictionSource None; $Setup"
     $result = Invoke-ConsoleSession -FilePath $pwsh -ArgumentList @('-NoLogo', '-NoProfile', '-NoExit', '-Command', "`"$command`"") -Steps @(
-        @{ Expect = '(?m)^READY>$'; Send = $paste }
+        @{ Expect = $Ready; Send = $paste }
         @{ Expect = '(?m)^inside3\s*$'; Send = 'exit' }
     ) -TimeoutMinutes 5 -StepTimeoutMinutes 2 -IdleMinutes 2
     $lines = @($result.Text -split "`n" | Where-Object { $_.Trim() })
@@ -52,9 +52,18 @@ Set-Content -LiteralPath $file -Encoding utf8 -Value (@($functions | ForEach-Obj
     '$SscData = $env:TEMP; $t = [Diagnostics.Stopwatch]::StartNew(); $null = Set-SscPasteEnter; Write-Host (''bind-ms '' + $t.Elapsed.TotalMilliseconds.ToString(''0.0''))'))
 $ssc = Invoke-PasteVariant "SSC's Enter" ". '$($file.Replace("'", "''"))'"
 
-if ($ssc.Prompts -gt 2 -or $ssc.Continued -lt 4) { $failures.Add('SSC: the pasted block did not stay one input') }
-foreach ($line in 'P1', 'P2', 'inside3') {
-    if ($ssc.Text -notmatch "(?m)^$line\s*$") { $failures.Add("SSC: the pasted block did not print $line after Enter") }
+# As the profile binds it: in its one-shot PowerShell.OnIdle action, after
+# the prompt is shown. The action writes BOUND, and only then is the text pasted.
+$idle = ". '$($file.Replace("'", "''"))'; Set-PSReadLineKeyHandler -Chord Enter -Function AcceptLine; " +
+    '$null = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -MaxTriggerCount 1 -Action { $null = Set-SscPasteEnter; [Console]::Write(''BOUND'') }'
+$atIdle = Invoke-PasteVariant "SSC's Enter, bound at the first idle moment" $idle '(?m)^READY> BOUND$'
+
+foreach ($variant in @(@('SSC', $ssc), @('SSC at idle', $atIdle))) {
+    $name, $run = $variant
+    if ($run.Prompts -gt 2 -or $run.Continued -lt 4) { $failures.Add("${name}: the pasted block did not stay one input") }
+    foreach ($line in 'P1', 'P2', 'inside3') {
+        if ($run.Text -notmatch "(?m)^$line\s*$") { $failures.Add("${name}: the pasted block did not print $line after Enter") }
+    }
 }
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" -ForegroundColor Red }; throw "$($failures.Count) paste check(s) failed" }
 Write-Host 'PASS SSC keeps a pasted block as one input and runs it once' -ForegroundColor Green
