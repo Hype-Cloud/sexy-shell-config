@@ -1,3 +1,6 @@
+# When this file began to load, for ssc shell speed (#72, #109): one
+# timestamp from a module built into Zsh; no process and no file.
+zmodload -F zsh/datetime p:EPOCHREALTIME 2>/dev/null && typeset -gF _ssc_load_start=$EPOCHREALTIME
 source "${ZDOTDIR:-$HOME}/.ssc-brew.zsh"
 export EDITOR="${EDITOR:-${VISUAL:-nano}}"
 _ssc_force_nano=yes
@@ -230,7 +233,8 @@ _ssc_command() {
     update) _ssc_update "$@" ;;
     restore) _ssc_restore "$@" ;;
     touch-id) _ssc_touch_id "$@" ;;
-    shell) _ssc_shell "$@" ;;
+    shell)
+      if [[ ${1-} == speed ]]; then shift; _ssc_speed "$@"; else _ssc_shell "$@"; fi ;;
     # #94: the short forms of ssc shell, where the bare name is taken.
     zsh|pwsh|ps) _ssc_shell "$command" "$@" ;;
     default-shell) _ssc_default_shell "$@" ;;
@@ -1225,6 +1229,33 @@ elif [[ -r /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; th
 fi
 unset _ssc_plugin _ssc_fzf _ssc_theme
 source "${ZDOTDIR:-$HOME}/.ssc-brew.zsh"
+
+# How long this file took (#72, #109), and ssc shell speed on: one line
+# before the first prompt, after the instant prompt has ended.
+(( ! ${+_ssc_load_start} )) || typeset -gi _ssc_load_ms=$(( (EPOCHREALTIME - _ssc_load_start) * 1000 ))
+_ssc_speed_file="$_ssc_data/shell-speed-zsh"
+_ssc_speed() {
+  case ${1-} in
+    '')
+      (( ${+_ssc_load_ms} )) || { print -u2 -r -- 'SSC could not measure this Zsh (zsh/datetime is missing).'; return 1; }
+      print -r -- "SSC's Zsh configuration loaded in $_ssc_load_ms ms." ;;
+    on)
+      command mkdir -p -- "${_ssc_speed_file:h}" && : >| "$_ssc_speed_file" &&
+        print -r -- 'New Zsh windows show how long their configuration took to load. Turn it off with: ssc shell speed off' ;;
+    off)
+      command rm -f -- "$_ssc_speed_file"
+      print -r -- 'New Zsh windows no longer show their load time. ssc shell speed still shows it.' ;;
+    *) print -u2 -r -- 'Usage: ssc shell speed [on|off]'; return 2 ;;
+  esac
+}
+if [[ -o interactive && -t 1 && -e $_ssc_speed_file ]] && (( ${+_ssc_load_ms} )); then
+  _ssc_speed_once() {
+    add-zsh-hook -d precmd _ssc_speed_once
+    (( $+functions[_ssc_tips_colors] )) && _ssc_tips_colors
+    print -r -- "${_ssc_c[dim]-}SSC's Zsh configuration loaded in $_ssc_load_ms ms.${_ssc_c[reset]-}"
+  }
+  autoload -Uz add-zsh-hook && add-zsh-hook precmd _ssc_speed_once
+fi
 
 # The reload spacing flag is one-shot, even with the overview hidden.
 unset SSC_RELOADING

@@ -466,6 +466,7 @@ _ssc_help() {
       "edit;;ec zshconfig;Edit your personal shell settings (~/.zshrc.local)" \
       "reload;;reload;Restart Zsh to use changed settings" \
       ${${commands[pwsh]:+x}:+"shell;pwsh|zsh;;Switch this tab to PowerShell 7 and back, without stacking shells"} \
+      "shell speed;[on|off];;How long this Zsh's configuration took to load, or show it at each new Zsh" \
       "default-shell;[pwsh|zsh|restore];;Show or choose the shell new terminal tabs start in (add --login for your account's login shell)" \
       "update;[--extras|--no-extras];ssc-update;Update SSC, or turn the extra aliases on or off" \
       "update check;;;Ask GitHub now whether a newer SSC release exists" \
@@ -540,7 +541,8 @@ _ssc_help_topic() {
     shell)
       purpose='Switch this tab between Zsh and PowerShell 7'
       rows=("$ns shell pwsh" "PowerShell 7 in this tab; its ssc shell zsh (or exit) comes back to this Zsh."
-            "$ns shell zsh" "Back to the Zsh this tab came from.")
+            "$ns shell zsh" "Back to the Zsh this tab came from."
+            "$ns shell speed [on|off]" "How long this Zsh's configuration took to load, or show it at each new Zsh (off by default).")
       [[ -z ${WSL_DISTRO_NAME-} ]] || rows+=(
             "pwsh, $ns pwsh" "In WSL: PowerShell 7 on Windows, unless this distribution has a pwsh of its own."
             "$ns NAME" "SSC's Zsh in the WSL distribution NAME (debian, ubuntu...), in this tab; exit comes back.") ;;

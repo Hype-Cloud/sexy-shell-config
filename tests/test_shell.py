@@ -487,6 +487,17 @@ class ShellTests(unittest.TestCase):
             result = self.zsh(f"COLUMNS=200 {shortcut}")
             self.assertEqual(result.returncode, 0, shortcut + result.stderr)
             self.assertIn(f"  {topic}  ", result.stdout, shortcut)
+        # ssc shell speed (#72, #109): this Zsh's load time; on/off only a marker.
+        result = self.zsh("ssc shell speed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"^SSC's Zsh configuration loaded in [0-9]+ ms\.$")
+        marker = self.home / "data/ssc/shell-speed-zsh"
+        self.assertIn("ssc shell speed off", self.zsh("ssc shell speed on").stdout)
+        self.assertTrue(marker.exists())
+        self.assertEqual(self.zsh("true").stdout, "")  # Not a terminal: no line.
+        self.zsh("ssc shell speed off")
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.zsh("ssc shell speed fast").returncode, 2)
         result = self.zsh("ssc help nosuch")
         self.assertEqual(result.returncode, 2)
         self.assertIn("No help for nosuch.", result.stderr)
