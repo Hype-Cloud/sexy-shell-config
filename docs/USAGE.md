@@ -468,6 +468,13 @@ For the icons, the terminal app needs the **MesloLGS NF** font.
   [`fonts/meslo/`](../fonts/meslo/) in Windows (right-click → Install), then
   open **Settings → Profiles → Ubuntu (or Debian) → Appearance → Font face**
   and select **MesloLGS NF**. Open a new tab with that profile.
+- **VS Code's integrated terminal** (also the PowerShell extension's
+  console): SSC does not change VS Code's settings. Add
+  `"terminal.integrated.fontFamily": "MesloLGS NF"` to your user
+  `settings.json` (**Settings**, search *terminal font family*), then open a
+  new terminal. With Remote - WSL or SSH, it is the settings of the VS Code
+  on your desktop that count, where the font is installed. A Nerd Font you
+  use already works too.
 - **Other terminals and SSH:** install the fonts on the computer that runs the
   terminal app and select **MesloLGS NF** in its profile.
 

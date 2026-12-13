@@ -209,6 +209,9 @@ never elevated itself, on Windows on x64 and ARM64.
 - Recommended setup keeps your editor: an editor of your own (`VISUAL`,
   `EDITOR` or Git's `core.editor`) or an earlier SSC answer stays, and Nano
   becomes the editor only where neither exists (#115).
+- USAGE.md says how to use SSC's font in VS Code's integrated terminal
+  (`terminal.integrated.fontFamily`); SSC does not change VS Code's
+  settings (#109).
 - Windows: the PowerShell 7 setup adds **Run with PowerShell 7** to
   Explorer's menu for `.ps1` files, for your account; the window stays open
   after the script. `ssc explorer off` and `ssc explorer noexit off` turn
