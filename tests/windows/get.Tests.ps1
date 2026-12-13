@@ -2252,6 +2252,14 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         $said[-1] | Should -Match '^Open Windows Terminal to get started'
         Remove-Variable -Name SscSaid -Scope Global
     }
+    It 'names ssc reload last only when this PowerShell already has SSC (#108)' {
+        Mock Read-SscSetupChoice { 'powershell' }
+        Invoke-GetMain
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'ssc reload' }
+        function global:Invoke-SscReload { }
+        try { Invoke-GetMain } finally { Remove-Item Function:\Invoke-SscReload }
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'In this window: ssc reload loads the new settings.' }
+    }
     It 'isolates a WSL target that throws: the next distribution still runs and PowerShell stays done (#108)' {
         Mock Get-WslChoices { @((New-Choice 'Ubuntu'), (New-Choice 'Debian')) }
         Mock Read-SscWslSelection { @(0, 1) }

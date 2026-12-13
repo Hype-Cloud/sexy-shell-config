@@ -4043,6 +4043,11 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     if ($open.Count) {
         Say ''
         Say (Get-DoneText $open $added -Partly:($failed.Count -gt 0) -Default $defaultProfile -Labels $profileLabels) Green
+        # Run from a PowerShell that has SSC loaded already (an update):
+        # that window gets the new settings with SSC's own reload (#108).
+        if (@($open | Where-Object { $_.Profile -eq 'PowerShell 7' }).Count -and (Get-Command -Name Invoke-SscReload -CommandType Function -ErrorAction Ignore)) {
+            Say 'In this window: ssc reload loads the new settings.' DarkGray
+        }
     }
     if ($failed.Count) {
         $global:LASTEXITCODE = $(if ($failed[0].Code) { $failed[0].Code } else { 1 })
