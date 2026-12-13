@@ -1,5 +1,28 @@
 # Development handoff: v1.2.0
 
+## Overnight checkpoint (2026-12-13, after beta.7)
+
+Maintainer instruction 01:44: no beta builds, reservations, tags or
+merges tonight; implementation, tests and docs only. **beta.8 is reserved
+for 55b0abf (4288dae) and its Release run 49052481707 finished before that
+instruction, but it was never verified or delivered: next internal version
+is beta.9.** beta.7 (1280b87) is the physically benchmarked build (#72: PS
+profile median ~1008 ms vs ~250 ms without profile); keep those gains.
+
+| Commit | Change |
+| --- | --- |
+| f8f7605, dfc99e9, 55b0abf | #109/#72: PS7 Terminal profile `-NoProfileLoadTime` (7.3+), PowerShell tab title kept around Zsh launches, `ssc shell speed [on\|off]` in PowerShell and Zsh (measured during load, no startup work). In beta.8 only. |
+| 4f0bcf1 | Internal prebuilds do not wait for macOS CI (`checks` without macOS, `checks-macos` apart); public releases still need it. Worked in run 49052481707. |
+| e2d09cb | **Release blocker #94/#107:** `ssc default-shell restore` undoes SSC's most recent default-profile change (record field `last`), a second restore says nothing is left to undo, `restore --original` / `-DefaultShell original` and a full `-Restore` go back to the pre-SSC baseline (`previous`); old records without `last` fall back to `previous`. `ssc default shell` = `ssc default-shell` (PS and Zsh). RECOVERY.txt holds verified `-DefaultShell restore` / `original` commands for use without SSC. |
+| 45966ba | **Release blocker #93:** `A) All existing distributions above` inside the existing group; `A` mixes with numbers (`A,3,4`, any case/separator), deduplicated, invalid answers refused whole, A never installs (`ConvertFrom-SscWslSelection`). |
+| d40adb2 | **#94 blocker (beta.7 Fastfetch after reload):** the PATH name index was kept per PATH value, so a tool installed into a folder already on PATH stayed missing after `ssc reload`. Reload now drops the index and appends the saved user/machine PATH entries the session lacks (`Join-SscPath`). Startup unchanged. Needs physical retest of the exact sequence. |
+| e87e38f | #110 diagnostic `tests/windows/Test-Paste.ps1` in the native integration job (continue-on-error): stock pwsh+PSReadLine vs an Enter handler that adds a line while input is waiting. Upstream: PSReadLine has no bracketed paste (PowerShell/PSReadLine#1471 open). Decide a fix from the runner result. |
+| e30320e | #107: `ssc restore`/`ssc-restore` ask `[Y/n]` (Enter yes only when typed; pipe/EOF never yes), `--all` keeps `[y/N]`. #108: keep label names `Windows PowerShell 5.1` / Terminal's PS7 only when positively identified (GUID + command line), no `; default`; summary rows at the heading's margin without blank lines; `-WithTools` hint reworded; `ssc reload` command-colored. |
+
+Not physically verified: everything above. Still open: #110 decision after
+the runner result; #115 prompt consolidation audit; #94 optional `ssc pwsh
+win|local`; Explorer PS7 integration (non-blocking).
+
 ## Thread checkpoint on `claude/project-thread-i7nqql` (2026-12-12)
 
 Branch `claude/project-thread-i7nqql`, from `claude/eager-faraday-6pa8sb`
