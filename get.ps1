@@ -85,6 +85,14 @@ param(
     function Say([string]$Text, [string]$Color) {
         if ($Color -and -not $env:NO_COLOR) { Write-Host $Text -ForegroundColor $Color } else { Write-Host $Text }
     }
+    # One line from parts, each @(text, color) with '' for none: a command
+    # in its own color inside a sentence (#108). NO_COLOR: plain text.
+    function Say-Parts([object[]]$Parts) {
+        foreach ($part in $Parts) {
+            if ($part[1] -and -not $env:NO_COLOR) { Write-Host $part[0] -NoNewline -ForegroundColor $part[1] } else { Write-Host $part[0] -NoNewline }
+        }
+        Write-Host ''
+    }
     function Stop-Ssc([string]$Text) {
         Say "Error: $Text" Red
         $global:LASTEXITCODE = 1
@@ -1830,7 +1838,20 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         if (-not $token) { return '' }
         $check = Resolve-TerminalProfile $token.Raw
         if (-not $check.Ok) { return $(if ($check.Name) { "$($check.Name), which does not work" } else { 'a profile that does not work' }) }
-        return $check.Name
+        # Windows PowerShell 5.1 or PowerShell 7 only when Windows Terminal's
+        # own profile for it is positively that one (#108): its GUID, and no
+        # command line of another program; a name of your own stays.
+        try { $value = [string](ConvertFrom-Json -InputObject $token.Raw) } catch { $value = '' }
+        $kinds = @{ '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}' = @('powershell\.exe', 'Windows PowerShell', 'Windows PowerShell 5.1')
+            '{574e775e-4f2a-5b96-ac1e-a2962a402336}' = @('pwsh\.exe', 'PowerShell', "PowerShell 7, Windows Terminal's own without SSC") }
+        $kind = $kinds[$value.ToLowerInvariant()]
+        if (-not $kind -or -not $check.Name) { return $check.Name }
+        $entry = Get-TerminalProfileOverride $value
+        if ($entry -and $entry.Ambiguous) { return $check.Name }
+        $line = if ($entry) { "$($entry.CommandLine)" } else { '' }
+        if ($line -and $line -notmatch ('(?i)(^|[\\/"\s])' + $kind[0] + '"?(\s|$)')) { return $check.Name }
+        if ($check.Name -ceq $kind[1]) { return $kind[2] }
+        return "$($check.Name), $($kind[2])"
     }
     # The PowerShell choice for new tabs (#108): SSC's PowerShell 7 profile
     # when it is there and usable, else Windows Terminal's own PowerShell 7
@@ -1871,7 +1892,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         Say ''
         Say 'Which profile should new Windows Terminal windows and tabs open?'
         for ($i = 0; $i -lt $Names.Count; $i++) { Say "  $($i + 1)) $(& $display $Names[$i])" }
-        Say "  $keep) Keep the current default ($(if ($Current) { "$Current; " })default)"
+        Say "  $keep) Keep the current default$(if ($Current) { " ($Current)" })"
         while ($true) {
             Reset-TerminalInputMode
             $answer = Read-Host "Default profile [1-$keep, Enter for $keep]"
@@ -4082,15 +4103,14 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         $width = ($outcomes | ForEach-Object { $_.Label.Length } | Measure-Object -Maximum).Maximum
         for ($i = 0; $i -lt $outcomes.Count; $i++) {
             $outcome = $outcomes[$i]
-            # One blank line between environments (#108).
-            if ($i) { Say '' }
-            $label = "  $($outcome.Label.PadRight($width))  "
+            # Rows start at the heading's margin, statuses in one column (#108).
+            $label = "$($outcome.Label.PadRight($width))  "
             if ($outcome.Ok) { Say "$label$(if ($outcome.Status) { $outcome.Status } else { 'done' })" Green }
             else { Say "${label}not finished: fix what is shown above, then run SSC again" Yellow }
             # What SSC did with the login shell (#93): only ever the account
             # created in SSC's first run of a distribution. Plain, to stay
             # readable under the status (#108).
-            if ($outcome.PSObject.Properties['LoginShell'] -and $outcome.LoginShell) { Say "$(' ' * ($width + 4))$($outcome.LoginShell)" }
+            if ($outcome.PSObject.Properties['LoginShell'] -and $outcome.LoginShell) { Say "$(' ' * ($width + 2))$($outcome.LoginShell)" }
         }
         Say ''
     }
@@ -4101,7 +4121,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     if ($failed.Count -and -not $summary) { Say "Not finished: $(Join-Done @($failed | ForEach-Object { $_.Label })). Fix what is shown above, then run SSC again." Yellow }
     # Optional tools that exist already (#108): one line, nothing asked.
     if (-not $WithTools -and @($open | Where-Object { $_.Profile -eq 'PowerShell 7' }).Count) {
-        Say 'Optional: jq, ripgrep, fd, bat and lazygit for PowerShell 7 come with -WithTools when you run SSC again.' DarkGray
+        Say 'Optional command-line tools for PowerShell 7 (jq, ripgrep, fd, bat, lazygit; not the Zsh extras): run SSC again with -WithTools to install them with WinGet.' DarkGray
     }
     # How to undo it (#108): SSC's own commands. The checksum-verified
     # offline command is kept in a file, not printed, after a success; after
@@ -4124,7 +4144,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         # Run from a PowerShell that has SSC loaded already (an update):
         # that window gets the new settings with SSC's own reload (#108).
         if (@($open | Where-Object { $_.Profile -eq 'PowerShell 7' }).Count -and (Get-Command -Name Invoke-SscReload -CommandType Function -ErrorAction Ignore)) {
-            Say 'In this window: ssc reload loads the new settings.' DarkGray
+            Say-Parts @(@('In this window: ', 'DarkGray'), @('ssc reload', 'Cyan'), @(' loads the new settings.', 'DarkGray'))
         }
     }
     if ($failed.Count) {

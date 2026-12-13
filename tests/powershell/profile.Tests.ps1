@@ -837,6 +837,42 @@ $SscTestResult.NewerCalls = $global:SscCalls
         $run.Result.NewerCalls | Should -Be @('get ')
     }
 
+    It 'asks [Y/n] for the restore asked for and [y/N] for more; Enter is yes only when typed (#107)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$global:SscAnswers = [Collections.Queue]::new()
+function global:Read-Host([string]$Prompt) { $global:SscPrompts += $Prompt; if ($global:SscAnswers.Count) { $global:SscAnswers.Dequeue() } else { $null } }
+function Ask([string[]]$Answers, [switch]$Yes, [bool]$Typed = $true) {
+    $global:SscAnswers = [Collections.Queue]::new([object[]]$Answers)
+    $global:SscPrompts = @()
+    $global:SscTyped = $Typed
+    $result = Read-SscConfirm 'Go?' -DefaultYes:$Yes 6>$null
+    "$result $($global:SscPrompts.Count)"
+}
+function global:Test-SscTypedInput { $global:SscTyped }
+$SscTestResult.EnterYes = Ask @('') -Yes
+$SscTestResult.EnterPiped = Ask @('') -Yes -Typed $false
+$SscTestResult.No = Ask @('No') -Yes
+$SscTestResult.Again = Ask @('maybe', ' Y ') -Yes
+$SscTestResult.End = Ask @() -Yes
+$SscTestResult.EnterNo = Ask @('')
+$SscTestResult.YesNo = Ask @('yes')
+$global:SscPrompts = @()
+$global:SscAnswers = [Collections.Queue]::new()
+Read-SscConfirm 'Go?' -DefaultYes | Out-Null
+$SscTestResult.Hint = $global:SscPrompts[0]
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.EnterYes | Should -Be 'True 1'
+        $run.Result.EnterPiped | Should -Be 'False 2'
+        $run.Result.No | Should -Be 'False 1'
+        $run.Result.Again | Should -Be 'True 2'
+        $run.Result.End | Should -Be 'False 1'
+        $run.Result.EnterNo | Should -Be 'False 1'
+        $run.Result.YesNo | Should -Be 'True 1'
+        $run.Result.Hint | Should -Be 'Go? [Y/n]'
+    }
+
     It 'ssc restore reads --all and --offline strictly; --offline never downloads (#107)' -Skip:(-not $IsWindows) {
         $setup = New-TestSetup
         New-Item -ItemType Directory -Force $setup.Data | Out-Null

@@ -2228,10 +2228,11 @@ function global:Invoke-SscRestore {
         # get.ps1 -Restore -PowerShell of the installed release: only what SSC
         # changed for PowerShell 7; WSL, Zsh, the fonts and your own settings stay.
         # --all: get.ps1 -Restore, everything SSC changed on Windows.
-        $question = if ($all) { 'Remove everything SSC changed on Windows (PowerShell 7 setup, Terminal profiles, default profile, fonts)? WSL distributions stay unless you choose otherwise. [y/N]' }
-        else { 'Remove SSC''s PowerShell 7 setup on Windows? WSL, Zsh and profile.local.ps1 stay. [y/N]' }
-        $answer = Read-Host $question
-        if ($answer -notin 'y', 'Y', 'yes', 'YES') { 'Canceled.'; return }
+        # The restore you asked for is yes on Enter (#107); --all, which
+        # removes more than this shell's setup, needs an explicit yes.
+        $yes = if ($all) { Read-SscConfirm 'Remove everything SSC changed on Windows (PowerShell 7 setup, Terminal profiles, default profile, fonts)? WSL distributions stay unless you choose otherwise.' }
+        else { Read-SscConfirm 'Remove SSC''s PowerShell 7 setup on Windows? WSL, Zsh and profile.local.ps1 stay.' -DefaultYes }
+        if (-not $yes) { 'Canceled.'; return }
         $options = if ($all) { @{ Restore = $true } } else { @{ Restore = $true; PowerShell = $true } }
         Invoke-SscWindowsInstaller (Get-SscInstalledVersion) $options -Offline:$offline
         return
@@ -2241,11 +2242,32 @@ function global:Invoke-SscRestore {
         Write-Error 'SSC restore: The SSC installer copy is missing. Run ./install.sh restore in your SSC folder.'
         return
     }
-    $answer = Read-Host 'Restore your shell configuration from before SSC? [y/N]'
-    if ($answer -notin 'y', 'Y', 'yes', 'YES') { 'Canceled.'; return }
+    if (-not (Read-SscConfirm 'Restore your shell configuration from before SSC?' -DefaultYes)) { 'Canceled.'; return }
     $options = @('restore', '--yes')
     if ($IsMacOS) { $options += '--macos-terminal' }
     & /bin/bash (Join-Path $installer 'install.sh') @options @rest
+}
+
+function global:Test-SscTypedInput {
+    # Whether answers come from a person at a console, not a pipe or file.
+    -not [Console]::IsInputRedirected
+}
+
+function global:Read-SscConfirm([string]$Question, [switch]$DefaultYes) {
+    # QUESTION [Y/n] or [y/N]: y/yes or n/no in any case; Enter takes the
+    # default, but a yes by default only from a person typing (#107), never
+    # from a pipe or file. Anything else asks again; the end of input is no.
+    $hint = if ($DefaultYes) { '[Y/n]' } else { '[y/N]' }
+    while ($true) {
+        $answer = Read-Host "$Question $hint"
+        if ($null -eq $answer) { return $false }
+        $answer = "$answer".Trim()
+        if ($answer -in 'y', 'yes') { return $true }
+        if ($answer -in 'n', 'no') { return $false }
+        if (-not $answer -and -not $DefaultYes) { return $false }
+        if (-not $answer -and (Test-SscTypedInput)) { return $true }
+        Write-Host "Enter y or n$(if ($DefaultYes) { ' (Enter for yes)' })."
+    }
 }
 
 function global:Invoke-SscTouchId {

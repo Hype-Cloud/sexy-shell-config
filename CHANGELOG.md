@@ -188,6 +188,14 @@ never elevated itself, on Windows on x64 and ARM64.
   most recent change of Windows Terminal's default profile and `restore
   --original` sets back the one from before SSC; `ssc default shell` is the
   same command, and `RECOVERY.txt` holds both without SSC loaded.
+- `ssc restore` (and `ssc-restore`) asks `[Y/n]`: Enter is yes when you
+  type it, n cancels, anything else asks again, and a pipe or the end of
+  input never counts as yes (#107). `ssc restore --all` on Windows still
+  needs an explicit yes.
+- The Windows installer's default-profile question names what new tabs open
+  now by what it is (`Windows PowerShell 5.1` only when that profile is
+  positively Windows PowerShell), and its summary rows start at the
+  heading's margin with no blank lines between them (#108).
 - PowerShell's `ssc reload` finds programs installed since the window
   started (Fastfetch after an update in the same window, #94): it lists PATH
   again and adds the saved PATH entries the window lacks, only on reload.

@@ -1142,13 +1142,19 @@ _ssc_restore() {
     print -u2 'SSC restore: The SSC installer copy is missing. Run ./install.sh restore in your SSC folder.'
     return 1
   fi
+  # The restore you asked for is yes on Enter (#107), but only from a
+  # person typing: a pipe or file needs an explicit y. The end of input is no.
   local answer
-  print -rn -- 'Restore your shell configuration from before SSC? [y/N] '
-  read -r answer || answer=''
-  case $answer in
-    y|Y|yes|YES) ;;
-    *) print -r -- 'Canceled.'; return 1 ;;
-  esac
+  while true; do
+    print -rn -- 'Restore your shell configuration from before SSC? [Y/n] '
+    if ! read -r answer; then print; print -r -- 'Canceled.'; return 1; fi
+    case ${answer:l} in
+      y|yes) break ;;
+      n|no) print -r -- 'Canceled.'; return 1 ;;
+      '') [[ ! -t 0 ]] || break ;;
+    esac
+    print -r -- 'Enter y or n (Enter for yes).'
+  done
   [[ $_ssc_platform != Darwin ]] || options+=(--macos-terminal)
   /bin/bash "$installer/install.sh" "${options[@]}" "$@"
 }

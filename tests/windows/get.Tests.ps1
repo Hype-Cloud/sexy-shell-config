@@ -1584,20 +1584,34 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         Mock Reset-TerminalInputMode { }
         Mock Read-Host { '3' }
         Read-TerminalDefaultChoice @('Ubuntu', 'Debian') | Should -BeExactly ''
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  3) Keep the current default (default)' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  3) Keep the current default' }
         Should -Invoke Read-Host -ParameterFilter { "$Prompt" -eq 'Default profile [1-3, Enter for 3]' }
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'K\)' }
     }
     It 'names what new tabs open now in the keep choice, and has no PowerShell boilerplate (#108)' {
         Mock Reset-TerminalInputMode { }
         Mock Read-Host { '' }
-        Read-TerminalDefaultChoice @('Ubuntu', 'PowerShell 7') @{} 'Windows PowerShell' | Should -BeExactly ''
+        Read-TerminalDefaultChoice @('Ubuntu', 'PowerShell 7') @{} 'Windows PowerShell 5.1' | Should -BeExactly ''
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  2) SSC - PowerShell 7' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  3) Keep the current default (Windows PowerShell; default)' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  3) Keep the current default (Windows PowerShell 5.1)' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Which profile should new Windows Terminal windows and tabs open?' }
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'stays in the Terminal' }
         # What new tabs open now, from the settings (the GUID, not a label).
-        Get-TerminalCurrentDefault | Should -BeExactly 'Windows PowerShell'
+        Get-TerminalCurrentDefault | Should -BeExactly 'Windows PowerShell 5.1'
+    }
+    It 'names the current default by what it is, never 5.1 by guess (#108): <Case>' -ForEach @(
+        @{ Case = 'renamed Windows PowerShell'; Default = '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'
+            List = '{ "guid": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "name": "Mine", "commandline": "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" }'; Expected = 'Mine, Windows PowerShell 5.1' }
+        @{ Case = 'its GUID with another program'; Default = '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'
+            List = '{ "guid": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "name": "Windows PowerShell", "commandline": "cmd.exe /k" }'; Expected = 'Windows PowerShell' }
+        @{ Case = 'Windows Terminal''s own PowerShell 7'; Default = '{574e775e-4f2a-5b96-ac1e-a2962a402336}'
+            List = '{ "guid": "{574e775e-4f2a-5b96-ac1e-a2962a402336}", "name": "PowerShell", "source": "Windows.Terminal.PowershellCore" }'; Expected = "PowerShell 7, Windows Terminal's own without SSC" }
+        @{ Case = 'Command Prompt'; Default = '{0caa0dad-35be-5f56-a8ff-afceeeaa6101}'; List = ''; Expected = 'Command Prompt' }
+        @{ Case = 'a GUID no profile has'; Default = '{11111111-2222-3333-4444-555555555555}'; List = ''; Expected = 'a profile that does not work' }
+    ) {
+        $text = $original.Replace('{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', $Default).Replace('"list": []', "`"list`": [ $List ]")
+        [IO.File]::WriteAllText($settings, $text)
+        Get-TerminalCurrentDefault | Should -BeExactly $Expected
     }
     It 'offers SSC''s PowerShell 7 profile, else Windows Terminal''s own single visible PowerShell 7 profile' {
         $record = Read-SscRecord
@@ -2352,8 +2366,8 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Invoke-GetMain
         $global:SscSteps | Should -Be @('powershell', 'wsl:Ubuntu', 'fragment:PowerShell 7')
         Should -Invoke Save-SscInstallerCopy -Times 1 -Exactly
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows)  done' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2)       not finished: fix what is shown above, then run SSC again' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'PowerShell 7 (Windows)  done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Zsh (Ubuntu WSL2)       not finished: fix what is shown above, then run SSC again' }
         Should -Invoke Read-TerminalDefaultChoice -Times 0
         Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'Summary: 1 of 2 environments ready' }
         # What works, what did not, and how to undo it (#108).
@@ -2366,7 +2380,7 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Write-SscRecoveryNote -Times 0
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^Done\.' }
         # The optional tools that exist, in one line (#108).
-        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'Optional: jq, ripgrep, fd, bat and lazygit for PowerShell 7 come with -WithTools when you run SSC again.' }
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'Optional command-line tools for PowerShell 7 (jq, ripgrep, fd, bat, lazygit; not the Zsh extras): run SSC again with -WithTools to install them with WinGet.' }
         $LASTEXITCODE | Should -Be 7
     }
     It 'ends a success with SSC''s own undo commands and the ready line last, no raw recovery command (#108)' {
@@ -2387,7 +2401,10 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'ssc reload' }
         function global:Invoke-SscReload { }
         try { Invoke-GetMain } finally { Remove-Item Function:\Invoke-SscReload }
-        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'In this window: ssc reload loads the new settings.' }
+        # Only the command in the command color (#108).
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'In this window: ' -and $NoNewline -and $ForegroundColor -eq 'DarkGray' }
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'ssc reload' -and $NoNewline -and $ForegroundColor -eq 'Cyan' }
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq ' loads the new settings.' -and $NoNewline -and $ForegroundColor -eq 'DarkGray' }
     }
     It 'isolates a WSL target that throws: the next distribution still runs and PowerShell stays done (#108)' {
         Mock Get-WslChoices { @((New-Choice 'Ubuntu'), (New-Choice 'Debian')) }
@@ -2402,9 +2419,9 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         $global:SscSteps | Should -Contain 'fragment:Debian'
         $global:SscSteps | Should -Not -Contain 'fragment:Ubuntu'
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2): simulated failure in Ubuntu' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows)  done' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2)       not finished: fix what is shown above, then run SSC again' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Debian WSL2)       done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'PowerShell 7 (Windows)  done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Zsh (Ubuntu WSL2)       not finished: fix what is shown above, then run SSC again' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Zsh (Debian WSL2)       done' }
         # Said once, in the summary; what works stays in the success color (#108).
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^Not finished: ' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^To use what SSC set up, ' -and $ForegroundColor -eq 'Green' }
@@ -2429,7 +2446,7 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         $global:SscSteps | Should -Not -Contain 'native:Ubuntu'
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "Windows Terminal's own 'Ubuntu' profile opens your login shell (Bash), not Zsh. SSC adds its own profile for Ubuntu." }
     }
-    It 'separates the environments in the summary by one blank line, the login shell readable under its status (#108)' {
+    It 'aligns the summary rows with its heading, statuses in one column, the login shell under its status (#108)' {
         Mock Get-WslChoices { @((New-Choice 'Ubuntu'), (New-Choice 'Debian')) }
         Mock Read-SscWslSelection { @(0, 1) }
         Mock Install-WslTarget {
@@ -2443,11 +2460,11 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         $lines = @($script:shown | ForEach-Object { $_[0] })
         $start = [array]::IndexOf($lines, 'Summary: 3 of 3 environments ready')
         $start | Should -BeGreaterThan -1
-        $lines[($start + 1)..($start + 8)] | Should -Be @(
-            '  PowerShell 7 (Windows)  done', '',
-            '  Zsh (Ubuntu WSL2)       done', '                          Login shell: Bash -> Zsh', '',
-            '  Zsh (Debian WSL2)       done', '                          Login shell: Bash -> Zsh', '')
-        $script:shown[$start + 4][1] | Should -BeExactly ''
+        $lines[($start + 1)..($start + 6)] | Should -Be @(
+            'PowerShell 7 (Windows)  done',
+            'Zsh (Ubuntu WSL2)       done', '                        Login shell: Bash -> Zsh',
+            'Zsh (Debian WSL2)       done', '                        Login shell: Bash -> Zsh', '')
+        $script:shown[$start + 3][1] | Should -BeExactly ''
     }
     It 'starts no target when it cannot preserve the recovery installer (#107, #90)' {
         Mock Save-SscInstallerCopy { $global:SscSteps.Add('installer-copy'); throw 'no network' }
@@ -2522,8 +2539,8 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Set-TerminalDefaultProfile { throw 'Access to the path is denied.' }
         Invoke-GetMain
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^A Windows step did not finish: Access to the path is denied' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows)  done' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2)       done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'PowerShell 7 (Windows)  done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Zsh (Ubuntu WSL2)       done' }
         $LASTEXITCODE | Should -Be 0
     }
     It 'changes nothing in a dry run of the recommended setup' {

@@ -534,6 +534,14 @@ class GetScriptTests(GetScriptBase):
         result = restore("n\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("Canceled.", result.stdout)
+        # [Y/n] (#107): anything else asks again; from a pipe Enter is not a
+        # yes, and the end of input cancels.
+        result = restore("maybe\n\nNO\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.count("Enter y or n (Enter for yes)."), 2)
+        self.assertIn("[Y/n]", result.stdout)
+        self.assertIn("Canceled.", restore("").stdout)
+        self.assertNotEqual((self.home / ".zshrc").read_text(), "# original\n")
         self.assertNotEqual((self.home / ".zshrc").read_text(), "# original\n")
         # --offline (#107): restore here is local anyway, so it is accepted.
         result = restore("y\n", "ssc restore --offline")
