@@ -500,3 +500,7 @@ In PowerShell, `ssc logo background on` selects a colored logo segment;
 (the default). `ssc logo background` reports the preference. It persists
 independently of `ssc logo color on|off`; NO_COLOR takes precedence.
 The separate PS label always keeps its neutral gray background.
+`ssc logo label off` hides that PS label for a cleaner prompt (PowerShell
+only; it tells PowerShell from Zsh, so it is shown by default), and
+`ssc logo label on` shows it again; `ssc logo label` reports it. The choice
+is kept across sessions and updates and applies to the next prompt.

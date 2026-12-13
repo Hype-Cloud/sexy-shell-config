@@ -300,6 +300,9 @@ beta.7 or beta.8.
 - [ ] **#108 default-shell picker.** `ssc default-shell zsh` (from Zsh in
   WSL and from PowerShell) with two Zsh profiles shows `Keep the current
   default (NAME)` with the real current default, never `(default)`.
+- [ ] **#109 PS label.** `ssc logo label off` hides PS in the PowerShell
+  prompt at the next prompt and in new tabs; `ssc logo label on` brings it
+  back; logo color/background unchanged either way.
 
 ### Disposable named WSL instances
 

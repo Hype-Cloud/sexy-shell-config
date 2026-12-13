@@ -209,6 +209,8 @@ never elevated itself, on Windows on x64 and ARM64.
 - Recommended setup keeps your editor: an editor of your own (`VISUAL`,
   `EDITOR` or Git's `core.editor`) or an earlier SSC answer stays, and Nano
   becomes the editor only where neither exists (#115).
+- PowerShell: `ssc logo label off` hides the prompt's PS label, `on` shows
+  it again (shown by default) (#109).
 - USAGE.md says how to use SSC's font in VS Code's integrated terminal
   (`terminal.integrated.fontFamily`); SSC does not change VS Code's
   settings (#109).

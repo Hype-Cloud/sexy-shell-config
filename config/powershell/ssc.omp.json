@@ -32,7 +32,7 @@
           "style": "plain",
           "foreground": "232",
           "background": "7",
-          "template": "<parentBackground,background>\ue0b4</> PS "
+          "template": "{{ if not .Env.SSC_SHELL_LABEL_OFF }}<parentBackground,background>\ue0b4</> PS {{ end }}"
         },
         {
           "type": "root",

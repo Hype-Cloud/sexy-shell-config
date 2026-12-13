@@ -296,6 +296,7 @@ if (Get-Module -Name PSReadLine) {
 }
 
 if (Test-Path -LiteralPath (Join-Path $SscData 'logo-background-on')) { $env:SSC_LOGO_BACKGROUND = '1' } else { Remove-Item Env:SSC_LOGO_BACKGROUND -ErrorAction Ignore }
+if (Test-Path -LiteralPath (Join-Path $SscData 'logo-label-off')) { $env:SSC_SHELL_LABEL_OFF = '1' } else { Remove-Item Env:SSC_SHELL_LABEL_OFF -ErrorAction Ignore }
 
 # The prompt: Oh My Posh with SSC's theme, matching the Zsh prompt.
 $SscTheme = Join-Path $PSScriptRoot 'ssc.omp.json'
@@ -435,13 +436,13 @@ function global:Invoke-SscStatus {
 }
 
 function global:Invoke-SscLogo {
-    # logo [color|background] [on|off] (#109): without a choice, how the
+    # logo [color|background|label] [on|off] (#109): without a choice, how the
     # logo looks now and how to change it; a wrong word gets the usage line,
     # not a PowerShell error record.
     param([string]$What, [string]$Choice, [Parameter(ValueFromRemainingArguments)][object[]]$Rest)
     $logo = Get-SscName 'logo' 'logo'
-    $usage = "Usage: $logo color|background [on|off]"
-    if ($Rest -or ($What -and $What -notin 'color', 'background') -or ($Choice -and $Choice -notin 'on', 'off')) {
+    $usage = "Usage: $logo color|background|label [on|off]"
+    if ($Rest -or ($What -and $What -notin 'color', 'background', 'label') -or ($Choice -and $Choice -notin 'on', 'off')) {
         $Host.UI.WriteErrorLine($usage)
         $global:LASTEXITCODE = 2
         return
@@ -449,15 +450,26 @@ function global:Invoke-SscLogo {
     $background = Test-Path -LiteralPath (Join-Path $SscData 'logo-background-on')
     $colorOff = Test-Path -LiteralPath (Join-Path $SscData 'logo-color-off')
     if (-not $Choice) {
-        if ($What -ne 'background') {
+        if (-not $What -or $What -eq 'color') {
             if ($colorOff) { "Logo color: off (monochrome). To color it: $logo color on" }
             elseif (Test-SscNoColor) { 'Logo color: on, but monochrome while NO_COLOR is set.' }
             else { "Logo color: on (the system's color). To turn it off: $logo color off" }
         }
-        if ($What -ne 'color') {
+        if (-not $What -or $What -eq 'background') {
             if ($background) { "Logo background: on (a colored badge). For the colored glyph on gray: $logo background off" }
             else { "Logo background: off (the colored glyph on gray). For a colored badge: $logo background on" }
         }
+        # label: PowerShell's PS label next to the logo (#109), shown unless off.
+        if (-not $What -or $What -eq 'label') {
+            if (Test-Path -LiteralPath (Join-Path $SscData 'logo-label-off')) { "PS label: off. To show it: $logo label on" }
+            else { "PS label: on (tells PowerShell from Zsh). To hide it: $logo label off" }
+        }
+        return
+    }
+    if ($What -eq 'label') {
+        if (-not (Set-SscMarker 'logo-label-off' ($Choice -eq 'off'))) { return }
+        if ($Choice -eq 'off') { $env:SSC_SHELL_LABEL_OFF = '1' } else { Remove-Item Env:SSC_SHELL_LABEL_OFF -ErrorAction Ignore }
+        'Saved. The PS label is ' + $(if ($Choice -eq 'on') { 'shown.' } else { 'hidden.' })
         return
     }
     if ($What -eq 'background') {
@@ -577,7 +589,7 @@ $global:SscShortcutText = [ordered]@{
     tips = 'Show the tips'
     reload = 'Load SSC''s settings again in this PowerShell'
     status = 'Show the system overview'
-    logo = 'The prompt logo in color or monochrome: logo color on|off; logo background on|off'
+    logo = 'The prompt logo in color or monochrome: logo color on|off; logo background on|off; logo label on|off'
     ll = 'List files with details'
     la = 'List all files, hidden ones too'
     l = 'List all files, hidden ones too'
@@ -744,7 +756,8 @@ function global:Show-SscHelpTopic([string]$Topic) {
             $purpose = 'The logo in the prompt'
             $rows = @(, @('ssc logo', 'Show both settings.')
                 , @('ssc logo color on|off', 'The logo in color, or monochrome.')
-                , @('ssc logo background on|off', 'A colored badge, or the colored glyph on gray.'))
+                , @('ssc logo background on|off', 'A colored badge, or the colored glyph on gray.')
+                , @('ssc logo label on|off', 'Show (the default) or hide the PS label that tells PowerShell from Zsh.'))
         }
         'edit' {
             $purpose = 'Your own PowerShell settings'

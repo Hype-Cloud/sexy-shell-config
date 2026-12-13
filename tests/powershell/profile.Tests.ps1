@@ -521,11 +521,40 @@ $SscTestResult.Code = $LASTEXITCODE
 '@
         $run.Result.Bare | Should -Match 'Logo color: on'
         $run.Result.Bare | Should -Match 'Logo background: off \(the colored glyph on gray\)'
+        $run.Result.Bare | Should -Match 'PS label: on'
         $run.Result.Color | Should -Not -Match 'background'
         $run.Result.Background | Should -Not -Match 'Logo color'
         $run.Result.Code | Should -Be 2
-        $run.Errors | Should -Match 'Usage: logo color\|background \[on\|off\]'
+        $run.Errors | Should -Match 'Usage: logo color\|background\|label \[on\|off\]'
         $run.Errors | Should -Not -Match 'Invoke-SscLogo|line:|CategoryInfo'
+    }
+}
+
+Describe 'PS label preference (#109)' {
+    It 'hides the PS label only while logo label is off, and keeps the choice' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Default = [bool]$env:SSC_SHELL_LABEL_OFF
+$SscTestResult.Off = logo label off
+$SscTestResult.EnvOff = $env:SSC_SHELL_LABEL_OFF
+$SscTestResult.Show = @(ssc logo label) -join "`n"
+$theme = Get-Content -Raw $SscTheme | ConvertFrom-Json
+$SscTestResult.Template = $theme.blocks[0].segments[1].template
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Default | Should -BeFalse
+        $run.Result.Off | Should -Match 'hidden'
+        $run.Result.EnvOff | Should -Be '1'
+        $run.Result.Show | Should -Match '^PS label: off\.'
+        $run.Result.Show | Should -Not -Match 'Logo'
+        # The theme shows the label unless that variable is set.
+        $run.Result.Template | Should -Match '^\{\{ if not \.Env\.SSC_SHELL_LABEL_OFF \}\}.* PS \{\{ end \}\}$'
+        Test-Path -LiteralPath (Join-Path $setup.Data 'logo-label-off') | Should -BeTrue
+        $again = Invoke-Profile $setup -After '$SscTestResult.Env = $env:SSC_SHELL_LABEL_OFF; $SscTestResult.On = logo label on; $SscTestResult.After = [bool]$env:SSC_SHELL_LABEL_OFF'
+        $again.Result.Env | Should -Be '1'
+        $again.Result.On | Should -Match 'shown'
+        $again.Result.After | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $setup.Data 'logo-label-off') | Should -BeFalse
     }
 }
 
