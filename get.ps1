@@ -1306,7 +1306,10 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             $unknown = [pscustomobject]@{ Guid = ''; Label = $Name; Source = 'fragment'; Problem = 'SSC cannot tell which Windows Terminal profile WSL made for it' }
             try {
                 $text = [IO.File]::ReadAllText([Environment]::ExpandEnvironmentVariables("$($property.Value)"))
-                $items = @((ConvertFrom-Json -InputObject $text).profiles)
+                # WSL's fragment also hides the generator's profile for the
+                # distribution with an "updates" entry (seen on WSL 2.x): only
+                # entries that are profiles of their own count.
+                $items = @((ConvertFrom-Json -InputObject $text).profiles | Where-Object { -not $_.PSObject.Properties['updates'] })
             } catch { return $unknown }
             if ($items.Count -ne 1 -or -not $items[0].PSObject.Properties['guid'] -or "$($items[0].guid)" -notmatch '^\{[0-9A-Fa-f-]{36}\}$' -or
                 $id -notmatch '^\{[0-9A-Fa-f-]{36}\}$' -or $text.IndexOf($id, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $unknown }

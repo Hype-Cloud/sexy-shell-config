@@ -1753,7 +1753,10 @@ Describe 'Windows Terminal''s own WSL profile instead of a duplicate (#109, #93,
     It 'finds the profile WSL wrote for a modern distribution by its registration, with the name the Terminal shows' {
         $fragment = Join-Path $TestDrive 'wsl-fragment.json'
         $script:wslFragment = $fragment
-        Set-Content -LiteralPath $fragment -Value (ConvertTo-Json -Depth 4 @{ profiles = @(@{ guid = '{abcdefab-1111-2222-3333-444455556666}'; name = 'Ubuntu 24.04 LTS'; commandline = "wsl.exe --distribution-id $regId" }) })
+        # As WSL 2.x writes it: an entry that hides the generator's profile, then its own.
+        Set-Content -LiteralPath $fragment -Value (ConvertTo-Json -Depth 4 @{ profiles = @(
+                    @{ hidden = $true; updates = '{2c4de342-38b7-51cf-b940-2309a097f518}' },
+                    @{ guid = '{abcdefab-1111-2222-3333-444455556666}'; name = 'Ubuntu 24.04 LTS'; commandline = "C:\Windows\system32\wsl.exe --distribution-id $regId" }) })
         Mock Get-WslRegistration { [pscustomobject]@{ PSChildName = $script:regId; TerminalProfilePath = $script:wslFragment } }
         $found = Get-WslNativeProfile 'Ubuntu'
         $found.Guid | Should -BeExactly '{abcdefab-1111-2222-3333-444455556666}'
