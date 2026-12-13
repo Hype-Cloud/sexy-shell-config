@@ -15,8 +15,13 @@ Independent review of 1280b87..2a6062f (profile.ps1, get.ps1 default-shell
 `last`/`original`, Explorer verb, WSL `A` selection, zshrc, get.sh editor
 preference): no other defect found. Local: Python 420 tests, the 2 known
 container-tool failures only; shellcheck clean; Pester tests/powershell on
-Linux pwsh 7.5 79 passed, 0 failed. Hosted CI and Windows integration on
-3f8431f: see the runs on this branch. To carry it over: cherry-pick 3f8431f.
+Linux pwsh 7.5 79 passed, 0 failed. Hosted: CI 49157064891 on 05453c5
+14/14 green (macOS included; 05453c5 limits the new test to Linux, since
+macOS's ps names a script's interpreter); Windows integration 49155957352 on
+3f8431f 7/7 green (wsl Debian/powershell.exe hit the 60-minute limit once
+with no log, passed in 6 minutes on rerun: runner flake). Not physically
+verified. To carry it over: cherry-pick 3f8431f, 05453c5 and the checklist
+line in 2b97fee.
 
 ## Overnight checkpoint (2026-12-13, after beta.7)
 
