@@ -762,6 +762,7 @@ $SscTestResult.NewerCalls = $global:SscCalls
 
     It 'ssc restore reads --all and --offline strictly; --offline never downloads (#107)' -Skip:(-not $IsWindows) {
         $setup = New-TestSetup
+        New-Item -ItemType Directory -Force $setup.Data | Out-Null
         Set-Content -LiteralPath (Join-Path $setup.Data 'version') 'v1.2.0'
         $run = Invoke-Profile $setup -After @'
 $global:SscCalls = @()
