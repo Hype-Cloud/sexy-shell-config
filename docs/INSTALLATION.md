@@ -174,6 +174,7 @@ Questions and how Recommended answers them:
 | Setup (Zsh + PowerShell, PowerShell, Zsh), WSL targets, fresh instance name | Scope | Asked |
 | Install WinGet packages, accept their licenses | Consent | Asked |
 | Install WSL, restart, restart into UEFI | Consent, safety | Asked |
+| Continue SSC once after the restart (a window when you sign in; closing it skips it) | Routine | Yes, said in the Install WSL question |
 | Make an SSC profile the Windows Terminal default | Consent | Asked (No by default) |
 | Register App Installer, install curl in WSL, MesloLGS NF fonts, Terminal profile per environment | Routine | Yes |
 | `get.sh` in WSL: Install or update menu, Nano as editor, Python with APT | Routine | Install, Yes, Yes |

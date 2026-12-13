@@ -919,7 +919,11 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             $global:LASTEXITCODE = 0
             return
         }
-        if (-not (Read-YesNo 'Install WSL now? Windows asks for administrator permission.' $true)) {
+        # Recommended (#115): the one-shot continuation after the restart is
+        # part of this consent, said here; Custom asks about it apart.
+        $question = if (Test-SscRecommended) { 'Install WSL now? Windows asks for administrator permission. After the restart, SSC continues once by itself when you sign in, where Windows allows it.' }
+        else { 'Install WSL now? Windows asks for administrator permission.' }
+        if (-not (Read-YesNo $question $true)) {
             Say 'Nothing was changed. To install WSL yourself: wsl --install --no-distribution, then run SSC again.'
             $global:LASTEXITCODE = 1
             return
@@ -947,7 +951,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         if ($blocked) {
             Say "PowerShell's execution policy here does not run script files, so SSC cannot continue by itself after the restart." Yellow
         }
-        if (-not $blocked -and $command.Length -le 260 -and (Read-YesNo 'Continue the SSC setup automatically after the restart, when you sign in?' $true)) {
+        if (-not $blocked -and $command.Length -le 260 -and (Read-SscRoutine 'Continue the SSC setup automatically after the restart, when you sign in?' $true '')) {
             Set-ResumeAfterReboot $command $Name
             Say 'SSC opens a window once after you sign in and continues from here. Closing it skips that; nothing finished is lost.' DarkGray
             Say 'To continue by hand instead (also offline), run in PowerShell:' DarkGray

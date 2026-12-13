@@ -148,6 +148,19 @@ Describe 'Install-WslPlatform (simulated: needs administrator rights and a resta
         Should -Invoke Restart-Computer -Times 0
         $LASTEXITCODE | Should -Be 0
     }
+    It 'in Recommended, says the continuation in the WSL consent and asks nothing else about it (#115)' {
+        $script:setupMode = 'recommended'
+        try {
+            $script:answers = [Collections.Queue]::new(@($true, $false))
+            Mock Read-YesNo { $script:answers.Dequeue() }
+            Install-WslPlatform 'wsl.exe' 'Debian'
+            Should -Invoke Read-YesNo -Times 2  # Install WSL (with the continuation), restart now.
+            Should -Invoke Read-YesNo -Times 1 -ParameterFilter { $Prompt -match '^Install WSL now\? .*SSC continues once by itself when you sign in' }
+            Should -Invoke Read-YesNo -Times 1 -ParameterFilter { $Prompt -eq 'Restart now?' -and -not $Default }
+            Should -Invoke Set-ResumeAfterReboot -Times 1
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^SSC opens a window once after you sign in.*Closing it skips that' }
+        } finally { Remove-Variable -Name setupMode -Scope Script -ErrorAction Ignore }
+    }
     It 'does not offer the continuation when its command would not fit RunOnce' {
         Mock Get-ResumeCommand { 'x' * 261 }
         $script:answers = [Collections.Queue]::new(@($true, $false))
