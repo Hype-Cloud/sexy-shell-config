@@ -890,6 +890,30 @@ $SscTestResult.NewerCalls = $global:SscCalls
         $run.Result.NewerCalls | Should -Be @('get ')
     }
 
+    It 'ssc explorer runs the installed get.ps1 with -Explorer (#94)' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        New-Item -ItemType Directory -Force $setup.Data | Out-Null
+        Set-Content -LiteralPath (Join-Path $setup.Data 'version') 'v1.2.0'
+        $run = Invoke-Profile $setup -After @'
+$global:SscCalls = @()
+function global:Get-SscLocalInstaller([string]$Version) {
+    @{ Version = $Version; Text = 'param([string]$Explorer) $global:SscCalls += "explorer [$Explorer]"; $global:LASTEXITCODE = 0' }
+}
+ssc explorer
+ssc explorer show
+ssc explorer off
+ssc explorer on
+ssc explorer noexit off
+ssc explorer noexit on
+foreach ($bad in @(@('noexit'), @('On'), @('on', 'off'), @('noexit', 'maybe'))) { try { ssc explorer @bad 2>$null } catch { } }
+$SscTestResult.Calls = $global:SscCalls
+$SscTestResult.Help = @(ssc help explorer 6>&1 | ForEach-Object { "$_" }) -join ' '
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Calls | Should -Be @('explorer [show]', 'explorer [show]', 'explorer [off]', 'explorer [on]', 'explorer [noexit-off]', 'explorer [noexit-on]')
+        $run.Result.Help | Should -Match 'ssc explorer noexit on\|off'
+    }
+
     It 'asks [Y/n] for the restore asked for and [y/N] for more; Enter is yes only when typed (#107)' {
         $setup = New-TestSetup
         $run = Invoke-Profile $setup -After @'

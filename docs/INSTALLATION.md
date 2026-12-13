@@ -285,6 +285,18 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
   changed command line, and says why. Restoring removes only SSC's font,
   never the Terminal's own profile. Profiles from before v1.2.0, called
   *Sexy Shell Config - …*, are renamed when you run SSC again and add them.
+- The PowerShell 7 setup also adds **Run with PowerShell 7** to Explorer's
+  menu for `.ps1` files, for your account only (#94; on Windows 11 under
+  *Show more options*). It runs the script with `pwsh -NoLogo -NoExit -File`,
+  so PowerShell's execution policy and its checks of downloaded scripts
+  apply as always, and the window stays open afterwards. Double-click,
+  the file association, Windows PowerShell's own *Run with PowerShell* and
+  machine settings stay as they are. A Store PowerShell is started through
+  its app execution alias, so updates keep it working. An action of that
+  name that SSC did not write is left alone. `ssc explorer off` removes it
+  and keeps it off for later updates, `ssc explorer noexit off` lets the
+  window close (`-Explorer show|on|off|noexit-on|noexit-off` in get.ps1),
+  and `-Restore` or `-Restore -PowerShell` removes it while it is SSC's.
 
 To review it first, download it and check it against the release's
 `SHA256SUMS`. This block runs nothing it downloads, and it stops with an error

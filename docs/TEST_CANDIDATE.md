@@ -289,6 +289,17 @@ beta.7 or beta.8.
   Combined setup again when an SSC Zsh profile is the default does not ask
   for the default profile again. Count SSC's questions per path against the
   table in INSTALLATION.md.
+- [ ] **#94 Explorer Run with PowerShell 7.** After a PowerShell 7 setup,
+  right-click a `.ps1` file (Windows 11: Show more options): Run with
+  PowerShell 7 runs it in PowerShell 7 and the window stays open; try a
+  path with spaces and non-ASCII letters, and a downloaded script under
+  RemoteSigned (PowerShell refuses it as before). `ssc explorer noexit off`
+  lets the window close; `ssc explorer off` removes the entry and a new
+  `get.ps1` run does not add it back; `ssc restore` removes it.
+  Double-click and Windows PowerShell's own Run with PowerShell unchanged.
+- [ ] **#108 default-shell picker.** `ssc default-shell zsh` (from Zsh in
+  WSL and from PowerShell) with two Zsh profiles shows `Keep the current
+  default (NAME)` with the real current default, never `(default)`.
 
 ### Disposable named WSL instances
 

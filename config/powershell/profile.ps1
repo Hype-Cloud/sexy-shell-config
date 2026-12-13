@@ -511,6 +511,7 @@ function global:Invoke-SscCommand {
             else { Write-Error 'Usage: ssc default shell [pwsh|zsh|restore [--original]] (the same as ssc default-shell)' }
             break
         }
+        'explorer' { Invoke-SscExplorer @rest; break }
         'update' { Invoke-SscUpdate @rest; break }
         'restore' { Invoke-SscRestore @rest; break }
         'touch-id' { Invoke-SscTouchId @rest; break }
@@ -534,7 +535,7 @@ function global:Invoke-SscCommand {
 # The names SSC's own commands and shortcuts use: a WSL distribution of that
 # name is opened with ssc shell zsh NAME only (#94).
 $global:SscReservedNames = @('help', 'tips', 'aliases', 'status', 'logo', 'edit', 'reload', 'shell', 'default-shell', 'default',
-    'update', 'restore', 'touch-id', 'install', 'zsh', 'pwsh', 'ps', 'ssc', 'sexy-shell-config', 'admin', 'll', 'la', 'l',
+    'explorer', 'update', 'restore', 'touch-id', 'install', 'zsh', 'pwsh', 'ps', 'ssc', 'sexy-shell-config', 'admin', 'll', 'la', 'l',
     'docs', 'o', 'ec', 'gp', 'myip', 'wsl', 'bash', 'sh', 'cmd', 'powershell')
 
 function global:Get-SscWslShortcuts {
@@ -657,6 +658,7 @@ function global:Get-SscCommandRows {
             $rows += , @('ssc shell zsh --default [name]', 'Show or choose the distribution it opens; --reset-default', '')
         }
         $rows += , @('ssc default-shell [pwsh|zsh|NAME|restore [--original]]', 'Show or choose the profile new Windows Terminal tabs open; NAME is a WSL distribution', '')
+        $rows += , @('ssc explorer [on|off|noexit on|off]', 'Run with PowerShell 7 for .ps1 files in Explorer, and whether its window stays open', '')
         $rows += , @('ssc update', 'Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose', '')
         $rows += , @('ssc update --current|--all', 'Update only this PowerShell, or all without asking', '')
         $rows += , @('ssc update --wsl NAME', 'Update only SSC''s Zsh in that distribution', '')
@@ -812,6 +814,14 @@ function global:Show-SscHelpTopic([string]$Topic) {
                 $rows = @(, @('ssc restore [--offline]', 'After a yes, put back your shell configuration from before SSC, with the installer copy SSC keeps (never a download).'))
             }
         }
+        'explorer' {
+            if (-not $win) { Write-Error 'ssc explorer is for Windows.'; return }
+            $purpose = 'Run with PowerShell 7 for .ps1 files in Explorer'
+            $rows = @(, @('ssc explorer [show]', 'Whether it is on, and whether the window stays open after the script.')
+                , @('ssc explorer on|off', 'Add it (the default with SSC''s PowerShell 7) or remove it, also for later updates.')
+                , @('ssc explorer noexit on|off', 'Keep the window open after the script (the default), or let it close.')
+                , @('Where', 'Right-click a .ps1 file; on Windows 11 under Show more options. Double-click and Windows PowerShell stay as they are.'))
+        }
         'touch-id' {
             if (-not $IsMacOS) { Write-Error 'ssc touch-id is for macOS.'; return }
             $purpose = 'Touch ID for sudo'
@@ -821,7 +831,7 @@ function global:Show-SscHelpTopic([string]$Topic) {
         'help' { $purpose = 'SSC''s commands'; $rows = @(, @('ssc help', 'The list of commands.')
                 , @('ssc help COMMAND', 'Help for one command (also: ssc COMMAND help, or --help).')) }
         default {
-            $topics = 'tips, status, logo, aliases, edit, reload, shell, default-shell, update, restore' + $(if ($IsMacOS) { ', touch-id' } else { '' })
+            $topics = 'tips, status, logo, aliases, edit, reload, shell, default-shell, ' + $(if ($IsWindows) { 'explorer, ' } else { '' }) + 'update, restore' + $(if ($IsMacOS) { ', touch-id' } else { '' })
             Write-Error "No help for $Topic. Commands: $topics. All: ssc help"
             return
         }
@@ -1832,6 +1842,21 @@ function global:Invoke-SscDefaultShell {
         return
     }
     & /bin/sh $script @args
+}
+
+function global:Invoke-SscExplorer {
+    # ssc explorer (#94): Explorer's Run with PowerShell 7 for .ps1 files,
+    # through get.ps1 -Explorer of the installed release (one record).
+    if (-not $IsWindows) { Write-Error 'ssc explorer is for Windows.'; return }
+    $choice = switch -CaseSensitive (@($args | ForEach-Object { [string]$_ }) -join ' ') {
+        { $_ -in '', 'show' } { 'show'; break }
+        { $_ -in 'on', 'off' } { $_; break }
+        'noexit on' { 'noexit-on'; break }
+        'noexit off' { 'noexit-off'; break }
+        default { '' }
+    }
+    if (-not $choice) { Write-Error 'Usage: ssc explorer [show|on|off] or ssc explorer noexit on|off'; return }
+    Invoke-SscWindowsInstaller (Get-SscInstalledVersion) @{ Explorer = $choice }
 }
 
 function global:ConvertTo-SscVersionKey([string]$Version) {

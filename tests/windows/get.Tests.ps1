@@ -1739,6 +1739,90 @@ Describe 'Windows Terminal fragment and -Restore (simulated folders)' {
     }
 }
 
+Describe 'Explorer Run with PowerShell 7 for .ps1 files (#94, simulated registry)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:explorerKey = 'Software\SSC-Pester\Explorer\SscRunPwsh'
+        $script:DryRun = $false
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree('Software\SSC-Pester\Explorer', $false)
+        $script:pwshPath = 'C:\Program Files\PowerShell\7\pwsh.exe'
+        Mock Write-Host { }
+        function Get-Command7 { (Get-SscExplorerState).Command }
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It 'runs the script with -File and keeps the window open, without -Command or a policy change' {
+        $record = Read-SscRecord
+        Set-SscExplorerVerb $record $pwshPath | Should -BeExactly ''
+        Get-Command7 | Should -BeExactly '"C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo -NoExit -File "%1"'
+        Get-Command7 | Should -Not -Match '(?i)-Command|-ExecutionPolicy|Bypass|-EncodedCommand'
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($explorerKey)
+        $key.GetValue('MUIVerb') | Should -BeExactly 'Run with PowerShell 7'
+        $key.Dispose()
+        (Read-SscRecord).explorer.command | Should -BeExactly (Get-Command7)
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^Explorer: right-click a \.ps1 file, Run with PowerShell 7' -and $ForegroundColor -eq 'Green' }
+    }
+    It 'uses the Store app execution alias, never the versioned package folder' {
+        $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'
+        New-Item -ItemType Directory -Force (Split-Path $alias) | Out-Null
+        Set-Content $alias ''
+        Get-SscExplorerLauncher 'C:\Program Files\WindowsApps\Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe\pwsh.exe' | Should -BeExactly $alias
+        Remove-Item $alias
+        Get-SscExplorerLauncher 'C:\Program Files\WindowsApps\Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe\pwsh.exe' | Should -BeExactly ''
+        Get-SscExplorerLauncher $pwshPath | Should -BeExactly $pwshPath
+    }
+    It 'leaves an action that SSC did not write, and one changed since' {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$explorerKey\command")
+        $key.SetValue('', 'notepad.exe "%1"'); $key.Dispose()
+        $record = Read-SscRecord
+        Set-SscExplorerVerb $record $pwshPath | Should -Match 'SSC did not write'
+        Get-Command7 | Should -BeExactly 'notepad.exe "%1"'
+        $record.explorer | Should -BeNullOrEmpty
+        # Changed after SSC wrote it: restore leaves it too.
+        $record.explorer = @{ command = '"x" -File "%1"' }
+        Save-SscRecord $record
+        Restore-WindowsSetup 'powershell'
+        Get-Command7 | Should -BeExactly 'notepad.exe "%1"'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "^Left: Explorer's Run with PowerShell 7 action" }
+    }
+    It 'is removed by -Restore and -Restore -PowerShell, kept by default-shell restore (<Scope>)' -ForEach @(
+        @{ Scope = 'all'; Gone = $true }, @{ Scope = 'powershell'; Gone = $true }, @{ Scope = 'terminal'; Gone = $false }) {
+        $record = Read-SscRecord
+        [void](Set-SscExplorerVerb $record $pwshPath)
+        [IO.File]::WriteAllText((Join-Path $stateFolder 'explorer-noexit-off'), '')
+        Restore-WindowsSetup $Scope
+        (Get-SscExplorerState).Present | Should -Be (-not $Gone)
+        Test-Path (Join-Path $stateFolder 'explorer-noexit-off') | Should -Be (-not $Gone)
+        if (-not $Gone) { (Read-SscRecord).explorer.command | Should -BeExactly (Get-Command7) }
+    }
+    It 'ssc explorer off removes it and stays off for later setups; on and noexit off bring it back without -NoExit' {
+        Mock Find-SscTool { [pscustomobject]@{ Path = $script:pwshPath } }
+        Mock Get-SscPackageList { @(@{ Id = 'Microsoft.PowerShell' }) }
+        Invoke-SscExplorer 'on'
+        (Get-SscExplorerState).Present | Should -BeTrue
+        Invoke-SscExplorer 'off'
+        (Get-SscExplorerState).Present | Should -BeFalse
+        (Read-SscRecord).explorer | Should -BeNullOrEmpty
+        # The setup respects the opt-out.
+        $record = Read-SscRecord
+        Set-SscExplorerVerb $record $pwshPath | Should -BeExactly ''
+        (Get-SscExplorerState).Present | Should -BeFalse
+        Invoke-SscExplorer 'noexit-off'
+        (Get-SscExplorerState).Present | Should -BeFalse
+        Invoke-SscExplorer 'on'
+        Get-Command7 | Should -BeExactly '"C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo -File "%1"'
+        Invoke-SscExplorer 'noexit-on'
+        Get-Command7 | Should -Match ' -NoExit -File "%1"$'
+        Invoke-SscExplorer 'show'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Run with PowerShell 7 in Explorer is on, and the window stays open after the script.' }
+        $LASTEXITCODE | Should -Be 0
+    }
+}
+
 Describe 'Scoped restore removes SSC''s Windows Terminal profiles (#107, simulated folders)' {
     BeforeEach {
         $script:savedAppData = $env:LOCALAPPDATA

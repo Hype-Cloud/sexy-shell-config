@@ -22,10 +22,11 @@ profile median ~1008 ms vs ~250 ms without profile); keep those gains.
 
 | (next) | #94 optional: `ssc pwsh win\|local` and `--default [win\|local]` / `--reset-default` in WSL's Zsh, saved in `$_ssc_data/pwsh-target`; Windows is the default even with a local pwsh (DECISIONS row); local never a silent fallback; `pwshl`/`pwshdl`/`pwshrd` where free; help rows. Python tests only; not physically verified. |
 | (next) | #115 audit: Recommended keeps the editor preference (earlier answer, or `VISUAL`/`EDITOR`/Git `core.editor`; Nano only without one) and skips the default-profile question when new tabs open an SSC Zsh profile of a chosen environment already (Custom still asks); per-path question counts in INSTALLATION.md (from code, not hardware). |
+| (next) | #94 Explorer: `Set-SscExplorerVerb` in the PowerShell 7 setup writes HKCU `.ps1` verb `SscRunPwsh` (`-NoLogo -NoExit -File "%1"`, Store alias for MSIX), record field `explorer`, removed by `-Restore`/`-Restore -PowerShell` only while unchanged; `ssc explorer [show\|on\|off\|noexit on\|off]` via `-Explorer`. Optional script-path title deferred. Pester only; Explorer itself not exercised. #108: `ssc default-shell zsh` and the restore replacement picker name the current default. |
 Verification: CI on 05465a8 14/14 green (Pester 5.1/7 included); Windows
 integration on e87e38f 7/7 green; on 05465a8 native jobs green (paste
 check passes), WSL jobs see the run. Not physically verified: everything
-above. Still open: physical count of #115 questions per path; Explorer PS7 integration (non-blocking).
+above. Still open: physical count of #115 questions per path; physical Explorer check of Run with PowerShell 7 (paths with spaces/Unicode, Store and MSI PowerShell).
 Next internal build, when the maintainer asks: beta.9 from the head.
 
 ## Thread checkpoint on `claude/project-thread-i7nqql` (2026-12-12)

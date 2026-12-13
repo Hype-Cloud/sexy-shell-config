@@ -45,6 +45,9 @@
 # profiles new Windows Terminal tabs open (ssc default-shell runs it); with
 # zsh, -Distribution NAME picks the distribution. restore undoes SSC's most
 # recent change of the default, original goes back to the one from before SSC.
+# -Explorer show|on|off|noexit-on|noexit-off (ssc explorer) shows or changes
+# Explorer's Run with PowerShell 7 for .ps1 files, which the PowerShell 7
+# setup adds for your account unless you turned it off.
 # Written for Windows PowerShell 5.1 and PowerShell 7, ASCII only. It never
 # calls exit (that would close the window with irm | iex), changes no
 # execution policy and keeps its variables in a script block.
@@ -61,7 +64,8 @@ param(
     [switch]$Restore,
     [switch]$Resume,
     [switch]$WithTools,
-    [string]$DefaultShell
+    [string]$DefaultShell,
+    [string]$Explorer
 )
 
 & {
@@ -80,6 +84,8 @@ param(
     $resumeName = 'SexyShellConfigResume'
     $runOnce = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
     $fontRegistry = 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
+    # Explorer's Run with PowerShell 7 for .ps1 files (#94), under HKCU.
+    $explorerKey = 'Software\Classes\SystemFileAssociations\.ps1\shell\SscRunPwsh'
     $lxssRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
 
     function Say([string]$Text, [string]$Color) {
@@ -1930,7 +1936,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     # Windows: it goes once nothing else is recorded.
     # A record that cannot be read throws: nothing is changed then.
     function Read-SscRecord {
-        $record = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null; installer = $null; installerPending = $null; installerPrevious = $null }
+        $record = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null; explorer = $null; installer = $null; installerPending = $null; installerPrevious = $null }
         if (-not (Test-Path -LiteralPath $recordPath)) { return $record }
         $saved = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($recordPath)) -ErrorAction Stop
         if ($null -eq $saved) { throw 'it is empty' }
@@ -1955,10 +1961,14 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             if ($saved.powershell.files) { foreach ($item in $saved.powershell.files.PSObject.Properties) { $files[$item.Name] = "$($item.Value)" } }
             $record.powershell = @{ profile = $saved.powershell.profile; created = [bool]$saved.powershell.created; backup = $saved.powershell.backup; files = $files }
         }
+        # explorer: the command of Explorer's Run with PowerShell 7 as SSC wrote it (#94).
+        if ($saved.PSObject.Properties['explorer'] -and $saved.explorer -and $saved.explorer.command) {
+            $record.explorer = @{ command = "$($saved.explorer.command)" }
+        }
         return $record
     }
     function Test-RecordEmpty($Record) {
-        return -not ($Record.fonts.Count -or $Record.profiles.Count -or $Record.packages.Count -or $Record.powershell -or $Record.terminal)
+        return -not ($Record.fonts.Count -or $Record.profiles.Count -or $Record.packages.Count -or $Record.powershell -or $Record.terminal -or $Record.explorer)
     }
     # Written to a new file, then renamed over the old one, so a failed write
     # leaves the previous record.
@@ -2093,6 +2103,123 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         } catch { }
         return ''
     }
+    # ---- Explorer: Run with PowerShell 7 for .ps1 files (#94) ----
+    # A verb of SSC's own for this account (HKCU), shown when a .ps1 file is
+    # right-clicked (on Windows 11 under Show more options). It runs the
+    # script with -File, so PowerShell's execution policy and its checks of
+    # downloaded scripts apply as always, and -NoExit keeps the window open
+    # afterwards. The file association, double-click, Windows PowerShell's
+    # own Run with PowerShell and machine settings stay as they are.
+    # Opt-outs, kept across updates: the marker files explorer-off and
+    # explorer-noexit-off (ssc explorer off, ssc explorer noexit off).
+    function Get-SscExplorerLauncher([string]$Path) {
+        # The Store package's folder changes with each update: its app
+        # execution alias stays. '' when there is no stable launcher.
+        if (-not $Path) { return '' }
+        if ($Path -match '(?i)\\WindowsApps\\[^\\]+\\pwsh\.exe$') {
+            $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'
+            if (Test-Path -LiteralPath $alias) { return $alias }
+            return ''
+        }
+        return $Path
+    }
+    function Get-SscExplorerCommand([string]$Launcher, [bool]$NoExit) {
+        return '"' + $Launcher + '" -NoLogo' + $(if ($NoExit) { ' -NoExit' } else { '' }) + ' -File "%1"'
+    }
+    # @{ Present; Command } of the verb now. Reads only.
+    function Get-SscExplorerState {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($explorerKey)
+        if (-not $key) { return @{ Present = $false; Command = '' } }
+        try {
+            $command = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$explorerKey\command")
+            $value = if ($command) { try { "$($command.GetValue(''))" } finally { $command.Dispose() } } else { '' }
+        } finally { $key.Dispose() }
+        return @{ Present = $true; Command = $value }
+    }
+    function Test-SscExplorerOff([string]$Name) { return Test-Path -LiteralPath (Join-Path $stateFolder $Name) -PathType Leaf }
+    # Adds or updates the verb for the PowerShell 7 at PATH and records it.
+    # Returns a problem to report, or ''. A verb SSC did not write, or one
+    # changed since, is left as it is.
+    function Set-SscExplorerVerb($Record, [string]$Path) {
+        if (Test-SscExplorerOff 'explorer-off') { return '' }
+        $launcher = Get-SscExplorerLauncher $Path
+        if (-not $launcher) { return 'Explorer: SSC finds no PowerShell 7 launcher that stays the same across updates, so it adds no Run with PowerShell 7 action.' }
+        $command = Get-SscExplorerCommand $launcher (-not (Test-SscExplorerOff 'explorer-noexit-off'))
+        $now = Get-SscExplorerState
+        if ($now.Present -and -not ($Record.explorer -and $now.Command -ceq "$($Record.explorer.command)")) {
+            if ($now.Command -cne $command) { return "Explorer: a Run with PowerShell 7 action that SSC did not write (or changed since) is there, so SSC leaves it. To use SSC's, delete HKEY_CURRENT_USER\$explorerKey and run SSC again." }
+        }
+        if ($now.Present -and $now.Command -ceq $command -and $Record.explorer) { return '' }
+        if ($DryRun) { Say "  add Run with PowerShell 7 for .ps1 files in Explorer (keeps the window open)"; return '' }
+        # Recorded first, so -Restore finds it even after an interruption.
+        $Record.explorer = @{ command = $command }
+        Save-SscRecord $Record
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($explorerKey)
+        try {
+            $key.SetValue('MUIVerb', 'Run with PowerShell 7')
+            $key.SetValue('Icon', '"' + $launcher + '",0')
+            $sub = $key.CreateSubKey('command')
+            try { $sub.SetValue('', $command) } finally { $sub.Dispose() }
+        } finally { $key.Dispose() }
+        $how = if ($command -match ' -NoExit ') { ' The window stays open after the script (ssc explorer noexit off to close it).' } else { '' }
+        Say "Explorer: right-click a .ps1 file, Run with PowerShell 7 (on Windows 11 under Show more options).$how ssc explorer off removes it." Green
+        return ''
+    }
+    # Removes the verb while it is what SSC wrote. Returns removed, gone,
+    # kept (changed since: the user's now) or failed.
+    function Remove-SscExplorerVerb($Entry) {
+        $now = Get-SscExplorerState
+        if (-not $now.Present) { return 'gone' }
+        if ($now.Command -cne "$($Entry.command)") {
+            Say "Left: Explorer's Run with PowerShell 7 action (HKEY_CURRENT_USER\$explorerKey) changed after SSC added it, so it is yours now." Yellow
+            return 'kept'
+        }
+        if ($DryRun) { Say "Would remove Explorer's Run with PowerShell 7 action for .ps1 files"; return 'removed' }
+        try { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($explorerKey, $false); return 'removed' }
+        catch { Say "SSC could not remove Explorer's Run with PowerShell 7 action ($($_.Exception.Message))." Yellow; return 'failed' }
+    }
+    # -Explorer (ssc explorer on Windows): show, on, off, noexit-on, noexit-off.
+    function Invoke-SscExplorer([string]$Choice) {
+        try { $record = Read-SscRecord } catch { return Stop-Ssc "SSC cannot read its record $recordPath ($($_.Exception.Message)). Nothing was changed." }
+        $off = Test-SscExplorerOff 'explorer-off'
+        $noExitOff = Test-SscExplorerOff 'explorer-noexit-off'
+        if ($Choice -eq 'show') {
+            $now = Get-SscExplorerState
+            if ($off) { Say 'Run with PowerShell 7 in Explorer is off. Turn it on with: ssc explorer on' }
+            elseif ($record.explorer -and $now.Present -and $now.Command -ceq "$($record.explorer.command)") {
+                Say "Run with PowerShell 7 in Explorer is on$(if ($now.Command -match ' -NoExit ') { ', and the window stays open after the script' } else { '; the window closes after the script' })."
+            } elseif ($now.Present) { Say 'Explorer has a Run with PowerShell 7 action that SSC did not write (or changed since); SSC leaves it.' }
+            else { Say 'Run with PowerShell 7 in Explorer is not set up. Add it with: ssc explorer on' }
+            $global:LASTEXITCODE = 0
+            return
+        }
+        $marker = if ($Choice -like 'noexit-*') { 'explorer-noexit-off' } else { 'explorer-off' }
+        $wantOff = $Choice -like '*off'
+        $path = Join-Path $stateFolder $marker
+        if ($wantOff) { New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null; [IO.File]::WriteAllText($path, '') }
+        else { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+        if ($Choice -eq 'off') {
+            if ($record.explorer) {
+                $outcome = Remove-SscExplorerVerb $record.explorer
+                if ($outcome -ne 'failed') { $record.explorer = $null; Save-SscRecord $record }
+                if ($outcome -eq 'failed') { $global:LASTEXITCODE = 1; return }
+            }
+            Say 'Run with PowerShell 7 in Explorer is off, also after updates. Turn it on with: ssc explorer on' Green
+            $global:LASTEXITCODE = 0
+            return
+        }
+        if ($Choice -like 'noexit-*' -and (Test-SscExplorerOff 'explorer-off')) {
+            Say "Saved: the window $(if ($wantOff) { 'closes' } else { 'stays open' }) after the script once Run with PowerShell 7 is on (ssc explorer on)." Green
+            $global:LASTEXITCODE = 0
+            return
+        }
+        $pwsh = Find-SscTool (Get-SscPackageList)[0]
+        if (-not $pwsh) { return Stop-Ssc 'SSC finds no PowerShell 7 (pwsh), so Explorer gets no Run with PowerShell 7 action.' }
+        $problem = Set-SscExplorerVerb $record $pwsh.Path
+        if ($problem) { return Stop-Ssc $problem }
+        if ($Choice -like 'noexit-*') { Say "The window $(if ($wantOff) { 'closes' } else { 'stays open' }) after a script run from Explorer." Green }
+        $global:LASTEXITCODE = 0
+    }
     function Restore-WindowsSetup([string]$Scope = 'all', [string]$Name) {
         $powershellOnly = $Scope -eq 'powershell'
         # terminal: only Windows Terminal's default profile, back to the one
@@ -2113,9 +2240,11 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             $global:LASTEXITCODE = 1
             return
         }
-        $left = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null }
+        $left = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null; explorer = $null }
         # What the scope leaves on purpose; not a failure.
-        $stay = @{ fonts = @(); profiles = @(); terminal = $null; packages = @(); powershell = $null }
+        $stay = @{ fonts = @(); profiles = @(); terminal = $null; packages = @(); powershell = $null; explorer = $null }
+        # Explorer's Run with PowerShell 7 goes with the PowerShell 7 setup (#94).
+        if ($terminalOnly -or $wslOnly) { $stay.explorer = $record.explorer; $record.explorer = $null }
         if ($terminalOnly) {
             if (-not $record.terminal) { Say "SSC has not changed Windows Terminal's default profile, so there is nothing to set back." }
             $stay.fonts = @($record.fonts)
@@ -2331,6 +2460,14 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                 $left.powershell = @{ profile = $record.powershell.profile; created = $record.powershell.created; backup = $record.powershell.backup; files = $files }
             }
         }
+        if ($record.explorer -and (Remove-SscExplorerVerb $record.explorer) -eq 'failed') { $left.explorer = $record.explorer }
+        if (-not $terminalOnly -and -not $wslOnly) {
+            foreach ($marker in 'explorer-off', 'explorer-noexit-off') {
+                $path = Join-Path $stateFolder $marker
+                if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+                if ($DryRun) { Say "Would remove $path" } else { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+            }
+        }
         # The distribution chosen with ssc shell zsh --default (#94): SSC's
         # own setting for a profile command that goes with the profile.
         $preference = Join-Path $stateFolder 'zsh-distribution'
@@ -2378,6 +2515,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         $save = @{
             fonts = @($left.fonts) + @($stay.fonts); profiles = @($left.profiles) + @($stay.profiles); packages = @($stay.packages)
             powershell = $(if ($left.powershell) { $left.powershell } else { $stay.powershell }); terminal = $(if ($left.terminal) { $left.terminal } else { $stay.terminal })
+            explorer = $(if ($left.explorer) { $left.explorer } else { $stay.explorer })
             installer = $record.installer; installerPending = $record.installerPending; installerPrevious = $record.installerPrevious
         }
         if (Test-RecordEmpty $left) {
@@ -3391,6 +3529,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                 Say "  would run: winget $((@('install', '--id', $item.Package.Id, '--exact', '--source', 'winget', '--architecture', $Architecture) + @($item.Package.Options) + @('--no-upgrade', '--silent', '--disable-interactivity', '--accept-package-agreements', '--accept-source-agreements', '--retro')) -join ' ')" Cyan
             }
             Say "  then put SSC's profile in $(Join-Path $stateFolder 'powershell') and load it from PowerShell 7's profile"
+            if (-not (Test-SscExplorerOff 'explorer-off')) { Say '  and add Run with PowerShell 7 for .ps1 files in Explorer, for your account (ssc explorer off removes it)' }
             $result.Ok = $true
             return $result
         }
@@ -3557,6 +3696,9 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         $result.Configured = $true
         $result.PwshVersion = "$($details.Version)"
         Say "PowerShell 7 loads SSC's profile from $($details.Profile)." Green
+        # Not $explorer: that is the -Explorer parameter.
+        try { $verbProblem = Set-SscExplorerVerb $Record $pwsh.Path } catch { $verbProblem = "Explorer: SSC could not add Run with PowerShell 7 ($($_.Exception.Message))." }
+        if ($verbProblem) { $result.Notes += $verbProblem }
         if ($details.Policy -in @('Restricted', 'AllSigned')) {
             $result.Problems += "PowerShell 7's execution policy is $($details.Policy), so it runs no unsigned profile. SSC does not change it; see Get-Help about_Execution_Policies."
         }
@@ -3775,6 +3917,10 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         if ($DefaultShell -notin 'show', 'pwsh', 'zsh', 'restore', 'original') { return Stop-Ssc "-DefaultShell takes show, pwsh, zsh, restore or original, not $DefaultShell." }
         return Invoke-DefaultShell $DefaultShell
     }
+    if ($Explorer) {
+        if ($Explorer -notin 'show', 'on', 'off', 'noexit-on', 'noexit-off') { return Stop-Ssc "-Explorer takes show, on, off, noexit-on or noexit-off, not $Explorer." }
+        return Invoke-SscExplorer $Explorer
+    }
     if ($Restore) {
         # -Restore -Distribution NAME: only that distribution's Windows
         # Terminal profile, after SSC was restored inside it (#107). SSC in
@@ -3957,7 +4103,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     if (-not $setupMode) { Say 'Canceled. Nothing was changed.'; $global:LASTEXITCODE = 0; return }
     if ($setupMode -eq 'recommended') {
         Say 'Recommended setup: SSC adds the fonts and a Windows Terminal profile for each environment, and in WSL' DarkGray
-        Say 'installs curl and Python if missing, uses Nano as the editor and imports your aliases. It still asks before' DarkGray
+        Say 'installs curl and Python if missing, uses Nano unless you have an editor and imports your aliases. It still asks before' DarkGray
         Say 'installing Windows packages (their licenses) or WSL, restarting, and changing your default Terminal profile.' DarkGray
     }
     Say "Configuring: $(Join-Done @($selected | ForEach-Object { $_.Label }))" Cyan

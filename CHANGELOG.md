@@ -209,6 +209,11 @@ never elevated itself, on Windows on x64 and ARM64.
 - Recommended setup keeps your editor: an editor of your own (`VISUAL`,
   `EDITOR` or Git's `core.editor`) or an earlier SSC answer stays, and Nano
   becomes the editor only where neither exists (#115).
+- Windows: the PowerShell 7 setup adds **Run with PowerShell 7** to
+  Explorer's menu for `.ps1` files, for your account; the window stays open
+  after the script. `ssc explorer off` and `ssc explorer noexit off` turn
+  it or the open window off, also for later updates, and restoring removes
+  it (#94).
 - In SSC's Zsh in WSL, `ssc pwsh win` or `ssc pwsh local` opens PowerShell 7
   on Windows or the one installed in the distribution for one switch, and
   `ssc pwsh --default [win|local]` / `--reset-default` chooses which one
