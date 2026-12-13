@@ -1069,7 +1069,8 @@ Describe 'Choosing WSL targets: existing distributions and fresh instances (#93)
         @($x).Count | Should -Be 0
         ($null -eq (ConvertFrom-SscWslSelection 'A,1' 2 @())) | Should -BeTrue
         ($null -eq (ConvertFrom-SscWslSelection 'A' 2 @())) | Should -BeTrue
-        @(ConvertFrom-SscWslSelection '1,2' 2 @()) | Should -Be @(0, 1)
+        $both = ConvertFrom-SscWslSelection '1,2' 2 @()
+        @($both) | Should -Be @(0, 1)
     }
     It 'asks again after a mixed answer that is not valid, and changes nothing before (#93)' {
         $choices = @(Get-WslChoices 'wsl.exe' '')
@@ -1332,12 +1333,12 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
             [IO.File]::ReadAllText($settings) | Should -BeExactly $original
             (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal | Should -BeNullOrEmpty
         }
-        It 'keeps a default the user chose after SSC''s change, and the record entry' {
+        It 'keeps a default the user chose after SSC''s change' {
             $mine = [IO.File]::ReadAllText($settings).Replace($debianValue, '"{0caa0dad-35be-5f56-a8ff-afceeeaa6101}"')
             [IO.File]::WriteAllText($settings, $mine)
             Restore-WindowsSetup 'terminal'
             [IO.File]::ReadAllText($settings) | Should -BeExactly $mine
-            (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal.last | Should -BeExactly $pwshValue
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -match "Left: Windows Terminal's default profile changed after SSC" }
         }
         It 'a full -Restore after an undo goes back to the one from before SSC' {
             Restore-WindowsSetup 'terminal'

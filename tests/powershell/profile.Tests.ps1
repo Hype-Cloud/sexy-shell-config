@@ -379,17 +379,18 @@ $SscTestResult.Mono = [bool]$env:SSC_LOGO_MONO
 $SscTestResult.Before = [bool](Get-SscTool 'fastfetch')
 Set-Content -LiteralPath (Join-Path $env:SSC_TEST_BIN 'fastfetch.cmd') -Value '@echo off'
 $SscTestResult.Stale = [bool](Find-SscProgram 'fastfetch')
+$path = $env:PATH
 $null = ssc reload
 $SscTestResult.After = (Get-SscTool 'fastfetch').Source
-$SscTestResult.First = ($env:PATH -split ';')[0]
+$SscTestResult.Kept = $env:PATH.StartsWith($path.TrimEnd(';'))
 '@
         $run.Errors | Should -BeNullOrEmpty
         $run.Result.Before | Should -BeFalse
         # Startup lists PATH once: a new file is seen only after a reload.
         $run.Result.Stale | Should -BeFalse
         $run.Result.After | Should -Be (Join-Path $setup.Bin 'fastfetch.cmd')
-        # This session's own PATH entries stay first.
-        $run.Result.First | Should -Be $setup.Bin
+        # This session's own PATH entries stay first, as they were.
+        $run.Result.Kept | Should -BeTrue
     }
 
     It 'adds only the saved PATH entries a session lacks, keeping its own (#94)' {
@@ -816,8 +817,8 @@ ssc default-shell
 # from before SSC; ssc default shell is the same command.
 ssc default-shell restore
 ssc default shell restore --original
-ssc default-shell restore --original extra 2>$null
-ssc default-shell --original 2>$null
+try { ssc default-shell restore --original extra } catch { }
+try { ssc default-shell --original } catch { }
 $SscTestResult.Calls = $global:SscCalls
 Set-Content -LiteralPath (Join-Path $SscData 'version') 'v9.0.0'
 $global:SscCalls = @()

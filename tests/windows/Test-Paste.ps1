@@ -37,7 +37,13 @@ $stock = Invoke-PasteVariant 'stock pwsh + PSReadLine, no SSC' ''
 # is already waiting, so a pasted block stays one editable input.
 $handler = 'Set-PSReadLineKeyHandler -Key Enter -ScriptBlock { if ([Console]::KeyAvailable) { [Microsoft.PowerShell.PSConsoleReadLine]::AddLine() } else { [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine() } }'
 $candidate = Invoke-PasteVariant 'Enter adds a line while input is waiting' $handler
+# What PSReadLine keeps of keys it has read ahead (private, for the record only).
+$fields = & $pwsh -NoProfile -Command "Import-Module PSReadLine; [Microsoft.PowerShell.PSConsoleReadLine].GetFields([Reflection.BindingFlags]'NonPublic,Instance,Static') | Where-Object Name -match 'queue|key|paste' | ForEach-Object { `$_.Name + ': ' + `$_.FieldType.Name }"
+Write-Host "PSReadLine fields: $($fields -join '; ')"
+$queued = 'Set-PSReadLineKeyHandler -Key Enter -ScriptBlock { $t = [Microsoft.PowerShell.PSConsoleReadLine]; $r = $t.GetField(''_singleton'', [Reflection.BindingFlags]''NonPublic,Static'').GetValue($null); $q = $t.GetField(''_queuedKeys'', [Reflection.BindingFlags]''NonPublic,Instance''); if (([Console]::KeyAvailable) -or ($q -and $q.GetValue($r).Count)) { [Microsoft.PowerShell.PSConsoleReadLine]::AddLine() } else { [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine() } }'
+$read = Invoke-PasteVariant 'Enter adds a line while PSReadLine has keys queued' $queued
+Write-Host "queued keys: one input buffer: $($read.Prompts -le 2 -and $read.Continued -ge 4)"
 
 Write-Host "`nstock: each line ran on its own: $($stock.Prompts -gt 2); candidate: one input buffer: $($candidate.Prompts -le 2 -and $candidate.Continued -ge 4)"
 if ($candidate.Text -notmatch '(?m)^P1\s*$' -or $candidate.Text -notmatch '(?m)^P2\s*$') { $failures.Add('candidate: the pasted block did not run after Enter') }
-if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" -ForegroundColor Red }; exit 1 }
+if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" -ForegroundColor Red }; throw "$($failures.Count) paste check(s) failed" }
