@@ -466,7 +466,7 @@ $SscTestResult.Aliases = @(ssc aliases)
         ($run.Result.Bare -join "`n") | Should -Be $help
         if ($IsWindows) {
             # Without SSC in WSL: no ssc shell zsh (#94).
-            $help | Should -Not -Match 'ssc shell|touch-id'
+            $help | Should -Not -Match 'ssc shell zsh|touch-id'
             $help | Should -Match 'ssc default-shell'
             $help | Should -Match 'ssc update +Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose'
             $help | Should -Match 'ssc restore \[--all\] \[--offline\] +Remove SSC''s PowerShell 7 setup \(--all: everything on Windows\); WSL stays'
@@ -578,6 +578,32 @@ $SscTestResult.Ran = Invoke-SscKeepTitle { "ran $target" }
 '@
         $run.Errors | Should -BeNullOrEmpty
         $run.Result.Ran | Should -Be 'ran inner'
+    }
+    It 'keeps this session''s startup time and shows it only on request or when turned on (#72, #109)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Load = $global:SscLoadMs
+$SscTestResult.Ready = $global:SscReadyMs
+$SscTestResult.Text = @(ssc shell speed) -join ' '
+$SscTestResult.On = @(ssc shell speed on) -join ' '
+$SscTestResult.Marker = Test-Path (Join-Path $SscData 'shell-speed-pwsh')
+$SscTestResult.Off = @(ssc shell speed off) -join ' '
+$SscTestResult.Gone = -not (Test-Path (Join-Path $SscData 'shell-speed-pwsh'))
+$ErrorActionPreference = 'Continue'
+$Error.Clear()
+$null = ssc shell speed fast 2>$null
+$SscTestResult.Usage = @($Error | ForEach-Object { "$_" }) -join ' '
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Load | Should -BeGreaterOrEqual 0
+        $run.Result.Ready | Should -BeGreaterOrEqual $run.Result.Load
+        $run.Result.Text | Should -Match "^SSC's profile loaded in [0-9]+ ms; PowerShell was ready [0-9]+ ms after it started\.$"
+        $run.Result.On | Should -Match 'ssc shell speed off'
+        $run.Result.Marker | Should -BeTrue
+        $run.Result.Gone | Should -BeTrue
+        $run.Result.Usage | Should -Match 'Usage: ssc shell speed \[on\|off\]'
+        # Not interactive here: no startup line, even when on.
+        @($run.Output) -join ' ' | Should -Not -Match "SSC's profile loaded"
     }
     It 'starts no program for help, tips or the prompt label at startup' {
         $setup = New-TestSetup

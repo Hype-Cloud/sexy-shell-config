@@ -15,6 +15,11 @@
 # Windows PowerShell 5.1 starts the Windows installer but is not managed.
 if ($PSVersionTable.PSVersion.Major -lt 7) { return }
 
+# When this load began, for ssc shell speed (#72, #109): one timestamp, no
+# process and no file. A reload keeps the first load's numbers apart.
+$global:SscLoadReload = [bool](Get-Variable -Name SscLoadMs -Scope Global -ErrorAction Ignore)
+$global:SscLoadStarted = [Diagnostics.Stopwatch]::GetTimestamp()
+
 # ssc reload runs this file again inside a function, so SSC's own functions
 # and the variables its commands read later are global (function global:,
 # $global:). A first load from $PROFILE is global anyway.
@@ -493,7 +498,11 @@ function global:Invoke-SscCommand {
         'logo' { Invoke-SscLogo @rest; break }
         'edit' { Edit-SscLocal; break }
         'reload' { Invoke-SscReload; break }
-        'shell' { Switch-SscShell @rest; break }
+        'shell' {
+            if ($rest.Count -and "$($rest[0])" -ceq 'speed') { $more = @($rest | Select-Object -Skip 1); Invoke-SscSpeed @more }
+            else { Switch-SscShell @rest }
+            break
+        }
         'default-shell' { Invoke-SscDefaultShell @rest; break }
         'update' { Invoke-SscUpdate @rest; break }
         'restore' { Invoke-SscRestore @rest; break }
@@ -646,6 +655,7 @@ function global:Get-SscCommandRows {
         $rows += , @('ssc update --wsl NAME', 'Update only SSC''s Zsh in that distribution', '')
         $rows += , @('ssc restore [--all] [--offline]', 'Remove SSC''s PowerShell 7 setup (--all: everything on Windows); WSL stays', '')
     }
+    $rows += , @('ssc shell speed [on|off]', 'How long this PowerShell took to start, or show it at each start', '')
     if ($unix -or $IsWindows) {
         $rows += , @('ssc update check', 'Ask GitHub now whether a newer SSC release is out', '')
         $rows += , @('ssc update notify [on|off]', 'Show or turn off the notice of a new release at startup', '')
@@ -744,6 +754,8 @@ function global:Show-SscHelpTopic([string]$Topic) {
                 $rows = @(, @('ssc shell zsh', 'Zsh in this tab; its ssc shell pwsh (or exit) comes back.')
                 , @('ssc shell pwsh', 'Back to the PowerShell this tab came from.'))
             } else { $purpose = 'Not available here'; $rows = @(, @('ssc shell', 'Switching shells needs Windows, macOS or Linux.')) }
+            $rows += @(, @('ssc shell speed', 'How long this PowerShell took to start: SSC''s profile, and since PowerShell started.')
+                , @('ssc shell speed on|off', 'Show that line when a new PowerShell starts (off by default).'))
         }
         'default-shell' {
             if ($win) {
@@ -1091,6 +1103,29 @@ function global:Show-SscStartupTip {
         "   ${d}Clear screen:$r $k$clear$r"
     } else {
         "$short $d$dot$r $k$clear$r"
+    }
+}
+
+function global:Get-SscSpeedText([switch]$Line) {
+    # The startup time of this PowerShell, as measured when its profile loaded
+    # (#72, #109): SSC's profile, and since the process started (which
+    # includes PowerShell's own start; not on a reload). Secondary text.
+    $c = Get-SscColors
+    $text = "SSC's profile loaded in $global:SscLoadMs ms"
+    if ($null -ne $global:SscReadyMs) { $text += "; PowerShell was ready $global:SscReadyMs ms after it started" }
+    elseif ($global:SscLoadReload) { $text += ' (ssc reload)' }
+    if ($Line) { "$($c.dim)$text.$($c.reset)" } else { "$text." }
+}
+
+function global:Invoke-SscSpeed {
+    # ssc shell speed [on|off] (#109): show this session's startup time, or
+    # show it at each new interactive PowerShell (off by default).
+    $choice = if ($args.Count) { [string]$args[0] } else { '' }
+    if ($args.Count -gt 1 -or $choice -notin '', 'on', 'off') { Write-Error 'Usage: ssc shell speed [on|off]'; return }
+    if (-not $choice) { Get-SscSpeedText; return }
+    if (Set-SscMarker 'shell-speed-pwsh' ($choice -eq 'on')) {
+        if ($choice -eq 'on') { 'New PowerShell windows show how long they took to start. Turn it off with: ssc shell speed off' }
+        else { 'New PowerShell windows no longer show their startup time. ssc shell speed still shows it.' }
     }
 }
 
@@ -2311,6 +2346,17 @@ if ($SscDefined.Count -and (Get-Module -Name PSReadLine)) {
 }
 Remove-Variable -Name SscName, SscSkip, SscShortcuts, SscLocal, SscDefined, SscBefore, SscItem, SscOldIdle, SscWsl -ErrorAction Ignore
 
+# How long this load took (#72): SSC's profile from its first line to here,
+# and, on a first load, since this PowerShell process started.
+$global:SscLoadMs = [int](([Diagnostics.Stopwatch]::GetTimestamp() - $global:SscLoadStarted) * 1000 / [Diagnostics.Stopwatch]::Frequency)
+$global:SscReadyMs = if ($global:SscLoadReload) { $null } else {
+    try { [int]([datetime]::Now - [Diagnostics.Process]::GetCurrentProcess().StartTime).TotalMilliseconds } catch { $null }
+}
+
 # The overview and a tip only in an interactive PowerShell: not for a command
 # or script, and not when its input or output is a pipe or file.
-if ((Test-SscPlainStart) -and (Test-SscTerminal)) { Show-SscStartup }
+if ((Test-SscPlainStart) -and (Test-SscTerminal)) {
+    Show-SscStartup
+    # ssc shell speed on (#109): one line, off by default, nothing written.
+    if (Test-Path -LiteralPath (Join-Path $SscData 'shell-speed-pwsh')) { Get-SscSpeedText -Line; '' }
+}
