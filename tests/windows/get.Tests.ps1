@@ -1546,7 +1546,11 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
     }
     It 'ssc default-shell zsh names what new tabs open now, from any shell (#108)' -ForEach @(
         @{ Current = 'SSC - PowerShell 7' }, @{ Current = '' }) {
-        Mock Get-WslRegistrationIds { }
+        Mock Get-WslRegistrationIds {
+            [pscustomobject]@{ Name = 'Debian'; Guid = '{00000000-0000-0000-0000-00000000000c}' }
+            [pscustomobject]@{ Name = 'Ubuntu'; Guid = '{00000000-0000-0000-0000-00000000000a}' }
+        }
+        Mock Test-WslSscZsh { $true }
         $record = Read-SscRecord
         [void](Install-TerminalProfile 'Debian' $record)
         [void](Install-TerminalProfile 'Ubuntu' $record)
