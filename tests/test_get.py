@@ -657,8 +657,9 @@ class GetScriptTests(GetScriptBase):
         (data / "state.json").write_text("{}")
         (self.root / "python-calls").unlink()
         result = self.run_get("", env=dict(base, EDITOR="vim"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Recommended setup: your earlier editor choice stays.", result.stdout)
-        self.assertEqual(self.calls(), ["install --yes --fonts --iterm2-profile"])
+        self.assertEqual(self.calls(), ["install --yes --fonts --iterm2-profile"], result.stdout + result.stderr)
 
     def test_powershell_7_is_offered_once_where_pwsh_is_installed(self):
         self.fake_mac()

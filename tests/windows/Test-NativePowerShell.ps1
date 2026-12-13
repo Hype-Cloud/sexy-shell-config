@@ -183,9 +183,11 @@ if ($verbCommand -match '^"([^"]+)" (.*)$') {
     $scriptPath = Join-Path $scriptFolder 'run me.ps1'
     $marker = Join-Path $env:TEMP 'ssc-explorer-ran.txt'
     Remove-Item -LiteralPath $marker -ErrorAction Ignore
-    [IO.File]::WriteAllText($scriptPath, "Set-Content -LiteralPath '$marker' -Value `$PSCommandPath -Encoding utf8")
+    # The marker's path comes from the environment: TEMP has an apostrophe.
+    [IO.File]::WriteAllText($scriptPath, 'Set-Content -LiteralPath $env:SSC_EXPLORER_MARKER -Value $PSCommandPath -Encoding utf8')
     $start = [Diagnostics.ProcessStartInfo]::new($launcher, ($Matches[2] -replace ' -NoExit', '').Replace('%1', $scriptPath))
     $start.UseShellExecute = $false
+    $start.Environment['SSC_EXPLORER_MARKER'] = $marker
     $process = [Diagnostics.Process]::Start($start)
     if (-not $process.WaitForExit(120000)) { $process.Kill() }
     Check 'Run with PowerShell 7 runs a script in a folder with spaces and non-ASCII letters' {
