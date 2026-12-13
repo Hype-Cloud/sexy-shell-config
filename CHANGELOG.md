@@ -199,6 +199,10 @@ never elevated itself, on Windows on x64 and ARM64.
 - PowerShell 7 on Windows keeps a pasted block of several lines as one
   input that runs once, instead of running each line with a new prompt
   (#110); `ssc shell paste off` keeps PowerShell's own behavior.
+- `ssc default-shell zsh` (from PowerShell or Zsh) and the replacement
+  picker of a default-shell restore name what new tabs open now in their
+  keep line, or leave the name out when it is unknown, instead of a
+  `(default)` placeholder (#108).
 - Recommended setup does not ask again which profile new Windows Terminal
   tabs open when they open SSC's Zsh for a chosen environment already; it
   says so and names `ssc default-shell` (#115). Custom still asks.

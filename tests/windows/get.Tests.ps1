@@ -1544,6 +1544,21 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         Should -Invoke Test-WslSscZsh -Times 0 -Exactly
         $script:Distribution = ''
     }
+    It 'ssc default-shell zsh names what new tabs open now, from any shell (#108)' -ForEach @(
+        @{ Current = 'SSC - PowerShell 7' }, @{ Current = '' }) {
+        Mock Get-WslRegistrationIds { }
+        $record = Read-SscRecord
+        [void](Install-TerminalProfile 'Debian' $record)
+        [void](Install-TerminalProfile 'Ubuntu' $record)
+        $script:Distribution = ''
+        Mock Get-TerminalCurrentDefault { $Current }
+        Mock Read-Host { '' }
+        Invoke-DefaultShell 'zsh'
+        $keep = if ($Current) { "  3) Keep the current default ($Current)" } else { '  3) Keep the current default' }
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq $keep }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '\(default\)' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Nothing was changed.' }
+    }
     It 'ssc default-shell zsh without SSC in WSL changes nothing' {
         $script:Distribution = ''
         $record = Read-SscRecord
@@ -2096,7 +2111,9 @@ Describe 'Restoring the default never opens Command Prompt under another name (#
         Restore-WindowsSetup 'terminal'
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  1) Windows PowerShell' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  2) Ubuntu' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  3) Keep the current default for now (default)' }
+        # What new tabs open now, by name; never a placeholder (#108).
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^  3\) Keep the current default for now \(.+\)$' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '\(default\)' }
         [IO.File]::ReadAllText($settings) | Should -Match ('"defaultProfile": "' + [regex]::Escape($native) + '"')
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "New Windows Terminal tabs open 'Ubuntu' now." }
         (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal | Should -BeNullOrEmpty

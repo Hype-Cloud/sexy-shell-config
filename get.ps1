@@ -1651,7 +1651,9 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         $keep = $choices.Count + 1
         Say 'Which profile should new Windows Terminal windows and tabs open instead?'
         for ($i = 0; $i -lt $choices.Count; $i++) { Say "  $($i + 1)) $($choices[$i].Name)" }
-        Say "  $keep) Keep the current default for now (default)"
+        # What new tabs open now, by name (#108); no placeholder.
+        $current = Get-TerminalCurrentDefault
+        Say "  $keep) Keep the current default for now$(if ($current) { " ($current)" })"
         while ($true) {
             Reset-TerminalInputMode
             $answer = Read-Host "Default profile [1-$keep, Enter for $keep]"
@@ -2643,7 +2645,8 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                 $where = if ($Distribution) { "in $Distribution" } else { 'in any WSL distribution' }
                 return Stop-Ssc "SSC has no Windows Terminal profile for Zsh $where, and SSC's Zsh was not found set up there. Install SSC in WSL with get.ps1$(if ($Distribution) { " -Distribution $Distribution" }) first."
             }
-            $name = Read-TerminalDefaultChoice $zsh $labels
+            # With what new tabs open now, as the setup shows it (#108).
+            $name = Read-TerminalDefaultChoice $zsh $labels (Get-TerminalCurrentDefault)
             if (-not $name) { Say 'Nothing was changed.'; return }
             if ($missing -contains $name) {
                 # Only with the user's yes: the minimal profile, through the
