@@ -1039,6 +1039,21 @@ if [[ ${SSC_SHELL_PARENT-} == win:<-> ]]; then
   unset SSC_SHELL_PARENT
 fi
 
+# The tab's title in WSL after a switch SSC made (#109): Zsh (NAME), not
+# wsl.exe's path or PowerShell's title. Only on a terminal; a Terminal
+# profile that keeps its own title (suppressApplicationTitle) still wins,
+# and a title hook of your own sets its title at the next prompt.
+_ssc_wsl_title() {
+  [[ -n ${WSL_DISTRO_NAME-} && -t 1 ]] || return 0
+  print -rn -- $'\e]0;'"Zsh (${WSL_DISTRO_NAME//[^A-Za-z0-9._-]/})"$'\a'
+}
+# Started from Windows' PowerShell: once, before the first prompt (not
+# during the instant prompt, which allows no output).
+if [[ -o interactive && ${SSC_SHELL_WINDOWS-} == $$ ]]; then
+  _ssc_title_once() { add-zsh-hook -d precmd _ssc_title_once; _ssc_wsl_title }
+  autoload -Uz add-zsh-hook && add-zsh-hook precmd _ssc_title_once
+fi
+
 # ssc shell pwsh|zsh (#88): this tab in PowerShell 7 or back in Zsh, without
 # stacking shells. ssc shell pwsh starts PowerShell 7 from this Zsh, and its
 # ssc shell zsh ends it, back in this same Zsh. A Zsh that PowerShell started
@@ -1105,7 +1120,10 @@ _ssc_shell() {
     local wslenv=${WSLENV-}
     wslenv=${(j.:.)${(@)${(s.:.)wslenv}:#SSC_SHELL_PARENT(|/*)}}
     SSC_SHELL_PARENT="wsl:$WSL_DISTRO_NAME" WSLENV="${wslenv:+$wslenv:}SSC_SHELL_PARENT/w" command pwsh.exe -NoLogo
-    return
+    local code=$?
+    # PowerShell named the tab (#109); back in Zsh, the title says Zsh again.
+    _ssc_wsl_title
+    return $code
   fi
   if (( ! $+commands[pwsh] )); then
     print -u2 -- 'PowerShell 7 (pwsh) is not installed.'

@@ -229,6 +229,9 @@ never elevated itself, on Windows on x64 and ARM64.
   again and adds the saved PATH entries the window lacks, only on reload.
 - `ssc shell pwsh` and `ssc shell zsh` switch the current tab between Zsh and
   PowerShell 7 and back to the same shell, without stacking shells.
+  Between Windows' PowerShell 7 and Zsh in WSL the tab's title says which
+  shell it is (`PowerShell 7 (Windows)`, `Zsh (Ubuntu)`) instead of a
+  program path, and is set back on the way back (#109).
 - `ssc default-shell [pwsh|zsh|restore]` chooses the shell new Apple Terminal
   tabs open, only when you ask, and restores your earlier setting unless you
   changed it yourself since. `--login` changes the account's login shell.

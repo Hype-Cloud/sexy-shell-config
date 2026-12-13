@@ -544,6 +544,19 @@ class ShellTests(unittest.TestCase):
                           env=dict(wsl, SSC_SHELL_PARENT="win:4242"))
         self.assertIn("pwsh.exe -NoLogo|wsl:Debian", result.stdout)
         self.assertIn("still-here", result.stdout)
+        # The tab's title (#109): Zsh (NAME) again after PowerShell, and once
+        # before the first prompt of a Zsh that Windows' PowerShell started;
+        # only on a terminal, never into a pipe or file.
+        self.assertNotIn("\x1b]0;", self.zsh("ssc pwsh", env=wsl).stdout)
+        output = self.on_terminal([*self.ZSH, "-ic", "ssc pwsh"], dict(self.env, **wsl))
+        self.assertIn(b"pwsh.exe -NoLogo", output)
+        self.assertTrue(output.endswith(b"\x1b]0;Zsh (Debian)\x07"), output)
+        hooks = "print -r -- ${precmd_functions[(r)_ssc_title_once]:-none}"
+        self.assertEqual(self.zsh(hooks, env=wsl).stdout.strip(), "none")
+        self.assertEqual(self.zsh(hooks, env=dict(wsl, SSC_SHELL_PARENT="win:4242")).stdout.strip(), "_ssc_title_once")
+        output = self.on_terminal([*self.ZSH, "-ic", "_ssc_title_once; print -r -- ${precmd_functions[(r)_ssc_title_once]:-gone}"],
+                                  dict(self.env, **wsl, SSC_SHELL_PARENT="win:4242"))
+        self.assertIn(b"\x1b]0;Zsh (Debian)\x07gone", output)
         # Without interop: the reason, not "not installed".
         (self.bin / "pwsh.exe").unlink()
         result = self.zsh("ssc pwsh", env=wsl)
