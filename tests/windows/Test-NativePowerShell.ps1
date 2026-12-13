@@ -139,7 +139,7 @@ Check 'the prompt comes from Oh My Posh' { $prompt -match '(?im)^posh-variables=
 $fragment = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\Sexy Shell Config\powershell-7.json'
 Check 'the Terminal fragment starts pwsh in the home folder with the font' {
     $item = @((Get-Content -Raw $fragment | ConvertFrom-Json).profiles)[0]
-    $item.commandline -eq 'pwsh.exe -NoLogo' -and $item.font.face -eq 'MesloLGS NF' -and
+    $item.commandline -match '^pwsh\.exe -NoLogo( -NoProfileLoadTime)?$' -and $item.font.face -eq 'MesloLGS NF' -and
         $item.name -eq 'SSC - PowerShell 7' -and $item.startingDirectory -eq '%USERPROFILE%'
 }
 # The closing lines name the Terminal profile and a restore command one can type.

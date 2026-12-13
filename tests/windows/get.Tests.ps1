@@ -1118,6 +1118,16 @@ Describe 'Windows Terminal settings: the top-level defaultProfile (JSON with com
     }
 }
 
+Describe 'SSC''s PowerShell 7 Terminal profile command line (#109, #72)' {
+    It 'hides the profile load time line only where pwsh has -NoProfileLoadTime: <Version>' -ForEach @(
+        @{ Version = '7.5.4'; Line = 'pwsh.exe -NoLogo -NoProfileLoadTime' }, @{ Version = '7.3.0'; Line = 'pwsh.exe -NoLogo -NoProfileLoadTime' },
+        @{ Version = '7.2.24'; Line = 'pwsh.exe -NoLogo' }, @{ Version = ''; Line = 'pwsh.exe -NoLogo' }, @{ Version = '8.0.0'; Line = 'pwsh.exe -NoLogo -NoProfileLoadTime' }
+    ) {
+        Get-PwshCommandLine ([pscustomobject]@{ PwshVersion = $Version }) | Should -BeExactly $Line
+        Get-PwshCommandLine ([pscustomobject]@{ Ok = $true }) | Should -BeExactly 'pwsh.exe -NoLogo'
+    }
+}
+
 Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
     BeforeEach {
         $script:savedAppData = $env:LOCALAPPDATA

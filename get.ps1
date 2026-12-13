@@ -3261,8 +3261,16 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     # SSC's profile, Ok if nothing went wrong. A problem never undoes what
     # worked. What goes wrong with an optional tool (-WithTools) is a note:
     # the profile works without it, so the target still counts as done.
+    # The command line of SSC's PowerShell 7 Terminal profile. Without the
+    # native "Loading personal and system profiles took ...ms." line (#109,
+    # #72) where pwsh has -NoProfileLoadTime (7.3 and later); errors still show.
+    function Get-PwshCommandLine($Result) {
+        $known = if ($Result.PSObject.Properties['PwshVersion']) { "$($Result.PwshVersion)" } else { '' }
+        if ($known -match '^(\d+)\.(\d+)' -and ([int]$Matches[1] -gt 7 -or ([int]$Matches[1] -eq 7 -and [int]$Matches[2] -ge 3))) { return 'pwsh.exe -NoLogo -NoProfileLoadTime' }
+        return 'pwsh.exe -NoLogo'
+    }
     function Install-PowerShellTarget($Record, [string]$Architecture) {
-        $result = [pscustomobject]@{ Ok = $false; Configured = $false; Problems = @(); Notes = @() }
+        $result = [pscustomobject]@{ Ok = $false; Configured = $false; Problems = @(); Notes = @(); PwshVersion = '' }
         Say "PowerShell 7 on Windows ($Architecture)" Cyan
         $plan = @(Get-SscToolPlan $Architecture)
         foreach ($item in $plan) {
@@ -3444,6 +3452,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             Write-SscFile (Join-Path $stateFolder 'version') ((New-Object Text.UTF8Encoding $false).GetBytes("$version`n"))
         }
         $result.Configured = $true
+        $result.PwshVersion = "$($details.Version)"
         Say "PowerShell 7 loads SSC's profile from $($details.Profile)." Green
         if ($details.Policy -in @('Restricted', 'AllSigned')) {
             $result.Problems += "PowerShell 7's execution policy is $($details.Policy), so it runs no unsigned profile. SSC does not change it; see Get-Help about_Execution_Policies."
@@ -3883,7 +3892,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                 foreach ($problem in @($result.Problems) + @($result.Notes)) { Say "  $problem" Yellow }
                 $outcomes += [pscustomobject]@{ Label = $target.Label; Ok = $result.Ok; Code = $(if ($result.Ok) { 0 } else { 1 }); Open = 'PowerShell 7 (pwsh)'; Profile = 'PowerShell 7' }
                 if ($result.Ok -and $result.Configured) { Complete-SscPendingTarget 'powershell' '' }
-                if ($result.Configured) { $ready += [pscustomobject]@{ Name = 'PowerShell 7'; CommandLine = 'pwsh.exe -NoLogo'; File = 'powershell-7.json'; Zsh = $false } }
+                if ($result.Configured) { $ready += [pscustomobject]@{ Name = 'PowerShell 7'; CommandLine = (Get-PwshCommandLine $result); File = 'powershell-7.json'; Zsh = $false } }
             } else {
                 # Its own boundary too (#108): an unexpected error in one
                 # distribution is reported as that target's failure, and

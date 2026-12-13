@@ -33,6 +33,19 @@ $global:SscData = if ($IsWindows) { Join-Path $env:LOCALAPPDATA 'Sexy Shell Conf
 if ($IsWindows -and "$env:SSC_SHELL_PARENT" -match '^wsl:([A-Za-z0-9][A-Za-z0-9._-]*)$') {
     $global:SscShellWsl = $Matches[1]
     Remove-Item -LiteralPath Env:SSC_SHELL_PARENT -ErrorAction Ignore
+    # A short tab title instead of pwsh.exe's full path (#109): only for this
+    # switch SSC made, only on a console, and a Terminal profile that keeps
+    # its own title (suppressApplicationTitle) still wins.
+    if (-not [Console]::IsOutputRedirected) { try { $Host.UI.RawUI.WindowTitle = 'PowerShell 7 (Windows)' } catch { } }
+}
+
+function global:Invoke-SscKeepTitle([scriptblock]$Script) {
+    # Runs SCRIPT (another shell in this tab) and gives the tab this
+    # PowerShell's title back afterwards (#109): the other shell sets its own.
+    $title = $null
+    if (-not [Console]::IsOutputRedirected) { try { $title = $Host.UI.RawUI.WindowTitle } catch { } }
+    try { & $Script }
+    finally { if ($null -ne $title) { try { $Host.UI.RawUI.WindowTitle = $title } catch { } } }
 }
 
 function global:Get-SscTool([string]$Name) {
@@ -1169,7 +1182,9 @@ function global:Start-SscAdmin {
     # in System32 whatever Start-Process asks.
     $folder = $folder.TrimEnd('\') + '\.'
     try {
-        Start-Process -FilePath (Get-Process -Id $PID).Path -Verb RunAs -ArgumentList @('-NoLogo', '-WorkingDirectory', ('"' + $folder + '"')) -ErrorAction Stop
+        # The same pwsh as this one, so -NoProfileLoadTime (7.3+) is known to work (#109).
+        $quiet = if ($PSVersionTable.PSVersion -ge [version]'7.3') { @('-NoProfileLoadTime') } else { @() }
+        Start-Process -FilePath (Get-Process -Id $PID).Path -Verb RunAs -ArgumentList (@('-NoLogo') + $quiet + @('-WorkingDirectory', ('"' + $folder + '"'))) -ErrorAction Stop
     } catch {
         'Canceled: no administrator PowerShell was started (Windows asked and it was declined, or it failed).'
         return
@@ -1586,7 +1601,7 @@ function global:Enter-SscWslZsh([string]$Name) {
     $savedWslEnv = $env:WSLENV
     $env:SSC_SHELL_PARENT = "win:$PID"
     $env:WSLENV = (@(@("$savedWslEnv" -split ':') | Where-Object { $_ -and $_ -notmatch '^SSC_SHELL_PARENT(/|$)' }) + 'SSC_SHELL_PARENT/u') -join ':'
-    try { & $wsl.Source --distribution $target --cd '~' --exec /usr/bin/zsh -l }
+    try { Invoke-SscKeepTitle { & $wsl.Source --distribution $target --cd '~' --exec /usr/bin/zsh -l } }
     finally {
         if ($null -eq $savedParent) { Remove-Item -LiteralPath Env:SSC_SHELL_PARENT -ErrorAction Ignore } else { $env:SSC_SHELL_PARENT = $savedParent }
         if ($null -eq $savedWslEnv) { Remove-Item -LiteralPath Env:WSLENV -ErrorAction Ignore } else { $env:WSLENV = $savedWslEnv }
@@ -1638,7 +1653,7 @@ function global:Switch-SscShell {
     }
     $saved = $env:SSC_SHELL_PARENT
     $env:SSC_SHELL_PARENT = "$PID"
-    try { & $zsh.Source -l }
+    try { Invoke-SscKeepTitle { & $zsh.Source -l } }
     finally {
         if ($null -eq $saved) { Remove-Item -LiteralPath Env:SSC_SHELL_PARENT -ErrorAction Ignore }
         else { $env:SSC_SHELL_PARENT = $saved }

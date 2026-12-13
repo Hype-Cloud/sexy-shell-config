@@ -570,6 +570,15 @@ $SscTestResult.Unknown = @($Error | ForEach-Object { "$_" }) -join ' '
         @($run.Result.Ran).Count | Should -Be 0
         $run.Result.Unknown | Should -Match 'No help for nosuch\. Commands: tips, status'
     }
+    It 'runs another shell through Invoke-SscKeepTitle and changes no title when output is redirected (#109)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$target = 'inner'
+$SscTestResult.Ran = Invoke-SscKeepTitle { "ran $target" }
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Ran | Should -Be 'ran inner'
+    }
     It 'starts no program for help, tips or the prompt label at startup' {
         $setup = New-TestSetup
         $logs = foreach ($name in 'zsh', 'ps', 'sh', 'curl', 'python3') { New-FakeTool $setup $name }
@@ -1357,7 +1366,7 @@ $SscTestResult.Already = @(admin) -join ' '
         $run.Result.Opened | Should -Match 'opened in a new window'
         $run.Result.Started.Verb | Should -Be 'RunAs'
         $run.Result.Started.FilePath | Should -BeLike '*pwsh*'
-        @($run.Result.Started.Arguments) | Should -Be @('-NoLogo', '-WorkingDirectory', ('"' + $setup.Home.TrimEnd('\') + '\."'))
+        @($run.Result.Started.Arguments) | Should -Be @('-NoLogo', '-NoProfileLoadTime', '-WorkingDirectory', ('"' + $setup.Home.TrimEnd('\') + '\."'))
         $run.Result.Declined | Should -Match '^Canceled'
         $run.Result.Already | Should -Match 'already runs as administrator'
     }
