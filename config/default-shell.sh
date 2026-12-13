@@ -1,5 +1,5 @@
 #!/bin/sh
-# ssc default-shell [pwsh|zsh|restore] [--login] (issue #88)
+# ssc default-shell [pwsh|zsh|restore [--original]] [--login] (issue #88)
 #
 # Which shell new terminal tabs start in. Zsh and PowerShell 7 both run this
 # file, so the two shells share one record. Without --login only the terminal's
@@ -9,14 +9,16 @@
 #
 # SSC saves the setting from before its first change and writes it back on
 # restore, but only while the setting is still the one SSC wrote: a later
-# change of your own stays. Installing or updating SSC never runs this.
+# change of your own stays. In Windows Terminal (from WSL), restore sets back
+# SSC's most recent change and restore --original the one from before SSC
+# (#94); Apple Terminal keeps only the one from before SSC, so both are equal. Installing or updating SSC never runs this.
 #
 # Under SSC_TEST_SANDBOX (tests) it uses only the fakes in SSC_DEFAULTS and
 # SSC_CHSH and the login shell in SSC_TEST_LOGIN_SHELL.
 
 set -u
 
-usage='Usage: ssc default-shell [show|pwsh|zsh [distribution]|DISTRIBUTION|restore] [--login]'
+usage='Usage: ssc default-shell [show|pwsh|zsh [distribution]|DISTRIBUTION|restore [--original]] [--login]'
 data=${XDG_DATA_HOME:-$HOME/.local/share}/ssc
 record=$data/default-shell
 domain=com.apple.Terminal
@@ -277,11 +279,13 @@ POWERSHELL
 }
 
 login=0
+original=0
 distribution=
 choice=
 for argument in "$@"; do
   case $argument in
     --login) login=1 ;;
+    --original) original=1 ;;
     show|pwsh|zsh|restore) [ -z "$choice" ] || { echo "$usage" >&2; exit 2; }; choice=$argument ;;
     -h|--help|help) echo "$usage"; exit 0 ;;
     # Internal, run by the installer after a restore in WSL (#107).
@@ -302,6 +306,11 @@ if [ -n "${SSC_TEST_SANDBOX:-}" ] && { [ -z "${SSC_DEFAULTS:-}" ] || [ -z "${SSC
   exit 3
 fi
 
+if [ "$original" = 1 ]; then
+  if [ "$choice" != restore ] || [ "$login" != 0 ]; then echo "$usage" >&2; exit 2; fi
+  # get.ps1 -DefaultShell original: back to the default from before SSC.
+  [ -z "${WSL_DISTRO_NAME:-}" ] || choice=original
+fi
 if [ "$choice" = restore-profile ]; then
   if [ "$login" != 0 ] || [ -n "$distribution" ] || [ -z "${WSL_DISTRO_NAME:-}" ]; then echo "$usage" >&2; exit 2; fi
   case $WSL_DISTRO_NAME in ''|*[!A-Za-z0-9._-]*) echo "ssc default-shell: $WSL_DISTRO_NAME is not a name SSC can pass on." >&2; exit 2 ;; esac

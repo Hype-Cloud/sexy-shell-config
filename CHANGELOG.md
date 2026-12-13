@@ -180,7 +180,10 @@ never elevated itself, on Windows on x64 and ARM64.
   default-shell` work natively (#94): each runs the release's `get.ps1`,
   checked against the release's `SHA256SUMS`. `ssc restore` removes only the
   PowerShell 7 part, and `ssc shell zsh [distribution]` opens SSC's Zsh in
-  WSL in the same tab.
+  WSL in the same tab. On Windows, `ssc default-shell restore` undoes SSC's
+  most recent change of Windows Terminal's default profile and `restore
+  --original` sets back the one from before SSC; `ssc default shell` is the
+  same command, and `RECOVERY.txt` holds both without SSC loaded.
 - `ssc shell pwsh` and `ssc shell zsh` switch the current tab between Zsh and
   PowerShell 7 and back to the same shell, without stacking shells.
 - `ssc default-shell [pwsh|zsh|restore]` chooses the shell new Apple Terminal

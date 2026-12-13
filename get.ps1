@@ -41,9 +41,10 @@
 # (No by default, then DELETE NAME typed exactly) to remove a distribution
 # that it installed itself; restoring never needs that. Each run keeps a local copy of this release's get.ps1, so
 # -Restore, ssc restore and ssc default-shell also work without the network.
-# -DefaultShell show|pwsh|zsh|restore shows or sets which of SSC's profiles
-# new Windows Terminal tabs open (ssc default-shell runs it); with zsh,
-# -Distribution NAME picks the distribution.
+# -DefaultShell show|pwsh|zsh|restore|original shows or sets which of SSC's
+# profiles new Windows Terminal tabs open (ssc default-shell runs it); with
+# zsh, -Distribution NAME picks the distribution. restore undoes SSC's most
+# recent change of the default, original goes back to the one from before SSC.
 # Written for Windows PowerShell 5.1 and PowerShell 7, ASCII only. It never
 # calls exit (that would close the window with irm | iex), changes no
 # execution policy and keeps its variables in a script block.
@@ -1799,10 +1800,12 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         New-Item -ItemType Directory -Path $backups -Force | Out-Null
         $backup = Join-Path $backups ('settings-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json')
         Copy-Item -LiteralPath $path -Destination $backup -Force
-        # The value from before SSC is kept when SSC changes its own choice again.
+        # previous: the value from before SSC, kept when SSC changes its own
+        # choice again. last: the value right before this change, which
+        # ssc default-shell restore sets back (#94).
         $before = $Record.terminal
         $previous = if ($before -and "$($before.settings)" -eq $path) { "$($before.previous)" } else { $token.Raw }
-        $Record.terminal = @{ settings = $path; previous = $previous; value = $value; backup = $backup }
+        $Record.terminal = @{ settings = $path; previous = $previous; value = $value; backup = $backup; last = $token.Raw }
         Save-SscRecord $Record
         try {
             $text = $read.Text.Substring(0, $token.Index) + $value + $read.Text.Substring($token.Index + $token.Length)
@@ -1907,6 +1910,8 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         # terminal: Windows Terminal's default profile as SSC set it (#6).
         if ($saved.PSObject.Properties['terminal'] -and $saved.terminal -and $saved.terminal.settings) {
             $record.terminal = @{ settings = "$($saved.terminal.settings)"; previous = "$($saved.terminal.previous)"; value = "$($saved.terminal.value)"; backup = "$($saved.terminal.backup)" }
+            # last: missing in records from before v1.2.0-beta.9; '' once set back.
+            if ($saved.terminal.PSObject.Properties['last']) { $record.terminal.last = "$($saved.terminal.last)" }
         }
         if ($saved.powershell -and $saved.powershell.profile) {
             # files: the SHA-256 of each of SSC's PowerShell files as SSC wrote it.
@@ -2054,8 +2059,12 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     }
     function Restore-WindowsSetup([string]$Scope = 'all', [string]$Name) {
         $powershellOnly = $Scope -eq 'powershell'
-        # terminal: only Windows Terminal's default profile (ssc default-shell restore).
-        $terminalOnly = $Scope -eq 'terminal'
+        # terminal: only Windows Terminal's default profile, back to the one
+        # before SSC's most recent change (ssc default-shell restore, #94).
+        # terminal-original: back to the one from before SSC (--original).
+        $terminalOnly = $Scope -in 'terminal', 'terminal-original'
+        $undoLast = $Scope -eq 'terminal'
+        $hasLast = $false
         # wsl: only the Windows Terminal profile of distribution NAME, after
         # SSC was restored inside it (#107); what others use stays.
         $wslOnly = $Scope -eq 'wsl'
@@ -2081,6 +2090,15 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             $record.profiles = @()
             $record.packages = @()
             $record.powershell = $null
+            # Undo of the most recent change (#94): its value, unless that
+            # is the one from before SSC anyway or an older record has none.
+            $entry = $record.terminal
+            $hasLast = $undoLast -and $entry -is [hashtable] -and $entry.ContainsKey('last') -and "$($entry.last)" -cne "$($entry.previous)"
+            if ($hasLast -and -not "$($entry.last)") {
+                Say "SSC already set its last change of the default profile back, so there is nothing more to undo. The default from before SSC: ssc default-shell restore --original"
+                $stay.terminal = $entry
+                $record.terminal = $null
+            }
         }
         if ($powershellOnly) {
             $stay.fonts = @($record.fonts)
@@ -2145,13 +2163,16 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                     # its name says (#107): never a leftover entry that would
                     # open Command Prompt under a distribution's name.
                     $target = "$($entry.previous)"
+                    $recent = $hasLast -and "$($entry.last)"
+                    if ($recent) { $target = "$($entry.last)" }
                     $label = if ($entry.PSObject.Properties['label']) { "$($entry.label)" } else { '' }
                     $check = if ($token -and $token.Raw -ceq "$($entry.value)") { Resolve-TerminalProfile $target } else { $null }
                     if (-not $token -or $token.Raw -cne "$($entry.value)") {
                         $kept += "Windows Terminal's default profile"
                     } elseif (-not $check.Ok) {
                         $what = if ($check.Name) { "'$($check.Name)'" } else { 'the profile' }
-                        Say "SSC does not set the default from before SSC back: $what no longer works, because $($check.Why)." Yellow
+                        $when = if ($recent) { 'from before your last change' } else { 'from before SSC' }
+                        Say "SSC does not set the default $when back: $what no longer works, because $($check.Why)." Yellow
                         $choice = if ($DryRun) { $null } else { Read-TerminalReplacement }
                         if ($choice) { $target = $choice.Raw; $label = "'$($choice.Name)'" }
                         else {
@@ -2169,8 +2190,14 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                         $text = $read.Text.Substring(0, $token.Index) + $target + $read.Text.Substring($token.Index + $token.Length)
                         Write-ProfileText $path $text $read.Encoding $read.Sha256
                         if ($label) { Say "New Windows Terminal tabs open $label now." Green }
+                        elseif ($recent -and $check.Name) { Say "New Windows Terminal tabs open '$($check.Name)' again, as before your last change." Green }
                         elseif ($check.Name) { Say "New Windows Terminal tabs open '$($check.Name)' again, as before SSC." Green }
                         else { Say "Windows Terminal's default profile from before SSC is set again." Green }
+                        # Not back at the one from before SSC yet: the entry
+                        # stays, so --original and a full restore still can.
+                        if ($recent -and $target -ceq "$($entry.last)") {
+                            $stay.terminal = @{ settings = $path; previous = "$($entry.previous)"; value = $target; backup = "$($entry.backup)"; last = '' }
+                        }
                     }
                 } catch {
                     Say "SSC could not set Windows Terminal's default profile back ($($_.Exception.Message)). Its backup: $($entry.backup)" Yellow
@@ -2515,9 +2542,11 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
 
     # -DefaultShell (ssc default-shell on Windows): shows or sets which of
     # SSC's profiles new Windows Terminal windows and tabs open, with the same
-    # backup and record as the setup's question; restore sets the earlier one back.
+    # backup and record as the setup's question; restore sets back the one
+    # from before SSC's most recent change, original the one from before SSC.
     function Invoke-DefaultShell([string]$Choice) {
         if ($Choice -eq 'restore') { return Restore-WindowsSetup 'terminal' }
+        if ($Choice -eq 'original') { return Restore-WindowsSetup 'terminal-original' }
         try { $record = Read-SscRecord } catch { return Stop-Ssc "SSC cannot read its record $recordPath ($($_.Exception.Message))." }
         $all = @(Get-SscProfileTargets $record -All)
         $profiles = @($all | Where-Object { -not $_.Problem })
@@ -3221,11 +3250,22 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             '',
             'In an SSC shell: ssc restore',
             'Only the Windows Terminal default profile: ssc default-shell restore',
+            '(undoes SSC''s most recent change of it; --original: the one from before SSC)',
             '',
-            'Without SSC or without the network, paste this into PowerShell. It checks',
-            'the SHA-256 of SSC''s local copy of get.ps1 before it runs it:',
+            'Without SSC or without the network, paste a command into PowerShell. Each',
+            'checks the SHA-256 of SSC''s local copy of get.ps1 before it runs it.',
+            '',
+            'Undo everything SSC changed on Windows:',
             '',
             (Get-SscCommand '-Restore'),
+            '',
+            'Only undo SSC''s most recent change of the Windows Terminal default profile:',
+            '',
+            (Get-SscCommand '-DefaultShell restore'),
+            '',
+            'Only set back the default profile from before SSC:',
+            '',
+            (Get-SscCommand '-DefaultShell original'),
             ''
         ) -join "`r`n"
         try { Write-SscFile $path ([Text.Encoding]::ASCII.GetBytes($text)) } catch { return '' }
@@ -3669,7 +3709,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     $firmware = @{ Resumed = ($Resume -and (Get-ResumeStage) -eq 'firmware'); Restarting = $false }
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     if ($DefaultShell) {
-        if ($DefaultShell -notin 'show', 'pwsh', 'zsh', 'restore') { return Stop-Ssc "-DefaultShell takes show, pwsh, zsh or restore, not $DefaultShell." }
+        if ($DefaultShell -notin 'show', 'pwsh', 'zsh', 'restore', 'original') { return Stop-Ssc "-DefaultShell takes show, pwsh, zsh, restore or original, not $DefaultShell." }
         return Invoke-DefaultShell $DefaultShell
     }
     if ($Restore) {

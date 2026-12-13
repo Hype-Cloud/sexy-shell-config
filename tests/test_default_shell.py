@@ -104,6 +104,14 @@ esac
         self.run_script("restore")
         self.assertEqual(self.value(), "/opt/local/bin/fish")
 
+    def test_restore_original_is_restore_for_apple_terminal(self):
+        # Apple Terminal keeps only the setting from before SSC (#94).
+        self.setting.write_text("/opt/local/bin/fish")
+        self.run_script("pwsh")
+        self.run_script("zsh")
+        self.run_script("restore", "--original")
+        self.assertEqual(self.value(), "/opt/local/bin/fish")
+
     def test_zsh_as_the_login_shell_takes_the_setting_back_out(self):
         self.run_script("pwsh")
         self.run_script("zsh")
@@ -143,7 +151,8 @@ esac
         os.remove(self.pwsh)
         self.assertIn("pwsh) is not installed", self.run_script("pwsh", code=1))
         # A distribution name means something only in WSL (#94).
-        for args in (("fish",), ("pwsh", "zsh"), ("--login",), ("Debian", "Ubuntu"), ("-x",)):
+        for args in (("fish",), ("pwsh", "zsh"), ("--login",), ("Debian", "Ubuntu"), ("-x",),
+                     ("--original",), ("pwsh", "--original"), ("restore", "--original", "--login")):
             with self.subTest(args=args):
                 self.assertIn("Usage: ssc default-shell", self.run_script(*args, code=2))
 
@@ -162,7 +171,7 @@ esac
         Path(self.pwsh).unlink()
         # ssc default-shell Debian-Test is ssc default-shell zsh Debian-Test (#94).
         for args, choice in [((), "show"), (("pwsh",), "pwsh"), (("zsh", "Debian-Test"), "zsh"), (("Debian-Test",), "zsh"),
-                             (("restore",), "restore")]:
+                             (("restore",), "restore"), (("restore", "--original"), "original")]:
             with self.subTest(args=args):
                 self.run_script(*args, wsl=True)
                 script = log.read_text()

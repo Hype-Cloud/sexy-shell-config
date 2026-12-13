@@ -504,6 +504,12 @@ function global:Invoke-SscCommand {
             break
         }
         'default-shell' { Invoke-SscDefaultShell @rest; break }
+        'default' {
+            # ssc default shell is ssc default-shell (#94).
+            if ($rest.Count -and "$($rest[0])" -ceq 'shell') { $more = @($rest | Select-Object -Skip 1); Invoke-SscCommand default-shell @more }
+            else { Write-Error 'Usage: ssc default shell [pwsh|zsh|restore [--original]] (the same as ssc default-shell)' }
+            break
+        }
         'update' { Invoke-SscUpdate @rest; break }
         'restore' { Invoke-SscRestore @rest; break }
         'touch-id' { Invoke-SscTouchId @rest; break }
@@ -526,7 +532,7 @@ function global:Invoke-SscCommand {
 
 # The names SSC's own commands and shortcuts use: a WSL distribution of that
 # name is opened with ssc shell zsh NAME only (#94).
-$global:SscReservedNames = @('help', 'tips', 'aliases', 'status', 'logo', 'edit', 'reload', 'shell', 'default-shell',
+$global:SscReservedNames = @('help', 'tips', 'aliases', 'status', 'logo', 'edit', 'reload', 'shell', 'default-shell', 'default',
     'update', 'restore', 'touch-id', 'install', 'zsh', 'pwsh', 'ps', 'ssc', 'sexy-shell-config', 'admin', 'll', 'la', 'l',
     'docs', 'o', 'ec', 'gp', 'myip', 'wsl', 'bash', 'sh', 'cmd', 'powershell')
 
@@ -649,7 +655,7 @@ function global:Get-SscCommandRows {
             $rows += , @('ssc shell zsh --list', 'Where SSC''s Zsh is set up, and which one opens', '')
             $rows += , @('ssc shell zsh --default [name]', 'Show or choose the distribution it opens; --reset-default', '')
         }
-        $rows += , @('ssc default-shell [pwsh|zsh|NAME|restore]', 'Show or choose the profile new Windows Terminal tabs open; NAME is a WSL distribution', '')
+        $rows += , @('ssc default-shell [pwsh|zsh|NAME|restore [--original]]', 'Show or choose the profile new Windows Terminal tabs open; NAME is a WSL distribution', '')
         $rows += , @('ssc update', 'Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose', '')
         $rows += , @('ssc update --current|--all', 'Update only this PowerShell, or all without asking', '')
         $rows += , @('ssc update --wsl NAME', 'Update only SSC''s Zsh in that distribution', '')
@@ -763,7 +769,10 @@ function global:Show-SscHelpTopic([string]$Topic) {
                 $rows = @(, @('ssc default-shell [show]', 'Show it, with the name Windows Terminal shows.')
                     , @('ssc default-shell pwsh', 'SSC''s PowerShell 7 profile.')
                     , @('ssc default-shell zsh [distribution]', 'SSC''s Zsh in WSL (also: ssc default-shell NAME).')
-                    , @('ssc default-shell restore', 'Set back the default from before SSC, unless you changed it since.'))
+                    , @('ssc default-shell restore', 'Undo SSC''s most recent change of it, unless you changed it since.')
+                    , @('ssc default-shell restore --original', 'Set back the one from before SSC.')
+                    , @('Without SSC', 'The default-profile command in %LOCALAPPDATA%\Sexy Shell Config\installer\RECOVERY.txt.')
+                    , @('ssc default shell', 'The same as ssc default-shell.'))
             } else {
                 $purpose = 'The shell new terminal tabs start in'
                 $rows = @(, @('ssc default-shell [show]', 'Show it.')
@@ -1699,8 +1708,12 @@ function global:Invoke-SscDefaultShell {
     # ssc default-shell: the same script as in Zsh, so both share one record.
     if ($IsWindows) {
         # get.ps1 -DefaultShell of the installed release: one record with the setup.
-        $choice = if ($args.Count) { [string]$args[0] } else { 'show' }
         $names = @($args | ForEach-Object { [string]$_ })
+        # restore --original: the default from before SSC; restore alone
+        # undoes SSC's most recent change (#94).
+        $original = $names.Count -eq 2 -and $names[0] -ceq 'restore' -and $names[1] -ceq '--original'
+        if ($original) { $names = @('restore') }
+        $choice = if ($names.Count) { $names[0] } else { 'show' }
         # ssc default-shell Debian is ssc default-shell zsh Debian (#94): a
         # WSL distribution's exact name; the subcommands keep their meaning.
         if ($names.Count -eq 1 -and $choice -notin 'show', 'pwsh', 'zsh', 'restore' -and $choice -match '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
@@ -1708,10 +1721,10 @@ function global:Invoke-SscDefaultShell {
             $choice = 'zsh'
         }
         if ($choice -notin 'show', 'pwsh', 'zsh', 'restore' -or $names.Count -gt 2 -or ($names.Count -eq 2 -and $choice -ne 'zsh')) {
-            Write-Error 'Usage: ssc default-shell [pwsh|zsh [distribution]|DISTRIBUTION|restore]'
+            Write-Error 'Usage: ssc default-shell [pwsh|zsh [distribution]|DISTRIBUTION|restore [--original]]'
             return
         }
-        $options = @{ DefaultShell = $choice }
+        $options = @{ DefaultShell = $(if ($original) { 'original' } else { $choice }) }
         if ($names.Count -eq 2) { $options.Distribution = $names[1] }
         Invoke-SscWindowsInstaller (Get-SscInstalledVersion) $options
         return

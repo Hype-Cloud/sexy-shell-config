@@ -552,7 +552,13 @@ _ssc_help_topic() {
             "$ns default-shell pwsh|zsh" "Choose PowerShell 7 or Zsh. Add --login to change your account's login shell instead.")
       [[ -z ${WSL_DISTRO_NAME-} ]] || rows+=(
             "$ns default-shell zsh NAME" "In WSL: Windows Terminal's new tabs open SSC's Zsh in distribution NAME (also: $ns default-shell NAME).")
-      rows+=("$ns default-shell restore" "Set back what was there before SSC changed it, unless you changed it since.") ;;
+      if [[ -n ${WSL_DISTRO_NAME-} ]]; then
+        rows+=("$ns default-shell restore" "In WSL: undo SSC's most recent change of Windows Terminal's default profile, unless you changed it since."
+               "$ns default-shell restore --original" "In WSL: set back the default profile from before SSC.")
+      else
+        rows+=("$ns default-shell restore" "Set back what was there before SSC changed it, unless you changed it since.")
+      fi
+      rows+=("$ns default shell" "The same as $ns default-shell.") ;;
     update)
       purpose='Update SSC, check for a release, change a setting'
       rows=("$ns update" "Update SSC to the latest release. Shortcut: ssc-update."

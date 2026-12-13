@@ -506,6 +506,14 @@ class ShellTests(unittest.TestCase):
         result = self.zsh("ssc default-shell pwsh")
         self.assertEqual(result.returncode, 3)
         self.assertIn("never change real terminal", result.stderr)
+        # ssc default shell is ssc default-shell (#94), also for its help.
+        result = self.zsh("ssc default shell pwsh")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("never change real terminal", result.stderr)
+        self.assertIn("ssc default-shell restore", self.zsh("COLUMNS=200 ssc default shell help").stdout)
+        result = self.zsh("ssc default pwsh")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Usage: ssc default shell", result.stderr)
         # An update keeps every shortcut.
         self.install("update")
         self.assertEqual(self.kinds(self.SHORTCUTS), kinds)

@@ -778,6 +778,12 @@ $null = ssc restore
 ssc default-shell zsh Debian
 ssc default-shell Ubuntu-24.04
 ssc default-shell
+# #94: restore undoes the most recent change, --original goes to the one
+# from before SSC; ssc default shell is the same command.
+ssc default-shell restore
+ssc default shell restore --original
+ssc default-shell restore --original extra 2>$null
+ssc default-shell --original 2>$null
 $SscTestResult.Calls = $global:SscCalls
 Set-Content -LiteralPath (Join-Path $SscData 'version') 'v9.0.0'
 $global:SscCalls = @()
@@ -790,7 +796,9 @@ $SscTestResult.NewerCalls = $global:SscCalls
             'local v1.2.0', 'run True True [] []',
             'local v1.2.0', 'run False False [zsh] [Debian]',
             'local v1.2.0', 'run False False [zsh] [Ubuntu-24.04]',
-            'local v1.2.0', 'run False False [show] []')
+            'local v1.2.0', 'run False False [show] []',
+            'local v1.2.0', 'run False False [restore] []',
+            'local v1.2.0', 'run False False [original] []')
         $run.Result.Newer | Should -Match 'SSC v9\.0\.0 is newer than the latest release, v1\.3\.0\. Nothing was changed\.'
         $run.Result.NewerCalls | Should -Be @('get ')
     }

@@ -1235,7 +1235,20 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         Mock Read-YesNo { $true }
         Invoke-DefaultShell 'zsh'
         [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape((Get-TerminalProfileGuid 'Debian')))
+        # restore undoes only SSC's most recent change (#94): back to PowerShell 7.
         Invoke-DefaultShell 'restore'
+        $LASTEXITCODE | Should -Be 0
+        [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape((Get-TerminalProfileGuid 'PowerShell 7')))
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "New Windows Terminal tabs open 'SSC - PowerShell 7' again, as before your last change." }
+        $saved = Get-Content -Raw $recordPath | ConvertFrom-Json
+        $saved.terminal.last | Should -BeExactly ''
+        # Once more: nothing more to undo, and nothing changes.
+        $now = [IO.File]::ReadAllText($settings)
+        Invoke-DefaultShell 'restore'
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $now
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^SSC already set its last change of the default profile back.*ssc default-shell restore --original$' }
+        # --original: the default from before SSC, and the record entry goes.
+        Invoke-DefaultShell 'original'
         $LASTEXITCODE | Should -Be 0
         [IO.File]::ReadAllText($settings) | Should -BeExactly $original
         # Everything else stays: the profiles, their files and the packages.
@@ -1244,6 +1257,61 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         @($saved.packages) | Should -Be @('Git.Git')
         @($saved.profiles).Count | Should -Be 2
         foreach ($entry in $saved.profiles) { Test-Path -LiteralPath $entry.file | Should -BeTrue }
+    }
+    Context 'undo of the most recent change (#94)' {
+        BeforeEach {
+            $record = Read-SscRecord
+            [void](Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json')
+            [void](Install-TerminalProfile 'Debian' $record)
+            $script:pwshValue = '"' + (Get-TerminalProfileGuid 'PowerShell 7') + '"'
+            $script:debianValue = '"' + (Get-TerminalProfileGuid 'Debian') + '"'
+            [void](Set-TerminalDefaultProfile $record 'PowerShell 7' (Get-TerminalProfileGuid 'PowerShell 7'))
+            [void](Set-TerminalDefaultProfile $record 'Debian' (Get-TerminalProfileGuid 'Debian'))
+        }
+        It 'records the value right before each change; the one from before SSC stays' {
+            $saved = (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal
+            $saved.previous | Should -BeExactly '"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"'
+            $saved.last | Should -BeExactly $pwshValue
+            $saved.value | Should -BeExactly $debianValue
+            (Read-SscRecord).terminal.last | Should -BeExactly $pwshValue
+        }
+        It 'a record from before last sets back the one from before SSC' {
+            $old = Get-Content -Raw $recordPath | ConvertFrom-Json
+            $old.terminal.PSObject.Properties.Remove('last')
+            [IO.File]::WriteAllText($recordPath, ($old | ConvertTo-Json -Depth 4))
+            (Read-SscRecord).terminal.ContainsKey('last') | Should -BeFalse
+            Restore-WindowsSetup 'terminal'
+            [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+            (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal | Should -BeNullOrEmpty
+        }
+        It 'keeps a default the user chose after SSC''s change, and the record entry' {
+            $mine = [IO.File]::ReadAllText($settings).Replace($debianValue, '"{0caa0dad-35be-5f56-a8ff-afceeeaa6101}"')
+            [IO.File]::WriteAllText($settings, $mine)
+            Restore-WindowsSetup 'terminal'
+            [IO.File]::ReadAllText($settings) | Should -BeExactly $mine
+            (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal.last | Should -BeExactly $pwshValue
+        }
+        It 'a full -Restore after an undo goes back to the one from before SSC' {
+            Restore-WindowsSetup 'terminal'
+            [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape($pwshValue))
+            Restore-WindowsSetup
+            [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+        }
+        It 'a new change after an undo can be undone again' {
+            Restore-WindowsSetup 'terminal'
+            $record = Read-SscRecord
+            [void](Set-TerminalDefaultProfile $record 'Debian' (Get-TerminalProfileGuid 'Debian'))
+            Restore-WindowsSetup 'terminal'
+            [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape($pwshValue))
+            (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal.previous | Should -BeExactly '"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"'
+        }
+        It '-DryRun undo says what it would set and changes nothing' {
+            $before = [IO.File]::ReadAllText($settings)
+            $script:DryRun = $true
+            Restore-WindowsSetup 'terminal'
+            [IO.File]::ReadAllText($settings) | Should -BeExactly $before
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "Would set Windows Terminal's default profile back to 'SSC - PowerShell 7'" }
+        }
     }
     It 'discovers a recorded identity after arbitrary label edits but refuses a changed launch target' {
         $record = Read-SscRecord

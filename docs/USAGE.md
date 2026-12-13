@@ -279,7 +279,7 @@ their usual meaning, and SSC tells you to type `exit` to go back.
 | `ssc default-shell` | Show which shell new tabs open, and your account's login shell. |
 | `ssc default-shell pwsh` | New Apple Terminal tabs and windows open PowerShell 7. |
 | `ssc default-shell zsh` | New tabs open Zsh. |
-| `ssc default-shell restore` | Back to the setting from before SSC changed it. |
+| `ssc default-shell restore` | Back to the setting from before SSC changed it (`--original` is the same here: Apple Terminal keeps only that one). |
 
 - It changes Apple Terminal's **Settings > General > Shells open with**, for
   your user only. Tabs that are already open stay as they are. Installing or
@@ -304,7 +304,7 @@ verification, not permission to switch to a different explicit/saved target.
 
 #### Choosing the Windows Terminal default from WSL
 
-In SSC Zsh under WSL, `ssc default-shell [show|pwsh|zsh [distribution]|DISTRIBUTION|restore]`
+In SSC Zsh under WSL, `ssc default-shell [show|pwsh|zsh [distribution]|DISTRIBUTION|restore [--original]]`
 (`ssc default-shell Debian` is short for `ssc default-shell zsh Debian`, also in
 native PowerShell)
 uses native Windows interop and the current Windows account's installed,
@@ -328,7 +328,7 @@ change WSL's default distro or the `ssc shell zsh` preference.
 | `ssc update --all` / `--current` / `--wsl NAME` | Without asking: every environment, only this PowerShell, or only SSC's Zsh in that distribution (exact name). |
 | `ssc restore` | After a yes, runs `get.ps1 -Restore -PowerShell` of the installed release. Only SSC's PowerShell 7 changes go; WSL, Zsh, the fonts, `profile.local.ps1` and the rest of your profile stay. |
 | `ssc restore --all` / `--offline` | `--all`, after a yes, runs `get.ps1 -Restore`: everything SSC changed on Windows (also its Terminal profiles, the default profile and the fonts); it asks before removing a WSL distribution SSC installed. `--offline` runs only SSC's checksum-verified local copy of the installed release's `get.ps1` and never downloads: a missing or changed copy stops with nothing changed. Without it, that copy is still used first, and only when it is missing or changed is the same release downloaded and verified. Other options are refused. In Zsh, `ssc restore --offline` is accepted and changes nothing, since restore there is always local. Without SSC: the command in `%LOCALAPPDATA%\Sexy Shell Config\installer\RECOVERY.txt`. |
-| `ssc default-shell [pwsh\|zsh [distribution]\|restore]` | Shows or chooses which of SSC's Windows Terminal profiles new tabs open (`get.ps1 -DefaultShell`). Only Windows Terminal's `defaultProfile` changes, after a backup, and `restore` sets the earlier one back unless you changed it since. Profiles are found by their GUID and SSC's record, not their names: a name you gave a profile in Terminal is shown, and one you hid or gave another command line is reported and not chosen. `zsh` also checks WSL distributions where SSC is installed without SSC's Terminal profile, and adds that profile only if you say yes. |
+| `ssc default-shell [pwsh\|zsh [distribution]\|restore [--original]]` | Shows or chooses which of SSC's Windows Terminal profiles new tabs open (`get.ps1 -DefaultShell`). Only Windows Terminal's `defaultProfile` changes, after a backup. `restore` undoes SSC's most recent change of it (after PowerShell 7, then Ubuntu, then Debian, it goes back to Ubuntu); once more says there is nothing more to undo. `restore --original` sets back the one from before SSC. Neither changes a default you chose yourself since. `ssc default shell ...` is the same command. Without a working SSC profile: the default-profile commands in `RECOVERY.txt` (see INSTALLATION.md). Profiles are found by their GUID and SSC's record, not their names: a name you gave a profile in Terminal is shown, and one you hid or gave another command line is reported and not chosen. `zsh` also checks WSL distributions where SSC is installed without SSC's Terminal profile, and adds that profile only if you say yes. |
 | `ssc shell speed [on\|off]` | PowerShell 7: how long this PowerShell took to start, measured while its profile loaded (SSC's profile, and since the process started; a reload shows only the profile). `on` shows that line at each new interactive PowerShell, `off` (the default) stops it. Nothing is measured again or written at startup. SSC's own Windows Terminal profile starts pwsh with `-NoProfileLoadTime` (PowerShell 7.3+), so PowerShell's own "Loading personal and system profiles took" line does not appear there; other ways of starting pwsh may still show it. |
 | `ssc shell zsh [distribution]` | Opens SSC's Zsh in that WSL distribution in this tab, after checking SSC is set up there. `exit` comes back to PowerShell. |
 | `ssc shell zsh` | Without a name: the distribution chosen with `--default`, else WSL's default distribution when SSC's Zsh is set up there, else a choice among those that have it (in a script it stops and names them). A named or chosen distribution that does not work is reported, never replaced by another. |

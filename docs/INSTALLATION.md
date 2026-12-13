@@ -248,8 +248,10 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
   PowerShell 7 part (its profile block and files and its Terminal profile)
   and keeps what Zsh in WSL uses: its Terminal profiles, the default
   profile, the fonts and a pending continuation. `-DefaultShell
-  show|pwsh|zsh|restore` shows or sets which of SSC's profiles new Windows
-  Terminal tabs open (`ssc default-shell` in PowerShell runs it). With `irm | iex`, pass options like this:
+  show|pwsh|zsh|restore|original` shows or sets which of SSC's profiles new
+  Windows Terminal tabs open (`ssc default-shell` in PowerShell runs it):
+  `restore` undoes SSC's most recent change, `original` sets back the one
+  from before SSC. With `irm | iex`, pass options like this:
   `& ([scriptblock]::Create((irm URL))) -DryRun`. At the end, SSC names
   `ssc restore`, `ssc default-shell restore` and `RECOVERY.txt` (see
   [Offline recovery on Windows](#offline-recovery-on-windows)); when a step
@@ -314,8 +316,11 @@ or publisher.
 `ssc restore` uses that copy with `-Restore -PowerShell`, and
 `ssc default-shell` uses it for Terminal settings. Both verify its SHA-256
 and installed version before running the bytes they checked. Next to the
-copy, `RECOVERY.txt` holds a command with its checksum embedded, for
-recovery without a working SSC profile; after a failed step the installer
+copy, `RECOVERY.txt` holds commands with its checksum embedded, for
+recovery without a working SSC profile: undo everything (`-Restore`), undo
+only SSC's most recent change of Windows Terminal's default profile
+(`-DefaultShell restore`), or set back the default profile from before SSC
+(`-DefaultShell original`). After a failed step the installer
 prints it in full. It works without the network, including unpublished test
 builds. A full `-Restore` removes the file with the copy.
 

@@ -238,6 +238,10 @@ _ssc_command() {
     # #94: the short forms of ssc shell, where the bare name is taken.
     zsh|pwsh|ps) _ssc_shell "$command" "$@" ;;
     default-shell) _ssc_default_shell "$@" ;;
+    # ssc default shell is ssc default-shell (#94).
+    default)
+      if [[ ${1-} == shell ]]; then shift; _ssc_command default-shell "$@"
+      else print -u2 -- 'Usage: ssc default shell [pwsh|zsh|restore [--original]] (the same as ssc default-shell)'; return 2; fi ;;
     help|-h|--help)
       if (( $+functions[_ssc_help] )); then
         _ssc_help
@@ -1112,7 +1116,7 @@ _ssc_wsl_switch() {
   command wsl.exe --distribution "$name" --cd '~' --exec /usr/bin/zsh -l
 }
 
-# ssc default-shell [pwsh|zsh|restore] [--login] (#88): the shell new terminal
+# ssc default-shell [pwsh|zsh|restore [--original]] [--login] (#88): the shell new terminal
 # tabs start in. The same script serves PowerShell 7.
 _ssc_default_shell() {
   local script=$HOME/.ssc-default-shell.sh
