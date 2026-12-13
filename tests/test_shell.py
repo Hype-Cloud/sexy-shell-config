@@ -550,6 +550,51 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("pwsh.exe) is not reachable from Debian", result.stderr)
 
+    def test_wsl_chooses_windows_or_local_powershell_on_request(self):
+        # #94: in WSL, ssc pwsh opens Windows' PowerShell 7 unless asked or
+        # set otherwise for this distribution; local is never a silent fallback.
+        self.tool("pwsh.exe", 'printf "pwsh.exe %s|%s\\n" "$*" "$SSC_SHELL_PARENT"')
+        self.tool("pwsh", 'printf "local pwsh %s|%s\\n" "$*" "$SSC_SHELL_PARENT"')
+        self.install()
+        wsl = {"WSL_DISTRO_NAME": "Debian"}
+        self.assertIn("pwsh.exe -NoLogo|wsl:Debian", self.zsh("ssc pwsh", env=wsl).stdout)
+        self.assertIn("local pwsh -NoLogo|", self.zsh("ssc pwsh local", env=wsl).stdout)
+        self.assertIn("local pwsh -NoLogo|", self.zsh("ssc shell pwsh local", env=wsl).stdout)
+        self.assertIn("pwsh.exe -NoLogo", self.zsh("ssc pwsh win", env=wsl).stdout)
+        # A preference only saves; it starts nothing.
+        result = self.zsh("ssc pwsh --default local", env=wsl)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("local pwsh", result.stdout)
+        self.assertEqual((self.home / "data/ssc/pwsh-target").read_text().strip(), "local")
+        self.assertIn("installed in Debian", self.zsh("ssc pwsh --default", env=wsl).stdout)
+        self.assertIn("local pwsh -NoLogo|", self.zsh("ssc pwsh", env=wsl).stdout)
+        self.assertIn("pwsh.exe -NoLogo", self.zsh("ssc pwsh win", env=wsl).stdout)
+        self.assertIn("on Windows", self.zsh("ssc pwsh --reset-default", env=wsl).stdout)
+        self.assertFalse((self.home / "data/ssc/pwsh-target").exists())
+        self.assertIn("pwsh.exe -NoLogo", self.zsh("ssc pwsh", env=wsl).stdout)
+        # The short forms, where free; the same handler.
+        self.assertIn("function", self.zsh("whence -w pwshl pwshdl pwshrd", env=wsl).stdout)
+        self.assertIn("local pwsh -NoLogo|", self.zsh("pwshl", env=wsl).stdout)
+        self.zsh("pwshdl", env=wsl)
+        self.assertTrue((self.home / "data/ssc/pwsh-target").exists())
+        self.zsh("pwshrd", env=wsl)
+        self.assertFalse((self.home / "data/ssc/pwsh-target").exists())
+        for bad in ("ssc pwsh mac", "ssc pwsh --default mac", "ssc pwsh local extra"):
+            self.assertEqual(self.zsh(bad, env=wsl).returncode, 2, bad)
+        # Outside WSL: no short forms, and win/local are refused.
+        self.assertEqual(self.kind("pwshl"), "none")
+        result = self.zsh("ssc pwsh local")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("are for WSL", result.stderr)
+        # Local, when there is none: the reason, never Windows' instead.
+        (self.bin / "pwsh").unlink()
+        result = self.zsh("ssc pwsh local", env=wsl)
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("pwsh.exe", result.stdout)
+        self.assertIn("not installed in Debian", result.stderr)
+        self.assertEqual(self.zsh("ssc pwsh --default local", env=wsl).returncode, 1)
+        self.assertFalse((self.home / "data/ssc/pwsh-target").exists())
+
     def test_wsl_opens_another_distribution_by_its_name(self):
         # #94: ssc NAME in WSL opens SSC's Zsh in that distribution, after
         # checking SSC there; any other unknown name stays an error.

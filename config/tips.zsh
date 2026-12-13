@@ -544,7 +544,10 @@ _ssc_help_topic() {
             "$ns shell zsh" "Back to the Zsh this tab came from."
             "$ns shell speed [on|off]" "How long this Zsh's configuration took to load, or show it at each new Zsh (off by default).")
       [[ -z ${WSL_DISTRO_NAME-} ]] || rows+=(
-            "pwsh, $ns pwsh" "In WSL: PowerShell 7 on Windows, unless this distribution has a pwsh of its own."
+            "$ns pwsh" "In WSL: PowerShell 7 on Windows, or this distribution's own if you chose local (pwsh too, where no pwsh is installed here)."
+            "$ns pwsh win|local" "This time PowerShell 7 on Windows, or the pwsh installed in this distribution."
+            "$ns pwsh --default [win|local]" "Show or choose which one pwsh opens in this distribution; --reset-default goes back to Windows."
+            "pwshl, pwshdl, pwshrd" "Shortcuts for ssc pwsh local, --default local and --reset-default, where the names are free."
             "$ns NAME" "SSC's Zsh in the WSL distribution NAME (debian, ubuntu...), in this tab; exit comes back.") ;;
     default-shell)
       purpose='The shell new terminal tabs start in'

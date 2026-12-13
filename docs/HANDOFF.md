@@ -20,11 +20,11 @@ profile median ~1008 ms vs ~250 ms without profile); keep those gains.
 | 8a41ac1 | #115: in Recommended the `Install WSL now?` consent names the one-shot continuation; the separate continuation question is Read-SscRoutine (Custom asks). |
 | e30320e | #107: `ssc restore`/`ssc-restore` ask `[Y/n]` (Enter yes only when typed; pipe/EOF never yes), `--all` keeps `[y/N]`. #108: keep label names `Windows PowerShell 5.1` / Terminal's PS7 only when positively identified (GUID + command line), no `; default`; summary rows at the heading's margin without blank lines; `-WithTools` hint reworded; `ssc reload` command-colored. |
 
+| (next) | #94 optional: `ssc pwsh win\|local` and `--default [win\|local]` / `--reset-default` in WSL's Zsh, saved in `$_ssc_data/pwsh-target`; Windows is the default even with a local pwsh (DECISIONS row); local never a silent fallback; `pwshl`/`pwshdl`/`pwshrd` where free; help rows. Python tests only; not physically verified. |
 Verification: CI on 05465a8 14/14 green (Pester 5.1/7 included); Windows
 integration on e87e38f 7/7 green; on 05465a8 native jobs green (paste
 check passes), WSL jobs see the run. Not physically verified: everything
-above. Still open: rest of the #115 prompt audit (counts per path); #94
-optional `ssc pwsh win|local`; Explorer PS7 integration (non-blocking).
+above. Still open: rest of the #115 prompt audit (counts per path); Explorer PS7 integration (non-blocking).
 Next internal build, when the maintainer asks: beta.9 from the head.
 
 ## Thread checkpoint on `claude/project-thread-i7nqql` (2026-12-12)

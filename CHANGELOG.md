@@ -199,6 +199,11 @@ never elevated itself, on Windows on x64 and ARM64.
 - PowerShell 7 on Windows keeps a pasted block of several lines as one
   input that runs once, instead of running each line with a new prompt
   (#110); `ssc shell paste off` keeps PowerShell's own behavior.
+- In SSC's Zsh in WSL, `ssc pwsh win` or `ssc pwsh local` opens PowerShell 7
+  on Windows or the one installed in the distribution for one switch, and
+  `ssc pwsh --default [win|local]` / `--reset-default` chooses which one
+  `ssc pwsh` opens there (Windows' unless you choose `local`; shortcuts
+  `pwshl`, `pwshdl`, `pwshrd` where the names are free) (#94).
 - PowerShell's `ssc reload` finds programs installed since the window
   started (Fastfetch after an update in the same window, #94): it lists PATH
   again and adds the saved PATH entries the window lacks, only on reload.

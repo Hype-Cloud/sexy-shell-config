@@ -275,10 +275,15 @@ beta.7 or beta.8.
 - [ ] **#115 WSL install.** In Recommended, `Install WSL now?` mentions the
   one-shot continuation and no separate continuation question follows;
   `Restart now?` is still asked.
-- [ ] **#110 paste.** Pending the hosted diagnostic: stock PowerShell 7 in
-  Windows Terminal runs a pasted multiline block line by line (reproduced on
-  the runner with PSReadLine 2.4.5); compare SSC's PowerShell with a stock
-  `pwsh -NoProfile` tab before judging SSC.
+- [ ] **#110 paste.** Stock PowerShell 7 runs a pasted multiline block line
+  by line (reproduced on the runner with PSReadLine 2.4.5). In SSC's
+  PowerShell 7 tab in Windows Terminal, paste a block of several lines: it
+  stays one input and runs once; after `ssc shell paste off` and a new tab
+  it behaves like a stock `pwsh -NoProfile` tab.
+- [ ] **#94 `ssc pwsh win|local` (WSL).** In SSC's Zsh in WSL: `ssc pwsh`
+  opens PowerShell 7 on Windows; `ssc pwsh local` opens the distribution's
+  own (or says it is not installed); `ssc pwsh --default local`, then
+  `ssc pwsh` opens the local one; `ssc pwsh --reset-default` goes back.
 
 ### Disposable named WSL instances
 

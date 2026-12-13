@@ -341,7 +341,9 @@ change WSL's default distro or the `ssc shell zsh` preference.
 | `ssc shell zsh --default [distribution]` / `--reset-default` | Shows or chooses the distribution `ssc shell zsh` opens, or goes back to WSL's default. Only SSC's own choice changes: WSL's default, Windows Terminal and login shells stay. |
 | `zsh`, `ssc zsh` | The same as `ssc shell zsh`, without a name. When no distribution was chosen with `--default`, an SSC Zsh profile that new Windows Terminal tabs open comes before WSL's default. |
 | `debian`, `ubuntu`, `NAME` / `ssc debian`, `ssc NAME` | The same as `ssc shell zsh NAME`, for each WSL2 distribution registered under that name. The bare name is defined only where no command, alias or function has it already (`ps` stays PowerShell's); `ssc NAME` always works. |
-| `pwsh` / `ssc pwsh` in SSC's Zsh in WSL | Back to the PowerShell this Zsh was opened from (`exit` does the same); otherwise PowerShell 7 on Windows (`pwsh.exe`) in this tab. `ssc NAME` there opens another distribution's Zsh. |
+| `pwsh` / `ssc pwsh` in SSC's Zsh in WSL | Back to the PowerShell this Zsh was opened from (`exit` does the same); otherwise PowerShell 7 on Windows (`pwsh.exe`) in this tab, unless you chose `local` below. A `pwsh` installed in the distribution keeps the bare name `pwsh`; `ssc pwsh` still follows the choice. `ssc NAME` there opens another distribution's Zsh. |
+| `ssc pwsh win` / `ssc pwsh local` in WSL | This time PowerShell 7 on Windows (`pwsh.exe`), or the `pwsh` installed in this distribution. `local` is never a silent fallback: without a local `pwsh` it says so and opens nothing. |
+| `ssc pwsh --default [win\|local]` / `--reset-default` in WSL | Shows or chooses which PowerShell 7 `pwsh` and `ssc pwsh` open from this distribution (saved in its own SSC data; Windows' unless you chose `local`). Shortcuts where the names are free: `pwshl`, `pwshdl`, `pwshrd`. |
 
 Each command downloads that release's `get.ps1` from GitHub over HTTPS (the
 file the install command runs) and runs it only if it matches the release's
