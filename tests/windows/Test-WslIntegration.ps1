@@ -215,6 +215,17 @@ Check 'the font files are the ones in the SSC archive' {
 $entry = @((Get-Content -Raw $record | ConvertFrom-Json).profiles)[0]
 $native = "$($entry.kind)" -eq 'wsl-native'
 Write-Host "Terminal profile used: $(if ($native) { "Windows Terminal's own ($($entry.label))" } else { "SSC's own" })"
+# Diagnostics (#109): what WSL recorded for this registration on the runner
+# (hosted runner data, nothing personal), to see why SSC could not use it.
+foreach ($key in @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction Ignore)) {
+    $values = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction Ignore
+    if (-not $values -or "$($values.DistributionName)" -ne $Distribution) { continue }
+    $path = if ($values.PSObject.Properties['TerminalProfilePath']) { "$($values.TerminalProfilePath)" } else { '' }
+    Write-Host "WSL registration $($key.PSChildName): TerminalProfilePath '$path'"
+    if ($path -and (Test-Path -LiteralPath ([Environment]::ExpandEnvironmentVariables($path)))) {
+        Write-Host ([IO.File]::ReadAllText([Environment]::ExpandEnvironmentVariables($path)))
+    }
+}
 if ($native) { $fragment = "$($entry.file)" }
 $profileLabel = if ($native) { "$($entry.label)" } else { "SSC - $Distribution" }
 Check 'the Terminal fragment is valid and complete' {
