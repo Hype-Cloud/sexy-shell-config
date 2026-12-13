@@ -65,9 +65,19 @@ physically verified):
 Open from the 2026-12-13 issue bodies: #94 optional `ssc pwsh win|local`
 (non-blocking, not started); #108 version in the keep label (omitted).
 
+| 1280b87 | #109 root cause of beta.6's `SSC - Ubuntu`/`SSC - Debian` duplicates: WSL 2.x writes two entries in the registration's fragment (a hidden `updates` entry for the generator profile, then its own profile); SSC counted both and gave up. Entries with `updates` are now ignored. The hosted runner now uses the native profile through the whole lifecycle (integration run 49046951240, all 7 jobs). |
+
+**Candidate: v1.2.0-beta.7**, source 1280b87a9b2f65b4a33cfc5cfe0906ed879a3077
+(reservation 7945394), Release run 49047910070, artifact
+`ssc-internal-v1.2.0-beta.7` (id 16647694021); BUILD.txt and all six
+SHA256SUMS entries verified after download. Next internal version: beta.8.
+Not physically verified.
+
 Next, in order:
-0. Green CI + Windows integration on the newest commit, then reserve and
-   build **v1.2.0-beta.7**.
+0. Maintainer's physical test of beta.7: one Terminal entry per
+   distribution (native name and icon, Meslo font through `updates`),
+   picker with PowerShell, the final screen, `ssc restore --offline`,
+   `ssc help COMMAND`.
 1. **v1.2.0-beta.6** reserved for 8f223de (CI 49034620817 and Windows
    integration 49034633841 all green, macOS startup-time included);
    Release run 49036279594, artifact `ssc-internal-v1.2.0-beta.6` (id
