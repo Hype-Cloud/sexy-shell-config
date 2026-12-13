@@ -411,8 +411,13 @@ New-Module -Name PSReadLine -ScriptBlock {
 } | Import-Module
 '@
         $run = Invoke-Profile $setup -Before $fake -Environment @{ SSC_TEST_ENTER = $Enter } -After @'
+# Nothing at startup (#72): the binding waits for the first idle moment.
+$SscTestResult.Startup = $global:SscFakeEnter
+$SscTestResult.Idle = @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdle -ErrorAction Ignore).Count
+$null = Set-SscPasteEnter
 $SscTestResult.Loaded = $global:SscFakeEnter
 $null = ssc reload
+$null = Set-SscPasteEnter
 $SscTestResult.Reloaded = $global:SscFakeEnter
 $SscTestResult.Off = @(ssc shell paste off) -join ' '
 $SscTestResult.AfterOff = $global:SscFakeEnter
@@ -422,6 +427,8 @@ $SscTestResult.AfterOn = $global:SscFakeEnter
 try { ssc shell paste maybe } catch { $SscTestResult.Bad = "$_" }
 '@
         $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Startup | Should -Be $Enter
+        $run.Result.Idle | Should -Be 1
         $run.Result.Loaded | Should -Be $Expected
         $run.Result.Reloaded | Should -Be $Expected
         $run.Result.Off | Should -Match 'runs line by line again'

@@ -295,26 +295,6 @@ if (Get-Module -Name PSReadLine) {
     }
 }
 
-# Multiline paste (#110): Windows Terminal pastes as typed keys, and
-# PSReadLine runs each complete line at its Enter (PowerShell/PSReadLine
-# #1471: no bracketed paste). While more pasted keys are already waiting,
-# SSC's Enter adds a line instead, so the block stays one input that the
-# last Enter (or yours) runs. Only on Windows, where a real console showed
-# it working, only while Enter is still PSReadLine's AcceptLine (or SSC's
-# own, on reload); ssc shell paste off keeps PSReadLine's Enter.
-if ($IsWindows -and (Get-Module -Name PSReadLine)) {
-    try {
-        $SscEnter = @(Get-PSReadLineKeyHandler -Chord Enter -ErrorAction Stop)
-        $SscOurs = $SscEnter.Count -eq 1 -and "$($SscEnter[0].Function)" -eq 'SscPasteEnter'
-        if (Test-Path -LiteralPath (Join-Path $SscData 'shell-paste-off')) {
-            if ($SscOurs) { Set-PSReadLineKeyHandler -Chord Enter -Function AcceptLine }
-        } elseif ($SscOurs -or ($SscEnter.Count -eq 1 -and "$($SscEnter[0].Function)" -eq 'AcceptLine')) {
-            Set-PSReadLineKeyHandler -Chord Enter -BriefDescription SscPasteEnter -Description 'Run the input; a pasted block stays one input (SSC, ssc shell paste off)' -ScriptBlock { Invoke-SscEnter }
-        }
-    } catch { }
-    Remove-Variable -Name SscEnter, SscOurs -ErrorAction Ignore
-}
-
 if (Test-Path -LiteralPath (Join-Path $SscData 'logo-background-on')) { $env:SSC_LOGO_BACKGROUND = '1' } else { Remove-Item Env:SSC_LOGO_BACKGROUND -ErrorAction Ignore }
 
 # The prompt: Oh My Posh with SSC's theme, matching the Zsh prompt.
@@ -1189,6 +1169,27 @@ function global:Invoke-SscEnter {
     else { [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine() }
 }
 
+function global:Set-SscPasteEnter {
+    # Multiline paste (#110): Windows Terminal pastes as typed keys, and
+    # PSReadLine runs each complete line at its Enter (PowerShell/PSReadLine
+    # #1471: no bracketed paste). SSC's Enter adds a line instead while more
+    # pasted keys are already waiting, so the block stays one input that the
+    # last Enter (or yours) runs. Only on Windows, where a real console
+    # showed it working, and only while Enter is still PSReadLine's
+    # AcceptLine (or SSC's own); ssc shell paste off keeps PSReadLine's
+    # Enter. Run at the first idle moment, not during startup (#72).
+    if (-not $IsWindows -or -not (Get-Module -Name PSReadLine)) { return }
+    try {
+        $current = @(Get-PSReadLineKeyHandler -Chord Enter -ErrorAction Stop)
+        $ours = $current.Count -eq 1 -and "$($current[0].Function)" -eq 'SscPasteEnter'
+        if (Test-Path -LiteralPath (Join-Path $SscData 'shell-paste-off')) {
+            if ($ours) { Set-PSReadLineKeyHandler -Chord Enter -Function AcceptLine }
+        } elseif ($ours -or ($current.Count -eq 1 -and "$($current[0].Function)" -eq 'AcceptLine')) {
+            Set-PSReadLineKeyHandler -Chord Enter -BriefDescription SscPasteEnter -Description 'Run the input; a pasted block stays one input (SSC, ssc shell paste off)' -ScriptBlock { Invoke-SscEnter }
+        } else { return 'Enter has a binding of your own, so SSC leaves it.' }
+    } catch { }
+}
+
 function global:Invoke-SscPaste {
     # ssc shell paste [on|off] (#110): whether a multiline paste stays one
     # input (on, the default on Windows) or runs line by line, as in stock
@@ -1204,16 +1205,7 @@ function global:Invoke-SscPaste {
     }
     if (Set-SscMarker 'shell-paste-off' ($choice -eq 'off')) {
         if (-not $IsWindows) { 'Saved. SSC changes pasting only on Windows.'; return }
-        if (Get-Module -Name PSReadLine) {
-            try {
-                $current = @(Get-PSReadLineKeyHandler -Chord Enter -ErrorAction Stop)
-                $ours = $current.Count -eq 1 -and "$($current[0].Function)" -eq 'SscPasteEnter'
-                if ($choice -eq 'off' -and $ours) { Set-PSReadLineKeyHandler -Chord Enter -Function AcceptLine }
-                elseif ($choice -eq 'on' -and $current.Count -eq 1 -and "$($current[0].Function)" -eq 'AcceptLine') {
-                    Set-PSReadLineKeyHandler -Chord Enter -BriefDescription SscPasteEnter -Description 'Run the input; a pasted block stays one input (SSC, ssc shell paste off)' -ScriptBlock { Invoke-SscEnter }
-                } elseif ($choice -eq 'on' -and -not $ours) { 'Enter has a binding of your own, so SSC leaves it.' }
-            } catch { }
-        }
+        Set-SscPasteEnter
         if ($choice -eq 'on') { 'A pasted block of several lines stays one input; Enter runs it.' }
         else { 'A pasted block runs line by line again, as in stock PowerShell.' }
     }
@@ -2475,11 +2467,12 @@ if ($SscOldIdle) {
         Where-Object { $_.Action -eq $SscOldIdle } | Unregister-Event -ErrorAction Ignore
     Remove-Variable -Name SscIdleJob -Scope Global -ErrorAction Ignore
 }
-if ($SscDefined.Count -and (Get-Module -Name PSReadLine)) {
+# SSC's Enter for a multiline paste (#110) is bound at the same moment.
+if (($SscDefined.Count -or $IsWindows) -and (Get-Module -Name PSReadLine)) {
     $global:SscIdleShortcuts = $SscDefined
     try {
         $global:SscIdleJob = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -MaxTriggerCount 1 -Action {
-            try { Remove-SscHidingShortcut $global:SscIdleShortcuts }
+            try { $null = Set-SscPasteEnter; Remove-SscHidingShortcut $global:SscIdleShortcuts }
             finally { Remove-Variable -Name SscIdleShortcuts, SscIdleJob -Scope Global -ErrorAction Ignore }
         }
     } catch { Remove-Variable -Name SscIdleShortcuts -Scope Global -ErrorAction Ignore }

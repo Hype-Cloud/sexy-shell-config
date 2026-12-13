@@ -43,13 +43,13 @@ Write-Host "stock: each line ran on its own: $($stock.Prompts -gt 2)"
 # SSC's own functions, unchanged, in a file the console session loads.
 $profilePath = Join-Path $PSScriptRoot '../../config/powershell/profile.ps1'
 $ast = [Management.Automation.Language.Parser]::ParseFile($profilePath, [ref]$null, [ref]$null)
-$wanted = 'global:Test-SscKeysWaiting', 'global:Invoke-SscEnter'
+$wanted = 'global:Test-SscKeysWaiting', 'global:Invoke-SscEnter', 'global:Set-SscPasteEnter'
 $functions = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true))
-if ($functions.Count -ne 2) { throw "Expected SSC's two paste functions in profile.ps1, found $($functions.Count)." }
+if ($functions.Count -ne 3) { throw "Expected SSC's three paste functions in profile.ps1, found $($functions.Count)." }
 $file = Join-Path $env:RUNNER_TEMP 'ssc-paste.ps1'
 Set-Content -LiteralPath $file -Encoding utf8 -Value (@($functions | ForEach-Object { $_.Extent.Text }) + @(
-    # What the profile adds at startup for this (#72), measured once here.
-    '$t = [Diagnostics.Stopwatch]::StartNew(); $e = @(Get-PSReadLineKeyHandler -Chord Enter); Set-PSReadLineKeyHandler -Chord Enter -BriefDescription SscPasteEnter -ScriptBlock { Invoke-SscEnter }; Write-Host (''bind-ms '' + $t.Elapsed.TotalMilliseconds.ToString(''0.0''))'))
+    # As the profile does at the first idle moment; how long it takes (#72).
+    '$SscData = $env:TEMP; $t = [Diagnostics.Stopwatch]::StartNew(); $null = Set-SscPasteEnter; Write-Host (''bind-ms '' + $t.Elapsed.TotalMilliseconds.ToString(''0.0''))'))
 $ssc = Invoke-PasteVariant "SSC's Enter" ". '$($file.Replace("'", "''"))'"
 
 if ($ssc.Prompts -gt 2 -or $ssc.Continued -lt 4) { $failures.Add('SSC: the pasted block did not stay one input') }
