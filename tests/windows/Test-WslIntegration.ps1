@@ -147,8 +147,9 @@ $fresh = Run-GetPs1 'Fresh install' @(
     @{ Expect = 'Install the MesloLGS NF fonts'; Send = 'y' },
     # Windows Terminal's own profile when it opens Zsh, else SSC's (#109).
     @{ Expect = 'Add a Windows Terminal profile|Use the MesloLGS NF font in Windows Terminal''s own profile'; Send = 'y' },
-    # Asked only when Windows Terminal's settings exist; declined (the default).
-    @{ Expect = 'the default profile for new Windows Terminal windows'; Send = ''; Optional = $true }
+    # Asked only when Windows Terminal's settings exist; declined (the default):
+    # one question, or a menu when PowerShell is a choice too (#108).
+    @{ Expect = 'the default profile for new Windows Terminal windows|Default profile \[1-[0-9]+, Enter for [0-9]+\]'; Send = ''; Optional = $true }
 )
 Check 'the release downloads came from the CI build' { $fresh.Text -match 'serving get\.sh from the CI build' -and $fresh.Text -match "serving ssc-v0\.0\.0\.tar\.gz" }
 
@@ -252,7 +253,7 @@ $guid = "$($entry.guid)"
 # Terminal default is still asked.
 $again = Run-GetPs1 'Second install' @(
     @{ Expect = 'Setup \[1/2/X, Enter for 1\]'; Send = '' },
-    @{ Expect = 'the default profile for new Windows Terminal windows'; Send = ''; Optional = $true }
+    @{ Expect = 'the default profile for new Windows Terminal windows|Default profile \[1-[0-9]+, Enter for [0-9]+\]'; Send = ''; Optional = $true }
 )
 Check 'the second run did not ask about fonts again' { $again.Text -notmatch 'Install the MesloLGS NF fonts' }
 Check 'the second run did not reinstall the distribution' { $again.Text -notmatch "Installing $Distribution \(" }
