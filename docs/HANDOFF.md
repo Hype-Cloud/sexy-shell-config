@@ -16,12 +16,16 @@ profile median ~1008 ms vs ~250 ms without profile); keep those gains.
 | e2d09cb | **Release blocker #94/#107:** `ssc default-shell restore` undoes SSC's most recent default-profile change (record field `last`), a second restore says nothing is left to undo, `restore --original` / `-DefaultShell original` and a full `-Restore` go back to the pre-SSC baseline (`previous`); old records without `last` fall back to `previous`. `ssc default shell` = `ssc default-shell` (PS and Zsh). RECOVERY.txt holds verified `-DefaultShell restore` / `original` commands for use without SSC. |
 | 45966ba | **Release blocker #93:** `A) All existing distributions above` inside the existing group; `A` mixes with numbers (`A,3,4`, any case/separator), deduplicated, invalid answers refused whole, A never installs (`ConvertFrom-SscWslSelection`). |
 | d40adb2 | **#94 blocker (beta.7 Fastfetch after reload):** the PATH name index was kept per PATH value, so a tool installed into a folder already on PATH stayed missing after `ssc reload`. Reload now drops the index and appends the saved user/machine PATH entries the session lacks (`Join-SscPath`). Startup unchanged. Needs physical retest of the exact sequence. |
-| e87e38f | #110 diagnostic `tests/windows/Test-Paste.ps1` in the native integration job (continue-on-error): stock pwsh+PSReadLine vs an Enter handler that adds a line while input is waiting. Upstream: PSReadLine has no bracketed paste (PowerShell/PSReadLine#1471 open). Decide a fix from the runner result. |
+| e87e38f..05465a8 | #110: runner (real console, PSReadLine 2.4.5) shows stock pwsh runs each pasted line on its own; `[Console]::KeyAvailable` does not help (PSReadLine reads ahead). SSC's Enter (`Invoke-SscEnter`, bound by `Set-SscPasteEnter` in the existing one-shot OnIdle action, only while Enter is `AcceptLine`) adds a line while PSReadLine's private `_queuedKeys` has keys: the block stays one input and runs once. `ssc shell paste [on\|off]`, Windows only. `Test-Paste.ps1` now a real check (stock printed; SSC direct and at idle must pass). Binding cost ~29-65 ms cold, off the startup path. Not tested in Windows Terminal on hardware. |
+| 8a41ac1 | #115: in Recommended the `Install WSL now?` consent names the one-shot continuation; the separate continuation question is Read-SscRoutine (Custom asks). |
 | e30320e | #107: `ssc restore`/`ssc-restore` ask `[Y/n]` (Enter yes only when typed; pipe/EOF never yes), `--all` keeps `[y/N]`. #108: keep label names `Windows PowerShell 5.1` / Terminal's PS7 only when positively identified (GUID + command line), no `; default`; summary rows at the heading's margin without blank lines; `-WithTools` hint reworded; `ssc reload` command-colored. |
 
-Not physically verified: everything above. Still open: #110 decision after
-the runner result; #115 prompt consolidation audit; #94 optional `ssc pwsh
-win|local`; Explorer PS7 integration (non-blocking).
+Verification: CI on 05465a8 14/14 green (Pester 5.1/7 included); Windows
+integration on e87e38f 7/7 green; on 05465a8 native jobs green (paste
+check passes), WSL jobs see the run. Not physically verified: everything
+above. Still open: rest of the #115 prompt audit (counts per path); #94
+optional `ssc pwsh win|local`; Explorer PS7 integration (non-blocking).
+Next internal build, when the maintainer asks: beta.9 from the head.
 
 ## Thread checkpoint on `claude/project-thread-i7nqql` (2026-12-12)
 
