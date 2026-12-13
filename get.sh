@@ -856,7 +856,7 @@ main() {
       x|X) printf 'Canceled.\n'; result canceled; exit 0 ;;
       *) fail 'Choose Y or N and try again.' ;;
     esac
-    options=(install --yes "${options[@]}")
+    options=(install --yes ${options[@]+"${options[@]}"})
     # A first installation asks in install.py; an existing one is asked here.
     [[ ! -f $data/state.json ]] || offer_powershell
     if [[ $system == Darwin ]]; then
