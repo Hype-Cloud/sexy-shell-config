@@ -57,6 +57,10 @@ never elevated itself, on Windows on x64 and ARM64.
   into the UEFI settings and continue once after you sign in. It checks
   again then, and never offers a second restart in that run. SSC never
   changes firmware settings.
+- The WSL menu lists existing distributions and fresh installations apart
+  (#93). `A`, in the existing group, takes every existing distribution and
+  never installs one; it can be mixed with numbers (`A,3`) to add a fresh
+  installation, and an answer that is not valid is refused whole.
 - A new Ubuntu or Debian distribution goes from download to SSC's Zsh in one
   run (#93): SSC prepares it as root before your account exists (system
   check, curl), its own first-run setup asks for your user name and password,

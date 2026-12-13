@@ -152,9 +152,13 @@ distributions to configure (they keep their files and applications), and a
 fresh Ubuntu or Debian installation. A fresh installation of a distribution
 you have already is a separate WSL instance under a name of its own (SSC
 suggests one, such as `Debian-2`, and checks yours before anything changes);
-it needs `wsl --install --name`, WSL 2.4.4 or later. `A` takes every existing
-distribution, never a fresh one; choosing a fresh installation is the consent
-to install it, so SSC does not ask again.
+it needs `wsl --install --name`, WSL 2.4.4 or later. `A`, listed in the
+existing group, takes every existing distribution, never a fresh one; it can
+be mixed with numbers, such as `A,3` for all existing ones and the fresh
+installation numbered 3 (any case, commas, semicolons or spaces; duplicates
+count once). An answer with a number outside the list or an unknown entry is
+refused as a whole, and nothing is chosen. Choosing a fresh installation by
+its number is the consent to install it, so SSC does not ask again.
 
 Then it asks once how to configure (#115):
 

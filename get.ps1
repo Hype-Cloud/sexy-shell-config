@@ -2697,6 +2697,31 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         return , @($chosen)
     }
 
+    # The WSL menu's answer (#93): ConvertFrom-SscSelection's numbers, and A
+    # (any case, its own token) for every EXISTING index, also mixed with
+    # numbers (A,3,4). A alone never installs anything: fresh entries need
+    # their number. Indexes from 0 in menu order without duplicates, an
+    # empty list for X, $null for an answer that is not valid as a whole.
+    function ConvertFrom-SscWslSelection([string]$Text, [int]$Count, [int[]]$Existing) {
+        $tokens = @("$Text".Trim() -split '[,;\s]+' | Where-Object { $_ })
+        $all = @($tokens | Where-Object { $_ -cmatch '^[Aa]$' })
+        if (-not $all.Count) {
+            $numbers = ConvertFrom-SscSelection $Text $Count
+            if ($null -eq $numbers) { return $null }
+            return , @($numbers | ForEach-Object { $_ - 1 })
+        }
+        if (-not $Existing.Count) { return $null }
+        $chosen = New-Object 'System.Collections.Generic.SortedSet[int]'
+        foreach ($i in $Existing) { [void]$chosen.Add($i) }
+        $rest = @($tokens | Where-Object { $_ -cnotmatch '^[Aa]$' })
+        if ($rest.Count) {
+            $numbers = ConvertFrom-SscSelection ($rest -join ',') $Count
+            if ($null -eq $numbers -or -not $numbers.Count) { return $null }
+            foreach ($number in $numbers) { [void]$chosen.Add($number - 1) }
+        }
+        return , @($chosen)
+    }
+
     # The WSL targets (#93): existing distributions to configure apart from
     # fresh instances to install, the syntax before the first answer, A for
     # every existing one only. CHOICES are Get-WslChoices' targets. Writes
@@ -2716,6 +2741,8 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
                 if ($Choices[$i].Note) { $notes += $Choices[$i].Note }
                 Say "  $($i + 1)) $($Choices[$i].Name)$(if ($notes) { " ($($notes -join ', '))" })"
             }
+            # A belongs to this group (#93): it never installs anything.
+            Say '  A) All existing distributions above'
         }
         if ($fresh.Count) {
             Say ''
@@ -2726,7 +2753,6 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             }
         }
         Say ''
-        if ($existing.Count) { Say '  A) Configure all existing distributions' }
         Say '  X) Cancel'
         Say ''
         if ($existing.Count -and $fresh.Count) {
@@ -2734,7 +2760,8 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             Say 'Fresh installations create separate WSL instances.' DarkGray
         }
         $example = if ($Choices.Count -gt 1) { "one or more numbers (for example 1,$($Choices.Count))" } else { '1' }
-        Say "Enter $example$(if ($existing.Count) { ', A' }) or X." DarkGray
+        if ($existing.Count -and $fresh.Count) { Say "Enter $example, A, or A with numbers (for example A,$($fresh[0] + 1)), or X." DarkGray }
+        else { Say "Enter $example$(if ($existing.Count) { ', A' }) or X." DarkGray }
         if ($Choices.Count -ge 10) { Say 'Separate numbers with commas or spaces: 12 means entry 12.' DarkGray }
         return $existing
     }
@@ -2744,13 +2771,9 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             Reset-TerminalInputMode
             $answer = Read-Host 'Select environments'
             if ($null -eq $answer) { return }
-            $value = "$answer".Trim()
-            if ($value -cmatch '^[Aa]$' -and $existing.Count) { return $existing }
-            if ($value -cnotmatch '^[Aa]$') {
-                $numbers = ConvertFrom-SscSelection $value $Choices.Count
-                if ($null -ne $numbers) { return @($numbers | ForEach-Object { $_ - 1 }) }
-            }
-            Say "  Enter numbers from the list (for example 1,2)$(if ($existing.Count) { ', A for all existing ones' }), or X to cancel." Yellow
+            $indexes = ConvertFrom-SscWslSelection $answer $Choices.Count $existing
+            if ($null -ne $indexes) { return $indexes }
+            Say "  Enter numbers from the list (for example 1,2)$(if ($existing.Count) { ', A for all existing ones (also with numbers, A,3)' }), or X to cancel." Yellow
         }
     }
     # The name of a fresh instance of a distribution that is installed

@@ -1029,7 +1029,55 @@ Describe 'Choosing WSL targets: existing distributions and fresh instances (#93)
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Install a new WSL distribution with SSC' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  1) Debian (WSL default)' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  4) Fresh Debian installation' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  A) Configure all existing distributions' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  A) All existing distributions above' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Enter one or more numbers (for example 1,4), A, or A with numbers (for example A,3), or X.' }
+    }
+    It 'places A inside the existing group, before the fresh installations, and X last (#93)' {
+        $choices = @(Get-WslChoices 'wsl.exe' '')
+        $script:said = @()
+        Mock Write-Host { $script:said += "$Object" }
+        Mock Read-Host { 'x' }
+        [void]@(Read-SscWslSelection $choices)
+        $lines = @($said | Where-Object { $_ -match '^  [0-9AX]+\)' })
+        $lines | Should -Be @('  1) Debian (WSL default)', '  2) debian-2', '  A) All existing distributions above',
+            '  3) Fresh Ubuntu installation', '  4) Fresh Debian installation', '  X) Cancel')
+    }
+    It 'reads A with numbers as one answer, or refuses it whole (#93): <Answer>' -ForEach @(
+        @{ Answer = 'A,3,4'; Expected = @(0, 1, 2, 3) }
+        @{ Answer = 'a, 3, 4'; Expected = @(0, 1, 2, 3) }
+        @{ Answer = ' A 4 '; Expected = @(0, 1, 3) }
+        @{ Answer = 'A,1,3'; Expected = @(0, 1, 2) }
+        @{ Answer = '4;a'; Expected = @(0, 1, 3) }
+        @{ Answer = 'A,A'; Expected = @(0, 1) }
+        @{ Answer = 'A'; Expected = @(0, 1) }
+        @{ Answer = '3'; Expected = @(2) }
+        @{ Answer = '1,2'; Expected = @(0, 1) }
+        @{ Answer = 'A,5'; Expected = $null }
+        @{ Answer = 'A,x'; Expected = $null }
+        @{ Answer = 'A3'; Expected = $null }
+        @{ Answer = 'AA'; Expected = $null }
+        @{ Answer = 'A,0'; Expected = $null }
+        @{ Answer = 'B,3'; Expected = $null }
+    ) {
+        $result = ConvertFrom-SscWslSelection $Answer 4 @(0, 1)
+        if ($null -eq $Expected) { $result | Should -BeNullOrEmpty; ($null -eq $result) | Should -BeTrue }
+        else { @($result) | Should -Be $Expected }
+    }
+    It 'cancels with X and refuses A without existing distributions (#93)' {
+        $x = ConvertFrom-SscWslSelection 'X' 4 @(0, 1)
+        ($null -eq $x) | Should -BeFalse
+        @($x).Count | Should -Be 0
+        ($null -eq (ConvertFrom-SscWslSelection 'A,1' 2 @())) | Should -BeTrue
+        ($null -eq (ConvertFrom-SscWslSelection 'A' 2 @())) | Should -BeTrue
+        @(ConvertFrom-SscWslSelection '1,2' 2 @()) | Should -Be @(0, 1)
+    }
+    It 'asks again after a mixed answer that is not valid, and changes nothing before (#93)' {
+        $choices = @(Get-WslChoices 'wsl.exe' '')
+        $script:replies = [Collections.Queue]::new(@('A,9', 'a 4'))
+        Mock Read-Host { $script:replies.Dequeue() }
+        @(Read-SscWslSelection $choices) | Should -Be @(0, 1, 3)
+        Should -Invoke Read-Host -Times 2 -Exactly
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'A for all existing ones \(also with numbers, A,3\)' }
     }
     It 'reads numbers as indexes, asks again after a wrong answer, and cancels on X or the end of input' {
         $choices = @(Get-WslChoices 'wsl.exe' '')
