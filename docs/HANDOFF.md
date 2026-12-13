@@ -11,6 +11,15 @@ beta.9.
 | --- | --- |
 | 3f8431f | #94 regression from f01c092: in WSL, plain `ssc pwsh` treated the default or saved target as typed, so a Zsh that a PowerShell had started (SSC's `ssc zsh`) opened another PowerShell inside it instead of going back, unlike USAGE.md. Only `ssc pwsh win`/`local` typed now skips the return. New test fails on the old code. |
 
+| b0b5ea9 | #109 tab title, Zsh side: back from Windows' PowerShell (`ssc pwsh`) the tab kept `PowerShell 7 (Windows)`, and a Zsh started from Windows' PowerShell showed wsl.exe's path. Now `Zsh (NAME)` (OSC 0, terminal only): after pwsh.exe returns, and once in a precmd hook for a Zsh started from Windows (not during the instant prompt). Tests in test_shell; CI 49169255445 14/14 green. |
+
+Remaining open items in the v1.2.0 issues were checked again (#72, #90,
+#93, #94, #107-#110, #115, #65-#71): what is left needs physical tests,
+maintainer decisions (WSL2 heading color role, zoxide/OMP init caching,
+#90 policy continuation) or is optional and was left out (#108 version in
+the keep label: only SSC's own PS7 profile could show one without guessing;
+#109 VS Code settings edit; #94 Explorer script-path title).
+
 Independent review of 1280b87..2a6062f (profile.ps1, get.ps1 default-shell
 `last`/`original`, Explorer verb, WSL `A` selection, zshrc, get.sh editor
 preference): no other defect found. Local: Python 420 tests, the 2 known
@@ -20,8 +29,8 @@ Linux pwsh 7.5 79 passed, 0 failed. Hosted: CI 49157064891 on 05453c5
 macOS's ps names a script's interpreter); Windows integration 49155957352 on
 3f8431f 7/7 green (wsl Debian/powershell.exe hit the 60-minute limit once
 with no log, passed in 6 minutes on rerun: runner flake). Not physically
-verified. To carry it over: cherry-pick 3f8431f, 05453c5 and the checklist
-line in 2b97fee.
+verified. To carry it over: cherry-pick 3f8431f, 05453c5, b0b5ea9 and the
+checklist lines in 2b97fee and later.
 
 ## Overnight checkpoint (2026-12-13, after beta.7)
 

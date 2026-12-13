@@ -287,6 +287,9 @@ beta.7 or beta.8.
   Return (3f8431f): from PowerShell, `ssc zsh` into WSL, then `ssc pwsh`
   goes back to that same PowerShell (no second one inside it), also with
   `--default local` set; only a typed `ssc pwsh local` opens another.
+  Tab title: PowerShell 7 (Windows) while in Windows' PowerShell, `Zsh
+  (Ubuntu)` again after `exit`; from PowerShell, `ssc zsh` shows `Zsh
+  (NAME)` at the first prompt and PowerShell's title after coming back.
 - [ ] **#115 fewer questions.** Recommended in WSL with an editor of your
   own (for example Git's `core.editor`) keeps it and says so; running the
   Combined setup again when an SSC Zsh profile is the default does not ask
