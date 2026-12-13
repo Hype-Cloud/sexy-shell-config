@@ -698,70 +698,74 @@ function global:Show-SscHelpTopic([string]$Topic) {
     switch -CaseSensitive ($name) {
         'tips' {
             $purpose = 'Tips for SSC: shortcuts, keys and commands'
-            $rows = @(, @('ssc tips', 'Show the commands, shortcuts and keys that work here.'),
+            $rows = @(, @('ssc tips', 'Show the commands, shortcuts and keys that work here.')
                 , @('ssc tips on|off', 'Show a tip when PowerShell starts, or stop it. Kept for new shells.'))
         }
         'aliases' { $purpose = 'The list of SSC''s shortcuts'; $rows = @(, @('ssc aliases', 'Show each shortcut SSC set up here, with what it does.')) }
         'status' {
             $purpose = 'The system overview (Fastfetch)'
-            $rows = @(, @('ssc status', 'Show the overview now.'), , @('ssc status on|off', 'Show it when PowerShell starts, or stop it. Kept for new shells.'))
+            $rows = @(, @('ssc status', 'Show the overview now.')
+                , @('ssc status on|off', 'Show it when PowerShell starts, or stop it. Kept for new shells.'))
         }
         'logo' {
             $purpose = 'The logo in the prompt'
-            $rows = @(, @('ssc logo', 'Show both settings.'), , @('ssc logo color on|off', 'The logo in color, or monochrome.'),
+            $rows = @(, @('ssc logo', 'Show both settings.')
+                , @('ssc logo color on|off', 'The logo in color, or monochrome.')
                 , @('ssc logo background on|off', 'A colored badge, or the colored glyph on gray.'))
         }
         'edit' {
             $purpose = 'Your own PowerShell settings'
-            $rows = @(, @('ssc edit', 'Open profile.local.ps1 in your editor. It is read after SSC''s settings and is never replaced.'),
+            $rows = @(, @('ssc edit', 'Open profile.local.ps1 in your editor. It is read after SSC''s settings and is never replaced.')
                 , @('Shortcut', 'ec, where the name is free.'))
         }
         'reload' { $purpose = 'Load changed settings'; $rows = @(, @('ssc reload', 'Load SSC''s settings again in this PowerShell.')) }
         'shell' {
             if ($win) {
                 $purpose = 'SSC''s Zsh in WSL, in this tab'
-                $rows = @(, @('ssc shell zsh [distribution]', 'SSC''s Zsh in WSL in this tab; exit (or ssc pwsh there) comes back here.'),
-                    , @('zsh, ssc zsh, ssc NAME', 'The same; NAME is a WSL distribution (debian, ubuntu...). A bare name works where it is free.'),
-                    , @('ssc shell zsh --list', 'Where SSC''s Zsh is set up, and which one opens. Checking can start a stopped distribution.'),
+                $rows = @(, @('ssc shell zsh [distribution]', 'SSC''s Zsh in WSL in this tab; exit (or ssc pwsh there) comes back here.')
+                    , @('zsh, ssc zsh, ssc NAME', 'The same; NAME is a WSL distribution (debian, ubuntu...). A bare name works where it is free.')
+                    , @('ssc shell zsh --list', 'Where SSC''s Zsh is set up, and which one opens. Checking can start a stopped distribution.')
                     , @('ssc shell zsh --default [name]', 'Show or choose the distribution it opens; --reset-default goes back to WSL''s default.'))
             } elseif ($unix) {
                 $purpose = 'Switch this tab between PowerShell 7 and Zsh'
-                $rows = @(, @('ssc shell zsh', 'Zsh in this tab; its ssc shell pwsh (or exit) comes back.'), , @('ssc shell pwsh', 'Back to the PowerShell this tab came from.'))
+                $rows = @(, @('ssc shell zsh', 'Zsh in this tab; its ssc shell pwsh (or exit) comes back.')
+                , @('ssc shell pwsh', 'Back to the PowerShell this tab came from.'))
             } else { $purpose = 'Not available here'; $rows = @(, @('ssc shell', 'Switching shells needs Windows, macOS or Linux.')) }
         }
         'default-shell' {
             if ($win) {
                 $purpose = 'The profile new Windows Terminal tabs open'
-                $rows = @(, @('ssc default-shell [show]', 'Show it, with the name Windows Terminal shows.'),
-                    , @('ssc default-shell pwsh', 'SSC''s PowerShell 7 profile.'),
-                    , @('ssc default-shell zsh [distribution]', 'SSC''s Zsh in WSL (also: ssc default-shell NAME).'),
+                $rows = @(, @('ssc default-shell [show]', 'Show it, with the name Windows Terminal shows.')
+                    , @('ssc default-shell pwsh', 'SSC''s PowerShell 7 profile.')
+                    , @('ssc default-shell zsh [distribution]', 'SSC''s Zsh in WSL (also: ssc default-shell NAME).')
                     , @('ssc default-shell restore', 'Set back the default from before SSC, unless you changed it since.'))
             } else {
                 $purpose = 'The shell new terminal tabs start in'
-                $rows = @(, @('ssc default-shell [show]', 'Show it.'), , @('ssc default-shell pwsh|zsh', 'Choose PowerShell 7 or Zsh. Add --login for your account''s login shell.'),
+                $rows = @(, @('ssc default-shell [show]', 'Show it.')
+                , @('ssc default-shell pwsh|zsh', 'Choose PowerShell 7 or Zsh. Add --login for your account''s login shell.')
                     , @('ssc default-shell restore', 'Set back what was there before SSC, unless you changed it since.'))
             }
         }
         'update' {
             $purpose = 'Update SSC, check for a release'
             if ($win) {
-                $rows = @(, @('ssc update', 'Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose.'),
-                    , @('ssc update --current|--all', 'Only this PowerShell, or all without asking.'),
+                $rows = @(, @('ssc update', 'Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose.')
+                    , @('ssc update --current|--all', 'Only this PowerShell, or all without asking.')
                     , @('ssc update --wsl NAME', 'Only SSC''s Zsh in that distribution.'))
             } else {
                 $rows = @(, @('ssc update', 'Update SSC, or change a setting such as --no-powershell.'))
             }
-            $rows += @(, @('ssc update check', 'Ask GitHub now whether a newer release is out.'),
-                , @('ssc update dismiss', 'Stop showing the notice for the release it names.'),
+            $rows += @(, @('ssc update check', 'Ask GitHub now whether a newer release is out.')
+                , @('ssc update dismiss', 'Stop showing the notice for the release it names.')
                 , @('ssc update notify [on|off]', 'Show, or turn on or off, the daily check and its notice.'))
         }
         'restore' {
             if ($win) {
                 $purpose = 'Undo SSC on Windows'
-                $rows = @(, @('ssc restore', 'After a yes, remove SSC''s PowerShell 7 setup. WSL, Zsh and the fonts stay.'),
-                    , @('ssc restore --all', 'After a yes, remove everything SSC changed on Windows: also its Terminal profiles, the default profile and the fonts. WSL distributions stay unless you choose otherwise.'),
-                    , @('--offline', 'Use only SSC''s verified local copy of its installer, never a download.'),
-                    , @('ssc default-shell restore', 'Only the Windows Terminal default profile.'),
+                $rows = @(, @('ssc restore', 'After a yes, remove SSC''s PowerShell 7 setup. WSL, Zsh and the fonts stay.')
+                    , @('ssc restore --all', 'After a yes, remove everything SSC changed on Windows: also its Terminal profiles, the default profile and the fonts. WSL distributions stay unless you choose otherwise.')
+                    , @('--offline', 'Use only SSC''s verified local copy of its installer, never a download.')
+                    , @('ssc default-shell restore', 'Only the Windows Terminal default profile.')
                     , @('Without SSC', 'The command in %LOCALAPPDATA%\Sexy Shell Config\installer\RECOVERY.txt (no network needed).'))
             } else {
                 $purpose = 'Your shell from before SSC'
@@ -771,9 +775,11 @@ function global:Show-SscHelpTopic([string]$Topic) {
         'touch-id' {
             if (-not $IsMacOS) { Write-Error 'ssc touch-id is for macOS.'; return }
             $purpose = 'Touch ID for sudo'
-            $rows = @(, @('ssc touch-id [status]', 'Whether sudo accepts Touch ID.'), , @('ssc touch-id on|off', 'Use Touch ID for sudo, or stop using it.'))
+            $rows = @(, @('ssc touch-id [status]', 'Whether sudo accepts Touch ID.')
+                , @('ssc touch-id on|off', 'Use Touch ID for sudo, or stop using it.'))
         }
-        'help' { $purpose = 'SSC''s commands'; $rows = @(, @('ssc help', 'The list of commands.'), , @('ssc help COMMAND', 'Help for one command (also: ssc COMMAND help, or --help).')) }
+        'help' { $purpose = 'SSC''s commands'; $rows = @(, @('ssc help', 'The list of commands.')
+                , @('ssc help COMMAND', 'Help for one command (also: ssc COMMAND help, or --help).')) }
         default {
             $topics = 'tips, status, logo, aliases, edit, reload, shell, default-shell, update, restore' + $(if ($IsMacOS) { ', touch-id' } else { '' })
             Write-Error "No help for $Topic. Commands: $topics. All: ssc help"
