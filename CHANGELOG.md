@@ -188,6 +188,9 @@ never elevated itself, on Windows on x64 and ARM64.
   most recent change of Windows Terminal's default profile and `restore
   --original` sets back the one from before SSC; `ssc default shell` is the
   same command, and `RECOVERY.txt` holds both without SSC loaded.
+- PowerShell's `ssc reload` finds programs installed since the window
+  started (Fastfetch after an update in the same window, #94): it lists PATH
+  again and adds the saved PATH entries the window lacks, only on reload.
 - `ssc shell pwsh` and `ssc shell zsh` switch the current tab between Zsh and
   PowerShell 7 and back to the same shell, without stacking shells.
 - `ssc default-shell [pwsh|zsh|restore]` chooses the shell new Apple Terminal

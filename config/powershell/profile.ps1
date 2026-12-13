@@ -1236,6 +1236,21 @@ function global:Start-SscAdmin {
     'PowerShell 7 as administrator opened in a new window. exit closes it; this one stays as it was.'
 }
 
+function global:Join-SscPath([string]$Current, [string]$Machine, [string]$User) {
+    # Windows PATH for this session: CURRENT as it is, then the entries of the
+    # saved MACHINE and USER PATH it lacks (as the installer adds them after
+    # installing). Nothing is removed or reordered.
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in "$Current" -split ';') { [void]$seen.Add([Environment]::ExpandEnvironmentVariables($entry.Trim()).TrimEnd('\')) }
+    $new = [Collections.Generic.List[string]]::new()
+    foreach ($entry in @("$Machine" -split ';') + @("$User" -split ';')) {
+        $value = [Environment]::ExpandEnvironmentVariables($entry.Trim())
+        if ($value -and $seen.Add($value.TrimEnd('\'))) { $new.Add($value) }
+    }
+    if (-not $new.Count) { return "$Current" }
+    ("$Current".TrimEnd(';') + ';' + ($new -join ';')).TrimStart(';')
+}
+
 function global:Invoke-SscReload {
     # SSC's profile again in this same PowerShell: the process, your history,
     # variables and commands stay, and your main profile does not run again.
@@ -1246,6 +1261,15 @@ function global:Invoke-SscReload {
     }
     # (Names without Ssc: the profile removes its own Ssc* helper variables.)
     # The script block itself: a redefined function changes its FunctionInfo in place.
+    # Programs installed since this PowerShell started (#94): only here, on
+    # an explicit reload, never at startup. The PATH listing is built again,
+    # and on Windows the saved user and machine PATH entries this session
+    # lacks are added after its own, as a new tab would have them; nothing
+    # is removed or saved.
+    Remove-Variable -Name SscPathNames -Scope Global -ErrorAction Ignore
+    if ($IsWindows) {
+        $env:PATH = Join-SscPath $env:PATH ([Environment]::GetEnvironmentVariable('Path', 'Machine')) ([Environment]::GetEnvironmentVariable('Path', 'User'))
+    }
     $promptBefore = (Get-Item -LiteralPath Function:prompt -ErrorAction Ignore) | ForEach-Object ScriptBlock
     $ourPromptBefore = $SscPromptText
     $global:SscReloading = $true

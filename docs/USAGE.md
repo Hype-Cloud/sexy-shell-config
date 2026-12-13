@@ -240,7 +240,11 @@ where its name is free; starting PowerShell downloads nothing.
   PowerShell**: your history, variables and the commands you defined stay,
   and your main profile does not run again. `profile.local.ps1` does, and the
   functions and aliases it defines are kept; a variable you set there needs
-  `$global:` to survive a reload.
+  `$global:` to survive a reload. It also finds programs installed since this PowerShell
+  started, such as Fastfetch after `ssc update` in the same window: it looks
+  through PATH again and, on Windows, adds the saved user and machine PATH
+  entries this window lacks after its own (nothing is removed or saved).
+  Starting a PowerShell does none of this, so startup stays as fast.
 - As in Zsh, `ec` opens `profile.local.ps1`, `myip` shows your local IPv4
   addresses and asks api.ipify.org for your public one (only when you run
   it, within 5 seconds; it says so when that lookup fails), and

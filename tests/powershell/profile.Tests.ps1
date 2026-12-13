@@ -371,6 +371,40 @@ $SscTestResult.Mono = [bool]$env:SSC_LOGO_MONO
         Test-Path -LiteralPath $fastfetch | Should -BeFalse
     }
 
+    It 'finds a program installed after startup on ssc reload, with PATH unchanged (#94)' -Skip:(-not $IsWindows) {
+        # Beta.7: Fastfetch installed into a folder already on PATH, in the
+        # same session; the PATH listing from startup did not have it.
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -Environment @{ SSC_TEST_BIN = $setup.Bin } -After @'
+$SscTestResult.Before = [bool](Get-SscTool 'fastfetch')
+Set-Content -LiteralPath (Join-Path $env:SSC_TEST_BIN 'fastfetch.cmd') -Value '@echo off'
+$SscTestResult.Stale = [bool](Find-SscProgram 'fastfetch')
+$null = ssc reload
+$SscTestResult.After = (Get-SscTool 'fastfetch').Source
+$SscTestResult.First = ($env:PATH -split ';')[0]
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Before | Should -BeFalse
+        # Startup lists PATH once: a new file is seen only after a reload.
+        $run.Result.Stale | Should -BeFalse
+        $run.Result.After | Should -Be (Join-Path $setup.Bin 'fastfetch.cmd')
+        # This session's own PATH entries stay first.
+        $run.Result.First | Should -Be $setup.Bin
+    }
+
+    It 'adds only the saved PATH entries a session lacks, keeping its own (#94)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -Environment @{ SSC_TEST_EXTRA = 'C:\extra' } -After @'
+$SscTestResult.Same = Join-SscPath 'C:\a;C:\b\' 'c:\A' 'C:\b'
+$SscTestResult.New = Join-SscPath 'C:\a;' 'C:\a;%SSC_TEST_EXTRA%' 'C:\u;;C:\U\'
+$SscTestResult.Empty = Join-SscPath '' 'C:\m' ''
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Same | Should -BeExactly 'C:\a;C:\b\'
+        $run.Result.New | Should -BeExactly 'C:\a;C:\extra;C:\u'
+        $run.Result.Empty | Should -BeExactly 'C:\m'
+    }
+
     It 'falls back to the usual Oh My Posh init where --print is unknown (#72)' -Skip:$IsWindows {
         $setup = New-TestSetup
         $log = Join-Path $setup.Base 'omp.log'

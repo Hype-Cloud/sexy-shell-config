@@ -3289,6 +3289,9 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             'Only set back the default profile from before SSC:',
             '',
             (Get-SscCommand '-DefaultShell original'),
+            '',
+            'To show or choose the default profile instead: the same command with',
+            '-DefaultShell show, pwsh or zsh in place of -DefaultShell original.',
             ''
         ) -join "`r`n"
         try { Write-SscFile $path ([Text.Encoding]::ASCII.GetBytes($text)) } catch { return '' }
