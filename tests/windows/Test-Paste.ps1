@@ -48,7 +48,8 @@ $functions = @($ast.FindAll({ param($node) $node -is [Management.Automation.Lang
 if ($functions.Count -ne 2) { throw "Expected SSC's two paste functions in profile.ps1, found $($functions.Count)." }
 $file = Join-Path $env:RUNNER_TEMP 'ssc-paste.ps1'
 Set-Content -LiteralPath $file -Encoding utf8 -Value (@($functions | ForEach-Object { $_.Extent.Text }) + @(
-    'Set-PSReadLineKeyHandler -Chord Enter -BriefDescription SscPasteEnter -ScriptBlock { Invoke-SscEnter }'))
+    # What the profile adds at startup for this (#72), measured once here.
+    '$t = [Diagnostics.Stopwatch]::StartNew(); $e = @(Get-PSReadLineKeyHandler -Chord Enter); Set-PSReadLineKeyHandler -Chord Enter -BriefDescription SscPasteEnter -ScriptBlock { Invoke-SscEnter }; Write-Host (''bind-ms '' + $t.Elapsed.TotalMilliseconds.ToString(''0.0''))'))
 $ssc = Invoke-PasteVariant "SSC's Enter" ". '$($file.Replace("'", "''"))'"
 
 if ($ssc.Prompts -gt 2 -or $ssc.Continued -lt 4) { $failures.Add('SSC: the pasted block did not stay one input') }
