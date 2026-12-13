@@ -284,6 +284,9 @@ beta.7 or beta.8.
   opens PowerShell 7 on Windows; `ssc pwsh local` opens the distribution's
   own (or says it is not installed); `ssc pwsh --default local`, then
   `ssc pwsh` opens the local one; `ssc pwsh --reset-default` goes back.
+  Return (3f8431f): from PowerShell, `ssc zsh` into WSL, then `ssc pwsh`
+  goes back to that same PowerShell (no second one inside it), also with
+  `--default local` set; only a typed `ssc pwsh local` opens another.
 - [ ] **#115 fewer questions.** Recommended in WSL with an editor of your
   own (for example Git's `core.editor`) keeps it and says so; running the
   Combined setup again when an SSC Zsh profile is the default does not ask
