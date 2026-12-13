@@ -164,6 +164,35 @@ Check 'the closing lines name ssc restore and RECOVERY.txt, without the raw comm
         -not $fresh.Text.Contains('SSC recovery installer checksum mismatch')
 }
 
+# Explorer's Run with PowerShell 7 for .ps1 files (#94): SSC's verb for
+# this account, run as Explorer would (CreateProcess with its command line,
+# %1 replaced), without -NoExit so that the run ends; a path with spaces
+# and non-ASCII letters.
+$verbKey = 'Software\Classes\SystemFileAssociations\.ps1\shell\SscRunPwsh'
+$verb = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$verbKey\command")
+$verbCommand = if ($verb) { "$($verb.GetValue(''))" } else { '' }
+Write-Host "Explorer verb: $verbCommand"
+Check 'Explorer has Run with PowerShell 7 for .ps1 files, with -NoExit -File and no -Command' {
+    $verbCommand -match '^"[^"]+\\pwsh\.exe" -NoLogo -NoExit -File "%1"$' -and $recorded.explorer.command -ceq $verbCommand
+}
+if ($verbCommand -match '^"([^"]+)" (.*)$') {
+    $launcher = $Matches[1]
+    $folderName = 'Explorer test ' + [string][char]0x010D + [string][char]0x00E9 + ' x'
+    $scriptFolder = Join-Path $env:TEMP $folderName
+    New-Item -ItemType Directory -Force $scriptFolder | Out-Null
+    $scriptPath = Join-Path $scriptFolder 'run me.ps1'
+    $marker = Join-Path $env:TEMP 'ssc-explorer-ran.txt'
+    Remove-Item -LiteralPath $marker -ErrorAction Ignore
+    [IO.File]::WriteAllText($scriptPath, "Set-Content -LiteralPath '$marker' -Value `$PSCommandPath -Encoding utf8")
+    $start = [Diagnostics.ProcessStartInfo]::new($launcher, ($Matches[2] -replace ' -NoExit', '').Replace('%1', $scriptPath))
+    $start.UseShellExecute = $false
+    $process = [Diagnostics.Process]::Start($start)
+    if (-not $process.WaitForExit(120000)) { $process.Kill() }
+    Check 'Run with PowerShell 7 runs a script in a folder with spaces and non-ASCII letters' {
+        (Test-Path -LiteralPath $marker) -and (Get-Content -Raw -LiteralPath $marker).Trim() -ceq $scriptPath
+    }
+}
+
 # 3. Again: nothing new to install or ask.
 # Recommended (#115, Enter): the profile question takes its default.
 $again = Run-GetPs1 'Second run' @(
@@ -194,6 +223,7 @@ Check 'ssc restore removed the PowerShell 7 part' { $offline -match "SSC's Power
 Check "the profile has no SSC block" { -not (Test-Path $profilePath) -or -not (Get-Content -Raw $profilePath).Contains((Get-SscProfileBlock)[0]) }
 Check "SSC's profile files are removed" { -not (Test-Path "$folder\profile.ps1") }
 Check 'the PowerShell 7 Terminal profile is removed' { -not (Test-Path $fragment) }
+Check "Explorer's Run with PowerShell 7 is removed" { -not [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($verbKey) }
 Check 'the local copy stays while the record has more to undo' { -not (Test-Path $record) -or (Test-Path $copy) }
 
 # 5. The rest with get.ps1 -Restore.
