@@ -595,6 +595,8 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(self.zsh("ssc pwsh --default local", env=wsl).returncode, 1)
         self.assertFalse((self.home / "data/ssc/pwsh-target").exists())
 
+    # WSL is Linux; macOS's ps names a script's interpreter, not the script.
+    @unittest.skipUnless(sys.platform.startswith("linux"), "a parent named pwsh needs Linux's process names")
     def test_wsl_goes_back_to_the_powershell_it_came_from_unless_another_is_typed(self):
         # #94: a Zsh that a PowerShell started goes back to it on ssc pwsh,
         # whatever the saved choice; only a target typed now opens another.
