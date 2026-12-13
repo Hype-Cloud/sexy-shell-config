@@ -151,7 +151,8 @@ Describe 'Files' {
         $theme.upgrade.notice | Should -BeFalse
         @($theme.blocks[0].segments.type) | Should -Be @('os', 'text', 'root', 'path', 'git', 'text')
         # PS marks a PowerShell prompt, in letters, so also without colors (#88).
-        $theme.blocks[0].segments[1].template | Should -BeLike '* PS '
+        # Hidden only after logo label off (#109).
+        $theme.blocks[0].segments[1].template | Should -BeLike '{{ if not .Env.SSC_SHELL_LABEL_OFF }}* PS {{ end }}'
         $theme.blocks[0].segments[1].foreground | Should -Be '232'
         $theme.blocks[0].segments[1].background | Should -Be '7'
         $theme.blocks[0].segments[1].PSObject.Properties.Name | Should -Not -Contain 'background_templates'
@@ -546,7 +547,7 @@ $SscTestResult.Template = $theme.blocks[0].segments[1].template
         $run.Result.Off | Should -Match 'hidden'
         $run.Result.EnvOff | Should -Be '1'
         $run.Result.Show | Should -Match '^PS label: off\.'
-        $run.Result.Show | Should -Not -Match 'Logo'
+        $run.Result.Show | Should -Not -Match 'Logo (color|background)'
         # The theme shows the label unless that variable is set.
         $run.Result.Template | Should -Match '^\{\{ if not \.Env\.SSC_SHELL_LABEL_OFF \}\}.* PS \{\{ end \}\}$'
         Test-Path -LiteralPath (Join-Path $setup.Data 'logo-label-off') | Should -BeTrue
