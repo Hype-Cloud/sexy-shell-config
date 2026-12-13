@@ -196,6 +196,9 @@ never elevated itself, on Windows on x64 and ARM64.
   now by what it is (`Windows PowerShell 5.1` only when that profile is
   positively Windows PowerShell), and its summary rows start at the
   heading's margin with no blank lines between them (#108).
+- PowerShell 7 on Windows keeps a pasted block of several lines as one
+  input that runs once, instead of running each line with a new prompt
+  (#110); `ssc shell paste off` keeps PowerShell's own behavior.
 - PowerShell's `ssc reload` finds programs installed since the window
   started (Fastfetch after an update in the same window, #94): it lists PATH
   again and adds the saved PATH entries the window lacks, only on reload.

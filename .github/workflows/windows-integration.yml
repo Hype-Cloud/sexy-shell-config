@@ -107,9 +107,8 @@ jobs:
           Get-Command winget, pwsh, git -ErrorAction SilentlyContinue | Format-Table Name, Source -AutoSize
           if (Get-Command winget -ErrorAction SilentlyContinue) { winget --version }
           $global:LASTEXITCODE = 0
-      - name: Multiline paste in PowerShell 7, stock and SSC's candidate (#110, diagnostic)
+      - name: Multiline paste in PowerShell 7, stock and with SSC's Enter (#110)
         shell: pwsh
-        continue-on-error: true
         run: ./tests/windows/Test-Paste.ps1
       - name: get.ps1 -PowerShell, real WinGet
         shell: pwsh

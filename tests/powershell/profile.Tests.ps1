@@ -393,6 +393,51 @@ $SscTestResult.Kept = $env:PATH.StartsWith($path.TrimEnd(';'))
         $run.Result.Kept | Should -BeTrue
     }
 
+    It 'keeps a pasted block as one input through Enter, only where Enter is PSReadLine''s own (#110): <Case>' -Skip:(-not $IsWindows) -ForEach @(
+        @{ Case = 'AcceptLine'; Enter = 'AcceptLine'; Off = $false; Expected = 'SscPasteEnter' }
+        @{ Case = 'a binding of your own'; Enter = 'ValidateAndAcceptLine'; Off = $false; Expected = 'ValidateAndAcceptLine' }
+        @{ Case = 'ssc shell paste off'; Enter = 'AcceptLine'; Off = $true; Expected = 'AcceptLine' }
+    ) {
+        $setup = New-TestSetup
+        if ($Off) { New-Item -ItemType Directory -Force $setup.Data | Out-Null; New-Item -ItemType File (Join-Path $setup.Data 'shell-paste-off') | Out-Null }
+        $fake = @'
+New-Module -Name PSReadLine -ScriptBlock {
+    $global:SscFakeEnter = $env:SSC_TEST_ENTER
+    function Get-PSReadLineKeyHandler { param([string[]]$Chord, [switch]$Bound) if ($Chord) { [pscustomobject]@{ Key = 'Enter'; Function = $global:SscFakeEnter } } }
+    function Set-PSReadLineKeyHandler { param([string[]]$Chord, $Key, $Function, $ScriptBlock, $BriefDescription, $Description)
+        if ("$Chord" -eq 'Enter') { $global:SscFakeEnter = if ($BriefDescription) { $BriefDescription } else { $Function } } }
+    function Set-PSReadLineOption { }
+    Export-ModuleMember -Function *
+} | Import-Module
+'@
+        $run = Invoke-Profile $setup -Before $fake -Environment @{ SSC_TEST_ENTER = $Enter } -After @'
+$SscTestResult.Loaded = $global:SscFakeEnter
+$null = ssc reload
+$SscTestResult.Reloaded = $global:SscFakeEnter
+$SscTestResult.Off = @(ssc shell paste off) -join ' '
+$SscTestResult.AfterOff = $global:SscFakeEnter
+$SscTestResult.Show = @(ssc shell paste) -join ' '
+$SscTestResult.On = @(ssc shell paste on) -join ' '
+$SscTestResult.AfterOn = $global:SscFakeEnter
+try { ssc shell paste maybe } catch { $SscTestResult.Bad = "$_" }
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Loaded | Should -Be $Expected
+        $run.Result.Reloaded | Should -Be $Expected
+        $run.Result.Off | Should -Match 'runs line by line again'
+        $run.Result.Show | Should -Match 'runs line by line, as in stock PowerShell'
+        $run.Result.On | Should -Match 'stays one input'
+        if ($Enter -eq 'AcceptLine') {
+            $run.Result.AfterOff | Should -Be 'AcceptLine'
+            $run.Result.AfterOn | Should -Be 'SscPasteEnter'
+        } else {
+            $run.Result.AfterOff | Should -Be $Enter
+            $run.Result.AfterOn | Should -Be $Enter
+            $run.Result.On | Should -Match 'binding of your own'
+        }
+        $run.Result.Bad | Should -Match 'Usage: ssc shell paste \[on\|off\]'
+    }
+
     It 'adds only the saved PATH entries a session lacks, keeping its own (#94)' {
         $setup = New-TestSetup
         $run = Invoke-Profile $setup -Environment @{ SSC_TEST_EXTRA = 'C:\extra' } -After @'

@@ -2,8 +2,13 @@
 # with PSReadLine, in a real Windows console. The console driver writes the
 # whole pasted text into the console input at once, as Windows Terminal does
 # through ConPTY, then Enter. Each variant prints its screen and whether the
-# second line ran on its own (a new prompt before it) or stayed in the same
-# input buffer (PSReadLine's continuation prompt '>> ').
+# lines ran one by one (a new prompt before each) or stayed one input
+# (PSReadLine's continuation prompt '>> ').
+#
+#   1. stock pwsh + PSReadLine, without SSC: for the record (upstream
+#      behavior, PowerShell/PSReadLine#1471);
+#   2. SSC's Enter (Invoke-SscEnter from config/powershell/profile.ps1, as
+#      the profile binds it): the block must stay one input and run once.
 #
 #   pwsh -File tests/windows/Test-Paste.ps1
 $ErrorActionPreference = 'Stop'
@@ -27,23 +32,28 @@ function Invoke-PasteVariant([string]$Name, [string]$Setup) {
     $lines = @($result.Text -split "`n" | Where-Object { $_.Trim() })
     $lines | ForEach-Object { Write-Host "  | $_" }
     $prompts = @($lines | Where-Object { $_ -match '^READY> ' }).Count
-    $continued = @($lines | Where-Object { $_ -match '^>> ' }).Count
+    $continued = @($lines | Where-Object { $_ -match '^>>' }).Count
     Write-Host "prompts: $prompts, continuation lines: $continued, PSReadLine $((Get-Module PSReadLine -ListAvailable | Select-Object -First 1).Version)"
     return [pscustomobject]@{ Prompts = $prompts; Continued = $continued; Text = $result.Text }
 }
 
 $stock = Invoke-PasteVariant 'stock pwsh + PSReadLine, no SSC' ''
-# Candidate (#110): Enter adds a line instead of running while more input
-# is already waiting, so a pasted block stays one editable input.
-$handler = 'Set-PSReadLineKeyHandler -Key Enter -ScriptBlock { if ([Console]::KeyAvailable) { [Microsoft.PowerShell.PSConsoleReadLine]::AddLine() } else { [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine() } }'
-$candidate = Invoke-PasteVariant 'Enter adds a line while input is waiting' $handler
-# What PSReadLine keeps of keys it has read ahead (private, for the record only).
-$fields = & $pwsh -NoProfile -Command "Import-Module PSReadLine; [Microsoft.PowerShell.PSConsoleReadLine].GetFields([Reflection.BindingFlags]'NonPublic,Instance,Static') | Where-Object Name -match 'queue|key|paste' | ForEach-Object { `$_.Name + ': ' + `$_.FieldType.Name }"
-Write-Host "PSReadLine fields: $($fields -join '; ')"
-$queued = 'Set-PSReadLineKeyHandler -Key Enter -ScriptBlock { $t = [Microsoft.PowerShell.PSConsoleReadLine]; $r = $t.GetField(''_singleton'', [Reflection.BindingFlags]''NonPublic,Static'').GetValue($null); $q = $t.GetField(''_queuedKeys'', [Reflection.BindingFlags]''NonPublic,Instance''); if (([Console]::KeyAvailable) -or ($q -and $q.GetValue($r).Count)) { [Microsoft.PowerShell.PSConsoleReadLine]::AddLine() } else { [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine() } }'
-$read = Invoke-PasteVariant 'Enter adds a line while PSReadLine has keys queued' $queued
-Write-Host "queued keys: one input buffer: $($read.Prompts -le 2 -and $read.Continued -ge 4)"
+Write-Host "stock: each line ran on its own: $($stock.Prompts -gt 2)"
 
-Write-Host "`nstock: each line ran on its own: $($stock.Prompts -gt 2); candidate: one input buffer: $($candidate.Prompts -le 2 -and $candidate.Continued -ge 4)"
-if ($candidate.Text -notmatch '(?m)^P1\s*$' -or $candidate.Text -notmatch '(?m)^P2\s*$') { $failures.Add('candidate: the pasted block did not run after Enter') }
+# SSC's own functions, unchanged, in a file the console session loads.
+$profilePath = Join-Path $PSScriptRoot '../../config/powershell/profile.ps1'
+$ast = [Management.Automation.Language.Parser]::ParseFile($profilePath, [ref]$null, [ref]$null)
+$wanted = 'global:Test-SscKeysWaiting', 'global:Invoke-SscEnter'
+$functions = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true))
+if ($functions.Count -ne 2) { throw "Expected SSC's two paste functions in profile.ps1, found $($functions.Count)." }
+$file = Join-Path $env:RUNNER_TEMP 'ssc-paste.ps1'
+Set-Content -LiteralPath $file -Encoding utf8 -Value (@($functions | ForEach-Object { $_.Extent.Text }) + @(
+    'Set-PSReadLineKeyHandler -Chord Enter -BriefDescription SscPasteEnter -ScriptBlock { Invoke-SscEnter }'))
+$ssc = Invoke-PasteVariant "SSC's Enter" ". '$($file.Replace("'", "''"))'"
+
+if ($ssc.Prompts -gt 2 -or $ssc.Continued -lt 4) { $failures.Add('SSC: the pasted block did not stay one input') }
+foreach ($line in 'P1', 'P2', 'inside3') {
+    if ($ssc.Text -notmatch "(?m)^$line\s*$") { $failures.Add("SSC: the pasted block did not print $line after Enter") }
+}
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" -ForegroundColor Red }; throw "$($failures.Count) paste check(s) failed" }
+Write-Host 'PASS SSC keeps a pasted block as one input and runs it once' -ForegroundColor Green
