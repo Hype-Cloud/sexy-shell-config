@@ -15,6 +15,11 @@
 # Windows PowerShell 5.1 starts the Windows installer but is not managed.
 if ($PSVersionTable.PSVersion.Major -lt 7) { return }
 
+# When this load began, for ssc shell speed (#72, #109): one timestamp, no
+# process and no file. A reload keeps the first load's numbers apart.
+$global:SscLoadReload = [bool](Get-Variable -Name SscLoadMs -Scope Global -ErrorAction Ignore)
+$global:SscLoadStarted = [Diagnostics.Stopwatch]::GetTimestamp()
+
 # ssc reload runs this file again inside a function, so SSC's own functions
 # and the variables its commands read later are global (function global:,
 # $global:). A first load from $PROFILE is global anyway.
@@ -33,6 +38,19 @@ $global:SscData = if ($IsWindows) { Join-Path $env:LOCALAPPDATA 'Sexy Shell Conf
 if ($IsWindows -and "$env:SSC_SHELL_PARENT" -match '^wsl:([A-Za-z0-9][A-Za-z0-9._-]*)$') {
     $global:SscShellWsl = $Matches[1]
     Remove-Item -LiteralPath Env:SSC_SHELL_PARENT -ErrorAction Ignore
+    # A short tab title instead of pwsh.exe's full path (#109): only for this
+    # switch SSC made, only on a console, and a Terminal profile that keeps
+    # its own title (suppressApplicationTitle) still wins.
+    if (-not [Console]::IsOutputRedirected) { try { $Host.UI.RawUI.WindowTitle = 'PowerShell 7 (Windows)' } catch { } }
+}
+
+function global:Invoke-SscKeepTitle([scriptblock]$Script) {
+    # Runs SCRIPT (another shell in this tab) and gives the tab this
+    # PowerShell's title back afterwards (#109): the other shell sets its own.
+    $title = $null
+    if (-not [Console]::IsOutputRedirected) { try { $title = $Host.UI.RawUI.WindowTitle } catch { } }
+    try { & $Script }
+    finally { if ($null -ne $title) { try { $Host.UI.RawUI.WindowTitle = $title } catch { } } }
 }
 
 function global:Get-SscTool([string]$Name) {
@@ -278,6 +296,7 @@ if (Get-Module -Name PSReadLine) {
 }
 
 if (Test-Path -LiteralPath (Join-Path $SscData 'logo-background-on')) { $env:SSC_LOGO_BACKGROUND = '1' } else { Remove-Item Env:SSC_LOGO_BACKGROUND -ErrorAction Ignore }
+if (Test-Path -LiteralPath (Join-Path $SscData 'logo-label-off')) { $env:SSC_SHELL_LABEL_OFF = '1' } else { Remove-Item Env:SSC_SHELL_LABEL_OFF -ErrorAction Ignore }
 
 # The prompt: Oh My Posh with SSC's theme, matching the Zsh prompt.
 $SscTheme = Join-Path $PSScriptRoot 'ssc.omp.json'
@@ -417,13 +436,13 @@ function global:Invoke-SscStatus {
 }
 
 function global:Invoke-SscLogo {
-    # logo [color|background] [on|off] (#109): without a choice, how the
+    # logo [color|background|label] [on|off] (#109): without a choice, how the
     # logo looks now and how to change it; a wrong word gets the usage line,
     # not a PowerShell error record.
     param([string]$What, [string]$Choice, [Parameter(ValueFromRemainingArguments)][object[]]$Rest)
     $logo = Get-SscName 'logo' 'logo'
-    $usage = "Usage: $logo color|background [on|off]"
-    if ($Rest -or ($What -and $What -notin 'color', 'background') -or ($Choice -and $Choice -notin 'on', 'off')) {
+    $usage = "Usage: $logo color|background|label [on|off]"
+    if ($Rest -or ($What -and $What -notin 'color', 'background', 'label') -or ($Choice -and $Choice -notin 'on', 'off')) {
         $Host.UI.WriteErrorLine($usage)
         $global:LASTEXITCODE = 2
         return
@@ -431,15 +450,26 @@ function global:Invoke-SscLogo {
     $background = Test-Path -LiteralPath (Join-Path $SscData 'logo-background-on')
     $colorOff = Test-Path -LiteralPath (Join-Path $SscData 'logo-color-off')
     if (-not $Choice) {
-        if ($What -ne 'background') {
+        if (-not $What -or $What -eq 'color') {
             if ($colorOff) { "Logo color: off (monochrome). To color it: $logo color on" }
             elseif (Test-SscNoColor) { 'Logo color: on, but monochrome while NO_COLOR is set.' }
             else { "Logo color: on (the system's color). To turn it off: $logo color off" }
         }
-        if ($What -ne 'color') {
+        if (-not $What -or $What -eq 'background') {
             if ($background) { "Logo background: on (a colored badge). For the colored glyph on gray: $logo background off" }
             else { "Logo background: off (the colored glyph on gray). For a colored badge: $logo background on" }
         }
+        # label: PowerShell's PS label next to the logo (#109), shown unless off.
+        if (-not $What -or $What -eq 'label') {
+            if (Test-Path -LiteralPath (Join-Path $SscData 'logo-label-off')) { "PS label: off. To show it: $logo label on" }
+            else { "PS label: on (tells PowerShell from Zsh). To hide it: $logo label off" }
+        }
+        return
+    }
+    if ($What -eq 'label') {
+        if (-not (Set-SscMarker 'logo-label-off' ($Choice -eq 'off'))) { return }
+        if ($Choice -eq 'off') { $env:SSC_SHELL_LABEL_OFF = '1' } else { Remove-Item Env:SSC_SHELL_LABEL_OFF -ErrorAction Ignore }
+        'Saved. The PS label is ' + $(if ($Choice -eq 'on') { 'shown.' } else { 'hidden.' })
         return
     }
     if ($What -eq 'background') {
@@ -463,6 +493,15 @@ function global:Invoke-SscLogo {
 function global:Invoke-SscCommand {
     $command = if ($args.Count) { [string]$args[0] } else { 'help' }
     $rest = @($args | Select-Object -Skip 1)
+    # Help for one command (#94), before the command sees anything: ssc help
+    # TOPIC, ssc TOPIC help and ssc TOPIC --help only show text. A WSL
+    # distribution's shortcut (debian help) is ssc shell zsh NAME help.
+    $last = if ($rest.Count) { [string]$rest[-1] } else { '' }
+    if ($command -cin 'help', '-h', '--help' -and $rest.Count -eq 1) { Show-SscHelpTopic $last; return }
+    if ($last -cin 'help', '--help' -and ($rest.Count -eq 1 -or ($command -ceq 'shell' -and $rest.Count -le 3))) {
+        Show-SscHelpTopic $command
+        return
+    }
     switch -CaseSensitive ($command) {
         { $_ -in 'help', '-h', '--help' } { Show-SscHelp; break }
         'tips' { Show-SscTips @rest; break }
@@ -471,8 +510,20 @@ function global:Invoke-SscCommand {
         'logo' { Invoke-SscLogo @rest; break }
         'edit' { Edit-SscLocal; break }
         'reload' { Invoke-SscReload; break }
-        'shell' { Switch-SscShell @rest; break }
+        'shell' {
+            if ($rest.Count -and "$($rest[0])" -ceq 'speed') { $more = @($rest | Select-Object -Skip 1); Invoke-SscSpeed @more }
+            elseif ($rest.Count -and "$($rest[0])" -ceq 'paste') { $more = @($rest | Select-Object -Skip 1); Invoke-SscPaste @more }
+            else { Switch-SscShell @rest }
+            break
+        }
         'default-shell' { Invoke-SscDefaultShell @rest; break }
+        'default' {
+            # ssc default shell is ssc default-shell (#94).
+            if ($rest.Count -and "$($rest[0])" -ceq 'shell') { $more = @($rest | Select-Object -Skip 1); Invoke-SscCommand default-shell @more }
+            else { Write-Error 'Usage: ssc default shell [pwsh|zsh|restore [--original]] (the same as ssc default-shell)' }
+            break
+        }
+        'explorer' { Invoke-SscExplorer @rest; break }
         'update' { Invoke-SscUpdate @rest; break }
         'restore' { Invoke-SscRestore @rest; break }
         'touch-id' { Invoke-SscTouchId @rest; break }
@@ -495,8 +546,8 @@ function global:Invoke-SscCommand {
 
 # The names SSC's own commands and shortcuts use: a WSL distribution of that
 # name is opened with ssc shell zsh NAME only (#94).
-$global:SscReservedNames = @('help', 'tips', 'aliases', 'status', 'logo', 'edit', 'reload', 'shell', 'default-shell',
-    'update', 'restore', 'touch-id', 'install', 'zsh', 'pwsh', 'ps', 'ssc', 'sexy-shell-config', 'admin', 'll', 'la', 'l',
+$global:SscReservedNames = @('help', 'tips', 'aliases', 'status', 'logo', 'edit', 'reload', 'shell', 'default-shell', 'default',
+    'explorer', 'update', 'restore', 'touch-id', 'install', 'zsh', 'pwsh', 'ps', 'ssc', 'sexy-shell-config', 'admin', 'll', 'la', 'l',
     'docs', 'o', 'ec', 'gp', 'myip', 'wsl', 'bash', 'sh', 'cmd', 'powershell')
 
 function global:Get-SscWslShortcuts {
@@ -538,7 +589,7 @@ $global:SscShortcutText = [ordered]@{
     tips = 'Show the tips'
     reload = 'Load SSC''s settings again in this PowerShell'
     status = 'Show the system overview'
-    logo = 'The prompt logo in color or monochrome: logo color on|off; logo background on|off'
+    logo = 'The prompt logo in color or monochrome: logo color on|off; logo background on|off; logo label on|off'
     ll = 'List files with details'
     la = 'List all files, hidden ones too'
     l = 'List all files, hidden ones too'
@@ -618,12 +669,15 @@ function global:Get-SscCommandRows {
             $rows += , @('ssc shell zsh --list', 'Where SSC''s Zsh is set up, and which one opens', '')
             $rows += , @('ssc shell zsh --default [name]', 'Show or choose the distribution it opens; --reset-default', '')
         }
-        $rows += , @('ssc default-shell [pwsh|zsh|restore]', 'Show or choose SSC''s profile for new Windows Terminal tabs', '')
+        $rows += , @('ssc default-shell [pwsh|zsh|NAME|restore [--original]]', 'Show or choose the profile new Windows Terminal tabs open; NAME is a WSL distribution', '')
+        $rows += , @('ssc explorer [on|off|noexit on|off]', 'Run with PowerShell 7 for .ps1 files in Explorer, and whether its window stays open', '')
         $rows += , @('ssc update', 'Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose', '')
         $rows += , @('ssc update --current|--all', 'Update only this PowerShell, or all without asking', '')
         $rows += , @('ssc update --wsl NAME', 'Update only SSC''s Zsh in that distribution', '')
-        $rows += , @('ssc restore', 'Remove SSC''s PowerShell 7 setup; WSL and Zsh stay', '')
+        $rows += , @('ssc restore [--all] [--offline]', 'Remove SSC''s PowerShell 7 setup (--all: everything on Windows); WSL stays', '')
     }
+    $rows += , @('ssc shell speed [on|off]', 'How long this PowerShell took to start, or show it at each start', '')
+    if ($IsWindows) { $rows += , @('ssc shell paste [on|off]', 'Keep a pasted block of several lines as one input (on by default)', '') }
     if ($unix -or $IsWindows) {
         $rows += , @('ssc update check', 'Ask GitHub now whether a newer SSC release is out', '')
         $rows += , @('ssc update notify [on|off]', 'Show or turn off the notice of a new release at startup', '')
@@ -671,6 +725,135 @@ function global:Show-SscHelp {
         "$($c.head)Shortcuts$($c.reset)"
         Format-SscRows $shortcuts $c.name
     }
+    ''
+}
+
+function global:Show-SscHelpTopic([string]$Topic) {
+    # ssc help TOPIC (#94): one command family, with its forms here. Read
+    # only: nothing runs, asks or writes. A shortcut gives its command's help.
+    $win = [bool]$IsWindows
+    $unix = Test-SscUnix
+    $name = switch -CaseSensitive ($Topic) {
+        { $_ -in 'ec', 'zshconfig' } { 'edit'; break }
+        { $_ -in 'zsh', 'pwsh', 'ps' } { 'shell'; break }
+        { $_ -in '-h', '--help' } { 'help'; break }
+        default { if ($Topic -and (Get-SscShellTarget $Topic)) { 'shell' } else { $Topic } }
+    }
+    $rows = @()
+    switch -CaseSensitive ($name) {
+        'tips' {
+            $purpose = 'Tips for SSC: shortcuts, keys and commands'
+            $rows = @(, @('ssc tips', 'Show the commands, shortcuts and keys that work here.')
+                , @('ssc tips on|off', 'Show a tip when PowerShell starts, or stop it. Kept for new shells.'))
+        }
+        'aliases' { $purpose = 'The list of SSC''s shortcuts'; $rows = @(, @('ssc aliases', 'Show each shortcut SSC set up here, with what it does.')) }
+        'status' {
+            $purpose = 'The system overview (Fastfetch)'
+            $rows = @(, @('ssc status', 'Show the overview now.')
+                , @('ssc status on|off', 'Show it when PowerShell starts, or stop it. Kept for new shells.'))
+        }
+        'logo' {
+            $purpose = 'The logo in the prompt'
+            $rows = @(, @('ssc logo', 'Show both settings.')
+                , @('ssc logo color on|off', 'The logo in color, or monochrome.')
+                , @('ssc logo background on|off', 'A colored badge, or the colored glyph on gray.')
+                , @('ssc logo label on|off', 'Show (the default) or hide the PS label that tells PowerShell from Zsh.'))
+        }
+        'edit' {
+            $purpose = 'Your own PowerShell settings'
+            $rows = @(, @('ssc edit', 'Open profile.local.ps1 in your editor. It is read after SSC''s settings and is never replaced.')
+                , @('Shortcut', 'ec, where the name is free.'))
+        }
+        'reload' { $purpose = 'Load changed settings'; $rows = @(, @('ssc reload', 'Load SSC''s settings again in this PowerShell.')) }
+        'shell' {
+            if ($win) {
+                $purpose = 'SSC''s Zsh in WSL, in this tab'
+                $rows = @(, @('ssc shell zsh [distribution]', 'SSC''s Zsh in WSL in this tab; exit (or ssc pwsh there) comes back here.')
+                    , @('zsh, ssc zsh, ssc NAME', 'The same; NAME is a WSL distribution (debian, ubuntu...). A bare name works where it is free.')
+                    , @('ssc shell zsh --list', 'Where SSC''s Zsh is set up, and which one opens. Checking can start a stopped distribution.')
+                    , @('ssc shell zsh --default [name]', 'Show or choose the distribution it opens; --reset-default goes back to WSL''s default.'))
+            } elseif ($unix) {
+                $purpose = 'Switch this tab between PowerShell 7 and Zsh'
+                $rows = @(, @('ssc shell zsh', 'Zsh in this tab; its ssc shell pwsh (or exit) comes back.')
+                , @('ssc shell pwsh', 'Back to the PowerShell this tab came from.'))
+            } else { $purpose = 'Not available here'; $rows = @(, @('ssc shell', 'Switching shells needs Windows, macOS or Linux.')) }
+            $rows += @(, @('ssc shell speed', 'How long this PowerShell took to start: SSC''s profile, and since PowerShell started.')
+                , @('ssc shell speed on|off', 'Show that line when a new PowerShell starts (off by default).'))
+            if ($win) {
+                $rows += @(, @('ssc shell paste', 'Whether a pasted block of several lines stays one input that Enter runs.')
+                    , @('ssc shell paste on|off', 'On (the default) or off: off runs each pasted line on its own, as stock PowerShell does.'))
+            }
+        }
+        'default-shell' {
+            if ($win) {
+                $purpose = 'The profile new Windows Terminal tabs open'
+                $rows = @(, @('ssc default-shell [show]', 'Show it, with the name Windows Terminal shows.')
+                    , @('ssc default-shell pwsh', 'SSC''s PowerShell 7 profile.')
+                    , @('ssc default-shell zsh [distribution]', 'SSC''s Zsh in WSL (also: ssc default-shell NAME).')
+                    , @('ssc default-shell restore', 'Undo SSC''s most recent change of it, unless you changed it since.')
+                    , @('ssc default-shell restore --original', 'Set back the one from before SSC.')
+                    , @('Without SSC', 'The default-profile command in %LOCALAPPDATA%\Sexy Shell Config\installer\RECOVERY.txt.')
+                    , @('ssc default shell', 'The same as ssc default-shell.'))
+            } else {
+                $purpose = 'The shell new terminal tabs start in'
+                $rows = @(, @('ssc default-shell [show]', 'Show it.')
+                , @('ssc default-shell pwsh|zsh', 'Choose PowerShell 7 or Zsh. Add --login for your account''s login shell.')
+                    , @('ssc default-shell restore', 'Set back what was there before SSC, unless you changed it since.'))
+            }
+        }
+        'update' {
+            $purpose = 'Update SSC, check for a release'
+            if ($win) {
+                $rows = @(, @('ssc update', 'Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose.')
+                    , @('ssc update --current|--all', 'Only this PowerShell, or all without asking.')
+                    , @('ssc update --wsl NAME', 'Only SSC''s Zsh in that distribution.'))
+            } else {
+                $rows = @(, @('ssc update', 'Update SSC, or change a setting such as --no-powershell.'))
+            }
+            $rows += @(, @('ssc update check', 'Ask GitHub now whether a newer release is out.')
+                , @('ssc update dismiss', 'Stop showing the notice for the release it names.')
+                , @('ssc update notify [on|off]', 'Show, or turn on or off, the daily check and its notice.'))
+        }
+        'restore' {
+            if ($win) {
+                $purpose = 'Undo SSC on Windows'
+                $rows = @(, @('ssc restore', 'After a yes, remove SSC''s PowerShell 7 setup. WSL, Zsh and the fonts stay.')
+                    , @('ssc restore --all', 'After a yes, remove everything SSC changed on Windows: also its Terminal profiles, the default profile and the fonts. WSL distributions stay unless you choose otherwise.')
+                    , @('--offline', 'Use only SSC''s verified local copy of its installer, never a download.')
+                    , @('ssc default-shell restore', 'Only the Windows Terminal default profile.')
+                    , @('Without SSC', 'The command in %LOCALAPPDATA%\Sexy Shell Config\installer\RECOVERY.txt (no network needed).'))
+            } else {
+                $purpose = 'Your shell from before SSC'
+                $rows = @(, @('ssc restore [--offline]', 'After a yes, put back your shell configuration from before SSC, with the installer copy SSC keeps (never a download).'))
+            }
+        }
+        'explorer' {
+            if (-not $win) { Write-Error 'ssc explorer is for Windows.'; return }
+            $purpose = 'Run with PowerShell 7 for .ps1 files in Explorer'
+            $rows = @(, @('ssc explorer [show]', 'Whether it is on, and whether the window stays open after the script.')
+                , @('ssc explorer on|off', 'Add it (the default with SSC''s PowerShell 7) or remove it, also for later updates.')
+                , @('ssc explorer noexit on|off', 'Keep the window open after the script (the default), or let it close.')
+                , @('Where', 'Right-click a .ps1 file; on Windows 11 under Show more options. Double-click and Windows PowerShell stay as they are.'))
+        }
+        'touch-id' {
+            if (-not $IsMacOS) { Write-Error 'ssc touch-id is for macOS.'; return }
+            $purpose = 'Touch ID for sudo'
+            $rows = @(, @('ssc touch-id [status]', 'Whether sudo accepts Touch ID.')
+                , @('ssc touch-id on|off', 'Use Touch ID for sudo, or stop using it.'))
+        }
+        'help' { $purpose = 'SSC''s commands'; $rows = @(, @('ssc help', 'The list of commands.')
+                , @('ssc help COMMAND', 'Help for one command (also: ssc COMMAND help, or --help).')) }
+        default {
+            $topics = 'tips, status, logo, aliases, edit, reload, shell, default-shell, ' + $(if ($IsWindows) { 'explorer, ' } else { '' }) + 'update, restore' + $(if ($IsMacOS) { ', touch-id' } else { '' })
+            Write-Error "No help for $Topic. Commands: $topics. All: ssc help"
+            return
+        }
+    }
+    $c = Get-SscColors
+    ''
+    "  $($c.title)ssc $name$($c.reset)  $($c.dim)$purpose$($c.reset)"
+    ''
+    Format-SscRows $rows $c.name
     ''
 }
 
@@ -961,6 +1144,96 @@ function global:Show-SscStartupTip {
     }
 }
 
+function global:Get-SscSpeedText([switch]$Line) {
+    # The startup time of this PowerShell, as measured when its profile loaded
+    # (#72, #109): SSC's profile, and since the process started (which
+    # includes PowerShell's own start; not on a reload). Secondary text.
+    $c = Get-SscColors
+    $text = "SSC's profile loaded in $global:SscLoadMs ms"
+    if ($null -ne $global:SscReadyMs) { $text += "; PowerShell was ready $global:SscReadyMs ms after it started" }
+    elseif ($global:SscLoadReload) { $text += ' (ssc reload)' }
+    if ($Line) { "$($c.dim)$text.$($c.reset)" } else { "$text." }
+}
+
+function global:Invoke-SscSpeed {
+    # ssc shell speed [on|off] (#109): show this session's startup time, or
+    # show it at each new interactive PowerShell (off by default).
+    $choice = if ($args.Count) { [string]$args[0] } else { '' }
+    if ($args.Count -gt 1 -or $choice -notin '', 'on', 'off') { Write-Error 'Usage: ssc shell speed [on|off]'; return }
+    if (-not $choice) { Get-SscSpeedText; return }
+    if (Set-SscMarker 'shell-speed-pwsh' ($choice -eq 'on')) {
+        if ($choice -eq 'on') { 'New PowerShell windows show how long they took to start. Turn it off with: ssc shell speed off' }
+        else { 'New PowerShell windows no longer show their startup time. ssc shell speed still shows it.' }
+    }
+}
+
+function global:Test-SscKeysWaiting {
+    # Whether keys are already waiting behind the one PSReadLine handles now:
+    # its own read-ahead queue (a private field, read only; without it, as
+    # in other PSReadLine versions, the console's own buffer only).
+    $type = [Microsoft.PowerShell.PSConsoleReadLine]
+    if (-not (Get-Variable -Name SscReadAhead -Scope Global -ErrorAction Ignore)) {
+        $global:SscReadAhead = @($type.GetField('_singleton', [Reflection.BindingFlags]'NonPublic,Static'),
+            $type.GetField('_queuedKeys', [Reflection.BindingFlags]'NonPublic,Instance'))
+    }
+    try {
+        if ($SscReadAhead[0] -and $SscReadAhead[1]) {
+            $queue = $SscReadAhead[1].GetValue($SscReadAhead[0].GetValue($null))
+            if ($queue -and $queue.Count) { return $true }
+        }
+    } catch { }
+    try { return [Console]::KeyAvailable } catch { return $false }
+}
+
+function global:Invoke-SscEnter {
+    # SSC's Enter (#110): a new line while pasted keys are waiting, else
+    # PSReadLine's own AcceptLine.
+    if (Test-SscKeysWaiting) { [Microsoft.PowerShell.PSConsoleReadLine]::AddLine() }
+    else { [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine() }
+}
+
+function global:Set-SscPasteEnter {
+    # Multiline paste (#110): Windows Terminal pastes as typed keys, and
+    # PSReadLine runs each complete line at its Enter (PowerShell/PSReadLine
+    # #1471: no bracketed paste). SSC's Enter adds a line instead while more
+    # pasted keys are already waiting, so the block stays one input that the
+    # last Enter (or yours) runs. Only on Windows, where a real console
+    # showed it working, and only while Enter is still PSReadLine's
+    # AcceptLine (or SSC's own); ssc shell paste off keeps PSReadLine's
+    # Enter. Run at the first idle moment, not during startup (#72).
+    if (-not $IsWindows -or -not (Get-Module -Name PSReadLine)) { return }
+    try {
+        $current = @(Get-PSReadLineKeyHandler -Chord Enter -ErrorAction Stop)
+        $ours = $current.Count -eq 1 -and "$($current[0].Function)" -eq 'SscPasteEnter'
+        if (Test-Path -LiteralPath (Join-Path $SscData 'shell-paste-off')) {
+            if ($ours) { Set-PSReadLineKeyHandler -Chord Enter -Function AcceptLine }
+        } elseif ($ours -or ($current.Count -eq 1 -and "$($current[0].Function)" -eq 'AcceptLine')) {
+            Set-PSReadLineKeyHandler -Chord Enter -BriefDescription SscPasteEnter -Description 'Run the input; a pasted block stays one input (SSC, ssc shell paste off)' -ScriptBlock { Invoke-SscEnter }
+        } else { return 'Enter has a binding of your own, so SSC leaves it.' }
+    } catch { }
+}
+
+function global:Invoke-SscPaste {
+    # ssc shell paste [on|off] (#110): whether a multiline paste stays one
+    # input (on, the default on Windows) or runs line by line, as in stock
+    # PowerShell. Takes effect now and in new windows.
+    $choice = if ($args.Count) { [string]$args[0] } else { '' }
+    if ($args.Count -gt 1 -or $choice -notin '', 'on', 'off') { Write-Error 'Usage: ssc shell paste [on|off]'; return }
+    $off = Test-Path -LiteralPath (Join-Path $SscData 'shell-paste-off')
+    if (-not $choice) {
+        if (-not $IsWindows) { 'Pasting keeps PowerShell''s own behavior here; SSC changes it only on Windows.'; return }
+        if ($off) { 'A pasted block runs line by line, as in stock PowerShell. Turn it back on with: ssc shell paste on' }
+        else { 'A pasted block of several lines stays one input; Enter runs it. Turn it off with: ssc shell paste off' }
+        return
+    }
+    if (Set-SscMarker 'shell-paste-off' ($choice -eq 'off')) {
+        if (-not $IsWindows) { 'Saved. SSC changes pasting only on Windows.'; return }
+        Set-SscPasteEnter
+        if ($choice -eq 'on') { 'A pasted block of several lines stays one input; Enter runs it.' }
+        else { 'A pasted block runs line by line again, as in stock PowerShell.' }
+    }
+}
+
 function global:Show-SscStartup {
     # What a new interactive PowerShell shows: the overview, an empty line,
     # one tip, and an empty line before the first prompt, as SSC's Zsh does
@@ -1049,12 +1322,29 @@ function global:Start-SscAdmin {
     # in System32 whatever Start-Process asks.
     $folder = $folder.TrimEnd('\') + '\.'
     try {
-        Start-Process -FilePath (Get-Process -Id $PID).Path -Verb RunAs -ArgumentList @('-NoLogo', '-WorkingDirectory', ('"' + $folder + '"')) -ErrorAction Stop
+        # The same pwsh as this one, so -NoProfileLoadTime (7.3+) is known to work (#109).
+        $quiet = if ($PSVersionTable.PSVersion -ge [version]'7.3') { @('-NoProfileLoadTime') } else { @() }
+        Start-Process -FilePath (Get-Process -Id $PID).Path -Verb RunAs -ArgumentList (@('-NoLogo') + $quiet + @('-WorkingDirectory', ('"' + $folder + '"'))) -ErrorAction Stop
     } catch {
         'Canceled: no administrator PowerShell was started (Windows asked and it was declined, or it failed).'
         return
     }
     'PowerShell 7 as administrator opened in a new window. exit closes it; this one stays as it was.'
+}
+
+function global:Join-SscPath([string]$Current, [string]$Machine, [string]$User) {
+    # Windows PATH for this session: CURRENT as it is, then the entries of the
+    # saved MACHINE and USER PATH it lacks (as the installer adds them after
+    # installing). Nothing is removed or reordered.
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in "$Current" -split ';') { [void]$seen.Add([Environment]::ExpandEnvironmentVariables($entry.Trim()).TrimEnd('\')) }
+    $new = [Collections.Generic.List[string]]::new()
+    foreach ($entry in @("$Machine" -split ';') + @("$User" -split ';')) {
+        $value = [Environment]::ExpandEnvironmentVariables($entry.Trim())
+        if ($value -and $seen.Add($value.TrimEnd('\'))) { $new.Add($value) }
+    }
+    if (-not $new.Count) { return "$Current" }
+    ("$Current".TrimEnd(';') + ';' + ($new -join ';')).TrimStart(';')
 }
 
 function global:Invoke-SscReload {
@@ -1067,6 +1357,15 @@ function global:Invoke-SscReload {
     }
     # (Names without Ssc: the profile removes its own Ssc* helper variables.)
     # The script block itself: a redefined function changes its FunctionInfo in place.
+    # Programs installed since this PowerShell started (#94): only here, on
+    # an explicit reload, never at startup. The PATH listing is built again,
+    # and on Windows the saved user and machine PATH entries this session
+    # lacks are added after its own, as a new tab would have them; nothing
+    # is removed or saved.
+    Remove-Variable -Name SscPathNames -Scope Global -ErrorAction Ignore
+    if ($IsWindows) {
+        $env:PATH = Join-SscPath $env:PATH ([Environment]::GetEnvironmentVariable('Path', 'Machine')) ([Environment]::GetEnvironmentVariable('Path', 'User'))
+    }
     $promptBefore = (Get-Item -LiteralPath Function:prompt -ErrorAction Ignore) | ForEach-Object ScriptBlock
     $ourPromptBefore = $SscPromptText
     $global:SscReloading = $true
@@ -1215,10 +1514,11 @@ function global:Get-SscLocalInstaller([string]$Version) {
     @{ Problem = $problem }
 }
 
-function global:Invoke-SscWindowsInstaller([string]$Version, [hashtable]$Options) {
+function global:Invoke-SscWindowsInstaller([string]$Version, [hashtable]$Options, [switch]$Offline) {
     # Runs the installed release's get.ps1 with OPTIONS in this PowerShell,
     # as irm | iex does: SSC's local copy, else the same release from GitHub.
     # Never another release (#107): without a known version, nothing runs.
+    # OFFLINE (ssc restore --offline): only the local copy, never a download.
     if (-not $Version) {
         Write-Error "SSC: SSC cannot tell which release is installed ($(Join-Path $SscData 'version') is missing). Run get.ps1 as INSTALLATION.md (Windows) describes."
         $global:LASTEXITCODE = 1
@@ -1229,6 +1529,11 @@ function global:Invoke-SscWindowsInstaller([string]$Version, [hashtable]$Options
         if ($Options.ContainsKey('DefaultShell')) {
             $global:LASTEXITCODE = 1
             Write-Error "SSC default-shell: $($installer.Problem) Repair the installed local recovery copy with the matching verified build. No installer was downloaded and no Terminal setting was changed."
+            return
+        }
+        if ($Offline) {
+            $global:LASTEXITCODE = 1
+            Write-Error "SSC restore --offline: $($installer.Problem) Nothing was downloaded and nothing was changed. Run ssc restore without --offline to download the same release, or run the get.ps1 of SSC $Version (the same build) with -Restore."
             return
         }
         Write-Warning "SSC: $($installer.Problem) Downloading the installer of SSC $Version from GitHub instead."
@@ -1379,10 +1684,14 @@ function global:Get-SscTerminalDefaultZsh {
     try { $record = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $SscData 'windows.json'))) } catch { return '' }
     foreach ($entry in @($record.profiles)) {
         if (-not $entry.PSObject.Properties['guid'] -or "$($entry.guid)" -ne $guid) { continue }
-        if (-not $entry.PSObject.Properties['target'] -or ($entry.PSObject.Properties['kind'] -and "$($entry.kind)" -cne 'wsl')) { return '' }
+        $kind = if ($entry.PSObject.Properties['kind']) { "$($entry.kind)" } else { '' }
+        if (-not $entry.PSObject.Properties['target'] -or ($kind -and $kind -cne 'wsl' -and $kind -cne 'wsl-native')) { return '' }
         try {
             $item = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$($entry.file)"))).profiles)[0]
-            if ("$($item.guid)" -ne $guid -or "$($item.commandline)" -cne "wsl.exe --distribution $($entry.target) --cd ~ --exec /usr/bin/zsh -l") { return '' }
+            if ($kind -ceq 'wsl-native') {
+                # Windows Terminal's own profile, with SSC's font (#109).
+                if ("$($item.updates)" -ne $guid) { return '' }
+            } elseif ("$($item.guid)" -ne $guid -or "$($item.commandline)" -cne "wsl.exe --distribution $($entry.target) --cd ~ --exec /usr/bin/zsh -l") { return '' }
         } catch { return '' }
         return [string]$entry.target
     }
@@ -1456,7 +1765,7 @@ function global:Enter-SscWslZsh([string]$Name) {
     $savedWslEnv = $env:WSLENV
     $env:SSC_SHELL_PARENT = "win:$PID"
     $env:WSLENV = (@(@("$savedWslEnv" -split ':') | Where-Object { $_ -and $_ -notmatch '^SSC_SHELL_PARENT(/|$)' }) + 'SSC_SHELL_PARENT/u') -join ':'
-    try { & $wsl.Source --distribution $target --cd '~' --exec /usr/bin/zsh -l }
+    try { Invoke-SscKeepTitle { & $wsl.Source --distribution $target --cd '~' --exec /usr/bin/zsh -l } }
     finally {
         if ($null -eq $savedParent) { Remove-Item -LiteralPath Env:SSC_SHELL_PARENT -ErrorAction Ignore } else { $env:SSC_SHELL_PARENT = $savedParent }
         if ($null -eq $savedWslEnv) { Remove-Item -LiteralPath Env:WSLENV -ErrorAction Ignore } else { $env:WSLENV = $savedWslEnv }
@@ -1508,7 +1817,7 @@ function global:Switch-SscShell {
     }
     $saved = $env:SSC_SHELL_PARENT
     $env:SSC_SHELL_PARENT = "$PID"
-    try { & $zsh.Source -l }
+    try { Invoke-SscKeepTitle { & $zsh.Source -l } }
     finally {
         if ($null -eq $saved) { Remove-Item -LiteralPath Env:SSC_SHELL_PARENT -ErrorAction Ignore }
         else { $env:SSC_SHELL_PARENT = $saved }
@@ -1519,13 +1828,24 @@ function global:Invoke-SscDefaultShell {
     # ssc default-shell: the same script as in Zsh, so both share one record.
     if ($IsWindows) {
         # get.ps1 -DefaultShell of the installed release: one record with the setup.
-        $choice = if ($args.Count) { [string]$args[0] } else { 'show' }
-        if ($choice -notin 'show', 'pwsh', 'zsh', 'restore' -or $args.Count -gt 2 -or ($args.Count -eq 2 -and $choice -ne 'zsh')) {
-            Write-Error 'Usage: ssc default-shell [pwsh|zsh [distribution]|restore]'
+        $names = @($args | ForEach-Object { [string]$_ })
+        # restore --original: the default from before SSC; restore alone
+        # undoes SSC's most recent change (#94).
+        $original = $names.Count -eq 2 -and $names[0] -ceq 'restore' -and $names[1] -ceq '--original'
+        if ($original) { $names = @('restore') }
+        $choice = if ($names.Count) { $names[0] } else { 'show' }
+        # ssc default-shell Debian is ssc default-shell zsh Debian (#94): a
+        # WSL distribution's exact name; the subcommands keep their meaning.
+        if ($names.Count -eq 1 -and $choice -notin 'show', 'pwsh', 'zsh', 'restore' -and $choice -match '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
+            $names = @('zsh', $choice)
+            $choice = 'zsh'
+        }
+        if ($choice -notin 'show', 'pwsh', 'zsh', 'restore' -or $names.Count -gt 2 -or ($names.Count -eq 2 -and $choice -ne 'zsh')) {
+            Write-Error 'Usage: ssc default-shell [pwsh|zsh [distribution]|DISTRIBUTION|restore [--original]]'
             return
         }
-        $options = @{ DefaultShell = $choice }
-        if ($args.Count -eq 2) { $options.Distribution = [string]$args[1] }
+        $options = @{ DefaultShell = $(if ($original) { 'original' } else { $choice }) }
+        if ($names.Count -eq 2) { $options.Distribution = $names[1] }
         Invoke-SscWindowsInstaller (Get-SscInstalledVersion) $options
         return
     }
@@ -1535,6 +1855,21 @@ function global:Invoke-SscDefaultShell {
         return
     }
     & /bin/sh $script @args
+}
+
+function global:Invoke-SscExplorer {
+    # ssc explorer (#94): Explorer's Run with PowerShell 7 for .ps1 files,
+    # through get.ps1 -Explorer of the installed release (one record).
+    if (-not $IsWindows) { Write-Error 'ssc explorer is for Windows.'; return }
+    $choice = switch -CaseSensitive (@($args | ForEach-Object { [string]$_ }) -join ' ') {
+        { $_ -cin '', 'show' } { 'show'; break }
+        { $_ -cin 'on', 'off' } { $_; break }
+        'noexit on' { 'noexit-on'; break }
+        'noexit off' { 'noexit-off'; break }
+        default { '' }
+    }
+    if (-not $choice) { Write-Error 'Usage: ssc explorer [show|on|off] or ssc explorer noexit on|off'; return }
+    Invoke-SscWindowsInstaller (Get-SscInstalledVersion) @{ Explorer = $choice }
 }
 
 function global:ConvertTo-SscVersionKey([string]$Version) {
@@ -1985,12 +2320,32 @@ function global:Invoke-SscUpdate {
 
 function global:Invoke-SscRestore {
     # ssc restore: the installer's own restore, as in Zsh.
+    # --offline (#107): only SSC's verified local copy of its installer runs,
+    # never a download. Restore is local already outside Windows. Options
+    # are read strictly, so a typo never runs a restore of another scope.
+    $offline = $false; $all = $false; $rest = @()
+    foreach ($argument in $args) {
+        $text = "$argument"
+        if ($text -ceq '--offline') { $offline = $true }
+        elseif ($text -ceq '--all' -and $IsWindows) { $all = $true }
+        elseif ($text -in 'help', '--help') { Show-SscHelpTopic restore; return }
+        elseif ($IsWindows) {
+            Write-Error "Usage: ssc restore [--all] [--offline] ($text is not an option; nothing was changed)"
+            $global:LASTEXITCODE = 2
+            return
+        } else { $rest += $argument }
+    }
     if ($IsWindows) {
         # get.ps1 -Restore -PowerShell of the installed release: only what SSC
         # changed for PowerShell 7; WSL, Zsh, the fonts and your own settings stay.
-        $answer = Read-Host 'Remove SSC''s PowerShell 7 setup on Windows? WSL, Zsh and profile.local.ps1 stay. [y/N]'
-        if ($answer -notin 'y', 'Y', 'yes', 'YES') { 'Canceled.'; return }
-        Invoke-SscWindowsInstaller (Get-SscInstalledVersion) @{ Restore = $true; PowerShell = $true }
+        # --all: get.ps1 -Restore, everything SSC changed on Windows.
+        # The restore you asked for is yes on Enter (#107); --all, which
+        # removes more than this shell's setup, needs an explicit yes.
+        $yes = if ($all) { Read-SscConfirm 'Remove everything SSC changed on Windows (PowerShell 7 setup, Terminal profiles, default profile, fonts)? WSL distributions stay unless you choose otherwise.' }
+        else { Read-SscConfirm 'Remove SSC''s PowerShell 7 setup on Windows? WSL, Zsh and profile.local.ps1 stay.' -DefaultYes }
+        if (-not $yes) { 'Canceled.'; return }
+        $options = if ($all) { @{ Restore = $true } } else { @{ Restore = $true; PowerShell = $true } }
+        Invoke-SscWindowsInstaller (Get-SscInstalledVersion) $options -Offline:$offline
         return
     }
     $installer = Get-SscInstaller
@@ -1998,11 +2353,32 @@ function global:Invoke-SscRestore {
         Write-Error 'SSC restore: The SSC installer copy is missing. Run ./install.sh restore in your SSC folder.'
         return
     }
-    $answer = Read-Host 'Restore your shell configuration from before SSC? [y/N]'
-    if ($answer -notin 'y', 'Y', 'yes', 'YES') { 'Canceled.'; return }
+    if (-not (Read-SscConfirm 'Restore your shell configuration from before SSC?' -DefaultYes)) { 'Canceled.'; return }
     $options = @('restore', '--yes')
     if ($IsMacOS) { $options += '--macos-terminal' }
-    & /bin/bash (Join-Path $installer 'install.sh') @options @args
+    & /bin/bash (Join-Path $installer 'install.sh') @options @rest
+}
+
+function global:Test-SscTypedInput {
+    # Whether answers come from a person at a console, not a pipe or file.
+    -not [Console]::IsInputRedirected
+}
+
+function global:Read-SscConfirm([string]$Question, [switch]$DefaultYes) {
+    # QUESTION [Y/n] or [y/N]: y/yes or n/no in any case; Enter takes the
+    # default, but a yes by default only from a person typing (#107), never
+    # from a pipe or file. Anything else asks again; the end of input is no.
+    $hint = if ($DefaultYes) { '[Y/n]' } else { '[y/N]' }
+    while ($true) {
+        $answer = Read-Host "$Question $hint"
+        if ($null -eq $answer) { return $false }
+        $answer = "$answer".Trim()
+        if ($answer -in 'y', 'yes') { return $true }
+        if ($answer -in 'n', 'no') { return $false }
+        if (-not $answer -and -not $DefaultYes) { return $false }
+        if (-not $answer -and (Test-SscTypedInput)) { return $true }
+        Write-Host "Enter y or n$(if ($DefaultYes) { ' (Enter for yes)' })."
+    }
 }
 
 function global:Invoke-SscTouchId {
@@ -2029,8 +2405,8 @@ $SscShortcuts = [ordered]@{
     ssc = { Invoke-SscCommand @args }
     tips = { Invoke-SscCommand tips @args }
     reload = { Invoke-SscCommand reload @args }
-    status = { Invoke-SscStatus @args }
-    logo = { Invoke-SscLogo @args }
+    status = { Invoke-SscCommand status @args }
+    logo = { Invoke-SscCommand logo @args }
     # Listings: eza with icons where installed, else Get-ChildItem's objects.
     ll = { if ($SscEza) { & $SscEza.Source -l --icons=auto @args } else { Get-ChildItem @args } }
     la = { if ($SscEza) { & $SscEza.Source -la --icons=auto @args } else { Get-ChildItem -Force @args } }
@@ -2129,17 +2505,29 @@ if ($SscOldIdle) {
         Where-Object { $_.Action -eq $SscOldIdle } | Unregister-Event -ErrorAction Ignore
     Remove-Variable -Name SscIdleJob -Scope Global -ErrorAction Ignore
 }
-if ($SscDefined.Count -and (Get-Module -Name PSReadLine)) {
+# SSC's Enter for a multiline paste (#110) is bound at the same moment.
+if (($SscDefined.Count -or $IsWindows) -and (Get-Module -Name PSReadLine)) {
     $global:SscIdleShortcuts = $SscDefined
     try {
         $global:SscIdleJob = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -MaxTriggerCount 1 -Action {
-            try { Remove-SscHidingShortcut $global:SscIdleShortcuts }
+            try { $null = Set-SscPasteEnter; Remove-SscHidingShortcut $global:SscIdleShortcuts }
             finally { Remove-Variable -Name SscIdleShortcuts, SscIdleJob -Scope Global -ErrorAction Ignore }
         }
     } catch { Remove-Variable -Name SscIdleShortcuts -Scope Global -ErrorAction Ignore }
 }
 Remove-Variable -Name SscName, SscSkip, SscShortcuts, SscLocal, SscDefined, SscBefore, SscItem, SscOldIdle, SscWsl -ErrorAction Ignore
 
+# How long this load took (#72): SSC's profile from its first line to here,
+# and, on a first load, since this PowerShell process started.
+$global:SscLoadMs = [int](([Diagnostics.Stopwatch]::GetTimestamp() - $global:SscLoadStarted) * 1000 / [Diagnostics.Stopwatch]::Frequency)
+$global:SscReadyMs = if ($global:SscLoadReload) { $null } else {
+    try { [int]([datetime]::Now - [Diagnostics.Process]::GetCurrentProcess().StartTime).TotalMilliseconds } catch { $null }
+}
+
 # The overview and a tip only in an interactive PowerShell: not for a command
 # or script, and not when its input or output is a pipe or file.
-if ((Test-SscPlainStart) -and (Test-SscTerminal)) { Show-SscStartup }
+if ((Test-SscPlainStart) -and (Test-SscTerminal)) {
+    Show-SscStartup
+    # ssc shell speed on (#109): one line, off by default, nothing written.
+    if (Test-Path -LiteralPath (Join-Path $SscData 'shell-speed-pwsh')) { Get-SscSpeedText -Line; '' }
+}

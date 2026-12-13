@@ -22,7 +22,7 @@ class StartupMeasurementTests(unittest.TestCase):
     def test_reload_drain_has_a_deadline_for_continuous_output(self):
         with patch.object(measure_startup.select, 'select', return_value=([7], [], [])), \
              patch.object(measure_startup.os, 'read', return_value=b'noise'), \
-             patch.object(measure_startup.time, 'perf_counter', side_effect=[0, 1, 2]):
+             patch.object(measure_startup.time, 'perf_counter', side_effect=[0, 1, 6]):
             with self.assertRaisesRegex(RuntimeError, 'did not settle'):
                 measure_startup.drain(7)
 
@@ -31,6 +31,17 @@ class StartupMeasurementTests(unittest.TestCase):
              patch.object(measure_startup.os, 'read', return_value=b''):
             with self.assertRaisesRegex(RuntimeError, 'shell closed'):
                 measure_startup.drain(7)
+
+    def test_stop_reads_the_terminal_until_the_shell_ends(self):
+        # macOS: an exiting shell waits for its unread output to drain (#72).
+        with patch.object(measure_startup.os, 'killpg'), patch.object(measure_startup.os, 'kill'), \
+             patch.object(measure_startup.os, 'waitpid', side_effect=[(0, 0), (0, 0), (5, 9)]), \
+             patch.object(measure_startup.select, 'select', return_value=([7], [], [])), \
+             patch.object(measure_startup.os, 'read', return_value=b'output') as read, \
+             patch.object(measure_startup.os, 'close') as close:
+            measure_startup.stop(5, 7)
+        self.assertEqual(read.call_count, 2)
+        close.assert_called_once_with(7)
 
     def test_reload_does_not_accept_old_startup_marker(self):
         with patch.object(measure_startup.os, 'write') as write, \

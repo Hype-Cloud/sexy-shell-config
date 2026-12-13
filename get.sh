@@ -654,6 +654,8 @@ update_summary() {
   else
     printf 'Your configuration files did not change, so no backup was needed.\n'
   fi
+  # get.ps1's own summary says how to start, for every environment (#108).
+  [[ -z ${SSC_RESULT:-} ]] || return 0
   section 'Next step'
   printf '%sRun this command to load the update:%s\n' "$S_BOLD" "$S_RESET"
   printf '  %sexec zsh -l%s\n' "$S_CMD" "$S_RESET"
@@ -720,6 +722,14 @@ expand_powershell() {
 # default here too, each said in one line. Consent and safety questions
 # still ask. Custom, or get.sh run on its own, asks everything.
 recommended() { [[ ${SSC_SETUP_MODE:-} == recommended ]]; }
+# The account's own terminal editor (VISUAL, EDITOR or Git's core.editor),
+# unless it is Nano: printed, or false when there is none.
+editor_preference() {
+  local value=${VISUAL:-${EDITOR:-}}
+  [[ -n $value ]] || value=$(git config --global --get core.editor 2>/dev/null) || value=''
+  case ${value%% *} in '' | nano | */nano) return 1 ;; esac
+  printf '%s\n' "$value"
+}
 
 ask() {  # ask PROMPT -> sets $answer; Ctrl+D cancels.
   printf '%s' "$1"
@@ -743,7 +753,7 @@ main() {
   got_by_get=()  # What this run installed before the installer starts: homebrew, python-brew, ...
   # Touch ID for sudo (issue #34): --touch-id or --no-touch-id decide; get.sh
   # passes the other arguments on to install.py.
-  local touch_id_choice='' argument
+  local touch_id_choice='' argument preferred
   local -a passed=()
   touch_id=''  # yes: wanted and not yet on; tried: turned on or tried in this run.
   for argument in "$@"; do
@@ -820,23 +830,33 @@ main() {
       explain 'missing) and the MesloLGS NF fonts for your account.'
     fi
     printf '\n'
-    explain 'Nano is a terminal text editor so simple even your grandma can quit it.'
-    explain 'Yes uses Nano in your shell, Git and sudoedit.'
-    explain 'No keeps your current editor preferences.'
-    if recommended; then
+    if recommended && [[ -f $data/state.json ]]; then
+      # Recommended keeps the editor preference (#115): an earlier answer
+      # stays (install.py reads it), and an editor of the account's own
+      # wins over Nano. Not asked, so not explained (#108).
+      explain 'Recommended setup: your earlier editor choice stays.'
+      answer=keep
+    elif recommended && preferred=$(editor_preference); then
+      explain "Recommended setup: your editor ($preferred) stays; Nano is not forced."
+      answer=n
+    elif recommended; then
       explain 'Recommended setup: Nano is your default terminal editor.'
       answer=y
     else
+      explain 'Nano is a terminal text editor so simple even your grandma can quit it.'
+      explain 'Yes uses Nano in your shell, Git and sudoedit.'
+      explain 'No keeps your current editor preferences.'
       explain "If you're unsure, press Enter."
       ask 'Use Nano as your default terminal editor? [Y/n] (X or Ctrl+C to cancel) '
     fi
     case "$answer" in
       ''|y|Y|yes|YES) options+=(--force-nano) ;;
       n|N|no|NO) options+=(--no-force-nano) ;;
+      keep) ;;
       x|X) printf 'Canceled.\n'; result canceled; exit 0 ;;
       *) fail 'Choose Y or N and try again.' ;;
     esac
-    options=(install --yes "${options[@]}")
+    options=(install --yes ${options[@]+"${options[@]}"})
     # A first installation asks in install.py; an existing one is asked here.
     [[ ! -f $data/state.json ]] || offer_powershell
     if [[ $system == Darwin ]]; then

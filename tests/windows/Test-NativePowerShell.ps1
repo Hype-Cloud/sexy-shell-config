@@ -139,11 +139,11 @@ Check 'the prompt comes from Oh My Posh' { $prompt -match '(?im)^posh-variables=
 $fragment = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\Sexy Shell Config\powershell-7.json'
 Check 'the Terminal fragment starts pwsh in the home folder with the font' {
     $item = @((Get-Content -Raw $fragment | ConvertFrom-Json).profiles)[0]
-    $item.commandline -eq 'pwsh.exe -NoLogo' -and $item.font.face -eq 'MesloLGS NF' -and
+    $item.commandline -match '^pwsh\.exe -NoLogo( -NoProfileLoadTime)?$' -and $item.font.face -eq 'MesloLGS NF' -and
         $item.name -eq 'SSC - PowerShell 7' -and $item.startingDirectory -eq '%USERPROFILE%'
 }
 # The closing lines name the Terminal profile and a restore command one can type.
-Check 'the closing line names the Terminal profile' { $fresh.Text -match "Done\. To use SSC, choose 'SSC - PowerShell 7' in Windows Terminal" }
+Check 'the closing line names the Terminal profile' { $fresh.Text -match "Open Windows Terminal to get started, then choose 'SSC - PowerShell 7'" }
 # SSC's local copy of get.ps1 (#107): the release's own file, byte for byte.
 $copy = Join-Path (Join-Path $env:LOCALAPPDATA 'Sexy Shell Config\installer') $recorded.installer.file
 Check 'SSC keeps a local copy of the release''s get.ps1' { Test-Path $copy }
@@ -151,9 +151,48 @@ Check 'the local copy is the release''s get.ps1, byte for byte' { (Get-Sha256 $c
 Check 'the record names the local copy with its SHA-256' {
     $recorded.installer.file -match '^get-v0\.0\.0-[0-9a-f]{12}\.ps1$' -and $recorded.installer.version -eq 'v0.0.0' -and $recorded.installer.sha256 -eq (Get-Sha256 $copy)
 }
-Check 'the closing lines give a restore command that runs the local copy' {
-    ($fresh.Text -replace '\s', '').Contains($recorded.installer.sha256) -and
-        ($fresh.Text -replace '\s', '').Contains('SSCrecoveryinstallerchecksummismatch;nothingwasrun.')
+# After a success the verified offline command is kept in RECOVERY.txt,
+# not printed (#108); the closing lines name SSC's commands and the file.
+$recovery = Join-Path (Split-Path $copy) 'RECOVERY.txt'
+Check 'RECOVERY.txt holds a restore command that runs the local copy' {
+    $note = if (Test-Path $recovery) { [IO.File]::ReadAllText($recovery) } else { '' }
+    ($note -replace '\s', '').Contains($recorded.installer.sha256) -and
+        ($note -replace '\s', '').Contains('SSCrecoveryinstallerchecksummismatch;nothingwasrun.')
+}
+Check 'the closing lines name ssc restore and RECOVERY.txt, without the raw command' {
+    $fresh.Text -match 'To undo later: ssc restore' -and ($fresh.Text -replace '\s', '').Contains(($recovery -replace '\s', '')) -and
+        -not $fresh.Text.Contains('SSC recovery installer checksum mismatch')
+}
+
+# Explorer's Run with PowerShell 7 for .ps1 files (#94): SSC's verb for
+# this account, run as Explorer would (CreateProcess with its command line,
+# %1 replaced), without -NoExit so that the run ends; a path with spaces
+# and non-ASCII letters.
+$verbKey = 'Software\Classes\SystemFileAssociations\.ps1\shell\SscRunPwsh'
+$verb = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$verbKey\command")
+$verbCommand = if ($verb) { "$($verb.GetValue(''))" } else { '' }
+Write-Host "Explorer verb: $verbCommand"
+Check 'Explorer has Run with PowerShell 7 for .ps1 files, with -NoExit -File and no -Command' {
+    $verbCommand -match '^"[^"]+\\pwsh\.exe" -NoLogo -NoExit -File "%1"$' -and $recorded.explorer.command -ceq $verbCommand
+}
+if ($verbCommand -match '^"([^"]+)" (.*)$') {
+    $launcher = $Matches[1]
+    $folderName = 'Explorer test ' + [string][char]0x010D + [string][char]0x00E9 + ' x'
+    $scriptFolder = Join-Path $env:TEMP $folderName
+    New-Item -ItemType Directory -Force $scriptFolder | Out-Null
+    $scriptPath = Join-Path $scriptFolder 'run me.ps1'
+    $marker = Join-Path $env:TEMP 'ssc-explorer-ran.txt'
+    Remove-Item -LiteralPath $marker -ErrorAction Ignore
+    # The marker's path comes from the environment: TEMP has an apostrophe.
+    [IO.File]::WriteAllText($scriptPath, 'Set-Content -LiteralPath $env:SSC_EXPLORER_MARKER -Value $PSCommandPath -Encoding utf8')
+    $start = [Diagnostics.ProcessStartInfo]::new($launcher, ($Matches[2] -replace ' -NoExit', '').Replace('%1', $scriptPath))
+    $start.UseShellExecute = $false
+    $start.Environment['SSC_EXPLORER_MARKER'] = $marker
+    $process = [Diagnostics.Process]::Start($start)
+    if (-not $process.WaitForExit(120000)) { $process.Kill() }
+    Check 'Run with PowerShell 7 runs a script in a folder with spaces and non-ASCII letters' {
+        (Test-Path -LiteralPath $marker) -and (Get-Content -Raw -LiteralPath $marker).Trim() -ceq $scriptPath
+    }
 }
 
 # 3. Again: nothing new to install or ask.
@@ -186,6 +225,7 @@ Check 'ssc restore removed the PowerShell 7 part' { $offline -match "SSC's Power
 Check "the profile has no SSC block" { -not (Test-Path $profilePath) -or -not (Get-Content -Raw $profilePath).Contains((Get-SscProfileBlock)[0]) }
 Check "SSC's profile files are removed" { -not (Test-Path "$folder\profile.ps1") }
 Check 'the PowerShell 7 Terminal profile is removed' { -not (Test-Path $fragment) }
+Check "Explorer's Run with PowerShell 7 is removed" { -not [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($verbKey) }
 Check 'the local copy stays while the record has more to undo' { -not (Test-Path $record) -or (Test-Path $copy) }
 
 # 5. The rest with get.ps1 -Restore.

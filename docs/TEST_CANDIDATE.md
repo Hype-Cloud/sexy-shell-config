@@ -9,8 +9,8 @@ and the [repository handoff](https://github.com/Hype-Cloud/sexy-shell-config/blo
 ## Verify and start
 
 Extract the `ssc-test` ZIP (version v0.0.0) or an internal build's
-`ssc-internal-v1.2.0-beta.N` ZIP (#108) from the Release workflow run that
-the handoff or #72 names (the branch is in that run). It contains the archive, rendered installers,
+`ssc-internal-v1.2.0-beta.N` ZIP (#108) from the Release workflow on
+`claude/eager-faraday-6pa8sb`. It contains the archive, rendered installers,
 `SHA256SUMS`, `BUILD.txt`, this checklist and the matching `Start-GetPs1.ps1`.
 For a regular v0.0.0 build, compare `BUILD.txt` with the Actions run's
 source commit. A reserved internal build deliberately checks out the source
@@ -205,10 +205,7 @@ see "Disposable named WSL instances" below.
   Windows run with PowerShell 7 and without `-WithTools`, one
   `Optional: jq, ripgrep, fd, bat and lazygit ...` line.
 
-### New since the 2026-12-12 round (first internal build since beta.3)
-
-beta.4 was reserved but never built (its Release stopped at the macOS
-startup check); the next internal build after it contains everything below.
+### New since the 2026-12-12 round (v1.2.0-beta.5)
 
 None physically verified yet. Record `BUILD.txt` first. Use a disposable
 instance where a step installs or restores.
@@ -244,27 +241,68 @@ instance where a step installs or restores.
   aligned `Summary: N of M environments ready` block, each line in its own
   color; the "To use what SSC set up" line green even when one failed; no
   `changed=/bin/bash`; the restore command on its own line.
-- [ ] **#108 no markers.** In a fresh-instance setup and in a WSL restore
-  that sets the earlier login shell back, no `changed=...` or
-  `restored=...` line appears anywhere on the screen (fixed in this build:
-  earlier builds still printed them).
-- [ ] **#72 tools found.** In SSC's PowerShell 7: the prompt (Oh My Posh),
-  `z`/`zi` (zoxide), Ctrl+T/Ctrl+R (fzf), `ll` with icons (eza) and the
-  Fastfetch greeting all work as before; SSC now finds these programs
-  without Get-Command. If one is missing, say which.
 - [ ] **#109 logo.** `ssc logo` alone shows the color and background
-  settings; `ssc logo background off`/`on` and `ssc logo color off`/`on`
-  each say what was saved and survive a new tab.
-- [ ] **#109 SSC names.** Open the Terminal dropdown and Settings, Profiles:
-  write down the exact names of SSC's profiles (expected `SSC - PowerShell
-  7`, `SSC - Debian`...). Then run `ssc default-shell show` in SSC's
-  PowerShell 7 and note the names it lists (it says when Terminal's own
-  settings give a profile another name). Both help find why the last round
-  showed no SSC names.
+  settings.
 - [ ] **#94 Terminal (Admin).** Expected limitation: with an SSC Zsh profile
   as Terminal's default, Win+X Terminal (Admin) opens it elevated; `admin`
   in PowerShell 7 opens an elevated PowerShell 7. Nothing to fix in SSC
   (microsoft/terminal#13284).
+
+### New after beta.7 (2026-12-13 overnight; first in a build after beta.8)
+
+Implemented and covered by hosted tests; none physically verified. Not in
+beta.7 or beta.8.
+
+- [ ] **#94/#107 default-shell undo (release blocker).** From Windows
+  PowerShell 5.1 as default: `ssc default-shell pwsh`, then `ubuntu`, then
+  `debian`; `ssc default-shell restore` opens Ubuntu again (not 5.1); a
+  second restore says nothing is left to undo; `ssc default-shell restore
+  --original` gives 5.1 back. `ssc default shell ...` behaves the same in
+  PowerShell and Zsh. Without SSC loaded (plain Windows PowerShell 5.1),
+  the `-DefaultShell restore` command in `RECOVERY.txt` does the same.
+- [ ] **#93 WSL menu.** `A) All existing distributions above` sits under
+  the existing ones; `A,3` (and `a 3`) takes all existing plus fresh 3;
+  `A` alone never installs; `A,9` asks again with nothing done.
+- [ ] **#94 reload.** Repeat the beta.7 sequence (scoped restore, then the
+  setup in the same window): `reload` then shows Fastfetch and `status`
+  works without a new tab.
+- [ ] **#107 Enter.** `ssc restore` asks `[Y/n]`; Enter restores, `n`
+  cancels. `ssc restore --all` still asks `[y/N]`.
+- [ ] **#108 picker and summary.** The keep line reads `Keep the current
+  default (Windows PowerShell 5.1)` only when 5.1 is the default (another
+  default shows its own name); summary rows start at the heading's margin
+  without blank lines; `ssc reload` alone is colored in the reload hint.
+- [ ] **#115 WSL install.** In Recommended, `Install WSL now?` mentions the
+  one-shot continuation and no separate continuation question follows;
+  `Restart now?` is still asked.
+- [ ] **#110 paste.** Stock PowerShell 7 runs a pasted multiline block line
+  by line (reproduced on the runner with PSReadLine 2.4.5). In SSC's
+  PowerShell 7 tab in Windows Terminal, paste a block of several lines: it
+  stays one input and runs once; after `ssc shell paste off` and a new tab
+  it behaves like a stock `pwsh -NoProfile` tab.
+- [ ] **#94 `ssc pwsh win|local` (WSL).** In SSC's Zsh in WSL: `ssc pwsh`
+  opens PowerShell 7 on Windows; `ssc pwsh local` opens the distribution's
+  own (or says it is not installed); `ssc pwsh --default local`, then
+  `ssc pwsh` opens the local one; `ssc pwsh --reset-default` goes back.
+- [ ] **#115 fewer questions.** Recommended in WSL with an editor of your
+  own (for example Git's `core.editor`) keeps it and says so; running the
+  Combined setup again when an SSC Zsh profile is the default does not ask
+  for the default profile again. Count SSC's questions per path against the
+  table in INSTALLATION.md.
+- [ ] **#94 Explorer Run with PowerShell 7.** After a PowerShell 7 setup,
+  right-click a `.ps1` file (Windows 11: Show more options): Run with
+  PowerShell 7 runs it in PowerShell 7 and the window stays open; try a
+  path with spaces and non-ASCII letters, and a downloaded script under
+  RemoteSigned (PowerShell refuses it as before). `ssc explorer noexit off`
+  lets the window close; `ssc explorer off` removes the entry and a new
+  `get.ps1` run does not add it back; `ssc restore` removes it.
+  Double-click and Windows PowerShell's own Run with PowerShell unchanged.
+- [ ] **#108 default-shell picker.** `ssc default-shell zsh` (from Zsh in
+  WSL and from PowerShell) with two Zsh profiles shows `Keep the current
+  default (NAME)` with the real current default, never `(default)`.
+- [ ] **#109 PS label.** `ssc logo label off` hides PS in the PowerShell
+  prompt at the next prompt and in new tabs; `ssc logo label on` brings it
+  back; logo color/background unchanged either way.
 
 ### Disposable named WSL instances
 

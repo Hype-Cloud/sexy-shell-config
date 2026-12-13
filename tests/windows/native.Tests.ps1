@@ -235,6 +235,9 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         Mock Install-WinGetPackage { 0 }
         Mock Find-SscTool { [pscustomobject]@{ Path = "C:\tools\$($Package.Command).exe"; Architecture = 'arm64' } }
         Mock Get-PwshDetails { @{ Architecture = 'arm64'; Profile = $script:profilePath; Policy = 'RemoteSigned'; Version = '7.5.4' } }
+        # Explorer's Run with PowerShell 7 has its own tests in get.Tests.ps1;
+        # here it never reaches the registry.
+        Mock Set-SscExplorerVerb { '' }
     }
     AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
 
@@ -243,6 +246,7 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         $result = Install-PowerShellTarget $record 'arm64'
         $result.Ok | Should -BeTrue
         $result.Configured | Should -BeTrue
+        Should -Invoke Set-SscExplorerVerb -Times 1 -Exactly -ParameterFilter { $Path -eq 'C:\tools\pwsh.exe' }
         Should -Invoke Install-WinGetPackage -Times 2 -Exactly
         Should -Invoke Install-WinGetPackage -Times 1 -ParameterFilter { $Package.Id -eq 'junegunn.fzf' -and $Architecture -eq 'arm64' }
         Should -Invoke Update-SscPath -Times 1 -Exactly
@@ -619,6 +623,17 @@ Describe "SSC's local copy of get.ps1 (#107, simulated archive)" {
         Test-Path $recordPath | Should -BeFalse
         $installerCopy.Name | Should -Be ''
     }
+    It 'keeps the verified offline restore command in RECOVERY.txt next to the copy (#108)' {
+        Write-SscRecoveryNote | Should -Be ''
+        Save-SscInstallerCopy $record
+        $note = Write-SscRecoveryNote
+        $note | Should -Be (Join-Path (Get-InstallerFolder) 'RECOVERY.txt')
+        $text = [IO.File]::ReadAllText($note)
+        $text | Should -Match 'ssc restore'
+        $text.Contains((Get-SscCommand '-Restore')) | Should -BeTrue
+        $bytes = [IO.File]::ReadAllBytes($note)
+        @($bytes | Where-Object { $_ -gt 127 }).Count | Should -Be 0
+    }
     It 'gives a pinned restore command that works offline and refuses changed bytes before execution' {
         Save-SscInstallerCopy $record
         $command = Get-SscCommand '-Restore'
@@ -689,20 +704,32 @@ Describe 'The closing lines' {
         Get-DoneText $outcomes @('PowerShell 7') -Partly | Should -BeExactly "To use what SSC set up, choose 'SSC - PowerShell 7' in Windows Terminal (the arrow next to the tabs)."
     }
     It 'names <Expected>' -ForEach @(
-        @{ Added = @('PowerShell 7'); Open = @('PowerShell 7');
-           Expected = "Done. To use SSC, choose 'SSC - PowerShell 7' in Windows Terminal (the arrow next to the tabs)." }
-        @{ Added = @(); Open = @('PowerShell 7');
-           Expected = 'Done. To use SSC, open PowerShell 7 (pwsh).' }
-        @{ Added = @('PowerShell 7', 'Ubuntu'); Open = @('PowerShell 7', 'Ubuntu');
-           Expected = "Done. To use SSC, choose 'SSC - PowerShell 7' or 'SSC - Ubuntu' in Windows Terminal (the arrow next to the tabs)." }
-        @{ Added = @('Ubuntu'); Open = @('PowerShell 7', 'Ubuntu', 'Debian');
-           Expected = "Done. To use SSC, choose 'SSC - Ubuntu' in Windows Terminal (the arrow next to the tabs), or open PowerShell 7 (pwsh) or Debian." }
+        @{ Added = @('PowerShell 7'); Open = @('PowerShell 7'); Default = '';
+           Expected = "Open Windows Terminal to get started, then choose 'SSC - PowerShell 7' (the arrow next to the tabs)." }
+        @{ Added = @(); Open = @('PowerShell 7'); Default = '';
+           Expected = 'To get started, open PowerShell 7 (pwsh).' }
+        @{ Added = @('PowerShell 7', 'Ubuntu'); Open = @('PowerShell 7', 'Ubuntu'); Default = '';
+           Expected = "Open Windows Terminal to get started, then choose 'SSC - PowerShell 7' or 'SSC - Ubuntu' (the arrow next to the tabs)." }
+        @{ Added = @('Ubuntu'); Open = @('PowerShell 7', 'Ubuntu', 'Debian'); Default = '';
+           Expected = "Open Windows Terminal to get started, then choose 'SSC - Ubuntu' (the arrow next to the tabs). Or open PowerShell 7 (pwsh) or Debian." }
+        # The default for new tabs, when SSC set it (#108).
+        @{ Added = @('PowerShell 7', 'Ubuntu'); Open = @('PowerShell 7', 'Ubuntu'); Default = 'Ubuntu';
+           Expected = "Open Windows Terminal to get started: new tabs open 'SSC - Ubuntu'." }
+        @{ Added = @('PowerShell 7'); Open = @('PowerShell 7'); Default = 'Ubuntu';
+           Expected = "Open Windows Terminal to get started, then choose 'SSC - PowerShell 7' (the arrow next to the tabs)." }
     ) {
         $outcomes = @(foreach ($name in $Open) {
             $what = if ($name -eq 'PowerShell 7') { 'PowerShell 7 (pwsh)' } else { $name }
             [pscustomobject]@{ Open = $what; Profile = $name }
         })
-        Get-DoneText $outcomes $Added | Should -BeExactly $Expected
+        Get-DoneText $outcomes $Added -Default $Default | Should -BeExactly $Expected
+    }
+    It 'names standard login shells by name and keeps any other path (#108)' -ForEach @(
+        @{ Path = '/bin/bash'; Name = 'Bash' }, @{ Path = '/usr/bin/bash'; Name = 'Bash' },
+        @{ Path = '/bin/sh'; Name = 'sh' }, @{ Path = '/usr/bin/fish'; Name = 'Fish' },
+        @{ Path = '/opt/shells/mysh'; Name = '/opt/shells/mysh' }, @{ Path = '/usr/local/bin/bash'; Name = '/usr/local/bin/bash' }
+    ) {
+        Get-SscShellName $Path | Should -BeExactly $Name
     }
     It 'gives a restore command one can type after irm | iex, for this release' {
         $command = Get-SscCommand '-Restore'
@@ -1048,7 +1075,8 @@ Describe '-Restore with a PowerShell 7 setup (simulated folders)' {
         Restore-WindowsSetup 'powershell'
         Test-Path $copy | Should -BeTrue
         (Get-Content -Raw $recordPath | ConvertFrom-Json).installer.file | Should -Be 'get-v9.9.9.ps1'
-        # A full -Restore leaves nothing, the copy and its folder included.
+        # A full -Restore leaves nothing, the copy, RECOVERY.txt (#108) and its folder included.
+        Set-Content (Get-RecoveryNotePath) 'recovery'
         Restore-WindowsSetup
         $LASTEXITCODE | Should -Be 0
         Test-Path $recordPath | Should -BeFalse

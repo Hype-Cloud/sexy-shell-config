@@ -68,6 +68,20 @@ class Versions(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan_build('', '', '', 'branch', head, source, {**ledger, 'v1.2.0-beta.2': source})
 
+    def test_only_an_internal_build_skips_waiting_for_macos(self):
+        # Maintainer, 2026-12-13 (v1.2): an internal prebuild does not wait
+        # for the macOS jobs, which still run apart; a public release needs them.
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn("macos: ${{ needs.plan.outputs.internal == 'true' && 'without' || 'with' }}", release)
+        self.assertIn("  checks-macos:\n", release)
+        self.assertIn("    if: needs.plan.outputs.internal == 'true'\n", release)
+        self.assertIn("      macos: only\n", release)
+        self.assertIn("  release:\n    needs: [plan, checks]\n", release)
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("        type: string\n        default: with\n", ci)
+        self.assertIn("  macos:\n    if: inputs.macos != 'without'\n", ci)
+        self.assertEqual(ci.count("    if: inputs.macos != 'only'\n"), 2)
+
     def test_workflow_uses_the_check(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertIn('python3 tests/release_versions.py "$VERSION" "$INTERNAL"', workflow)

@@ -527,15 +527,24 @@ class GetScriptTests(GetScriptBase):
         self.assertEqual(self.run_get("1\n\n", "--skip-deps").returncode, 0)
         env = dict(self.env, PATH=f"{self.bin}:{os.environ['PATH']}", HOMEBREW_PREFIX=str(self.root / "no-brew"))
 
-        def restore(answer):
-            return subprocess.run(["zsh", "-ic", "ssc-restore"], input=answer, text=True, env=env,
+        def restore(answer, command="ssc-restore"):
+            return subprocess.run(["zsh", "-ic", command], input=answer, text=True, env=env,
                                   capture_output=True, timeout=120)
 
         result = restore("n\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("Canceled.", result.stdout)
+        # [Y/n] (#107): anything else asks again; from a pipe Enter is not a
+        # yes, and the end of input cancels.
+        result = restore("maybe\n\nNO\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.count("Enter y or n (Enter for yes)."), 2)
+        self.assertIn("[Y/n]", result.stdout)
+        self.assertIn("Canceled.", restore("").stdout)
         self.assertNotEqual((self.home / ".zshrc").read_text(), "# original\n")
-        result = restore("y\n")
+        self.assertNotEqual((self.home / ".zshrc").read_text(), "# original\n")
+        # --offline (#107): restore here is local anyway, so it is accepted.
+        result = restore("y\n", "ssc restore --offline")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.home / ".zshrc").read_text(), "# original\n")
         self.assertFalse((data / "state.json").exists())
@@ -610,11 +619,47 @@ class GetScriptTests(GetScriptBase):
         self.assertNotIn("Your choice", result.stdout)
         self.assertNotIn("[Y/n]", result.stdout)
         self.assertIn("Recommended setup: Nano is your default terminal editor.", result.stdout)
+        # Not asked, so not explained (#108).
+        self.assertNotIn("grandma", result.stdout)
+        self.assertNotIn("No keeps your current editor", result.stdout)
         self.assertIn("Recommended setup: PowerShell 7 in Linux is not set up", result.stdout)
         self.assertEqual(self.calls(), ["install --yes --force-nano --fonts --iterm2-profile --no-powershell"])
         # Any other value is Custom: the menu asks.
         result = self.run_get("x\n", env=dict(env, SSC_SETUP_MODE="custom"))
         self.assertIn("Your choice [1/2/X, Enter for 1]", result.stdout)
+
+    def test_recommended_setup_keeps_the_editor_preference(self):
+        # #115: Recommended never overrides an editor of the account's own,
+        # nor an earlier answer; without either, Nano.
+        self.fake_mac()
+        base = {"TERM_PROGRAM": "iTerm.app", "SSC_SETUP_MODE": "recommended"}
+        cases = (
+            ({"EDITOR": "vim"}, "your editor (vim) stays; Nano is not forced.", " --no-force-nano"),
+            ({"VISUAL": "/usr/bin/nano -w"}, "Nano is your default terminal editor.", " --force-nano"),
+        )
+        for extra, said, option in cases:
+            with self.subTest(extra=extra):
+                (self.root / "python-calls").unlink(missing_ok=True)
+                result = self.run_get("", env=dict(base, **extra))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("Recommended setup: " + said, result.stdout)
+                self.assertNotIn("[Y/n]", result.stdout)
+                self.assertEqual(self.calls(), [f"install --yes{option} --fonts --iterm2-profile"])
+        # Git's own editor setting counts too.
+        (self.home / ".gitconfig").write_text("[core]\n\teditor = code --wait\n")
+        (self.root / "python-calls").unlink()
+        result = self.run_get("", env=base)
+        self.assertIn("your editor (code --wait) stays", result.stdout)
+        (self.home / ".gitconfig").unlink()
+        # An earlier installation's answer stays: install.py reads it.
+        data = self.home / ".local/share/ssc"
+        data.mkdir(parents=True, exist_ok=True)
+        (data / "state.json").write_text("{}")
+        (self.root / "python-calls").unlink()
+        result = self.run_get("", env=dict(base, EDITOR="vim"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Recommended setup: your earlier editor choice stays.", result.stdout)
+        self.assertEqual(self.calls(), ["install --yes --fonts --iterm2-profile"], result.stdout + result.stderr)
 
     def test_powershell_7_is_offered_once_where_pwsh_is_installed(self):
         self.fake_mac()

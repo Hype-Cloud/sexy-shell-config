@@ -462,11 +462,58 @@ class ShellTests(unittest.TestCase):
         self.assertEqual((result.returncode, result.stderr.strip()), (2, "Usage: ssc shell pwsh or ssc shell zsh"))
         self.assertEqual(self.zsh("ssc shell zsh").stdout.strip(), "This tab is already in Zsh.")
         self.assertTrue((self.home / ".ssc-default-shell.sh").is_file())
-        result = self.zsh("ssc default-shell help")
-        self.assertEqual((result.returncode, result.stdout.strip()), (0, "Usage: ssc default-shell [show|pwsh|zsh [distribution]|restore] [--login]"))
+        # Help for one command (#94): ssc help TOPIC, ssc TOPIC help and
+        # --help give the same text, a shortcut that of its command, and
+        # nothing runs: no reload, no editor, no update.
+        result = self.zsh("COLUMNS=200 ssc default-shell help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ssc default-shell  The shell new terminal tabs start in", result.stdout)
+        self.assertIn("ssc default-shell restore", result.stdout)
+        for topic, forms in (("tips", "ssc tips on|off"), ("status", "ssc status on|off"),
+                             ("logo", "ssc logo background on|off"), ("aliases", "ssc aliases"),
+                             ("edit", "ssc edit"), ("reload", "ssc reload"), ("shell", "ssc shell pwsh"),
+                             ("update", "ssc update notify [on|off]"), ("restore", "ssc restore --offline"),
+                             ("help", "ssc help COMMAND")):
+            outputs = set()
+            for command in (f"ssc help {topic}", f"ssc {topic} help", f"ssc {topic} --help"):
+                result = self.zsh(f"COLUMNS=200 {command}")
+                self.assertEqual(result.returncode, 0, command + result.stderr)
+                self.assertIn(forms, result.stdout, command)
+                outputs.add(result.stdout)
+            self.assertEqual(len(outputs), 1, topic)
+        for shortcut, topic in (("ec help", "ssc edit"), ("reload --help", "ssc reload"),
+                                ("ssc-update help", "ssc update"), ("ssc-restore help", "ssc restore"),
+                                ("tips help", "ssc tips")):
+            result = self.zsh(f"COLUMNS=200 {shortcut}")
+            self.assertEqual(result.returncode, 0, shortcut + result.stderr)
+            self.assertIn(f"  {topic}  ", result.stdout, shortcut)
+        # ssc shell speed (#72, #109): this Zsh's load time; on/off only a marker.
+        result = self.zsh("ssc shell speed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"^SSC's Zsh configuration loaded in [0-9]+ ms\.$")
+        marker = self.home / "data/ssc/shell-speed-zsh"
+        self.assertIn("ssc shell speed off", self.zsh("ssc shell speed on").stdout)
+        self.assertTrue(marker.exists())
+        self.assertEqual(self.zsh("true").stdout, "")  # Not a terminal: no line.
+        self.zsh("ssc shell speed off")
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.zsh("ssc shell speed fast").returncode, 2)
+        result = self.zsh("ssc help nosuch")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("No help for nosuch.", result.stderr)
+        # reload help did not start Zsh again: the line after it runs.
+        self.assertIn("still-here", self.zsh("reload help; print -r -- still-here").stdout)
         result = self.zsh("ssc default-shell pwsh")
         self.assertEqual(result.returncode, 3)
         self.assertIn("never change real terminal", result.stderr)
+        # ssc default shell is ssc default-shell (#94), also for its help.
+        result = self.zsh("ssc default shell pwsh")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("never change real terminal", result.stderr)
+        self.assertIn("ssc default-shell restore", self.zsh("COLUMNS=200 ssc default shell help").stdout)
+        result = self.zsh("ssc default pwsh")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Usage: ssc default shell", result.stderr)
         # An update keeps every shortcut.
         self.install("update")
         self.assertEqual(self.kinds(self.SHORTCUTS), kinds)
@@ -502,6 +549,51 @@ class ShellTests(unittest.TestCase):
         result = self.zsh("ssc pwsh", env=wsl)
         self.assertEqual(result.returncode, 1)
         self.assertIn("pwsh.exe) is not reachable from Debian", result.stderr)
+
+    def test_wsl_chooses_windows_or_local_powershell_on_request(self):
+        # #94: in WSL, ssc pwsh opens Windows' PowerShell 7 unless asked or
+        # set otherwise for this distribution; local is never a silent fallback.
+        self.tool("pwsh.exe", 'printf "pwsh.exe %s|%s\\n" "$*" "$SSC_SHELL_PARENT"')
+        self.tool("pwsh", 'printf "local pwsh %s|%s\\n" "$*" "$SSC_SHELL_PARENT"')
+        self.install()
+        wsl = {"WSL_DISTRO_NAME": "Debian"}
+        self.assertIn("pwsh.exe -NoLogo|wsl:Debian", self.zsh("ssc pwsh", env=wsl).stdout)
+        self.assertIn("local pwsh -NoLogo|", self.zsh("ssc pwsh local", env=wsl).stdout)
+        self.assertIn("local pwsh -NoLogo|", self.zsh("ssc shell pwsh local", env=wsl).stdout)
+        self.assertIn("pwsh.exe -NoLogo", self.zsh("ssc pwsh win", env=wsl).stdout)
+        # A preference only saves; it starts nothing.
+        result = self.zsh("ssc pwsh --default local", env=wsl)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("local pwsh", result.stdout)
+        self.assertEqual((self.home / "data/ssc/pwsh-target").read_text().strip(), "local")
+        self.assertIn("installed in Debian", self.zsh("ssc pwsh --default", env=wsl).stdout)
+        self.assertIn("local pwsh -NoLogo|", self.zsh("ssc pwsh", env=wsl).stdout)
+        self.assertIn("pwsh.exe -NoLogo", self.zsh("ssc pwsh win", env=wsl).stdout)
+        self.assertIn("on Windows", self.zsh("ssc pwsh --reset-default", env=wsl).stdout)
+        self.assertFalse((self.home / "data/ssc/pwsh-target").exists())
+        self.assertIn("pwsh.exe -NoLogo", self.zsh("ssc pwsh", env=wsl).stdout)
+        # The short forms, where free; the same handler.
+        self.assertIn("function", self.zsh("whence -w pwshl pwshdl pwshrd", env=wsl).stdout)
+        self.assertIn("local pwsh -NoLogo|", self.zsh("pwshl", env=wsl).stdout)
+        self.zsh("pwshdl", env=wsl)
+        self.assertTrue((self.home / "data/ssc/pwsh-target").exists())
+        self.zsh("pwshrd", env=wsl)
+        self.assertFalse((self.home / "data/ssc/pwsh-target").exists())
+        for bad in ("ssc pwsh mac", "ssc pwsh --default mac", "ssc pwsh local extra"):
+            self.assertEqual(self.zsh(bad, env=wsl).returncode, 2, bad)
+        # Outside WSL: no short forms, and win/local are refused.
+        self.assertEqual(self.kind("pwshl"), "none")
+        result = self.zsh("ssc pwsh local")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("are for WSL", result.stderr)
+        # Local, when there is none: the reason, never Windows' instead.
+        (self.bin / "pwsh").unlink()
+        result = self.zsh("ssc pwsh local", env=wsl)
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("pwsh.exe", result.stdout)
+        self.assertIn("not installed in Debian", result.stderr)
+        self.assertEqual(self.zsh("ssc pwsh --default local", env=wsl).returncode, 1)
+        self.assertFalse((self.home / "data/ssc/pwsh-target").exists())
 
     def test_wsl_opens_another_distribution_by_its_name(self):
         # #94: ssc NAME in WSL opens SSC's Zsh in that distribution, after

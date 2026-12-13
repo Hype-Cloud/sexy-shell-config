@@ -10,10 +10,19 @@ on:
         description: Git ref to check out (the release workflow passes its tag); empty for the event's own ref.
         type: string
         default: ''
+      macos:
+        # with (default): every job. without: no macOS job, for internal
+        # prebuilds (maintainer, 2026-12-13: v1.2 has no new macOS features;
+        # the release workflow then runs the macOS jobs apart, still shown).
+        # only: just the macOS jobs. Public releases always run with.
+        description: with, without or only the macOS jobs.
+        type: string
+        default: with
 permissions:
   contents: read
 jobs:
   macos:
+    if: inputs.macos != 'without'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -95,6 +104,7 @@ jobs:
           test "$(defaults read com.googlecode.iterm2 "$key")" = CI-ORIGINAL
           defaults delete com.googlecode.iterm2 "$key"
   windows:
+    if: inputs.macos != 'only'
     # get.ps1 (issue #6) on real Windows, in Windows PowerShell 5.1 and
     # PowerShell 7: dry runs only, which must print the plan and change nothing.
     runs-on: windows-2025
@@ -129,6 +139,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Pester failed in $shell" }
           }
   linux:
+    if: inputs.macos != 'only'
     # Native x86-64 and ARM64 runners; Docker pulls the image for the runner's CPU.
     name: "linux (${{ matrix.image }}${{ matrix.arch == 'arm64' && ', arm64' || '' }})"
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
@@ -178,7 +189,7 @@ jobs:
     # and the one before this push, each installed into its own scratch HOME
     # on the same runner. No speed threshold; timeouts and invalid samples
     # fail rather than silently presenting an apparently faster result.
-    timeout-minutes: 20
+    timeout-minutes: 30
     # Evidence, not a gate (docs/DECISIONS.md): on macOS-15 a failure is
     # shown but does not block a build (maintainer, 2026-12-12; the job had
     # timed out on every run since 2026-12-09 and kept Release from building).
@@ -186,7 +197,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: ${{ fromJSON(inputs.macos == 'without' && '["ubuntu-24.04"]' || inputs.macos == 'only' && '["macos-15"]' || '["ubuntu-24.04", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -214,7 +225,12 @@ jobs:
               echo "Installing ($(date -u +%H:%M:%S))..."
               ./install.sh install --yes --powershell > "$RUNNER_TEMP/install.log" 2>&1 || { tail -20 "$RUNNER_TEMP/install.log"; exit 1; }
               echo "Installed ($(date -u +%H:%M:%S)); measuring."
-              PYTHONUNBUFFERED=1 python3 "$GITHUB_WORKSPACE/tests/measure_startup.py" --runs 10
+              # --limit where the measured source has it (a Release builds an older source).
+              limit=(); grep -q -- '"--limit"' "$GITHUB_WORKSPACE/tests/measure_startup.py" && limit=(--limit 420)
+              # A bound that every source has: the step fails (not the job's
+              # time limit, which cancels) after 9 minutes.
+              PYTHONUNBUFFERED=1 perl -e 'alarm shift @ARGV; exec @ARGV or die' 540 \
+                python3 "$GITHUB_WORKSPACE/tests/measure_startup.py" --runs 10 "${limit[@]}"
             )
             rm -rf -- "$test_home"
           }
@@ -233,7 +249,7 @@ jobs:
       matrix:
         # ubuntu-24.04-arm: ARM64 Linux, where Microsoft's APT repository has
         # no pwsh (#66); the runner image brings its own native build.
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+        os: ${{ fromJSON(inputs.macos == 'without' && '["ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025"]' || inputs.macos == 'only' && '["macos-15"]' || '["ubuntu-24.04", "ubuntu-24.04-arm", "macos-15", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

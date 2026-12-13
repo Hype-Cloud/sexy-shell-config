@@ -152,9 +152,13 @@ distributions to configure (they keep their files and applications), and a
 fresh Ubuntu or Debian installation. A fresh installation of a distribution
 you have already is a separate WSL instance under a name of its own (SSC
 suggests one, such as `Debian-2`, and checks yours before anything changes);
-it needs `wsl --install --name`, WSL 2.4.4 or later. `A` takes every existing
-distribution, never a fresh one; choosing a fresh installation is the consent
-to install it, so SSC does not ask again.
+it needs `wsl --install --name`, WSL 2.4.4 or later. `A`, listed in the
+existing group, takes every existing distribution, never a fresh one; it can
+be mixed with numbers, such as `A,3` for all existing ones and the fresh
+installation numbered 3 (any case, commas, semicolons or spaces; duplicates
+count once). An answer with a number outside the list or an unknown entry is
+refused as a whole, and nothing is chosen. Choosing a fresh installation by
+its number is the consent to install it, so SSC does not ask again.
 
 Then it asks once how to configure (#115):
 
@@ -170,12 +174,24 @@ Questions and how Recommended answers them:
 | Setup (Zsh + PowerShell, PowerShell, Zsh), WSL targets, fresh instance name | Scope | Asked |
 | Install WinGet packages, accept their licenses | Consent | Asked |
 | Install WSL, restart, restart into UEFI | Consent, safety | Asked |
-| Make an SSC profile the Windows Terminal default | Consent | Asked (No by default) |
+| Continue SSC once after the restart (a window when you sign in; closing it skips it) | Routine | Yes, said in the Install WSL question |
+| Make an SSC profile the Windows Terminal default | Consent | Asked (No by default); not asked again when new tabs open one of SSC's Zsh profiles for the chosen environments already (said in one line) |
 | Register App Installer, install curl in WSL, MesloLGS NF fonts, Terminal profile per environment | Routine | Yes |
-| `get.sh` in WSL: Install or update menu, Nano as editor, Python with APT | Routine | Install, Yes, Yes |
+| `get.sh` in WSL: Install or update menu, Nano as editor, Python with APT | Routine | Install; Nano unless your account has an editor of its own (`VISUAL`, `EDITOR`, Git's `core.editor`) or an earlier SSC answer, which stay; Yes |
 | `get.sh` in WSL: set up PowerShell 7 in Linux | Routine | No |
 | `install.py`: import your aliases | Routine | Yes (yours win) |
 | Restore, removing a distribution, discarding pending work | Consent, safety | Asked |
+
+SSC's own questions per path, counted from the code (native Windows, WSL
+account setup, UAC and `sudo` prompts not counted; a question only where
+its step applies; not yet counted on hardware):
+
+| Path | Recommended | Custom (every routine question, as before #115) |
+| --- | --- | --- |
+| PowerShell only | 2-3: setup, mode, WinGet packages if any are missing | up to 6: also App Installer, fonts, the PowerShell 7 profile |
+| Zsh + PowerShell, one existing distribution | 3-5: setup, WSL targets, mode, WinGet packages, default profile (not when an SSC Zsh profile is the default already) | up to ~14: also App Installer, fonts, a profile per environment, curl, the continuation, and in Linux the menu, Nano, Python, PowerShell 7 in Linux, aliases |
+| Fresh distribution, WSL not installed yet | 5-7: setup, WSL targets, a name when that distribution exists, mode, Install WSL, Restart now, WinGet packages, default profile (+2 for UEFI when virtualization is off) | the same plus the routine questions above |
+| macOS or Linux (`get.sh` alone) | no modes: menu, Nano, PowerShell 7 where installed, aliases; on a Mac Homebrew, Command Line Tools, iTerm2 and Touch ID where they apply | the same |
 
 In every menu Enter takes the default shown in brackets, and the end of input
 answers No to a yes/no question, never Yes. You can add the other
@@ -248,15 +264,39 @@ irm https://github.com/Hype-Cloud/sexy-shell-config/releases/latest/download/get
   PowerShell 7 part (its profile block and files and its Terminal profile)
   and keeps what Zsh in WSL uses: its Terminal profiles, the default
   profile, the fonts and a pending continuation. `-DefaultShell
-  show|pwsh|zsh|restore` shows or sets which of SSC's profiles new Windows
-  Terminal tabs open (`ssc default-shell` in PowerShell runs it). With `irm | iex`, pass options like this:
-  `& ([scriptblock]::Create((irm URL))) -DryRun`. At the end, SSC prints
-  this command with `-Restore` and the release's URL, ready to paste.
+  show|pwsh|zsh|restore|original` shows or sets which of SSC's profiles new
+  Windows Terminal tabs open (`ssc default-shell` in PowerShell runs it):
+  `restore` undoes SSC's most recent change, `original` sets back the one
+  from before SSC. With `irm | iex`, pass options like this:
+  `& ([scriptblock]::Create((irm URL))) -DryRun`. At the end, SSC names
+  `ssc restore`, `ssc default-shell restore` and `RECOVERY.txt` (see
+  [Offline recovery on Windows](#offline-recovery-on-windows)); when a step
+  failed, it prints the full verified `-Restore` command instead.
 - When Windows Terminal is installed, SSC offers a profile for each
   environment, with the MesloLGS NF font: **SSC - PowerShell 7**, which
-  starts in your home folder, and **SSC - Ubuntu** (or your distribution's
-  name). Profiles from before v1.2.0, called *Sexy Shell Config - …*, are
-  renamed when you run SSC again and add them.
+  starts in your home folder, and for a WSL distribution Windows
+  Terminal's own profile (**Ubuntu**, with its name and icon) when that
+  profile opens your login shell and it is Zsh. SSC then only adds the
+  font to it, so the list has no second entry, and an earlier **SSC -
+  Ubuntu** that SSC made and you did not change is removed (a default SSC
+  set to it moves along; a default you chose keeps it). SSC adds its own
+  **SSC - Ubuntu** (or your distribution's name) only when the Terminal's
+  profile cannot open SSC's Zsh: another login shell, a hidden profile or a
+  changed command line, and says why. Restoring removes only SSC's font,
+  never the Terminal's own profile. Profiles from before v1.2.0, called
+  *Sexy Shell Config - …*, are renamed when you run SSC again and add them.
+- The PowerShell 7 setup also adds **Run with PowerShell 7** to Explorer's
+  menu for `.ps1` files, for your account only (#94; on Windows 11 under
+  *Show more options*). It runs the script with `pwsh -NoLogo -NoExit -File`,
+  so PowerShell's execution policy and its checks of downloaded scripts
+  apply as always, and the window stays open afterwards. Double-click,
+  the file association, Windows PowerShell's own *Run with PowerShell* and
+  machine settings stay as they are. A Store PowerShell is started through
+  its app execution alias, so updates keep it working. An action of that
+  name that SSC did not write is left alone. `ssc explorer off` removes it
+  and keeps it off for later updates, `ssc explorer noexit off` lets the
+  window close (`-Explorer show|on|off|noexit-on|noexit-off` in get.ps1),
+  and `-Restore` or `-Restore -PowerShell` removes it while it is SSC's.
 
 To review it first, download it and check it against the release's
 `SHA256SUMS`. This block runs nothing it downloads, and it stops with an error
@@ -303,10 +343,14 @@ or publisher.
 
 `ssc restore` uses that copy with `-Restore -PowerShell`, and
 `ssc default-shell` uses it for Terminal settings. Both verify its SHA-256
-and installed version before running the bytes they checked. The closing
-installer message also gives a command with its checksum embedded: keep
-that whole command for recovery without a working SSC profile. It works
-without the network, including unpublished test builds.
+and installed version before running the bytes they checked. Next to the
+copy, `RECOVERY.txt` holds commands with its checksum embedded, for
+recovery without a working SSC profile: undo everything (`-Restore`), undo
+only SSC's most recent change of Windows Terminal's default profile
+(`-DefaultShell restore`), or set back the default profile from before SSC
+(`-DefaultShell original`). After a failed step the installer
+prints it in full. It works without the network, including unpublished test
+builds. A full `-Restore` removes the file with the copy.
 
 Updates stage a separate immutable copy before deployment, promote the
 record atomically, and retain the previous copy. An interruption before the

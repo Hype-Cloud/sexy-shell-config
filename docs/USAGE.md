@@ -24,6 +24,8 @@ Ctrl+X or q closes it. `aliases` shows just the alias table.
 | `ssc-update` | Update SSC to the latest release |
 | `ssc-restore` | Restore your original shell configuration |
 | `ssc help` | Every SSC command, with the shortcut that works in this shell |
+| `ssc shell speed [on\|off]` | How long this shell's SSC configuration took to load (Zsh: `~/.zshrc`; PowerShell: SSC's profile, see below). `on` shows it once before the first prompt of each new interactive shell; `off` (the default) stops it. |
+| `ssc help COMMAND` | Help for one command: its forms and what they do (also `ssc COMMAND help` or `--help`, and `tips help`, `reload help`... for SSC's own shortcuts). It only shows text. |
 
 ### SSC commands
 
@@ -238,7 +240,11 @@ where its name is free; starting PowerShell downloads nothing.
   PowerShell**: your history, variables and the commands you defined stay,
   and your main profile does not run again. `profile.local.ps1` does, and the
   functions and aliases it defines are kept; a variable you set there needs
-  `$global:` to survive a reload.
+  `$global:` to survive a reload. It also finds programs installed since this PowerShell
+  started, such as Fastfetch after `ssc update` in the same window: it looks
+  through PATH again and, on Windows, adds the saved user and machine PATH
+  entries this window lacks after its own (nothing is removed or saved).
+  Starting a PowerShell does none of this, so startup stays as fast.
 - As in Zsh, `ec` opens `profile.local.ps1`, `myip` shows your local IPv4
   addresses and asks api.ipify.org for your public one (only when you run
   it, within 5 seconds; it says so when that lookup fails), and
@@ -277,7 +283,7 @@ their usual meaning, and SSC tells you to type `exit` to go back.
 | `ssc default-shell` | Show which shell new tabs open, and your account's login shell. |
 | `ssc default-shell pwsh` | New Apple Terminal tabs and windows open PowerShell 7. |
 | `ssc default-shell zsh` | New tabs open Zsh. |
-| `ssc default-shell restore` | Back to the setting from before SSC changed it. |
+| `ssc default-shell restore` | Back to the setting from before SSC changed it (`--original` is the same here: Apple Terminal keeps only that one). |
 
 - It changes Apple Terminal's **Settings > General > Shells open with**, for
   your user only. Tabs that are already open stay as they are. Installing or
@@ -302,7 +308,9 @@ verification, not permission to switch to a different explicit/saved target.
 
 #### Choosing the Windows Terminal default from WSL
 
-In SSC Zsh under WSL, `ssc default-shell [show|pwsh|zsh [distribution]|restore]`
+In SSC Zsh under WSL, `ssc default-shell [show|pwsh|zsh [distribution]|DISTRIBUTION|restore [--original]]`
+(`ssc default-shell Debian` is short for `ssc default-shell zsh Debian`, also in
+native PowerShell)
 uses native Windows interop and the current Windows account's installed,
 checksum-verified recovery installer. It changes the same Terminal setting as
 the native PowerShell command. Linux PowerShell is unnecessary. The action
@@ -322,15 +330,21 @@ change WSL's default distro or the `ssc shell zsh` preference.
 |---|---|
 | `ssc update` | Updates SSC where it is set up (#94): PowerShell 7 (the latest release's `get.ps1` for the PowerShell 7 part) and each WSL distribution with SSC's Zsh (that distribution's own `ssc update`, with its questions, in this window). With more than one, it lists them and asks which: Enter for all, numbers such as `1 3`, or `c` to cancel; with only PowerShell, it asks nothing. Finding the distributions can start a stopped one; one without its Linux account, or without SSC, is never touched: an update never installs SSC anywhere new. Each is updated on its own, PowerShell last, and a summary says which finished. In a script, `ssc update` updates only this PowerShell. |
 | `ssc update --all` / `--current` / `--wsl NAME` | Without asking: every environment, only this PowerShell, or only SSC's Zsh in that distribution (exact name). |
-| `ssc restore` | After a yes, runs `get.ps1 -Restore -PowerShell` of the installed release. Only SSC's PowerShell 7 changes go; WSL, Zsh, the fonts, `profile.local.ps1` and the rest of your profile stay. |
-| `ssc default-shell [pwsh\|zsh [distribution]\|restore]` | Shows or chooses which of SSC's Windows Terminal profiles new tabs open (`get.ps1 -DefaultShell`). Only Windows Terminal's `defaultProfile` changes, after a backup, and `restore` sets the earlier one back unless you changed it since. Profiles are found by their GUID and SSC's record, not their names: a name you gave a profile in Terminal is shown, and one you hid or gave another command line is reported and not chosen. `zsh` also checks WSL distributions where SSC is installed without SSC's Terminal profile, and adds that profile only if you say yes. |
+| `ssc restore` | After a yes (`[Y/n]`: Enter is yes when you type it; n cancels), runs `get.ps1 -Restore -PowerShell` of the installed release. Only SSC's PowerShell 7 changes go; WSL, Zsh, the fonts, `profile.local.ps1` and the rest of your profile stay. |
+| `ssc restore --all` / `--offline` | `--all`, after an explicit yes (`[y/N]`: Enter cancels), runs `get.ps1 -Restore`: everything SSC changed on Windows (also its Terminal profiles, the default profile and the fonts); it asks before removing a WSL distribution SSC installed. `--offline` runs only SSC's checksum-verified local copy of the installed release's `get.ps1` and never downloads: a missing or changed copy stops with nothing changed. Without it, that copy is still used first, and only when it is missing or changed is the same release downloaded and verified. Other options are refused. In Zsh, `ssc restore --offline` is accepted and changes nothing, since restore there is always local. Without SSC: the command in `%LOCALAPPDATA%\Sexy Shell Config\installer\RECOVERY.txt`. |
+| `ssc default-shell [pwsh\|zsh [distribution]\|restore [--original]]` | Shows or chooses which of SSC's Windows Terminal profiles new tabs open (`get.ps1 -DefaultShell`). Only Windows Terminal's `defaultProfile` changes, after a backup. `restore` undoes SSC's most recent change of it (after PowerShell 7, then Ubuntu, then Debian, it goes back to Ubuntu); once more says there is nothing more to undo. `restore --original` sets back the one from before SSC. Neither changes a default you chose yourself since. `ssc default shell ...` is the same command. Without a working SSC profile: the default-profile commands in `RECOVERY.txt` (see INSTALLATION.md). Profiles are found by their GUID and SSC's record, not their names: a name you gave a profile in Terminal is shown, and one you hid or gave another command line is reported and not chosen. `zsh` also checks WSL distributions where SSC is installed without SSC's Terminal profile, and adds that profile only if you say yes. |
+| `ssc shell speed [on\|off]` | PowerShell 7: how long this PowerShell took to start, measured while its profile loaded (SSC's profile, and since the process started; a reload shows only the profile). `on` shows that line at each new interactive PowerShell, `off` (the default) stops it. Nothing is measured again or written at startup. SSC's own Windows Terminal profile starts pwsh with `-NoProfileLoadTime` (PowerShell 7.3+), so PowerShell's own "Loading personal and system profiles took" line does not appear there; other ways of starting pwsh may still show it. |
+| `ssc explorer [show\|on\|off]`, `ssc explorer noexit on\|off` | Windows: Explorer's **Run with PowerShell 7** for `.ps1` files (right-click; on Windows 11 under *Show more options*), which the PowerShell 7 setup adds for your account. It runs the script with `-File` (execution policy and downloaded-script checks apply) and keeps the window open afterwards unless `noexit off`. `off` removes it and keeps it off for later updates. |
+| `ssc shell paste [on\|off]` | Pasting several lines (#110): Windows Terminal sends a paste as typed keys, and stock PowerShell runs each complete line at its Enter, with a new prompt each time (PSReadLine has no bracketed paste, PowerShell/PSReadLine#1471). With `on` (the default on Windows) SSC's Enter adds a line while more pasted keys are already waiting, so the block stays one input that runs once, at the last Enter (or yours, when the text did not end with a new line). It reads PSReadLine's own queue of keys read ahead; where a PSReadLine version has none, Enter works as stock. Only while Enter is still PSReadLine's `AcceptLine`: a binding of your own stays. SSC binds it at the first idle moment after the prompt appears, not during startup. `off` keeps PowerShell's own behavior. Verified in a real Windows console on the hosted runner (PSReadLine 2.4.5), not yet in Windows Terminal on hardware. |
 | `ssc shell zsh [distribution]` | Opens SSC's Zsh in that WSL distribution in this tab, after checking SSC is set up there. `exit` comes back to PowerShell. |
 | `ssc shell zsh` | Without a name: the distribution chosen with `--default`, else WSL's default distribution when SSC's Zsh is set up there, else a choice among those that have it (in a script it stops and names them). A named or chosen distribution that does not work is reported, never replaced by another. |
 | `ssc shell zsh --list` | The registered distributions, which one is WSL's default and which one `ssc shell zsh` opens, and where SSC's Zsh is set up (checking can start a stopped distribution). |
 | `ssc shell zsh --default [distribution]` / `--reset-default` | Shows or chooses the distribution `ssc shell zsh` opens, or goes back to WSL's default. Only SSC's own choice changes: WSL's default, Windows Terminal and login shells stay. |
 | `zsh`, `ssc zsh` | The same as `ssc shell zsh`, without a name. When no distribution was chosen with `--default`, an SSC Zsh profile that new Windows Terminal tabs open comes before WSL's default. |
 | `debian`, `ubuntu`, `NAME` / `ssc debian`, `ssc NAME` | The same as `ssc shell zsh NAME`, for each WSL2 distribution registered under that name. The bare name is defined only where no command, alias or function has it already (`ps` stays PowerShell's); `ssc NAME` always works. |
-| `pwsh` / `ssc pwsh` in SSC's Zsh in WSL | Back to the PowerShell this Zsh was opened from (`exit` does the same); otherwise PowerShell 7 on Windows (`pwsh.exe`) in this tab. `ssc NAME` there opens another distribution's Zsh. |
+| `pwsh` / `ssc pwsh` in SSC's Zsh in WSL | Back to the PowerShell this Zsh was opened from (`exit` does the same); otherwise PowerShell 7 on Windows (`pwsh.exe`) in this tab, unless you chose `local` below. A `pwsh` installed in the distribution keeps the bare name `pwsh`; `ssc pwsh` still follows the choice. `ssc NAME` there opens another distribution's Zsh. |
+| `ssc pwsh win` / `ssc pwsh local` in WSL | This time PowerShell 7 on Windows (`pwsh.exe`), or the `pwsh` installed in this distribution. `local` is never a silent fallback: without a local `pwsh` it says so and opens nothing. |
+| `ssc pwsh --default [win\|local]` / `--reset-default` in WSL | Shows or chooses which PowerShell 7 `pwsh` and `ssc pwsh` open from this distribution (saved in its own SSC data; Windows' unless you chose `local`). Shortcuts where the names are free: `pwshl`, `pwshdl`, `pwshrd`. |
 
 Each command downloads that release's `get.ps1` from GitHub over HTTPS (the
 file the install command runs) and runs it only if it matches the release's
@@ -454,6 +468,13 @@ For the icons, the terminal app needs the **MesloLGS NF** font.
   [`fonts/meslo/`](../fonts/meslo/) in Windows (right-click → Install), then
   open **Settings → Profiles → Ubuntu (or Debian) → Appearance → Font face**
   and select **MesloLGS NF**. Open a new tab with that profile.
+- **VS Code's integrated terminal** (also the PowerShell extension's
+  console): SSC does not change VS Code's settings. Add
+  `"terminal.integrated.fontFamily": "MesloLGS NF"` to your user
+  `settings.json` (**Settings**, search *terminal font family*), then open a
+  new terminal. With Remote - WSL or SSH, it is the settings of the VS Code
+  on your desktop that count, where the font is installed. A Nerd Font you
+  use already works too.
 - **Other terminals and SSH:** install the fonts on the computer that runs the
   terminal app and select **MesloLGS NF** in its profile.
 
@@ -479,3 +500,7 @@ In PowerShell, `ssc logo background on` selects a colored logo segment;
 (the default). `ssc logo background` reports the preference. It persists
 independently of `ssc logo color on|off`; NO_COLOR takes precedence.
 The separate PS label always keeps its neutral gray background.
+`ssc logo label off` hides that PS label for a cleaner prompt (PowerShell
+only; it tells PowerShell from Zsh, so it is shown by default), and
+`ssc logo label on` shows it again; `ssc logo label` reports it. The choice
+is kept across sessions and updates and applies to the next prompt.

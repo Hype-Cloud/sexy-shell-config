@@ -25,6 +25,7 @@ back; a timed-out sample fails the measurement rather than biasing the median.
     python3 tests/measure_startup.py [--runs N]
 """
 import argparse
+import faulthandler
 import fcntl
 import math
 import os
@@ -109,11 +110,26 @@ def wait_ready(fd, shell, began, then=None, marker=READY):
 
 
 def stop(pid, fd):
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    os.waitpid(pid, 0)
+    # The shell itself and its process group: on macOS the shell can leave
+    # the group it started in, and then waiting for it after killing only
+    # the group never returned (the macOS hang of #72).
+    for kill in (lambda: os.killpg(pid, signal.SIGKILL), lambda: os.kill(pid, signal.SIGKILL)):
+        try:
+            kill()
+        except (ProcessLookupError, PermissionError):
+            pass
+    # Keep reading the terminal while waiting: on macOS a process that exits
+    # waits for its unread terminal output to drain, so it does not end
+    # while nothing reads it, not even after SIGKILL (#72).
+    deadline = time.perf_counter() + 10
+    while os.waitpid(pid, os.WNOHANG) == (0, 0):
+        if time.perf_counter() > deadline:
+            raise RuntimeError(f"shell {pid} did not end after SIGKILL")
+        try:
+            if select.select([fd], [], [], 0.01)[0]:
+                os.read(fd, 65536)
+        except OSError:
+            time.sleep(0.01)
     os.close(fd)
 
 
@@ -139,8 +155,9 @@ def once(shell, reload=False):
 
 
 def drain(fd):
-    """Discard settled startup output, with a bound even for a noisy shell."""
-    deadline = time.perf_counter() + 2.0
+    """Discard settled startup output, with a bound even for a noisy shell.
+    Five seconds: two were once too short on a busy hosted Linux runner."""
+    deadline = time.perf_counter() + 5.0
     while select.select([fd], [], [], 0.05)[0]:
         if time.perf_counter() >= deadline:
             raise RuntimeError("startup output did not settle before reload measurement")
@@ -234,7 +251,12 @@ def report(name, times):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=10)
+    parser.add_argument("--limit", type=float, default=0,
+                        help="seconds after which to print where it waits and stop (0: no limit)")
     args = parser.parse_args()
+    if args.limit:
+        # A hang outside the per-sample timeout (seen on macOS) says where and fails.
+        faulthandler.dump_traceback_later(args.limit, exit=True)
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     pwsh_profile = config / "powershell/Microsoft.PowerShell_profile.ps1"
     shells = ["zsh"] + (["pwsh"] if shutil.which("pwsh") and pwsh_profile.exists() else [])

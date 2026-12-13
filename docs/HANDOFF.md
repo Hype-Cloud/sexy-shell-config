@@ -1,39 +1,34 @@
 # Development handoff: v1.2.0
 
-## Parallel session on `claude/stoic-pascal-al34dh` (2026-12-12)
+## Overnight checkpoint (2026-12-13, after beta.7)
 
-A second session worked at the same time as the thread session (which talks
-to the maintainer and owns the candidates). Both found and fixed the same
-defects independently: the integration harness for #115, the case-insensitive
-`$arguments` that leaked first-run markers (#108), the WSL restore profile
-check (#107) and the macOS startup-measurement deadlock (a blocking write
-into a full PTY input queue; the stack dump in CI 49023892463 showed it).
-This branch's beta.4 reservation (1f2687f, c927431) was withdrawn before any
-job ran; the ledger here equals the thread's. **The candidates are the
-thread's (beta.5 = 16b0450, Release 49025057331); do not build from here.**
-
-This branch = `claude/project-thread-i7nqql` (merged up to 5707531) plus
-only these, for the candidate after beta.5:
+Maintainer instruction 01:44: no beta builds, reservations, tags or
+merges tonight; implementation, tests and docs only. **beta.8 is reserved
+for 55b0abf (4288dae) and its Release run 49052481707 finished before that
+instruction, but it was never verified or delivered: next internal version
+is beta.9.** beta.7 (1280b87) is the physically benchmarked build (#72: PS
+profile median ~1008 ms vs ~250 ms without profile); keep those gains.
 
 | Commit | Change |
 | --- | --- |
-| f4cf980, d0c505a | #72: `Get-SscTool` without Get-Command (about 10 ms a name on Linux, 40-90 ms for a missing tool on hosted Windows). Windows answers from one PATH listing built by .NET (Linq Select into HashSets; one set for the usual "not on PATH", folders in PATH order, then PATHEXT order, for the first match with the file's own spelling), shared with the shortcut check; Unix takes the first PATH file someone may run. Pester compares with Get-Command. |
-| (tests) | WSL integration: no `changed=`/`restored=` marker on the screen after the Linux restore; get.Tests captures the marker file in the mock. |
-| c927431, 6e5b2fc | TEST_CANDIDATE items: markers, tools found, logo settings, SSC profile names (`ssc default-shell show`). |
+| f8f7605, dfc99e9, 55b0abf | #109/#72: PS7 Terminal profile `-NoProfileLoadTime` (7.3+), PowerShell tab title kept around Zsh launches, `ssc shell speed [on\|off]` in PowerShell and Zsh (measured during load, no startup work). In beta.8 only. |
+| 4f0bcf1 | Internal prebuilds do not wait for macOS CI (`checks` without macOS, `checks-macos` apart); public releases still need it. Worked in run 49052481707. |
+| e2d09cb | **Release blocker #94/#107:** `ssc default-shell restore` undoes SSC's most recent default-profile change (record field `last`), a second restore says nothing is left to undo, `restore --original` / `-DefaultShell original` and a full `-Restore` go back to the pre-SSC baseline (`previous`); old records without `last` fall back to `previous`. `ssc default shell` = `ssc default-shell` (PS and Zsh). RECOVERY.txt holds verified `-DefaultShell restore` / `original` commands for use without SSC. |
+| 45966ba | **Release blocker #93:** `A) All existing distributions above` inside the existing group; `A` mixes with numbers (`A,3,4`, any case/separator), deduplicated, invalid answers refused whole, A never installs (`ConvertFrom-SscWslSelection`). |
+| d40adb2 | **#94 blocker (beta.7 Fastfetch after reload):** the PATH name index was kept per PATH value, so a tool installed into a folder already on PATH stayed missing after `ssc reload`. Reload now drops the index and appends the saved user/machine PATH entries the session lacks (`Join-SscPath`). Startup unchanged. Needs physical retest of the exact sequence. |
+| e87e38f..05465a8 | #110: runner (real console, PSReadLine 2.4.5) shows stock pwsh runs each pasted line on its own; `[Console]::KeyAvailable` does not help (PSReadLine reads ahead). SSC's Enter (`Invoke-SscEnter`, bound by `Set-SscPasteEnter` in the existing one-shot OnIdle action, only while Enter is `AcceptLine`) adds a line while PSReadLine's private `_queuedKeys` has keys: the block stays one input and runs once. `ssc shell paste [on\|off]`, Windows only. `Test-Paste.ps1` now a real check (stock printed; SSC direct and at idle must pass). Binding cost ~29-65 ms cold, off the startup path. Not tested in Windows Terminal on hardware. |
+| 8a41ac1 | #115: in Recommended the `Install WSL now?` consent names the one-shot continuation; the separate continuation question is Read-SscRoutine (Custom asks). |
+| e30320e | #107: `ssc restore`/`ssc-restore` ask `[Y/n]` (Enter yes only when typed; pipe/EOF never yes), `--all` keeps `[y/N]`. #108: keep label names `Windows PowerShell 5.1` / Terminal's PS7 only when positively identified (GUID + command line), no `; default`; summary rows at the heading's margin without blank lines; `-WithTools` hint reworded; `ssc reload` command-colored. |
+| f01c092 | #94 optional: `ssc pwsh win\|local` and `--default [win\|local]` / `--reset-default` in WSL's Zsh, saved in `$_ssc_data/pwsh-target`; Windows is the default even with a local pwsh (DECISIONS row); local never a silent fallback; `pwshl`/`pwshdl`/`pwshrd` where free; help rows. Python tests only; not physically verified. |
+| 8c04e75, c3db51b | #115 audit: Recommended keeps the editor preference (earlier answer, or `VISUAL`/`EDITOR`/Git `core.editor`; Nano only without one) and skips the default-profile question when new tabs open an SSC Zsh profile of a chosen environment already (Custom still asks); per-path question counts in INSTALLATION.md (from code, not hardware). |
+| 0d7f1ac, 34a80f4 | #109 optional: `ssc logo label on\|off` hides/shows PowerShell's PS prompt label (marker `logo-label-off`, theme reads `SSC_SHELL_LABEL_OFF`); under `logo`, not `ssc prompt` (DECISIONS row). CI 14/14 green on 34a80f4. Left for the maintainer: WSL2 heading identity needs a new COLORS role. |
+| 1bb5283, f55c676..09ec776, e84205c | #94 Explorer: `Set-SscExplorerVerb` in the PowerShell 7 setup writes HKCU `.ps1` verb `SscRunPwsh` (`-NoLogo -NoExit -File "%1"`, Store alias for MSIX), record field `explorer`, removed by `-Restore`/`-Restore -PowerShell` only while unchanged; `ssc explorer [show\|on\|off\|noexit on\|off]` via `-Explorer`. Optional script-path title deferred. Pester and the hosted native integration (runs the registered command on a path with spaces, an apostrophe and non-ASCII letters; restore removes it); the real right-click not exercised. VS Code font: docs only (#109). c3db51b: bash 3.2 empty `options` array under `set -u` when the earlier editor choice is kept (found by macOS CI). #108: `ssc default-shell zsh` and the restore replacement picker name the current default. |
 
-Evidence for f4cf980/d0c505a, hosted windows-2025 noninteractive, n=10
-medians: b1e669c (before) load 559 ms with zoxide 89, PSFzf 41 and file
-listing 41 ms (all lookups of tools the runner does not have); d0c505a load
-535 ms (583 ms for the previous commit in the same job) with those three at
-0-3 ms. The PATH listing (~120 ms on the runner's long PATH) moved into the
-first lookup (OMP init 281 ms). Linux local, no tools: 310 -> 258 ms. Profile
-Pester passed on Windows, macOS and Ubuntu x64/ARM64 (CI on c927431), and
-locally (73 passed, 14 platform skips). Windows integration 49023207551 on
-0edafd7 (with these changes) passed all 7 jobs. Not physically measured.
-
-Next for whoever continues: after the beta.5 round, merge or cherry-pick
-f4cf980 and d0c505a (and the two test checks) into the candidate branch,
-run CI and Windows integration, and compare the #72 startup table.
+Verification (later): Windows integration on 09ec776 green (all jobs); CI on c3db51b 14/14 green. Earlier: CI on 05465a8 14/14 green (Pester 5.1/7 included); Windows
+integration on e87e38f 7/7 green; on 05465a8 native jobs green (paste
+check passes), WSL jobs see the run. Not physically verified: everything
+above. Still open: physical count of #115 questions per path; physical Explorer check of Run with PowerShell 7 (paths with spaces/Unicode, Store and MSI PowerShell).
+Next internal build, when the maintainer asks: beta.9 from the head.
 
 ## Thread checkpoint on `claude/project-thread-i7nqql` (2026-12-12)
 
@@ -61,15 +56,75 @@ stale tests and 1 help-row issue, fixed in 36f56cb (CI pending). Nothing
 here is physically verified.
 
 Open, needs the maintainer: zoxide init caching would write a cache at
-startup (the profile changes nothing outside the session today), so it is
-not done (#72). #111 gate needs physical review and sign-off.
+startup; the maintainer decides after their own speed test (#72). #111
+gate needs physical review and sign-off.
+
+**Candidate: v1.2.0-beta.5**, source `16b04504116e6bdd200cd2c2c584ad5e89392fa7`
+(product identical to 1032922: Windows integration run 49021510866, all 7
+jobs pass), [Release run 49027832298](https://github.com/Hype-Cloud/sexy-shell-config/actions/runs/49027832298),
+artifact `ssc-internal-v1.2.0-beta.5` (id 16640800950); BUILD.txt and all
+six SHA256SUMS entries verified after download. beta.4 is reserved for
+1032922 but was never built: the Release checks' macOS startup measurement
+hung (since 2026-12-09, which also explains earlier unbuilt betas). That
+job is now continue-on-error and step-bounded (maintainer approval
+2026-12-12); faulthandler located the hang in `stop()` (fixed after the
+candidate). Not physically verified.
+
+After the candidate (not in beta.5): #90/#108 WSL platform UX (retry after
+a yes, early status line in the continuation file, restart warning,
+execution-policy check before scheduling the -File continuation).
+
+After the candidate, second batch (fc606af..c006b31, not in beta.5, not
+physically verified):
+
+| Commit | Change |
+| --- | --- |
+| fc606af | #108: keep-current default profile is the next number and Enter (no K); one blank line before every menu heading; summary with a blank line between environments and plain `Login shell: Bash -> Zsh` (exact path for other shells); closing `Open Windows Terminal to get started` with the actual default; Recommended prints no Nano explanation; get.sh/install.py run by get.ps1 (SSC_RESULT) leave the next step and restore text to the Windows summary. |
+| 647d020 | #72 CI: `stop()` keeps reading the pty until the killed shell exits (macOS waits for unread terminal output on exit; the job now failed with "did not end after SIGKILL" instead of hanging). |
+| 8e5d8b2 | #109/#93: Windows Terminal's own WSL profile (WSL-written fragment GUID for the registration, else the generator v5 GUID) gets only SSC's font through an `updates` fragment (`native-<ssc guid>.json`, record kind `wsl-native`) when it is usable and the login shell is Zsh; otherwise `SSC - NAME`, with the reason. Unchanged earlier SSC duplicate removed with its stub; SSC-set default migrates; user default keeps it. Restore removes only the font fragment. default-shell, labels and profile.ps1 lookup follow. DECISIONS row. |
+| c006b31 | Windows integration accepts either profile path (the runner decides). |
+| 0be98b2 | Profile Pester: -ForEach key shadowed by a local variable (case-insensitive) in the new test. |
+| 8f223de | **P0 #107/#94**: restore wrote the recorded earlier default back unchecked. Most likely cause of "CMD under the Ubuntu name": that GUID is a settings.json entry left from a WSL distribution that is no longer registered (removed or reinstalled); without a command line Terminal opens CMD under the entry's name. `Resolve-TerminalProfile` checks it first; invalid -> keep current, say why by name, numbered valid replacement (Enter keeps, record stays). Not physically confirmed: ask for the settings.json entry of the restored GUID (keys only) on retest. |
+| 2054d30, b3787a4 | #72 (after beta.6): cherry-picked from the parallel `claude/stoic-pascal-al34dh` (f4cf980, d0c505a): `Get-SscTool` without Get-Command, one .NET PATH name index per session (hosted: missing-tool lookups 89/41/41 -> ~1 ms). That branch's ledger reserves beta.4 for c927431, which conflicts with this branch's ledger: never merge its ledger. |
+| 60744c7 | `ssc default-shell NAME` shorthand for `zsh NAME`. |
+| bbf46e0, e805906 | #108 (beta.6 feedback, issue body 2026-12-13): the default-profile picker lists WSL profiles, then PowerShell (SSC's PS7 profile, else Terminal's single visible PowershellCore profile, labelled "without SSC"), then "Keep the current default (<name from the effective defaultProfile>; default)". e805906 fixes `$powershell` shadowing the -PowerShell switch. |
+| 2780e28, 23de015 | #108 final screen: after a success, `ssc restore` / `ssc default-shell restore` and the path of `RECOVERY.txt` (verified offline command, next to the installer copy, removed by a full restore); the ready line comes last; the full command only after a failure. |
+| 23f9789 | #107: `ssc restore --offline` (local verified copy only, fails closed) and `--all` (full Windows restore) in PowerShell; strict options; Zsh accepts `--offline`. |
+| 3832bc1 | #94 (required for v1.2): `ssc help COMMAND`, `ssc COMMAND help`, `--help` in Zsh (`_ssc_help_topic`) and PowerShell (`Show-SscHelpTopic`), routed before the command runs. |
+
+Open from the 2026-12-13 issue bodies: #94 optional `ssc pwsh win|local`
+(non-blocking, not started); #108 version in the keep label (omitted).
+
+| 1280b87 | #109 root cause of beta.6's `SSC - Ubuntu`/`SSC - Debian` duplicates: WSL 2.x writes two entries in the registration's fragment (a hidden `updates` entry for the generator profile, then its own profile); SSC counted both and gave up. Entries with `updates` are now ignored. The hosted runner now uses the native profile through the whole lifecycle (integration run 49046951240, all 7 jobs). |
+
+**Candidate: v1.2.0-beta.7**, source 1280b87a9b2f65b4a33cfc5cfe0906ed879a3077
+(reservation 7945394), Release run 49047910070, artifact
+`ssc-internal-v1.2.0-beta.7` (id 16647694021); BUILD.txt and all six
+SHA256SUMS entries verified after download. Next internal version: beta.8.
+Not physically verified.
 
 Next, in order:
-1. CI and a Windows integration dispatch on the newest head; fix failures.
-2. When all hosted jobs pass on one source: reserve beta.4, run Release
-   with `internal_version`, verify BUILD.txt and SHA256SUMS, update
-   TEST_CANDIDATE.md (focused checklist) and #72.
-3. Physical retest: the checklist in TEST_CANDIDATE.md.
+0. Maintainer's physical test of beta.7: one Terminal entry per
+   distribution (native name and icon, Meslo font through `updates`),
+   picker with PowerShell, the final screen, `ssc restore --offline`,
+   `ssc help COMMAND`.
+1. **v1.2.0-beta.6** reserved for 8f223de (CI 49034620817 and Windows
+   integration 49034633841 all green, macOS startup-time included);
+   Release run 49036279594, artifact `ssc-internal-v1.2.0-beta.6` (id
+   16642979834), BUILD.txt and all SHA256SUMS verified; delivered. Next
+   internal version: beta.7.
+   #72 after beta.6, hosted windows-2025 n=10 same job: the cherry-picked
+   lookup commits take profile load 978 -> 651 ms; 9cc07fb (one-time
+   auto-loading preference) showed no gain and was reverted. Largest left:
+   Oh My Posh init ~360 ms (one `oh-my-posh init` process per start) and
+   ~230-250 ms per prompt render; caching the init script is the same kind
+   of decision as zoxide caching: the maintainer's, after his speed test.
+2. #90: under the default Restricted policy the -File continuation cannot
+   run; now detected and not scheduled. A policy-respecting automatic
+   continuation needs a maintainer decision if -File is not enough.
+3. #109 retest needed physically: one entry per distribution, native
+   name/icon, font applied by the `updates` fragment, restore keeps the
+   native profile. WSL2 visual identity; #72 further PowerShell startup.
 
 ## Resumed Claude session checkpoint (after abfca5f, 2026-12-09)
 

@@ -57,6 +57,10 @@ never elevated itself, on Windows on x64 and ARM64.
   into the UEFI settings and continue once after you sign in. It checks
   again then, and never offers a second restart in that run. SSC never
   changes firmware settings.
+- The WSL menu lists existing distributions and fresh installations apart
+  (#93). `A`, in the existing group, takes every existing distribution and
+  never installs one; it can be mixed with numbers (`A,3`) to add a fresh
+  installation, and an answer that is not valid is refused whole.
 - A new Ubuntu or Debian distribution goes from download to SSC's Zsh in one
   run (#93): SSC prepares it as root before your account exists (system
   check, curl), its own first-run setup asks for your user name and password,
@@ -180,7 +184,49 @@ never elevated itself, on Windows on x64 and ARM64.
   default-shell` work natively (#94): each runs the release's `get.ps1`,
   checked against the release's `SHA256SUMS`. `ssc restore` removes only the
   PowerShell 7 part, and `ssc shell zsh [distribution]` opens SSC's Zsh in
-  WSL in the same tab.
+  WSL in the same tab. On Windows, `ssc default-shell restore` undoes SSC's
+  most recent change of Windows Terminal's default profile and `restore
+  --original` sets back the one from before SSC; `ssc default shell` is the
+  same command, and `RECOVERY.txt` holds both without SSC loaded.
+- `ssc restore` (and `ssc-restore`) asks `[Y/n]`: Enter is yes when you
+  type it, n cancels, anything else asks again, and a pipe or the end of
+  input never counts as yes (#107). `ssc restore --all` on Windows still
+  needs an explicit yes.
+- The Windows installer's default-profile question names what new tabs open
+  now by what it is (`Windows PowerShell 5.1` only when that profile is
+  positively Windows PowerShell), and its summary rows start at the
+  heading's margin with no blank lines between them (#108).
+- PowerShell 7 on Windows keeps a pasted block of several lines as one
+  input that runs once, instead of running each line with a new prompt
+  (#110); `ssc shell paste off` keeps PowerShell's own behavior.
+- `ssc default-shell zsh` (from PowerShell or Zsh) and the replacement
+  picker of a default-shell restore name what new tabs open now in their
+  keep line, or leave the name out when it is unknown, instead of a
+  `(default)` placeholder (#108).
+- Recommended setup does not ask again which profile new Windows Terminal
+  tabs open when they open SSC's Zsh for a chosen environment already; it
+  says so and names `ssc default-shell` (#115). Custom still asks.
+- Recommended setup keeps your editor: an editor of your own (`VISUAL`,
+  `EDITOR` or Git's `core.editor`) or an earlier SSC answer stays, and Nano
+  becomes the editor only where neither exists (#115).
+- PowerShell: `ssc logo label off` hides the prompt's PS label, `on` shows
+  it again (shown by default) (#109).
+- USAGE.md says how to use SSC's font in VS Code's integrated terminal
+  (`terminal.integrated.fontFamily`); SSC does not change VS Code's
+  settings (#109).
+- Windows: the PowerShell 7 setup adds **Run with PowerShell 7** to
+  Explorer's menu for `.ps1` files, for your account; the window stays open
+  after the script. `ssc explorer off` and `ssc explorer noexit off` turn
+  it or the open window off, also for later updates, and restoring removes
+  it (#94).
+- In SSC's Zsh in WSL, `ssc pwsh win` or `ssc pwsh local` opens PowerShell 7
+  on Windows or the one installed in the distribution for one switch, and
+  `ssc pwsh --default [win|local]` / `--reset-default` chooses which one
+  `ssc pwsh` opens there (Windows' unless you choose `local`; shortcuts
+  `pwshl`, `pwshdl`, `pwshrd` where the names are free) (#94).
+- PowerShell's `ssc reload` finds programs installed since the window
+  started (Fastfetch after an update in the same window, #94): it lists PATH
+  again and adds the saved PATH entries the window lacks, only on reload.
 - `ssc shell pwsh` and `ssc shell zsh` switch the current tab between Zsh and
   PowerShell 7 and back to the same shell, without stacking shells.
 - `ssc default-shell [pwsh|zsh|restore]` chooses the shell new Apple Terminal

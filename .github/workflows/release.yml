@@ -51,6 +51,18 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.plan.outputs.source }}
+      # An internal prebuild does not wait for the macOS jobs (maintainer,
+      # 2026-12-13, v1.2); a public release always runs and needs them.
+      macos: ${{ needs.plan.outputs.internal == 'true' && 'without' || 'with' }}
+  checks-macos:
+    # The macOS jobs of an internal prebuild: they run and their result shows
+    # on this run, but the build does not wait for them.
+    needs: plan
+    if: needs.plan.outputs.internal == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.plan.outputs.source }}
+      macos: only
   release:
     needs: [plan, checks]
     runs-on: macos-15

@@ -151,7 +151,8 @@ Describe 'Files' {
         $theme.upgrade.notice | Should -BeFalse
         @($theme.blocks[0].segments.type) | Should -Be @('os', 'text', 'root', 'path', 'git', 'text')
         # PS marks a PowerShell prompt, in letters, so also without colors (#88).
-        $theme.blocks[0].segments[1].template | Should -BeLike '* PS '
+        # Hidden only after logo label off (#109).
+        $theme.blocks[0].segments[1].template | Should -BeLike '{{ if not .Env.SSC_SHELL_LABEL_OFF }}* PS {{ end }}'
         $theme.blocks[0].segments[1].foreground | Should -Be '232'
         $theme.blocks[0].segments[1].background | Should -Be '7'
         $theme.blocks[0].segments[1].PSObject.Properties.Name | Should -Not -Contain 'background_templates'
@@ -371,6 +372,93 @@ $SscTestResult.Mono = [bool]$env:SSC_LOGO_MONO
         Test-Path -LiteralPath $fastfetch | Should -BeFalse
     }
 
+    It 'finds a program installed after startup on ssc reload, with PATH unchanged (#94)' -Skip:(-not $IsWindows) {
+        # Beta.7: Fastfetch installed into a folder already on PATH, in the
+        # same session; the PATH listing from startup did not have it.
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -Environment @{ SSC_TEST_BIN = $setup.Bin } -After @'
+$SscTestResult.Before = [bool](Get-SscTool 'fastfetch')
+Set-Content -LiteralPath (Join-Path $env:SSC_TEST_BIN 'fastfetch.cmd') -Value '@echo off'
+$SscTestResult.Stale = [bool](Find-SscProgram 'fastfetch')
+$path = $env:PATH
+$null = ssc reload
+$SscTestResult.After = (Get-SscTool 'fastfetch').Source
+$SscTestResult.Kept = $env:PATH.StartsWith($path.TrimEnd(';'))
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Before | Should -BeFalse
+        # Startup lists PATH once: a new file is seen only after a reload.
+        $run.Result.Stale | Should -BeFalse
+        $run.Result.After | Should -Be (Join-Path $setup.Bin 'fastfetch.cmd')
+        # This session's own PATH entries stay first, as they were.
+        $run.Result.Kept | Should -BeTrue
+    }
+
+    It 'keeps a pasted block as one input through Enter, only where Enter is PSReadLine''s own (#110): <Case>' -Skip:(-not $IsWindows) -ForEach @(
+        @{ Case = 'AcceptLine'; Enter = 'AcceptLine'; Off = $false; Expected = 'SscPasteEnter' }
+        @{ Case = 'a binding of your own'; Enter = 'ValidateAndAcceptLine'; Off = $false; Expected = 'ValidateAndAcceptLine' }
+        @{ Case = 'ssc shell paste off'; Enter = 'AcceptLine'; Off = $true; Expected = 'AcceptLine' }
+    ) {
+        $setup = New-TestSetup
+        if ($Off) { New-Item -ItemType Directory -Force $setup.Data | Out-Null; New-Item -ItemType File (Join-Path $setup.Data 'shell-paste-off') | Out-Null }
+        $fake = @'
+New-Module -Name PSReadLine -ScriptBlock {
+    $global:SscFakeEnter = $env:SSC_TEST_ENTER
+    function Get-PSReadLineKeyHandler { param([string[]]$Chord, [switch]$Bound) if ($Chord) { [pscustomobject]@{ Key = 'Enter'; Function = $global:SscFakeEnter } } }
+    function Set-PSReadLineKeyHandler { param([string[]]$Chord, $Key, $Function, $ScriptBlock, $BriefDescription, $Description)
+        if ("$Chord" -eq 'Enter') { $global:SscFakeEnter = if ($BriefDescription) { $BriefDescription } else { $Function } } }
+    function Set-PSReadLineOption { }
+    Export-ModuleMember -Function *
+} | Import-Module
+'@
+        $run = Invoke-Profile $setup -Before $fake -Environment @{ SSC_TEST_ENTER = $Enter } -After @'
+# Nothing at startup (#72): the binding waits for the first idle moment.
+$SscTestResult.Startup = $global:SscFakeEnter
+$SscTestResult.Idle = @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdle -ErrorAction Ignore).Count
+$null = Set-SscPasteEnter
+$SscTestResult.Loaded = $global:SscFakeEnter
+$null = ssc reload
+$null = Set-SscPasteEnter
+$SscTestResult.Reloaded = $global:SscFakeEnter
+$SscTestResult.Off = @(ssc shell paste off) -join ' '
+$SscTestResult.AfterOff = $global:SscFakeEnter
+$SscTestResult.Show = @(ssc shell paste) -join ' '
+$SscTestResult.On = @(ssc shell paste on) -join ' '
+$SscTestResult.AfterOn = $global:SscFakeEnter
+try { ssc shell paste maybe } catch { $SscTestResult.Bad = "$_" }
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Startup | Should -Be $Enter
+        $run.Result.Idle | Should -Be 1
+        $run.Result.Loaded | Should -Be $Expected
+        $run.Result.Reloaded | Should -Be $Expected
+        $run.Result.Off | Should -Match 'runs line by line again'
+        $run.Result.Show | Should -Match 'runs line by line, as in stock PowerShell'
+        $run.Result.On | Should -Match 'stays one input'
+        if ($Enter -eq 'AcceptLine') {
+            $run.Result.AfterOff | Should -Be 'AcceptLine'
+            $run.Result.AfterOn | Should -Be 'SscPasteEnter'
+        } else {
+            $run.Result.AfterOff | Should -Be $Enter
+            $run.Result.AfterOn | Should -Be $Enter
+            $run.Result.On | Should -Match 'binding of your own'
+        }
+        $run.Result.Bad | Should -Match 'Usage: ssc shell paste \[on\|off\]'
+    }
+
+    It 'adds only the saved PATH entries a session lacks, keeping its own (#94)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -Environment @{ SSC_TEST_EXTRA = 'C:\extra' } -After @'
+$SscTestResult.Same = Join-SscPath 'C:\a;C:\b\' 'c:\A' 'C:\b'
+$SscTestResult.New = Join-SscPath 'C:\a;' 'C:\a;%SSC_TEST_EXTRA%' 'C:\u;;C:\U\'
+$SscTestResult.Empty = Join-SscPath '' 'C:\m' ''
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Same | Should -BeExactly 'C:\a;C:\b\'
+        $run.Result.New | Should -BeExactly 'C:\a;C:\extra;C:\u'
+        $run.Result.Empty | Should -BeExactly 'C:\m'
+    }
+
     It 'falls back to the usual Oh My Posh init where --print is unknown (#72)' -Skip:$IsWindows {
         $setup = New-TestSetup
         $log = Join-Path $setup.Base 'omp.log'
@@ -434,11 +522,40 @@ $SscTestResult.Code = $LASTEXITCODE
 '@
         $run.Result.Bare | Should -Match 'Logo color: on'
         $run.Result.Bare | Should -Match 'Logo background: off \(the colored glyph on gray\)'
+        $run.Result.Bare | Should -Match 'PS label: on'
         $run.Result.Color | Should -Not -Match 'background'
         $run.Result.Background | Should -Not -Match 'Logo color'
         $run.Result.Code | Should -Be 2
-        $run.Errors | Should -Match 'Usage: logo color\|background \[on\|off\]'
+        $run.Errors | Should -Match 'Usage: logo color\|background\|label \[on\|off\]'
         $run.Errors | Should -Not -Match 'Invoke-SscLogo|line:|CategoryInfo'
+    }
+}
+
+Describe 'PS label preference (#109)' {
+    It 'hides the PS label only while logo label is off, and keeps the choice' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Default = [bool]$env:SSC_SHELL_LABEL_OFF
+$SscTestResult.Off = logo label off
+$SscTestResult.EnvOff = $env:SSC_SHELL_LABEL_OFF
+$SscTestResult.Show = @(ssc logo label) -join "`n"
+$theme = Get-Content -Raw $SscTheme | ConvertFrom-Json
+$SscTestResult.Template = $theme.blocks[0].segments[1].template
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Default | Should -BeFalse
+        $run.Result.Off | Should -Match 'hidden'
+        $run.Result.EnvOff | Should -Be '1'
+        $run.Result.Show | Should -Match '^PS label: off\.'
+        $run.Result.Show | Should -Not -Match 'Logo (color|background)'
+        # The theme shows the label unless that variable is set.
+        $run.Result.Template | Should -Match '^\{\{ if not \.Env\.SSC_SHELL_LABEL_OFF \}\}.* PS \{\{ end \}\}$'
+        Test-Path -LiteralPath (Join-Path $setup.Data 'logo-label-off') | Should -BeTrue
+        $again = Invoke-Profile $setup -After '$SscTestResult.Env = $env:SSC_SHELL_LABEL_OFF; $SscTestResult.On = logo label on; $SscTestResult.After = [bool]$env:SSC_SHELL_LABEL_OFF'
+        $again.Result.Env | Should -Be '1'
+        $again.Result.On | Should -Match 'shown'
+        $again.Result.After | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $setup.Data 'logo-label-off') | Should -BeFalse
     }
 }
 
@@ -466,10 +583,10 @@ $SscTestResult.Aliases = @(ssc aliases)
         ($run.Result.Bare -join "`n") | Should -Be $help
         if ($IsWindows) {
             # Without SSC in WSL: no ssc shell zsh (#94).
-            $help | Should -Not -Match 'ssc shell|touch-id'
+            $help | Should -Not -Match 'ssc shell zsh|touch-id'
             $help | Should -Match 'ssc default-shell'
             $help | Should -Match 'ssc update +Update SSC: PowerShell 7 and Zsh in WSL, all or the ones you choose'
-            $help | Should -Match 'ssc restore +Remove SSC''s PowerShell 7 setup; WSL and Zsh stay'
+            $help | Should -Match 'ssc restore \[--all\] \[--offline\] +Remove SSC''s PowerShell 7 setup \(--all: everything on Windows\); WSL stays'
         } else {
             $help | Should -Match 'ssc default-shell'
             $help | Should -Match 'ssc update'
@@ -530,6 +647,81 @@ $SscTestResult.Checks = @(Get-EventSubscriber -SourceIdentifier PowerShell.OnIdl
         $run.Result.Checks | Should -Be 1
     }
 
+    It 'gives help for one command in three equal forms, and runs nothing for it (#94)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$global:SscRan = @()
+function global:Invoke-SscReload { $global:SscRan += 'reload' }
+function global:Edit-SscLocal { $global:SscRan += 'edit' }
+function global:Invoke-SscUpdate { $global:SscRan += 'update' }
+function global:Invoke-SscDefaultShell { $global:SscRan += 'default-shell' }
+function global:Show-SscStatus { $global:SscRan += 'status' }
+foreach ($topic in 'tips', 'aliases', 'status', 'logo', 'edit', 'reload', 'shell', 'default-shell', 'update', 'restore', 'help') {
+    $SscTestResult["$topic-a"] = @(ssc help $topic) -join "`n"
+    $SscTestResult["$topic-b"] = @(ssc $topic help) -join "`n"
+    $SscTestResult["$topic-c"] = @(ssc $topic --help) -join "`n"
+}
+$SscTestResult.Ec = @(ec help) -join "`n"
+$SscTestResult.Reload = @(reload --help) -join "`n"
+$SscTestResult.Status = @(status help) -join "`n"
+$SscTestResult.Ran = $global:SscRan
+$ErrorActionPreference = 'Continue'
+$Error.Clear()
+$null = ssc help nosuch 2>$null
+$SscTestResult.Unknown = @($Error | ForEach-Object { "$_" }) -join ' '
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $plain = { param($Text) $Text -replace "$([char]27)\[[0-9;]*m", '' }
+        foreach ($topic in 'tips', 'aliases', 'status', 'logo', 'edit', 'reload', 'shell', 'default-shell', 'update', 'restore', 'help') {
+            $a = $run.Result."$topic-a"
+            $a | Should -Not -BeNullOrEmpty
+            (& $plain $a) | Should -Match "(?m)^  ssc $([regex]::Escape($topic))  "
+            $run.Result."$topic-b" | Should -BeExactly $a
+            $run.Result."$topic-c" | Should -BeExactly $a
+        }
+        (& $plain $run.Result.'restore-a') | Should -Match '--offline'
+        (& $plain $run.Result.'update-a') | Should -Match 'ssc update notify \[on\|off\]'
+        (& $plain $run.Result.Ec) | Should -Match '(?m)^  ssc edit  '
+        (& $plain $run.Result.Reload) | Should -Match '(?m)^  ssc reload  '
+        (& $plain $run.Result.Status) | Should -Match '(?m)^  ssc status  '
+        @($run.Result.Ran).Count | Should -Be 0
+        $run.Result.Unknown | Should -Match 'No help for nosuch\. Commands: tips, status'
+    }
+    It 'runs another shell through Invoke-SscKeepTitle and changes no title when output is redirected (#109)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$target = 'inner'
+$SscTestResult.Ran = Invoke-SscKeepTitle { "ran $target" }
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Ran | Should -Be 'ran inner'
+    }
+    It 'keeps this session''s startup time and shows it only on request or when turned on (#72, #109)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$SscTestResult.Load = $global:SscLoadMs
+$SscTestResult.Ready = $global:SscReadyMs
+$SscTestResult.Text = @(ssc shell speed) -join ' '
+$SscTestResult.On = @(ssc shell speed on) -join ' '
+$SscTestResult.Marker = Test-Path (Join-Path $SscData 'shell-speed-pwsh')
+$SscTestResult.Off = @(ssc shell speed off) -join ' '
+$SscTestResult.Gone = -not (Test-Path (Join-Path $SscData 'shell-speed-pwsh'))
+$ErrorActionPreference = 'Continue'
+$Error.Clear()
+$null = ssc shell speed fast 2>$null
+$SscTestResult.Usage = @($Error | ForEach-Object { "$_" }) -join ' '
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Load | Should -BeGreaterOrEqual 0
+        $run.Result.Ready | Should -BeGreaterOrEqual $run.Result.Load
+        $run.Result.Text | Should -Match "^SSC's profile loaded in [0-9]+ ms; PowerShell was ready [0-9]+ ms after it started\.$"
+        $run.Result.On | Should -Match 'ssc shell speed off'
+        $run.Result.Marker | Should -BeTrue
+        $run.Result.Gone | Should -BeTrue
+        $run.Result.Usage | Should -Match 'Usage: ssc shell speed \[on\|off\]'
+        # Not interactive here: no startup line, even when on.
+        @($run.Output) -join ' ' | Should -Not -Match "SSC's profile loaded"
+    }
     It 'starts no program for help, tips or the prompt label at startup' {
         $setup = New-TestSetup
         $logs = foreach ($name in 'zsh', 'ps', 'sh', 'curl', 'python3') { New-FakeTool $setup $name }
@@ -701,7 +893,14 @@ function global:Read-Host { 'y' }
 $null = ssc update
 $null = ssc restore
 ssc default-shell zsh Debian
+ssc default-shell Ubuntu-24.04
 ssc default-shell
+# #94: restore undoes the most recent change, --original goes to the one
+# from before SSC; ssc default shell is the same command.
+ssc default-shell restore
+ssc default shell restore --original
+try { ssc default-shell restore --original extra } catch { }
+try { ssc default-shell --original } catch { }
 $SscTestResult.Calls = $global:SscCalls
 Set-Content -LiteralPath (Join-Path $SscData 'version') 'v9.0.0'
 $global:SscCalls = @()
@@ -713,9 +912,115 @@ $SscTestResult.NewerCalls = $global:SscCalls
             'get ', 'run True False [] []',
             'local v1.2.0', 'run True True [] []',
             'local v1.2.0', 'run False False [zsh] [Debian]',
-            'local v1.2.0', 'run False False [show] []')
+            'local v1.2.0', 'run False False [zsh] [Ubuntu-24.04]',
+            'local v1.2.0', 'run False False [show] []',
+            'local v1.2.0', 'run False False [restore] []',
+            'local v1.2.0', 'run False False [original] []')
         $run.Result.Newer | Should -Match 'SSC v9\.0\.0 is newer than the latest release, v1\.3\.0\. Nothing was changed\.'
         $run.Result.NewerCalls | Should -Be @('get ')
+    }
+
+    It 'ssc explorer runs the installed get.ps1 with -Explorer (#94)' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        New-Item -ItemType Directory -Force $setup.Data | Out-Null
+        Set-Content -LiteralPath (Join-Path $setup.Data 'version') 'v1.2.0'
+        $run = Invoke-Profile $setup -After @'
+$global:SscCalls = @()
+function global:Get-SscLocalInstaller([string]$Version) {
+    @{ Version = $Version; Text = 'param([string]$Explorer) $global:SscCalls += "explorer [$Explorer]"; $global:LASTEXITCODE = 0' }
+}
+ssc explorer
+ssc explorer show
+ssc explorer off
+ssc explorer on
+ssc explorer noexit off
+ssc explorer noexit on
+foreach ($bad in @(@('noexit'), @('On'), @('on', 'off'), @('noexit', 'maybe'))) { try { ssc explorer @bad 2>$null } catch { } }
+$SscTestResult.Calls = $global:SscCalls
+$SscTestResult.Help = @(ssc help explorer 6>&1 | ForEach-Object { "$_" }) -join ' '
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Calls | Should -Be @('explorer [show]', 'explorer [show]', 'explorer [off]', 'explorer [on]', 'explorer [noexit-off]', 'explorer [noexit-on]')
+        $run.Result.Help | Should -Match 'ssc explorer noexit on\|off'
+    }
+
+    It 'asks [Y/n] for the restore asked for and [y/N] for more; Enter is yes only when typed (#107)' {
+        $setup = New-TestSetup
+        $run = Invoke-Profile $setup -After @'
+$global:SscAnswers = [Collections.Queue]::new()
+function global:Read-Host([string]$Prompt) { $global:SscPrompts += $Prompt; if ($global:SscAnswers.Count) { $global:SscAnswers.Dequeue() } else { $null } }
+function Ask([string[]]$Answers, [switch]$Yes, [bool]$Typed = $true) {
+    $global:SscAnswers = [Collections.Queue]::new([object[]]$Answers)
+    $global:SscPrompts = @()
+    $global:SscTyped = $Typed
+    $result = Read-SscConfirm 'Go?' -DefaultYes:$Yes 6>$null
+    "$result $($global:SscPrompts.Count)"
+}
+function global:Test-SscTypedInput { $global:SscTyped }
+$SscTestResult.EnterYes = Ask @('') -Yes
+$SscTestResult.EnterPiped = Ask @('') -Yes -Typed $false
+$SscTestResult.No = Ask @('No') -Yes
+$SscTestResult.Again = Ask @('maybe', ' Y ') -Yes
+$SscTestResult.End = Ask @() -Yes
+$SscTestResult.EnterNo = Ask @('')
+$SscTestResult.YesNo = Ask @('yes')
+$global:SscPrompts = @()
+$global:SscAnswers = [Collections.Queue]::new()
+Read-SscConfirm 'Go?' -DefaultYes | Out-Null
+$SscTestResult.Hint = $global:SscPrompts[0]
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.EnterYes | Should -Be 'True 1'
+        $run.Result.EnterPiped | Should -Be 'False 2'
+        $run.Result.No | Should -Be 'False 1'
+        $run.Result.Again | Should -Be 'True 2'
+        $run.Result.End | Should -Be 'False 1'
+        $run.Result.EnterNo | Should -Be 'False 1'
+        $run.Result.YesNo | Should -Be 'True 1'
+        $run.Result.Hint | Should -Be 'Go? [Y/n]'
+    }
+
+    It 'ssc restore reads --all and --offline strictly; --offline never downloads (#107)' -Skip:(-not $IsWindows) {
+        $setup = New-TestSetup
+        New-Item -ItemType Directory -Force $setup.Data | Out-Null
+        Set-Content -LiteralPath (Join-Path $setup.Data 'version') 'v1.2.0'
+        $run = Invoke-Profile $setup -After @'
+$global:SscCalls = @()
+function global:Get-SscWindowsInstaller([string]$Version) { $global:SscCalls += "download $Version"; @{ Version = $Version; Text = 'param([switch]$Restore, [switch]$PowerShell) $global:SscCalls += "run $Restore $PowerShell"' } }
+function global:Read-Host { $global:SscCalls += 'asked'; 'y' }
+$ErrorActionPreference = 'Continue'
+# No local copy: --offline refuses, without a download and before running anything.
+$Error.Clear()
+$null = ssc restore --offline 2>$null
+$SscTestResult.Offline = @($Error | ForEach-Object { "$_" }) -join ' '
+$SscTestResult.OfflineCode = $LASTEXITCODE
+$SscTestResult.OfflineCalls = $global:SscCalls
+# A typo is refused before any question.
+$global:SscCalls = @()
+$Error.Clear()
+$null = ssc restore --ofline 2>$null
+$SscTestResult.Typo = @($Error | ForEach-Object { "$_" }) -join ' '
+$SscTestResult.TypoCode = $LASTEXITCODE
+$SscTestResult.TypoCalls = $global:SscCalls
+# Help is read-only.
+$SscTestResult.Help = @(ssc restore help) -join "`n"
+$SscTestResult.HelpCalls = $global:SscCalls
+# Without --offline the same release may be downloaded; --all is the full restore.
+$null = ssc restore 3>$null
+$null = ssc restore --all 3>$null
+$SscTestResult.Calls = $global:SscCalls
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $run.Result.Offline | Should -Match 'SSC restore --offline: .*Nothing was downloaded and nothing was changed'
+        $run.Result.OfflineCode | Should -Be 1
+        $run.Result.OfflineCalls | Should -Be @('asked')
+        $run.Result.Typo | Should -Match 'Usage: ssc restore \[--all\] \[--offline\] \(--ofline is not an option'
+        $run.Result.TypoCode | Should -Be 2
+        @($run.Result.TypoCalls).Count | Should -Be 0
+        $run.Result.Help | Should -Match 'ssc restore --all'
+        $run.Result.Help | Should -Match 'RECOVERY\.txt'
+        @($run.Result.HelpCalls).Count | Should -Be 0
+        $run.Result.Calls | Should -Be @('asked', 'download v1.2.0', 'run True True', 'asked', 'download v1.2.0', 'run True False')
     }
 
     It 'default-shell refuses a missing local copy without a network fallback' {
@@ -1272,7 +1577,7 @@ $SscTestResult.Already = @(admin) -join ' '
         $run.Result.Opened | Should -Match 'opened in a new window'
         $run.Result.Started.Verb | Should -Be 'RunAs'
         $run.Result.Started.FilePath | Should -BeLike '*pwsh*'
-        @($run.Result.Started.Arguments) | Should -Be @('-NoLogo', '-WorkingDirectory', ('"' + $setup.Home.TrimEnd('\') + '\."'))
+        @($run.Result.Started.Arguments) | Should -Be @('-NoLogo', '-NoProfileLoadTime', '-WorkingDirectory', ('"' + $setup.Home.TrimEnd('\') + '\."'))
         $run.Result.Declined | Should -Match '^Canceled'
         $run.Result.Already | Should -Match 'already runs as administrator'
     }
@@ -2008,5 +2313,32 @@ $SscTestResult.Timeout = Invoke-SscProbe $engine @('-NoProfile', '-NonInteractiv
         $run.Result.Ok | Should -BeTrue
         $run.Result.Bad | Should -BeFalse
         $run.Result.Timeout | Should -BeFalse
+    }
+}
+
+Describe 'The Zsh profile that new Terminal tabs open (#94, #109)' -Skip:(-not $IsWindows) {
+    It 'finds <Case>' -ForEach @(
+        @{ Case = 'Windows Terminal''s own profile with SSC''s font'; Kind = 'wsl-native'; Shape = 'updates'; Expected = 'Ubuntu' }
+        @{ Case = 'nothing when the font fragment updates another profile'; Kind = 'wsl-native'; Shape = 'other'; Expected = '' }
+        @{ Case = 'SSC''s own profile'; Kind = 'wsl'; Shape = 'own'; Expected = 'Ubuntu' }
+    ) {
+        $setup = New-TestSetup
+        $native = '{2c4de342-38b7-51cf-b940-2309a097f518}'
+        $settings = Join-Path $setup.LocalAppData 'Microsoft\Windows Terminal\settings.json'
+        New-Item -ItemType Directory -Force (Split-Path $settings), $setup.Data | Out-Null
+        $guid = if ($Kind -eq 'wsl') { '{11111111-2222-3333-4444-555555555555}' } else { $native }
+        [IO.File]::WriteAllText($settings, "{ `"defaultProfile`": `"$guid`", `"profiles`": { `"list`": [] } }")
+        $fragment = Join-Path $setup.Base 'fragment.json'
+        $item = switch ($Shape) {
+            'updates' { @{ updates = $native; font = @{ face = 'MesloLGS NF' } } }
+            'other' { @{ updates = '{58ad8b0c-3ef8-5f4d-bc6f-13e4c00f2530}'; font = @{ face = 'MesloLGS NF' } } }
+            'own' { @{ guid = $guid; name = 'SSC - Ubuntu'; commandline = 'wsl.exe --distribution Ubuntu --cd ~ --exec /usr/bin/zsh -l' } }
+        }
+        @{ profiles = @($item) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $fragment
+        @{ profiles = @(@{ file = $fragment; sha256 = ''; target = 'Ubuntu'; guid = $guid; kind = $Kind }) } |
+            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $setup.Data 'windows.json')
+        $run = Invoke-Profile $setup -After '$SscTestResult.Target = Get-SscTerminalDefaultZsh'
+        $run.Code | Should -Be 0
+        "$($run.Result.Target)" | Should -BeExactly $Expected
     }
 }

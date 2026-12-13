@@ -148,6 +148,19 @@ Describe 'Install-WslPlatform (simulated: needs administrator rights and a resta
         Should -Invoke Restart-Computer -Times 0
         $LASTEXITCODE | Should -Be 0
     }
+    It 'in Recommended, says the continuation in the WSL consent and asks nothing else about it (#115)' {
+        $script:setupMode = 'recommended'
+        try {
+            $script:answers = [Collections.Queue]::new(@($true, $false))
+            Mock Read-YesNo { $script:answers.Dequeue() }
+            Install-WslPlatform 'wsl.exe' 'Debian'
+            Should -Invoke Read-YesNo -Times 2  # Install WSL (with the continuation), restart now.
+            Should -Invoke Read-YesNo -Times 1 -ParameterFilter { $Prompt -match '^Install WSL now\? .*SSC continues once by itself when you sign in' }
+            Should -Invoke Read-YesNo -Times 1 -ParameterFilter { $Prompt -eq 'Restart now?' -and -not $Default }
+            Should -Invoke Set-ResumeAfterReboot -Times 1
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^SSC opens a window once after you sign in.*Closing it skips that' }
+        } finally { Remove-Variable -Name setupMode -Scope Script -ErrorAction Ignore }
+    }
     It 'does not offer the continuation when its command would not fit RunOnce' {
         Mock Get-ResumeCommand { 'x' * 261 }
         $script:answers = [Collections.Queue]::new(@($true, $false))
@@ -804,8 +817,7 @@ Describe 'Zsh as login shell of an account SSC set up (#93, simulated WSL)' {
         Mock Read-YesNo { $true }
     }
     It 'changes it as root for the default user, confirms it as that user and says what it was' {
-        $script:markers = @()
-        Mock Invoke-NativeConsole { $script:markers += "$OutputFile"; 0 }
+        Mock Invoke-NativeConsole { 0 }
         Mock Invoke-WslText { @{ Code = 0; Lines = @('uid=1000', 'shell=/usr/bin/zsh', 'home=own', 'decision=changed /bin/bash /usr/bin/zsh') } }
         $note = Set-WslLoginShell 'wsl.exe' 'Ubuntu'
         $note.Status | Should -Be 'changed'
@@ -817,10 +829,8 @@ Describe 'Zsh as login shell of an account SSC set up (#93, simulated WSL)' {
         }
         # One line in the summary; first-run.sh's markers (changed=/bin/bash)
         # go to a file that is removed, not to the screen (#108).
-        $note.Short | Should -BeExactly 'Login shell: Zsh now (it was /bin/bash)'
-        $script:markers.Count | Should -Be 1
-        $script:markers[0] | Should -Not -BeNullOrEmpty
-        Test-Path -LiteralPath $script:markers[0] | Should -BeFalse
+        $note.Short | Should -BeExactly 'Login shell: Bash -> Zsh'
+        Should -Invoke Invoke-NativeConsole -Times 1 -Exactly -ParameterFilter { $OutputFile -and -not (Test-Path -LiteralPath $OutputFile) }
     }
     It 'says so when Zsh already was its login shell' {
         Mock Invoke-NativeConsole { 0 }
@@ -1032,7 +1042,56 @@ Describe 'Choosing WSL targets: existing distributions and fresh instances (#93)
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Install a new WSL distribution with SSC' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  1) Debian (WSL default)' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  4) Fresh Debian installation' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  A) Configure all existing distributions' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  A) All existing distributions above' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Enter one or more numbers (for example 1,4), A, or A with numbers (for example A,3), or X.' }
+    }
+    It 'places A inside the existing group, before the fresh installations, and X last (#93)' {
+        $choices = @(Get-WslChoices 'wsl.exe' '')
+        $script:said = @()
+        Mock Write-Host { $script:said += "$Object" }
+        Mock Read-Host { 'x' }
+        [void]@(Read-SscWslSelection $choices)
+        $lines = @($said | Where-Object { $_ -match '^  [0-9AX]+\)' })
+        $lines | Should -Be @('  1) Debian (WSL default)', '  2) debian-2', '  A) All existing distributions above',
+            '  3) Fresh Ubuntu installation', '  4) Fresh Debian installation', '  X) Cancel')
+    }
+    It 'reads A with numbers as one answer, or refuses it whole (#93): <Answer>' -ForEach @(
+        @{ Answer = 'A,3,4'; Expected = @(0, 1, 2, 3) }
+        @{ Answer = 'a, 3, 4'; Expected = @(0, 1, 2, 3) }
+        @{ Answer = ' A 4 '; Expected = @(0, 1, 3) }
+        @{ Answer = 'A,1,3'; Expected = @(0, 1, 2) }
+        @{ Answer = '4;a'; Expected = @(0, 1, 3) }
+        @{ Answer = 'A,A'; Expected = @(0, 1) }
+        @{ Answer = 'A'; Expected = @(0, 1) }
+        @{ Answer = '3'; Expected = @(2) }
+        @{ Answer = '1,2'; Expected = @(0, 1) }
+        @{ Answer = 'A,5'; Expected = $null }
+        @{ Answer = 'A,x'; Expected = $null }
+        @{ Answer = 'A3'; Expected = $null }
+        @{ Answer = 'AA'; Expected = $null }
+        @{ Answer = 'A,0'; Expected = $null }
+        @{ Answer = 'B,3'; Expected = $null }
+    ) {
+        $result = ConvertFrom-SscWslSelection $Answer 4 @(0, 1)
+        if ($null -eq $Expected) { $result | Should -BeNullOrEmpty; ($null -eq $result) | Should -BeTrue }
+        else { @($result) | Should -Be $Expected }
+    }
+    It 'cancels with X and refuses A without existing distributions (#93)' {
+        $x = ConvertFrom-SscWslSelection 'X' 4 @(0, 1)
+        ($null -eq $x) | Should -BeFalse
+        @($x).Count | Should -Be 0
+        ($null -eq (ConvertFrom-SscWslSelection 'A,1' 2 @())) | Should -BeTrue
+        ($null -eq (ConvertFrom-SscWslSelection 'A' 2 @())) | Should -BeTrue
+        $both = ConvertFrom-SscWslSelection '1,2' 2 @()
+        @($both) | Should -Be @(0, 1)
+    }
+    It 'asks again after a mixed answer that is not valid, and changes nothing before (#93)' {
+        $choices = @(Get-WslChoices 'wsl.exe' '')
+        $script:replies = [Collections.Queue]::new(@('A,9', 'a 4'))
+        Mock Read-Host { $script:replies.Dequeue() }
+        @(Read-SscWslSelection $choices) | Should -Be @(0, 1, 3)
+        Should -Invoke Read-Host -Times 2 -Exactly
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'A for all existing ones \(also with numbers, A,3\)' }
     }
     It 'reads numbers as indexes, asks again after a wrong answer, and cancels on X or the end of input' {
         $choices = @(Get-WslChoices 'wsl.exe' '')
@@ -1118,6 +1177,16 @@ Describe 'Windows Terminal settings: the top-level defaultProfile (JSON with com
         @{ Case = 'an unfinished comment'; Text = '{ "defaultProfile": "{a}" /* ' }
     ) {
         Find-JsoncTopLevelString $Text 'defaultProfile' | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'SSC''s PowerShell 7 Terminal profile command line (#109, #72)' {
+    It 'hides the profile load time line only where pwsh has -NoProfileLoadTime: <Version>' -ForEach @(
+        @{ Version = '7.5.4'; Line = 'pwsh.exe -NoLogo -NoProfileLoadTime' }, @{ Version = '7.3.0'; Line = 'pwsh.exe -NoLogo -NoProfileLoadTime' },
+        @{ Version = '7.2.24'; Line = 'pwsh.exe -NoLogo' }, @{ Version = ''; Line = 'pwsh.exe -NoLogo' }, @{ Version = '8.0.0'; Line = 'pwsh.exe -NoLogo -NoProfileLoadTime' }
+    ) {
+        Get-PwshCommandLine ([pscustomobject]@{ PwshVersion = $Version }) | Should -BeExactly $Line
+        Get-PwshCommandLine ([pscustomobject]@{ Ok = $true }) | Should -BeExactly 'pwsh.exe -NoLogo'
     }
 }
 
@@ -1228,7 +1297,20 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         Mock Read-YesNo { $true }
         Invoke-DefaultShell 'zsh'
         [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape((Get-TerminalProfileGuid 'Debian')))
+        # restore undoes only SSC's most recent change (#94): back to PowerShell 7.
         Invoke-DefaultShell 'restore'
+        $LASTEXITCODE | Should -Be 0
+        [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape((Get-TerminalProfileGuid 'PowerShell 7')))
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "New Windows Terminal tabs open 'SSC - PowerShell 7' again, as before your last change." }
+        $saved = Get-Content -Raw $recordPath | ConvertFrom-Json
+        $saved.terminal.last | Should -BeExactly ''
+        # Once more: nothing more to undo, and nothing changes.
+        $now = [IO.File]::ReadAllText($settings)
+        Invoke-DefaultShell 'restore'
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $now
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^SSC already set its last change of the default profile back.*ssc default-shell restore --original$' }
+        # --original: the default from before SSC, and the record entry goes.
+        Invoke-DefaultShell 'original'
         $LASTEXITCODE | Should -Be 0
         [IO.File]::ReadAllText($settings) | Should -BeExactly $original
         # Everything else stays: the profiles, their files and the packages.
@@ -1237,6 +1319,61 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         @($saved.packages) | Should -Be @('Git.Git')
         @($saved.profiles).Count | Should -Be 2
         foreach ($entry in $saved.profiles) { Test-Path -LiteralPath $entry.file | Should -BeTrue }
+    }
+    Context 'undo of the most recent change (#94)' {
+        BeforeEach {
+            $record = Read-SscRecord
+            [void](Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json')
+            [void](Install-TerminalProfile 'Debian' $record)
+            $script:pwshValue = '"' + (Get-TerminalProfileGuid 'PowerShell 7') + '"'
+            $script:debianValue = '"' + (Get-TerminalProfileGuid 'Debian') + '"'
+            [void](Set-TerminalDefaultProfile $record 'PowerShell 7' (Get-TerminalProfileGuid 'PowerShell 7'))
+            [void](Set-TerminalDefaultProfile $record 'Debian' (Get-TerminalProfileGuid 'Debian'))
+        }
+        It 'records the value right before each change; the one from before SSC stays' {
+            $saved = (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal
+            $saved.previous | Should -BeExactly '"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"'
+            $saved.last | Should -BeExactly $pwshValue
+            $saved.value | Should -BeExactly $debianValue
+            (Read-SscRecord).terminal.last | Should -BeExactly $pwshValue
+        }
+        It 'a record from before last sets back the one from before SSC' {
+            $old = Get-Content -Raw $recordPath | ConvertFrom-Json
+            $old.terminal.PSObject.Properties.Remove('last')
+            [IO.File]::WriteAllText($recordPath, ($old | ConvertTo-Json -Depth 4))
+            (Read-SscRecord).terminal.ContainsKey('last') | Should -BeFalse
+            Restore-WindowsSetup 'terminal'
+            [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+            (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal | Should -BeNullOrEmpty
+        }
+        It 'keeps a default the user chose after SSC''s change' {
+            $mine = [IO.File]::ReadAllText($settings).Replace($debianValue, '"{0caa0dad-35be-5f56-a8ff-afceeeaa6101}"')
+            [IO.File]::WriteAllText($settings, $mine)
+            Restore-WindowsSetup 'terminal'
+            [IO.File]::ReadAllText($settings) | Should -BeExactly $mine
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -match "Left: Windows Terminal's default profile changed after SSC" }
+        }
+        It 'a full -Restore after an undo goes back to the one from before SSC' {
+            Restore-WindowsSetup 'terminal'
+            [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape($pwshValue))
+            Restore-WindowsSetup
+            [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+        }
+        It 'a new change after an undo can be undone again' {
+            Restore-WindowsSetup 'terminal'
+            $record = Read-SscRecord
+            [void](Set-TerminalDefaultProfile $record 'Debian' (Get-TerminalProfileGuid 'Debian'))
+            Restore-WindowsSetup 'terminal'
+            [IO.File]::ReadAllText($settings) | Should -Match ([regex]::Escape($pwshValue))
+            (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal.previous | Should -BeExactly '"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"'
+        }
+        It '-DryRun undo says what it would set and changes nothing' {
+            $before = [IO.File]::ReadAllText($settings)
+            $script:DryRun = $true
+            Restore-WindowsSetup 'terminal'
+            [IO.File]::ReadAllText($settings) | Should -BeExactly $before
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "Would set Windows Terminal's default profile back to 'SSC - PowerShell 7'" }
+        }
     }
     It 'discovers a recorded identity after arbitrary label edits but refuses a changed launch target' {
         $record = Read-SscRecord
@@ -1407,6 +1544,25 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         Should -Invoke Test-WslSscZsh -Times 0 -Exactly
         $script:Distribution = ''
     }
+    It 'ssc default-shell zsh names what new tabs open now, from any shell (#108)' -ForEach @(
+        @{ Current = 'SSC - PowerShell 7' }, @{ Current = '' }) {
+        Mock Get-WslRegistrationIds {
+            [pscustomobject]@{ Name = 'Debian'; Guid = '{00000000-0000-0000-0000-00000000000c}' }
+            [pscustomobject]@{ Name = 'Ubuntu'; Guid = '{00000000-0000-0000-0000-00000000000a}' }
+        }
+        Mock Test-WslSscZsh { $true }
+        $record = Read-SscRecord
+        [void](Install-TerminalProfile 'Debian' $record)
+        [void](Install-TerminalProfile 'Ubuntu' $record)
+        $script:Distribution = ''
+        Mock Get-TerminalCurrentDefault { $Current }
+        Mock Read-Host { '' }
+        Invoke-DefaultShell 'zsh'
+        $keep = if ($Current) { "  3) Keep the current default ($Current)" } else { '  3) Keep the current default' }
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq $keep }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '\(default\)' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Nothing was changed.' }
+    }
     It 'ssc default-shell zsh without SSC in WSL changes nothing' {
         $script:Distribution = ''
         $record = Read-SscRecord
@@ -1450,11 +1606,61 @@ Describe 'Windows Terminal default profile, opt-in (#6, simulated folders)' {
         Mock Reset-TerminalInputMode { }
         Mock Read-YesNo { $Default }
         Read-TerminalDefaultChoice @('Ubuntu') | Should -BeExactly ''
-        $script:replies = [Collections.Queue]::new(@('3', '2'))
+        $script:replies = [Collections.Queue]::new(@('4', 'K', '2'))
         Mock Read-Host { $script:replies.Dequeue() }
         Read-TerminalDefaultChoice @('Ubuntu', 'Debian') | Should -BeExactly 'Debian'
+        Should -Invoke Write-Host -Times 2 -ParameterFilter { "$Object" -eq '  Enter a number from 1 to 3 (Enter keeps the current default).' }
         Mock Read-Host { '' }
         Read-TerminalDefaultChoice @('Ubuntu', 'Debian') | Should -BeExactly ''
+    }
+    It 'numbers keeping the current default as the last choice, and Enter picks it (#108)' {
+        Mock Reset-TerminalInputMode { }
+        Mock Read-Host { '3' }
+        Read-TerminalDefaultChoice @('Ubuntu', 'Debian') | Should -BeExactly ''
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  3) Keep the current default' }
+        Should -Invoke Read-Host -ParameterFilter { "$Prompt" -eq 'Default profile [1-3, Enter for 3]' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'K\)' }
+    }
+    It 'names what new tabs open now in the keep choice, and has no PowerShell boilerplate (#108)' {
+        Mock Reset-TerminalInputMode { }
+        Mock Read-Host { '' }
+        Read-TerminalDefaultChoice @('Ubuntu', 'PowerShell 7') @{} 'Windows PowerShell 5.1' | Should -BeExactly ''
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  2) SSC - PowerShell 7' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  3) Keep the current default (Windows PowerShell 5.1)' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Which profile should new Windows Terminal windows and tabs open?' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'stays in the Terminal' }
+        # What new tabs open now, from the settings (the GUID, not a label).
+        Get-TerminalCurrentDefault | Should -BeExactly 'Windows PowerShell 5.1'
+    }
+    It 'names the current default by what it is, never 5.1 by guess (#108): <Case>' -ForEach @(
+        @{ Case = 'renamed Windows PowerShell'; Default = '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'
+            List = '{ "guid": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "name": "Mine", "commandline": "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" }'; Expected = 'Mine, Windows PowerShell 5.1' }
+        @{ Case = 'its GUID with another program'; Default = '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'
+            List = '{ "guid": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "name": "Windows PowerShell", "commandline": "cmd.exe /k" }'; Expected = 'Windows PowerShell' }
+        @{ Case = 'Windows Terminal''s own PowerShell 7'; Default = '{574e775e-4f2a-5b96-ac1e-a2962a402336}'
+            List = '{ "guid": "{574e775e-4f2a-5b96-ac1e-a2962a402336}", "name": "PowerShell", "source": "Windows.Terminal.PowershellCore" }'; Expected = "PowerShell 7, Windows Terminal's own without SSC" }
+        @{ Case = 'Command Prompt'; Default = '{0caa0dad-35be-5f56-a8ff-afceeeaa6101}'; List = ''; Expected = 'Command Prompt' }
+        @{ Case = 'a GUID no profile has'; Default = '{11111111-2222-3333-4444-555555555555}'; List = ''; Expected = 'a profile that does not work' }
+    ) {
+        $text = $original.Replace('{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', $Default).Replace('"list": []', "`"list`": [ $List ]")
+        [IO.File]::WriteAllText($settings, $text)
+        Get-TerminalCurrentDefault | Should -BeExactly $Expected
+    }
+    It 'offers SSC''s PowerShell 7 profile, else Windows Terminal''s own single visible PowerShell 7 profile' {
+        $record = Read-SscRecord
+        [void](Install-TerminalProfile 'PowerShell 7' $record 'pwsh.exe -NoLogo' 'powershell-7.json')
+        $choice = Get-TerminalPowerShellChoice $record @()
+        $choice.Name | Should -Be 'PowerShell 7'
+        $choice.Guid | Should -BeExactly (Get-TerminalProfileGuid 'PowerShell 7')
+        $record.profiles = @()
+        Get-TerminalPowerShellChoice $record @() | Should -BeNullOrEmpty
+        $own = '{ "guid": "{574e775e-4f2a-5b96-ac1e-a2962a402336}", "hidden": false, "name": "PowerShell", "source": "Windows.Terminal.PowershellCore" }'
+        [IO.File]::WriteAllText($settings, $original.Replace('"list": []', "`"list`": [ $own ]"))
+        $choice = Get-TerminalPowerShellChoice $record @()
+        $choice.Guid | Should -BeExactly '{574e775e-4f2a-5b96-ac1e-a2962a402336}'
+        $choice.Label | Should -BeExactly "PowerShell (Windows Terminal's own, without SSC)"
+        [IO.File]::WriteAllText($settings, $original.Replace('"list": []', "`"list`": [ $($own.Replace('"hidden": false', '"hidden": true')) ]"))
+        Get-TerminalPowerShellChoice $record @() | Should -BeNullOrEmpty
     }
 }
 
@@ -1530,6 +1736,90 @@ Describe 'Windows Terminal fragment and -Restore (simulated folders)' {
         $script:DryRun = $false
         Restore-WindowsSetup
         (Get-ItemProperty $runOnce -ErrorAction SilentlyContinue).$resumeName | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Explorer Run with PowerShell 7 for .ps1 files (#94, simulated registry)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:explorerKey = 'Software\SSC-Pester\Explorer\SscRunPwsh'
+        $script:DryRun = $false
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree('Software\SSC-Pester\Explorer', $false)
+        $script:pwshPath = 'C:\Program Files\PowerShell\7\pwsh.exe'
+        Mock Write-Host { }
+        function Get-Command7 { (Get-SscExplorerState).Command }
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It 'runs the script with -File and keeps the window open, without -Command or a policy change' {
+        $record = Read-SscRecord
+        Set-SscExplorerVerb $record $pwshPath | Should -BeExactly ''
+        Get-Command7 | Should -BeExactly '"C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo -NoExit -File "%1"'
+        Get-Command7 | Should -Not -Match '(?i)-Command|-ExecutionPolicy|Bypass|-EncodedCommand'
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($explorerKey)
+        $key.GetValue('MUIVerb') | Should -BeExactly 'Run with PowerShell 7'
+        $key.Dispose()
+        (Read-SscRecord).explorer.command | Should -BeExactly (Get-Command7)
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^Explorer: right-click a \.ps1 file, Run with PowerShell 7' -and $ForegroundColor -eq 'Green' }
+    }
+    It 'uses the Store app execution alias, never the versioned package folder' {
+        $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'
+        New-Item -ItemType Directory -Force (Split-Path $alias) | Out-Null
+        Set-Content $alias ''
+        Get-SscExplorerLauncher 'C:\Program Files\WindowsApps\Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe\pwsh.exe' | Should -BeExactly $alias
+        Remove-Item $alias
+        Get-SscExplorerLauncher 'C:\Program Files\WindowsApps\Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe\pwsh.exe' | Should -BeExactly ''
+        Get-SscExplorerLauncher $pwshPath | Should -BeExactly $pwshPath
+    }
+    It 'leaves an action that SSC did not write, and one changed since' {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$explorerKey\command")
+        $key.SetValue('', 'notepad.exe "%1"'); $key.Dispose()
+        $record = Read-SscRecord
+        Set-SscExplorerVerb $record $pwshPath | Should -Match 'SSC did not write'
+        Get-Command7 | Should -BeExactly 'notepad.exe "%1"'
+        $record.explorer | Should -BeNullOrEmpty
+        # Changed after SSC wrote it: restore leaves it too.
+        $record.explorer = @{ command = '"x" -File "%1"' }
+        Save-SscRecord $record
+        Restore-WindowsSetup 'powershell'
+        Get-Command7 | Should -BeExactly 'notepad.exe "%1"'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "^Left: Explorer's Run with PowerShell 7 action" }
+    }
+    It 'is removed by -Restore and -Restore -PowerShell, kept by default-shell restore (<Scope>)' -ForEach @(
+        @{ Scope = 'all'; Gone = $true }, @{ Scope = 'powershell'; Gone = $true }, @{ Scope = 'terminal'; Gone = $false }) {
+        $record = Read-SscRecord
+        [void](Set-SscExplorerVerb $record $pwshPath)
+        [IO.File]::WriteAllText((Join-Path $stateFolder 'explorer-noexit-off'), '')
+        Restore-WindowsSetup $Scope
+        (Get-SscExplorerState).Present | Should -Be (-not $Gone)
+        Test-Path (Join-Path $stateFolder 'explorer-noexit-off') | Should -Be (-not $Gone)
+        if (-not $Gone) { (Read-SscRecord).explorer.command | Should -BeExactly (Get-Command7) }
+    }
+    It 'ssc explorer off removes it and stays off for later setups; on and noexit off bring it back without -NoExit' {
+        Mock Find-SscTool { [pscustomobject]@{ Path = $script:pwshPath } }
+        Mock Get-SscPackageList { @(@{ Id = 'Microsoft.PowerShell' }) }
+        Invoke-SscExplorer 'on'
+        (Get-SscExplorerState).Present | Should -BeTrue
+        Invoke-SscExplorer 'off'
+        (Get-SscExplorerState).Present | Should -BeFalse
+        (Read-SscRecord).explorer | Should -BeNullOrEmpty
+        # The setup respects the opt-out.
+        $record = Read-SscRecord
+        Set-SscExplorerVerb $record $pwshPath | Should -BeExactly ''
+        (Get-SscExplorerState).Present | Should -BeFalse
+        Invoke-SscExplorer 'noexit-off'
+        (Get-SscExplorerState).Present | Should -BeFalse
+        Invoke-SscExplorer 'on'
+        Get-Command7 | Should -BeExactly '"C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo -File "%1"'
+        Invoke-SscExplorer 'noexit-on'
+        Get-Command7 | Should -Match ' -NoExit -File "%1"$'
+        Invoke-SscExplorer 'show'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Run with PowerShell 7 in Explorer is on, and the window stays open after the script.' }
+        $LASTEXITCODE | Should -Be 0
     }
 }
 
@@ -1656,6 +1946,279 @@ Describe 'Scoped restore removes SSC''s Windows Terminal profiles (#107, simulat
         Test-Path $preference | Should -BeTrue
         Restore-WindowsSetup 'wsl' 'Ubuntu'
         Test-Path $preference | Should -BeFalse
+    }
+}
+
+Describe 'Windows Terminal''s own WSL profile instead of a duplicate (#109, #93, simulated folders)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:DryRun = $false
+        Mock Write-Host { }
+        $script:regId = '{0f0f0f0f-1111-2222-3333-444455556666}'
+        Mock Get-WslRegistrationIds { [pscustomobject]@{ Guid = $script:regId; Name = 'Ubuntu' } }
+        Mock Get-WslRegistration { [pscustomobject]@{ PSChildName = $script:regId; DistributionName = 'Ubuntu' } }
+        $script:settings = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json'
+        New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
+        $script:native = '{2c4de342-38b7-51cf-b940-2309a097f518}'
+        $script:ssc = Get-TerminalProfileGuid 'Ubuntu'
+        $script:writeSettings = { param($Default = '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', $NativeEntry = "{ `"guid`": `"$native`", `"hidden`": false, `"name`": `"Ubuntu`", `"source`": `"Windows.Terminal.Wsl`" }", $Extra = '')
+            $script:original = @"
+{
+    "defaultProfile": "$Default",$Extra
+    "profiles": {
+        "list": [
+            { "guid": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "name": "Windows PowerShell", "hidden": false },
+            $NativeEntry,
+            { "guid": "$ssc", "hidden": false, "name": "SSC - Ubuntu", "source": "Sexy Shell Config" }
+        ]
+    }
+}
+"@
+            [IO.File]::WriteAllText($settings, $script:original)
+        }
+        & $writeSettings
+        $script:record = @{ fonts = @(); profiles = @() }
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It 'knows the GUID Windows Terminal''s WSL generator gives a distribution' {
+        Get-WslGeneratorGuid 'Ubuntu' | Should -BeExactly '{2c4de342-38b7-51cf-b940-2309a097f518}'
+        Get-WslGeneratorGuid 'Debian' | Should -BeExactly '{58ad8b0c-3ef8-5f4d-bc6f-13e4c00f2530}'
+    }
+    It 'finds the generated profile, and says when it cannot be used (<Case>)' -ForEach @(
+        @{ Case = 'usable'; Entry = ''; Extra = ''; Problem = '' }
+        @{ Case = 'hidden'; Entry = '{ "guid": "{2c4de342-38b7-51cf-b940-2309a097f518}", "hidden": true, "name": "Ubuntu", "source": "Windows.Terminal.Wsl" }'; Extra = ''; Problem = 'it is hidden in Windows Terminal' }
+        @{ Case = 'changed command line'; Entry = '{ "guid": "{2c4de342-38b7-51cf-b940-2309a097f518}", "commandline": "wsl.exe -d Ubuntu -- bash", "name": "Ubuntu" }'; Extra = ''; Problem = 'its command line was changed in Windows Terminal''s settings' }
+        @{ Case = 'source turned off'; Entry = ''; Extra = "`n    `"disabledProfileSources`": [ `"Windows.Terminal.Wsl`" ],"; Problem = 'Windows Terminal''s WSL profiles are turned off in its settings' }
+    ) {
+        if ($Entry) { & $writeSettings -NativeEntry $Entry -Extra $Extra } else { & $writeSettings -Extra $Extra }
+        $found = Get-WslNativeProfile 'Ubuntu'
+        $found.Guid | Should -BeExactly $native
+        $found.Label | Should -BeExactly 'Ubuntu'
+        $found.Source | Should -Be 'generator'
+        $found.Problem | Should -BeExactly $Problem
+        # Not yet shown by the Terminal (it adds it when it starts): usable.
+        [IO.File]::WriteAllText($settings, '{ "defaultProfile": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "profiles": { "list": [] } }')
+        (Get-WslNativeProfile 'Ubuntu').Problem | Should -BeExactly ''
+        Mock Get-WslRegistration { $null }
+        Get-WslNativeProfile 'Ubuntu' | Should -BeNullOrEmpty
+    }
+    It 'finds the profile WSL wrote for a modern distribution by its registration, with the name the Terminal shows' {
+        $fragment = Join-Path $TestDrive 'wsl-fragment.json'
+        $script:wslFragment = $fragment
+        # As WSL 2.x writes it: an entry that hides the generator's profile, then its own.
+        Set-Content -LiteralPath $fragment -Value (ConvertTo-Json -Depth 4 @{ profiles = @(
+                    @{ hidden = $true; updates = '{2c4de342-38b7-51cf-b940-2309a097f518}' },
+                    @{ guid = '{abcdefab-1111-2222-3333-444455556666}'; name = 'Ubuntu 24.04 LTS'; commandline = "C:\Windows\system32\wsl.exe --distribution-id $regId" }) })
+        Mock Get-WslRegistration { [pscustomobject]@{ PSChildName = $script:regId; TerminalProfilePath = $script:wslFragment } }
+        $found = Get-WslNativeProfile 'Ubuntu'
+        $found.Guid | Should -BeExactly '{abcdefab-1111-2222-3333-444455556666}'
+        $found.Label | Should -BeExactly 'Ubuntu 24.04 LTS'
+        $found.Source | Should -Be 'fragment'
+        $found.Problem | Should -BeExactly ''
+        # Another registration's profile, or one without a GUID: not guessed.
+        Set-Content -LiteralPath $fragment -Value (ConvertTo-Json -Depth 4 @{ profiles = @(@{ name = 'Ubuntu'; commandline = "wsl.exe --distribution-id $regId" }) })
+        (Get-WslNativeProfile 'Ubuntu').Problem | Should -Match 'cannot tell which'
+        Set-Content -LiteralPath $fragment -Value (ConvertTo-Json -Depth 4 @{ profiles = @(@{ guid = '{abcdefab-1111-2222-3333-444455556666}'; commandline = 'wsl.exe --distribution-id {99999999-1111-2222-3333-444455556666}' }) })
+        (Get-WslNativeProfile 'Ubuntu').Problem | Should -Match 'cannot tell which'
+    }
+    It 'uses the native profile only when it opens Zsh as the login shell' {
+        Mock Invoke-WslText { @{ Code = 0; Lines = @('/bin/bash') } }
+        $reuse = Get-WslTerminalReuse 'wsl.exe' 'Ubuntu'
+        $reuse.Native | Should -BeNullOrEmpty
+        $reuse.Why | Should -BeExactly "Windows Terminal's own 'Ubuntu' profile opens your login shell (Bash), not Zsh."
+        Mock Invoke-WslText { @{ Code = 0; Lines = @('/usr/bin/zsh') } }
+        (Get-WslTerminalReuse 'wsl.exe' 'Ubuntu').Native.Guid | Should -BeExactly $native
+        & $writeSettings -NativeEntry "{ `"guid`": `"$native`", `"hidden`": true, `"name`": `"Ubuntu`" }"
+        $reuse = Get-WslTerminalReuse 'wsl.exe' 'Ubuntu'
+        $reuse.Native | Should -BeNullOrEmpty
+        $reuse.Why | Should -Match 'hidden'
+    }
+    It 'adds only SSC''s font to the native profile, removes SSC''s duplicate and moves the default SSC set' {
+        $old = Install-TerminalProfile 'Ubuntu' $record
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $ssc)
+        $found = Get-WslNativeProfile 'Ubuntu'
+        $result = Install-TerminalNativeProfile 'Ubuntu' $record $found
+        $result.Path | Should -Not -BeNullOrEmpty
+        $item = @((Get-Content -Raw $result.Path | ConvertFrom-Json).profiles)[0]
+        $item.updates | Should -BeExactly $native
+        $item.font.face | Should -Be 'MesloLGS NF'
+        @($item.PSObject.Properties.Name | Sort-Object) | Should -Be @('font', 'updates')
+        Test-Path $old | Should -BeFalse
+        $now = [IO.File]::ReadAllText($settings)
+        $now | Should -Not -Match ([regex]::Escape($ssc))
+        $now | Should -Match ('"defaultProfile": "' + [regex]::Escape($native) + '"')
+        $now | Should -Match '"name": "Ubuntu", "source": "Windows.Terminal.Wsl"'
+        $saved = Get-Content -Raw $recordPath | ConvertFrom-Json
+        @($saved.profiles).Count | Should -Be 1
+        $saved.profiles[0].kind | Should -Be 'wsl-native'
+        $saved.profiles[0].guid | Should -BeExactly $native
+        $saved.profiles[0].registration | Should -BeExactly $regId
+        $saved.terminal.previous | Should -BeExactly '"{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"'
+        $result.Notes | Should -Contain "Removed SSC's duplicate profile 'SSC - Ubuntu'."
+        # The default-shell targets name the Terminal's own profile.
+        $target = @(Get-SscProfileTargets $record)
+        $target.Count | Should -Be 1
+        $target[0].Label | Should -BeExactly 'Ubuntu'
+        $target[0].Guid | Should -BeExactly $native
+        $target[0].Kind | Should -Be 'wsl-native'
+        # Again: the same file, nothing else changes.
+        $again = Install-TerminalNativeProfile 'Ubuntu' $record $found
+        $again.Path | Should -BeExactly $result.Path
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $now
+    }
+    It 'keeps SSC''s profile while it is the default the user chose, or has the user''s changes' {
+        & $writeSettings -Default $ssc
+        $old = Install-TerminalProfile 'Ubuntu' $record
+        $result = Install-TerminalNativeProfile 'Ubuntu' $record (Get-WslNativeProfile 'Ubuntu')
+        Test-Path $old | Should -BeTrue
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+        $result.Notes | Should -Contain "SSC keeps its profile 'SSC - Ubuntu': new Windows Terminal tabs open it, as you chose."
+        & $writeSettings
+        Add-Content -LiteralPath $old -Value ' '
+        $result = Install-TerminalNativeProfile 'Ubuntu' $record (Get-WslNativeProfile 'Ubuntu')
+        Test-Path $old | Should -BeTrue
+        $result.Notes | Should -Contain "SSC keeps its profile 'SSC - Ubuntu': it has your changes."
+    }
+    It 'leaves a file it did not write' {
+        $path = Join-Path (Get-TerminalFolder) ('native-' + $ssc.Trim('{', '}') + '.json')
+        New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+        Set-Content -LiteralPath $path -Value 'mine'
+        (Install-TerminalNativeProfile 'Ubuntu' $record (Get-WslNativeProfile 'Ubuntu')).Path | Should -BeNullOrEmpty
+        Get-Content -Raw $path | Should -Match 'mine'
+    }
+    It 'restore removes only SSC''s font fragment, never the Terminal''s own profile, and sets SSC''s default back' {
+        $result = Install-TerminalNativeProfile 'Ubuntu' $record (Get-WslNativeProfile 'Ubuntu')
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $native 'Ubuntu')
+        Restore-WindowsSetup 'wsl' 'Ubuntu'
+        Test-Path $result.Path | Should -BeFalse
+        $now = [IO.File]::ReadAllText($settings)
+        $now | Should -Match '"name": "Ubuntu", "source": "Windows.Terminal.Wsl"'
+        $now | Should -Match '"defaultProfile": "\{61c54bbd-c2c6-5271-96e7-009a87ff44bf\}"'
+        @((Get-Content -Raw $recordPath | ConvertFrom-Json).profiles | Where-Object { $_ }).Count | Should -Be 0
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'removes its font fragment when SSC adds its own profile for the distribution instead' {
+        $result = Install-TerminalNativeProfile 'Ubuntu' $record (Get-WslNativeProfile 'Ubuntu')
+        Remove-TerminalNativeFragment 'Ubuntu' $record
+        Test-Path $result.Path | Should -BeFalse
+        @((Get-Content -Raw $recordPath | ConvertFrom-Json).profiles | Where-Object { $_ }).Count | Should -Be 0
+    }
+    It 'restore removes the font fragment also while new tabs open the native profile the user chose' {
+        $result = Install-TerminalNativeProfile 'Ubuntu' $record (Get-WslNativeProfile 'Ubuntu')
+        & $writeSettings -Default $native
+        Restore-WindowsSetup 'wsl' 'Ubuntu'
+        Test-Path $result.Path | Should -BeFalse
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $original
+    }
+}
+
+Describe 'Restoring the default never opens Command Prompt under another name (#107, #94 P0, simulated folders)' {
+    BeforeEach {
+        $script:savedAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:DryRun = $false
+        Mock Write-Host { }
+        Mock Reset-TerminalInputMode { }
+        $script:regId = '{0f0f0f0f-1111-2222-3333-444455556666}'
+        Mock Get-WslRegistrationIds { [pscustomobject]@{ Guid = $script:regId; Name = 'Ubuntu' } }
+        Mock Get-WslRegistration { [pscustomobject]@{ PSChildName = $script:regId; DistributionName = 'Ubuntu' } }
+        $script:settings = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json'
+        New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
+        # The physical report: the default from before SSC was a WSL profile
+        # whose distribution is gone; Terminal keeps its entry, named Ubuntu.
+        $script:stale = '{b54598cd-9ac8-5817-82bd-0d295be9e38f}'
+        $script:native = '{2c4de342-38b7-51cf-b940-2309a097f518}'
+        $script:ssc = Get-TerminalProfileGuid 'Ubuntu'
+        $script:writeSettings = { param($Default, $Stale = "{ `"guid`": `"$stale`", `"hidden`": false, `"name`": `"Ubuntu`", `"source`": `"Microsoft.WSL`" }")
+            [IO.File]::WriteAllText($settings, @"
+{
+    "defaultProfile": "$Default",
+    "profiles": {
+        "list": [
+            { "guid": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "name": "Windows PowerShell", "commandline": "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "hidden": false },
+            $Stale,
+            { "guid": "$native", "hidden": false, "name": "Ubuntu", "source": "Windows.Terminal.Wsl" }
+        ]
+    }
+}
+"@)
+        }
+        $script:record = @{ fonts = @(); profiles = @() }
+        [void](Install-TerminalProfile 'Ubuntu' $record)
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
+
+    It 'tells a leftover WSL entry from a working profile (<Case>)' -ForEach @(
+        @{ Case = 'distribution gone'; Guid = '{b54598cd-9ac8-5817-82bd-0d295be9e38f}'; Ok = $false; Name = 'Ubuntu'; Why = 'its WSL distribution is no longer registered' }
+        @{ Case = 'registered distribution'; Guid = '{2c4de342-38b7-51cf-b940-2309a097f518}'; Ok = $true; Name = 'Ubuntu'; Why = '' }
+        @{ Case = 'a command line'; Guid = '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'; Ok = $true; Name = 'Windows PowerShell'; Why = '' }
+        @{ Case = 'unknown GUID'; Guid = '{12345678-1111-2222-3333-444455556666}'; Ok = $false; Name = ''; Why = 'no profile with it' }
+        @{ Case = 'SSC''s profile, still there'; Guid = 'SSC'; Ok = $true; Name = ''; Why = '' }
+    ) {
+        & $writeSettings -Default $native
+        $value = if ($Guid -eq 'SSC') { $ssc } else { $Guid }
+        $check = Resolve-TerminalProfile ('"' + $value + '"')
+        $check.Ok | Should -Be $Ok
+        if ($Name) { $check.Name | Should -BeExactly $Name }
+        if ($Why) { $check.Why | Should -Match ([regex]::Escape($Why)) }
+    }
+    It 'a profile entry without a command line or source opens Command Prompt: not OK' {
+        & $writeSettings -Default $native -Stale "{ `"guid`": `"$stale`", `"name`": `"Ubuntu`" }"
+        (Resolve-TerminalProfile "`"$stale`"").Why | Should -Match 'no command line'
+        & $writeSettings -Default $native -Stale "{ `"guid`": `"$stale`", `"name`": `"Ubuntu`", `"hidden`": true, `"commandline`": `"wsl.exe -d Ubuntu`" }"
+        (Resolve-TerminalProfile "`"$stale`"").Why | Should -Match 'hidden'
+        # A name or two settings files: the user's, not checked.
+        (Resolve-TerminalProfile '"Ubuntu"').Ok | Should -BeTrue
+    }
+    It 'keeps the current default, says why and keeps the record when the earlier default is a leftover' {
+        & $writeSettings -Default $stale
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $ssc)
+        $before = [IO.File]::ReadAllText($settings)
+        Mock Read-Host { '' }
+        Restore-WindowsSetup 'terminal'
+        [IO.File]::ReadAllText($settings) | Should -BeExactly $before
+        $before | Should -Match ('"defaultProfile": "' + [regex]::Escape($ssc) + '"')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "^SSC does not set the default from before SSC back: 'Ubuntu' no longer works, because its WSL distribution is no longer registered" -and $ForegroundColor -eq 'Yellow' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'b54598cd' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'Close Windows Terminal, then run' }
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal.previous | Should -BeExactly "`"$stale`""
+        $LASTEXITCODE | Should -Be 1
+    }
+    It 'sets a valid replacement the user chooses, by number' {
+        & $writeSettings -Default $stale
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $ssc)
+        Mock Read-Host { '2' }
+        Restore-WindowsSetup 'terminal'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  1) Windows PowerShell' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  2) Ubuntu' }
+        # What new tabs open now, by name; never a placeholder (#108).
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^  3\) Keep the current default for now \(.+\)$' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '\(default\)' }
+        [IO.File]::ReadAllText($settings) | Should -Match ('"defaultProfile": "' + [regex]::Escape($native) + '"')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "New Windows Terminal tabs open 'Ubuntu' now." }
+        (Get-Content -Raw $recordPath | ConvertFrom-Json).terminal | Should -BeNullOrEmpty
+    }
+    It 'sets a working earlier default back and names it, not its GUID' {
+        & $writeSettings -Default $native
+        [void](Set-TerminalDefaultProfile $record 'Ubuntu' $ssc)
+        Restore-WindowsSetup 'terminal'
+        [IO.File]::ReadAllText($settings) | Should -Match ('"defaultProfile": "' + [regex]::Escape($native) + '"')
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "New Windows Terminal tabs open 'Ubuntu' again, as before SSC." }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '\{[0-9a-f-]{36}\}' }
+        $LASTEXITCODE | Should -Be 0
+    }
+    It 'default-shell show says when the default does not work' {
+        & $writeSettings -Default $stale
+        Invoke-DefaultShell 'show'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "^New Windows Terminal tabs open 'Ubuntu', which does not work: its WSL distribution is no longer registered" }
     }
 }
 
@@ -1855,12 +2418,19 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Test-WindowsTerminal { $true }
         Mock Read-YesNo { $true }
         Mock Install-TerminalProfile { $global:SscSteps.Add("fragment:$Name"); $true }
+        Mock Get-WslTerminalReuse { @{ Native = $null; Why = '' } }
+        Mock Remove-TerminalNativeFragment { }
+        Mock Get-TerminalCurrentDefault { '' }
+        Mock Get-TerminalDefaultGuid { '' }
+        Mock Get-TerminalPowerShellChoice { if ($Added -contains 'PowerShell 7') { @{ Name = 'PowerShell 7'; Label = 'SSC - PowerShell 7'; Guid = (Get-TerminalProfileGuid 'PowerShell 7') } } }
+        Mock Install-TerminalNativeProfile { $global:SscSteps.Add("native:$Name"); @{ Path = 'native.json'; Notes = @("Removed SSC's duplicate profile 'SSC - $Name'.") } }
         Mock Read-TerminalDefaultChoice { '' }
         Mock Set-TerminalDefaultProfile { $global:SscSteps.Add("default:$Name"); '' }
         Mock Get-ResumeDistribution { '' }
         Mock Get-ResumeStage { '' }
         Mock Show-SscSetupChoices { }
         Mock Save-SscInstallerCopy { }
+        Mock Write-SscRecoveryNote { 'C:\SSC\installer\RECOVERY.txt' }
         # Orchestration tests isolate persistence; the real state contract is
         # exercised separately below, including write and identity failures.
         Mock Read-SscPending { $null }
@@ -1916,8 +2486,8 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Invoke-GetMain
         $global:SscSteps | Should -Be @('powershell', 'wsl:Ubuntu', 'fragment:PowerShell 7')
         Should -Invoke Save-SscInstallerCopy -Times 1 -Exactly
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows)  done' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2)       not finished: fix what is shown above, then run SSC again' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'PowerShell 7 (Windows)  done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Zsh (Ubuntu WSL2)       not finished: fix what is shown above, then run SSC again' }
         Should -Invoke Read-TerminalDefaultChoice -Times 0
         Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'Summary: 1 of 2 environments ready' }
         # What works, what did not, and how to undo it (#108).
@@ -1927,10 +2497,34 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^To use what SSC set up, ' -and $ForegroundColor -eq 'Green' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^To undo later: ssc restore in an SSC shell' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^  & \{ ' -and "$Object" -match ' -Restore \}$' }
+        Should -Invoke Write-SscRecoveryNote -Times 0
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^Done\.' }
         # The optional tools that exist, in one line (#108).
-        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'Optional: jq, ripgrep, fd, bat and lazygit for PowerShell 7 come with -WithTools when you run SSC again.' }
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'Optional command-line tools for PowerShell 7 (jq, ripgrep, fd, bat, lazygit; not the Zsh extras): run SSC again with -WithTools to install them with WinGet.' }
         $LASTEXITCODE | Should -Be 7
+    }
+    It 'ends a success with SSC''s own undo commands and the ready line last, no raw recovery command (#108)' {
+        $global:SscSaid = [Collections.Generic.List[string]]::new()
+        Mock Write-Host { $global:SscSaid.Add("$Object") }
+        Invoke-GetMain
+        $LASTEXITCODE | Should -Be 0
+        $said = @($global:SscSaid | Where-Object { $_ })
+        $said | Should -Contain 'To undo later: ssc restore in an SSC shell. Only the default profile: ssc default-shell restore.'
+        $said | Should -Contain 'Without SSC or offline: the command in C:\SSC\installer\RECOVERY.txt'
+        @($said | Where-Object { $_ -match '^  & \{ ' -or $_ -match 'checksum mismatch' }).Count | Should -Be 0
+        $said[-1] | Should -Match '^Open Windows Terminal to get started'
+        Remove-Variable -Name SscSaid -Scope Global
+    }
+    It 'names ssc reload last only when this PowerShell already has SSC (#108)' {
+        Mock Read-SscSetupChoice { 'powershell' }
+        Invoke-GetMain
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'ssc reload' }
+        function global:Invoke-SscReload { }
+        try { Invoke-GetMain } finally { Remove-Item Function:\Invoke-SscReload }
+        # Only the command in the command color (#108).
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'In this window: ' -and $NoNewline -and $ForegroundColor -eq 'DarkGray' }
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'ssc reload' -and $NoNewline -and $ForegroundColor -eq 'Cyan' }
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -eq ' loads the new settings.' -and $NoNewline -and $ForegroundColor -eq 'DarkGray' }
     }
     It 'isolates a WSL target that throws: the next distribution still runs and PowerShell stays done (#108)' {
         Mock Get-WslChoices { @((New-Choice 'Ubuntu'), (New-Choice 'Debian')) }
@@ -1945,13 +2539,66 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         $global:SscSteps | Should -Contain 'fragment:Debian'
         $global:SscSteps | Should -Not -Contain 'fragment:Ubuntu'
         Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2): simulated failure in Ubuntu' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows)  done' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2)       not finished: fix what is shown above, then run SSC again' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Debian WSL2)       done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'PowerShell 7 (Windows)  done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Zsh (Ubuntu WSL2)       not finished: fix what is shown above, then run SSC again' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Zsh (Debian WSL2)       done' }
         # Said once, in the summary; what works stays in the success color (#108).
         Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match '^Not finished: ' }
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^To use what SSC set up, ' -and $ForegroundColor -eq 'Green' }
         $LASTEXITCODE | Should -Be 1
+    }
+    It 'uses Windows Terminal''s own profile when it opens SSC''s Zsh, and names it truthfully (#109)' {
+        Mock Get-WslTerminalReuse { @{ Native = [pscustomobject]@{ Guid = '{2c4de342-38b7-51cf-b940-2309a097f518}'; Label = 'Ubuntu'; Source = 'generator'; Problem = '' }; Why = '' } }
+        Mock Read-TerminalDefaultChoice { 'Ubuntu' }
+        Invoke-GetMain
+        $global:SscSteps | Should -Be @('powershell', 'wsl:Ubuntu', 'fragment:PowerShell 7', 'native:Ubuntu', 'default:Ubuntu')
+        Should -Invoke Read-TerminalDefaultChoice -Times 1 -ParameterFilter { $Labels['Ubuntu'] -eq 'Ubuntu' }
+        Should -Invoke Set-TerminalDefaultProfile -Times 1 -ParameterFilter { $Guid -eq '{2c4de342-38b7-51cf-b940-2309a097f518}' -and $Label -eq 'Ubuntu' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "Windows Terminal profile 'Ubuntu' uses the MesloLGS NF font now and opens SSC's Zsh." }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "Removed SSC's duplicate profile 'SSC - Ubuntu'." }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match "SSC - Ubuntu'\.?$" -and "$Object" -notmatch 'duplicate' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "Open Windows Terminal to get started: new tabs open 'Ubuntu'." }
+    }
+    It 'Recommended does not ask again for a Zsh default chosen already, Custom does (#115)' -ForEach @(
+        @{ Mode = 'recommended'; Current = 'Ubuntu'; Asked = 0 }
+        @{ Mode = 'custom'; Current = 'Ubuntu'; Asked = 1 }
+        @{ Mode = 'recommended'; Current = 'PowerShell 7'; Asked = 1 }
+        @{ Mode = 'recommended'; Current = ''; Asked = 1 }) {
+        Mock Read-SscSetupMode { $Mode }
+        $script:currentGuid = if ($Current) { (Get-TerminalProfileGuid $Current).ToLowerInvariant() } else { '' }
+        Mock Get-TerminalDefaultGuid { $script:currentGuid }
+        Invoke-GetMain
+        Should -Invoke Read-TerminalDefaultChoice -Times $Asked -Exactly
+        Should -Invoke Set-TerminalDefaultProfile -Times 0
+        $said = "  Recommended setup: new Windows Terminal tabs keep opening 'SSC - Ubuntu' (ssc default-shell changes it)."
+        Should -Invoke Write-Host -Times (1 - $Asked) -Exactly -ParameterFilter { "$Object" -eq $said }
+    }
+    It 'adds SSC''s own profile and says why when the native one does not open Zsh (#109)' {
+        Mock Get-WslTerminalReuse { @{ Native = $null; Why = "Windows Terminal's own 'Ubuntu' profile opens your login shell (Bash), not Zsh." } }
+        Invoke-GetMain
+        $global:SscSteps | Should -Contain 'fragment:Ubuntu'
+        $global:SscSteps | Should -Not -Contain 'native:Ubuntu'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq "Windows Terminal's own 'Ubuntu' profile opens your login shell (Bash), not Zsh. SSC adds its own profile for Ubuntu." }
+    }
+    It 'aligns the summary rows with its heading, statuses in one column, the login shell under its status (#108)' {
+        Mock Get-WslChoices { @((New-Choice 'Ubuntu'), (New-Choice 'Debian')) }
+        Mock Read-SscWslSelection { @(0, 1) }
+        Mock Install-WslTarget {
+            $result = New-WslResult $true
+            $result | Add-Member -Force NoteProperty LoginShell 'Login shell: Bash -> Zsh'
+            $result
+        }
+        $script:shown = [Collections.Generic.List[object]]::new()
+        Mock Write-Host { $script:shown.Add(@("$Object", "$ForegroundColor")) }
+        Invoke-GetMain
+        $lines = @($script:shown | ForEach-Object { $_[0] })
+        $start = [array]::IndexOf($lines, 'Summary: 3 of 3 environments ready')
+        $start | Should -BeGreaterThan -1
+        $lines[($start + 1)..($start + 6)] | Should -Be @(
+            'PowerShell 7 (Windows)  done',
+            'Zsh (Ubuntu WSL2)       done', '                        Login shell: Bash -> Zsh',
+            'Zsh (Debian WSL2)       done', '                        Login shell: Bash -> Zsh', '')
+        $script:shown[$start + 3][1] | Should -BeExactly ''
     }
     It 'starts no target when it cannot preserve the recovery installer (#107, #90)' {
         Mock Save-SscInstallerCopy { $global:SscSteps.Add('installer-copy'); throw 'no network' }
@@ -1993,7 +2640,8 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
     }
     It 'asks separately for the default profile and changes nothing without a yes' {
         Invoke-GetMain
-        Should -Invoke Read-TerminalDefaultChoice -Times 1 -ParameterFilter { @($Names) -join ',' -eq 'Ubuntu' }
+        # PowerShell is a choice too, last before keeping the current one (#108).
+        Should -Invoke Read-TerminalDefaultChoice -Times 1 -ParameterFilter { @($Names) -join ',' -eq 'Ubuntu,PowerShell 7' }
         Should -Invoke Set-TerminalDefaultProfile -Times 0
     }
     It 'offers only verified Zsh profiles, and sets the one chosen' {
@@ -2002,8 +2650,15 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         $global:SscWslOk.Kali = $false
         Mock Read-TerminalDefaultChoice { 'Debian' }
         Invoke-GetMain
-        Should -Invoke Read-TerminalDefaultChoice -Times 1 -ParameterFilter { @($Names) -join ',' -eq 'Ubuntu,Debian' }
+        Should -Invoke Read-TerminalDefaultChoice -Times 1 -ParameterFilter { @($Names) -join ',' -eq 'Ubuntu,Debian,PowerShell 7' }
         Should -Invoke Set-TerminalDefaultProfile -Times 1 -ParameterFilter { $Name -eq 'Debian' -and $Guid -eq (Get-TerminalProfileGuid 'Debian') }
+    }
+    It 'sets SSC''s PowerShell 7 profile when it is chosen, and says how to go back in one line (#108)' {
+        Mock Read-TerminalDefaultChoice { 'PowerShell 7' }
+        Invoke-GetMain
+        Should -Invoke Set-TerminalDefaultProfile -Times 1 -ParameterFilter { $Name -eq 'PowerShell 7' -and $Guid -eq (Get-TerminalProfileGuid 'PowerShell 7') -and $Label -eq 'SSC - PowerShell 7' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Default profile: SSC - PowerShell 7. To set the earlier one back: ssc default-shell restore' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -match 'still in the list|Ctrl\+Shift\+Space' }
     }
     It 'offers no default for a distribution whose profile was declined or not written' {
         Mock Get-WslChoices { New-Choice 'Ubuntu'; New-Choice 'Debian' }
@@ -2018,8 +2673,8 @@ Describe 'The setup flow (#6, #97 acceptance scenarios, simulated)' {
         Mock Set-TerminalDefaultProfile { throw 'Access to the path is denied.' }
         Invoke-GetMain
         Should -Invoke Write-Host -ParameterFilter { "$Object" -match '^A Windows step did not finish: Access to the path is denied' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  PowerShell 7 (Windows)  done' }
-        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq '  Zsh (Ubuntu WSL2)       done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'PowerShell 7 (Windows)  done' }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -eq 'Zsh (Ubuntu WSL2)       done' }
         $LASTEXITCODE | Should -Be 0
     }
     It 'changes nothing in a dry run of the recommended setup' {
