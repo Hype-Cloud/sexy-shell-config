@@ -235,6 +235,9 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         Mock Install-WinGetPackage { 0 }
         Mock Find-SscTool { [pscustomobject]@{ Path = "C:\tools\$($Package.Command).exe"; Architecture = 'arm64' } }
         Mock Get-PwshDetails { @{ Architecture = 'arm64'; Profile = $script:profilePath; Policy = 'RemoteSigned'; Version = '7.5.4' } }
+        # Explorer's Run with PowerShell 7 has its own tests in get.Tests.ps1;
+        # here it never reaches the registry.
+        Mock Set-SscExplorerVerb { '' }
     }
     AfterEach { $env:LOCALAPPDATA = $script:savedAppData }
 
@@ -243,6 +246,7 @@ Describe 'Install-PowerShellTarget (simulated WinGet and pwsh)' {
         $result = Install-PowerShellTarget $record 'arm64'
         $result.Ok | Should -BeTrue
         $result.Configured | Should -BeTrue
+        Should -Invoke Set-SscExplorerVerb -Times 1 -Exactly -ParameterFilter { $Path -eq 'C:\tools\pwsh.exe' }
         Should -Invoke Install-WinGetPackage -Times 2 -Exactly
         Should -Invoke Install-WinGetPackage -Times 1 -ParameterFilter { $Package.Id -eq 'junegunn.fzf' -and $Architecture -eq 'arm64' }
         Should -Invoke Update-SscPath -Times 1 -Exactly

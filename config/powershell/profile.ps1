@@ -1849,8 +1849,8 @@ function global:Invoke-SscExplorer {
     # through get.ps1 -Explorer of the installed release (one record).
     if (-not $IsWindows) { Write-Error 'ssc explorer is for Windows.'; return }
     $choice = switch -CaseSensitive (@($args | ForEach-Object { [string]$_ }) -join ' ') {
-        { $_ -in '', 'show' } { 'show'; break }
-        { $_ -in 'on', 'off' } { $_; break }
+        { $_ -cin '', 'show' } { 'show'; break }
+        { $_ -cin 'on', 'off' } { $_; break }
         'noexit on' { 'noexit-on'; break }
         'noexit off' { 'noexit-off'; break }
         default { '' }

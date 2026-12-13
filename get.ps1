@@ -2141,7 +2141,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     # Returns a problem to report, or ''. A verb SSC did not write, or one
     # changed since, is left as it is.
     function Set-SscExplorerVerb($Record, [string]$Path) {
-        if (Test-SscExplorerOff 'explorer-off') { return '' }
+        if (-not $explorerKey -or (Test-SscExplorerOff 'explorer-off')) { return '' }
         $launcher = Get-SscExplorerLauncher $Path
         if (-not $launcher) { return 'Explorer: SSC finds no PowerShell 7 launcher that stays the same across updates, so it adds no Run with PowerShell 7 action.' }
         $command = Get-SscExplorerCommand $launcher (-not (Test-SscExplorerOff 'explorer-noexit-off'))
