@@ -963,7 +963,8 @@ $global:SscCalls = @()
 function global:Get-SscLocalInstaller([string]$Version) {
     @{ Version = $Version; Text = 'param([string]$VsCode) $global:SscCalls += "vscode [$VsCode]"; $global:LASTEXITCODE = 0' }
 }
-foreach ($choice in @(@(), @('show'), @('on'), @('off'))) { $global:SscCalls += @(ssc vscode @choice | ForEach-Object { "$_" }) }
+# Output first, then added: on Windows the fake get.ps1 adds to the list itself.
+foreach ($choice in @(@(), @('show'), @('on'), @('off'))) { $out = @(ssc vscode @choice | ForEach-Object { "$_" }); $global:SscCalls += $out }
 foreach ($bad in @(@('On'), @('on', 'off'), @('maybe'))) { try { ssc vscode @bad 2>$null } catch { } }
 $SscTestResult.Calls = $global:SscCalls
 $SscTestResult.Help = @(ssc help vscode 6>&1 | ForEach-Object { "$_" }) -join ' '

@@ -152,10 +152,11 @@ class ShellTests(unittest.TestCase):
                         XDG_CONFIG_HOME=str(self.home / "config"), ZDOTDIR=str(self.home), SSC_PAM_DIR="/nonexistent")
         for name in ("WSL_DISTRO_NAME", "WSL_INTEROP"):
             self.env.pop(name, None)
-        fonts = self.home / ".local" / "share" / "fonts"
-        fonts.mkdir(parents=True)
-        (fonts / vscode_font.FONT_FILE).write_bytes(b"font")
-        self.settings = self.home / "config" / "Code" / "User" / "settings.json"
+        for fonts in (self.home / ".local" / "share" / "fonts", self.home / "Library" / "Fonts"):
+            fonts.mkdir(parents=True)
+            (fonts / vscode_font.FONT_FILE).write_bytes(b"font")
+        # Where VS Code keeps them on this platform (Library/Application Support on a Mac).
+        self.settings = vscode_font.user_folder(self.home, self.env) / "settings.json"
         self.settings.parent.mkdir(parents=True)
         self.settings.write_text('{\n    "x": 1\n}\n')
 
