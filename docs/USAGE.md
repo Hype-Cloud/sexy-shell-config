@@ -44,6 +44,7 @@ working when a shortcut's name is taken:
 | `ssc update` (with `--extras`, `--no-extras` and the other options) | `ssc-update` |
 | `ssc restore` | `ssc-restore` |
 | `ssc touch-id` / `ssc touch-id on` / `ssc touch-id off` (macOS) | |
+| `ssc vscode` / `ssc vscode on` / `ssc vscode off` | |
 | `ssc help` | |
 
 `sexy-shell-config` is the same command under its full name, for when `ssc`
@@ -469,12 +470,22 @@ For the icons, the terminal app needs the **MesloLGS NF** font.
   open **Settings → Profiles → Ubuntu (or Debian) → Appearance → Font face**
   and select **MesloLGS NF**. Open a new tab with that profile.
 - **VS Code's integrated terminal** (also the PowerShell extension's
-  console): SSC does not change VS Code's settings. Add
-  `"terminal.integrated.fontFamily": "MesloLGS NF"` to your user
-  `settings.json` (**Settings**, search *terminal font family*), then open a
-  new terminal. With Remote - WSL or SSH, it is the settings of the VS Code
-  on your desktop that count, where the font is installed. A Nerd Font you
-  use already works too.
+  console): `ssc vscode on` adds
+  `"terminal.integrated.fontFamily": "MesloLGS NF"` to VS Code's user
+  `settings.json`, then open a new terminal there. SSC never asks about it
+  during installation and does nothing at shell startup. It changes only that
+  one line, and only where no font is set: a font of your own stays, a Nerd
+  Font you use already is fine as it is, and a file SSC cannot read safely
+  (the key twice, say) is left alone. The font must be installed on that
+  computer (on Windows, by SSC's PowerShell 7 setup). `ssc vscode` shows the
+  font in use; `ssc vscode off` and a full restore (`ssc restore` on macOS
+  and Linux, `ssc restore --all` on Windows) take SSC's line out while it is
+  still what SSC wrote, giving back the file's exact bytes when nothing else
+  changed. With Remote - WSL or SSH, the VS Code on your desktop draws the
+  terminal, so run `ssc vscode` there (in WSL it only says so). Stable VS
+  Code only, its default profile; elsewhere (Insiders, VSCodium, another
+  profile): **Settings**, search *terminal font family*, enter
+  `MesloLGS NF`.
 - **Other terminals and SSH:** install the fonts on the computer that runs the
   terminal app and select **MesloLGS NF** in its profile.
 

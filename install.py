@@ -23,6 +23,7 @@ import alias_import  # noqa: E402  (next to this file)
 import cleanup  # noqa: E402
 import dependencies  # noqa: E402
 import powershell_setup  # noqa: E402
+import vscode_font  # noqa: E402
 
 FILES = {
     ".zshrc": "zshrc",
@@ -644,7 +645,7 @@ def keep_installer(data, args):
 
 BACKUPS = "SSC Backups"
 SETTINGS = ("state.json", "terminal-fonts.json", "iterm2-profile.json", "tips-off", "status-off", "logo-color-off",
-            powershell_setup.RECORD)
+            powershell_setup.RECORD, vscode_font.RECORD)
 
 
 def save_recovery_copy(home, originals, data, reason):
@@ -1749,6 +1750,10 @@ def main():
                     iterm2_status = terminal_setup.setup_iterm2_profile(home, iterm2_record)
             except (OSError, ValueError, subprocess.CalledProcessError) as error:
                 print(f"The iTerm2 profile could not be updated. {error}", file=sys.stderr)
+        # ssc vscode's font in VS Code's terminal (#109), while it is still
+        # what SSC wrote; nothing when SSC never set it.
+        if args.command == "uninstall" and not args.dry_run:
+            vscode_font.turn_off(home, data, os.environ, quiet_if_none=True)
     applied = bool(changes or profiles)
     if args.command == "install":
         heading("Installation complete")

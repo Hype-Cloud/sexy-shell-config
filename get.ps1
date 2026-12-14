@@ -65,7 +65,8 @@ param(
     [switch]$Resume,
     [switch]$WithTools,
     [string]$DefaultShell,
-    [string]$Explorer
+    [string]$Explorer,
+    [string]$VsCode
 )
 
 & {
@@ -1936,7 +1937,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     # Windows: it goes once nothing else is recorded.
     # A record that cannot be read throws: nothing is changed then.
     function Read-SscRecord {
-        $record = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null; explorer = $null; installer = $null; installerPending = $null; installerPrevious = $null }
+        $record = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null; explorer = $null; vscode = $null; installer = $null; installerPending = $null; installerPrevious = $null }
         if (-not (Test-Path -LiteralPath $recordPath)) { return $record }
         $saved = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($recordPath)) -ErrorAction Stop
         if ($null -eq $saved) { throw 'it is empty' }
@@ -1965,10 +1966,14 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         if ($saved.PSObject.Properties['explorer'] -and $saved.explorer -and $saved.explorer.command) {
             $record.explorer = @{ command = "$($saved.explorer.command)" }
         }
+        # vscode: the font line ssc vscode added to VS Code's settings (#109).
+        if ($saved.PSObject.Properties['vscode'] -and $saved.vscode -and $saved.vscode.settings) {
+            $record.vscode = @{ settings = "$($saved.vscode.settings)"; value = "$($saved.vscode.value)"; after = "$($saved.vscode.after)"; created = [bool]$saved.vscode.created }
+        }
         return $record
     }
     function Test-RecordEmpty($Record) {
-        return -not ($Record.fonts.Count -or $Record.profiles.Count -or $Record.packages.Count -or $Record.powershell -or $Record.terminal -or $Record.explorer)
+        return -not ($Record.fonts.Count -or $Record.profiles.Count -or $Record.packages.Count -or $Record.powershell -or $Record.terminal -or $Record.explorer -or $Record.vscode)
     }
     # Written to a new file, then renamed over the old one, so a failed write
     # leaves the previous record.
@@ -2220,6 +2225,238 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
         if ($Choice -like 'noexit-*') { Say "The window $(if ($wantOff) { 'closes' } else { 'stays open' }) after a script run from Explorer." Green }
         $global:LASTEXITCODE = 0
     }
+    # ---- VS Code's terminal font (#109): ssc vscode, on request only ----
+    # MesloLGS NF in VS Code's integrated terminal for SSC's prompt icons:
+    # "terminal.integrated.fontFamily" is added to VS Code's user settings
+    # only where it is missing (a font of the user's own stays), as one line
+    # of a file that may have comments and trailing commas, after a backup.
+    # -Restore and ssc vscode off take it out again while it is what SSC
+    # wrote. Nothing is asked during setup; VS Code is never started.
+    # vscode_font.py does the same on macOS and Linux.
+    $vsCodeKey = '"terminal.integrated.fontFamily"'
+    $vsCodeValue = '"MesloLGS NF"'
+    function Get-SscVsCodeSettings { return Join-Path $env:APPDATA 'Code\User\settings.json' }
+    function Skip-SscJsonc([string]$Text, [int]$Index) {
+        $n = $Text.Length
+        while ($Index -lt $n) {
+            $c = $Text[$Index]
+            if (" `t`r`n".IndexOf($c) -ge 0 -or [int]$c -eq 0xFEFF) { $Index++; continue }
+            if ($c -eq '/' -and $Index + 1 -lt $n -and $Text[$Index + 1] -eq '/') {
+                $end = $Text.IndexOf("`n", $Index)
+                $Index = if ($end -lt 0) { $n } else { $end }
+                continue
+            }
+            if ($c -eq '/' -and $Index + 1 -lt $n -and $Text[$Index + 1] -eq '*') {
+                $end = $Text.IndexOf('*/', $Index + 2)
+                if ($end -lt 0) { throw 'a comment is not closed' }
+                $Index = $end + 2
+                continue
+            }
+            return $Index
+        }
+        return $Index
+    }
+    function Get-SscJsoncStringEnd([string]$Text, [int]$Index) {
+        $n = $Text.Length
+        $Index++
+        while ($Index -lt $n -and $Text[$Index] -ne '"') {
+            if ($Text[$Index] -eq '\') { $Index++ } elseif ($Text[$Index] -eq "`n") { throw 'a string is not closed' }
+            $Index++
+        }
+        if ($Index -ge $n) { throw 'a string is not closed' }
+        return $Index + 1
+    }
+    function Get-SscJsoncValueEnd([string]$Text, [int]$Index) {
+        $n = $Text.Length
+        if ($Text[$Index] -eq '"') { return Get-SscJsoncStringEnd $Text $Index }
+        if ($Text[$Index] -eq '{' -or $Text[$Index] -eq '[') {
+            $depth = 0
+            while ($Index -lt $n) {
+                $Index = Skip-SscJsonc $Text $Index
+                if ($Index -ge $n) { break }
+                $c = $Text[$Index]
+                if ($c -eq '"') { $Index = Get-SscJsoncStringEnd $Text $Index; continue }
+                if ($c -eq '{' -or $c -eq '[') { $depth++ }
+                elseif ($c -eq '}' -or $c -eq ']') { $depth--; if ($depth -eq 0) { return $Index + 1 } }
+                $Index++
+            }
+            throw 'an object or array is not closed'
+        }
+        $start = $Index
+        while ($Index -lt $n -and ",}] `t`r`n/".IndexOf($Text[$Index]) -lt 0) { $Index++ }
+        if ($Index -eq $start) { throw "unexpected '$($Text[$Index])'" }
+        return $Index
+    }
+    # The top-level object of TEXT: @{ Open; Members }, each member
+    # @{ Key (raw, quotes included); Start; ValueStart; ValueEnd }. Throws
+    # what makes it one SSC does not change.
+    function Get-SscJsoncMembers([string]$Text) {
+        $i = Skip-SscJsonc $Text 0
+        if ($i -ge $Text.Length -or $Text[$i] -ne '{') { throw 'it is not one JSON object' }
+        $open = $i
+        $members = New-Object 'System.Collections.Generic.List[object]'
+        $i = Skip-SscJsonc $Text ($i + 1)
+        while ($true) {
+            if ($i -ge $Text.Length) { throw 'the object is not closed' }
+            if ($Text[$i] -eq '}') { break }
+            if ($Text[$i] -ne '"') { throw "unexpected '$($Text[$i])'" }
+            $keyEnd = Get-SscJsoncStringEnd $Text $i
+            $colon = Skip-SscJsonc $Text $keyEnd
+            if ($colon -ge $Text.Length -or $Text[$colon] -ne ':') { throw 'a key has no value' }
+            $start = Skip-SscJsonc $Text ($colon + 1)
+            if ($start -ge $Text.Length) { throw 'a key has no value' }
+            $end = Get-SscJsoncValueEnd $Text $start
+            $members.Add(@{ Key = $Text.Substring($i, $keyEnd - $i); Start = $i; ValueStart = $start; ValueEnd = $end })
+            $i = Skip-SscJsonc $Text $end
+            if ($i -lt $Text.Length -and $Text[$i] -eq ',') { $i = Skip-SscJsonc $Text ($i + 1) }
+            elseif ($i -lt $Text.Length -and $Text[$i] -ne '}') { throw "unexpected '$($Text[$i])'" }
+        }
+        if ((Skip-SscJsonc $Text ($i + 1)) -ne $Text.Length) { throw 'there is more after the object' }
+        return @{ Open = $open; Members = $members }
+    }
+    # The raw fontFamily value ('' when missing). Throws when it is there more
+    # than once or not a string.
+    function Get-SscVsCodeFont([string]$Text) {
+        $found = @((Get-SscJsoncMembers $Text).Members | Where-Object { $_.Key -ceq $vsCodeKey })
+        if ($found.Count -gt 1) { throw 'terminal.integrated.fontFamily is there more than once' }
+        if (-not $found.Count) { return '' }
+        $raw = $Text.Substring($found[0].ValueStart, $found[0].ValueEnd - $found[0].ValueStart)
+        if (-not $raw.StartsWith('"')) { throw 'terminal.integrated.fontFamily is not a text value' }
+        return $raw
+    }
+    # Whether a fontFamily value has a Nerd Font SSC's prompt can use already.
+    function Test-SscNerdFont([string]$Raw) {
+        try { $value = [string](ConvertFrom-Json -InputObject $Raw) } catch { return $false }
+        foreach ($family in $value -split ',') {
+            $name = $family.Trim().Trim("'", '"').ToLowerInvariant()
+            if ($name -eq 'meslolgs nf' -or $name.Contains('nerd font') -or $name -match '(^| )nf[mp]?$') { return $true }
+        }
+        return $false
+    }
+    function Add-SscVsCodeFont([string]$Text) {
+        $scan = Get-SscJsoncMembers $Text
+        $newline = if ($Text.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $indent = '    '
+        if ($scan.Members.Count) {
+            $first = $scan.Members[0].Start
+            $lineStart = $Text.LastIndexOf("`n", [Math]::Max(0, $first - 1)) + 1
+            $spaces = $Text.Substring($lineStart, $first - $lineStart)
+            if ($lineStart -gt $scan.Open -and $spaces -and -not $spaces.Trim()) { $indent = $spaces }
+        }
+        $line = "$indent$($vsCodeKey): $vsCodeValue"
+        if ($scan.Members.Count) { return $Text.Substring(0, $scan.Open + 1) + $newline + $line + ',' + $Text.Substring($scan.Open + 1) }
+        $close = $Text.IndexOf('}', $scan.Open)
+        return $Text.Substring(0, $scan.Open + 1) + $newline + $line + $newline + $Text.Substring($close)
+    }
+    function Remove-SscVsCodeFontLine([string]$Text) {
+        $members = (Get-SscJsoncMembers $Text).Members
+        for ($index = 0; $index -lt $members.Count; $index++) { if ($members[$index].Key -ceq $vsCodeKey) { break } }
+        $start = $members[$index].Start; $end = $members[$index].ValueEnd
+        $after = Skip-SscJsonc $Text $end
+        if ($after -lt $Text.Length -and $Text[$after] -eq ',') { $end = $after + 1 }
+        elseif ($index) {
+            $comma = Skip-SscJsonc $Text $members[$index - 1].ValueEnd
+            if ($comma -lt $start -and $Text[$comma] -eq ',') { $start = $comma }
+        }
+        $lineStart = $Text.LastIndexOf("`n", [Math]::Max(0, $start - 1)) + 1
+        $lineEnd = $Text.IndexOf("`n", $end)
+        $lineEnd = if ($lineEnd -lt 0) { $Text.Length } else { $lineEnd + 1 }
+        if (-not $Text.Substring($lineStart, $start - $lineStart).Trim() -and -not $Text.Substring($end, $lineEnd - $end).Trim()) {
+            return $Text.Substring(0, $lineStart) + $Text.Substring($lineEnd)
+        }
+        return $Text.Substring(0, $start) + $Text.Substring($end)
+    }
+    function Get-SscVsCodeManual { return 'In VS Code: Settings, search terminal font family, and enter MesloLGS NF.' }
+    # Takes SSC's line out while it is what SSC wrote: the exact bytes from
+    # before while the file is unchanged since, else only that line. Returns
+    # removed, gone, kept (the user's now) or failed.
+    function Remove-SscVsCodeFont($Entry) {
+        $path = "$($Entry.settings)"
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return 'gone' }
+        try {
+            $read = Read-ProfileText $path
+            $raw = Get-SscVsCodeFont $read.Text
+        } catch {
+            Say "Left: VS Code's settings.json as it is; SSC cannot change it safely ($($_.Exception.Message)). Remove terminal.integrated.fontFamily there by hand if you do not want it." Yellow
+            return 'kept'
+        }
+        if ($raw -cne "$($Entry.value)") {
+            if ($raw) { Say "Left: VS Code's terminal font changed after SSC set it, so it is yours now." Yellow }
+            return $(if ($raw) { 'kept' } else { 'gone' })
+        }
+        if ($DryRun) { Say "Would remove MesloLGS NF from VS Code's terminal settings"; return 'removed' }
+        try {
+            $before = Join-Path $stateFolder 'vscode-settings.before.json'
+            if ($read.Sha256 -eq "$($Entry.after)" -and [bool]$Entry.created) { Remove-Item -LiteralPath $path -Force }
+            elseif ($read.Sha256 -eq "$($Entry.after)" -and (Test-Path -LiteralPath $before -PathType Leaf)) { Write-SscFile $path ([IO.File]::ReadAllBytes($before)) }
+            else { Write-ProfileText $path (Remove-SscVsCodeFontLine $read.Text) $read.Encoding $read.Sha256 }
+            Remove-Item -LiteralPath $before -Force -ErrorAction SilentlyContinue
+            Say "Removed MesloLGS NF from VS Code's terminal settings." Green
+            return 'removed'
+        } catch { Say "SSC could not change VS Code's settings.json ($($_.Exception.Message))." Yellow; return 'failed' }
+    }
+    # -VsCode (ssc vscode on Windows): show, on, off.
+    function Invoke-SscVsCode([string]$Choice) {
+        try { $record = Read-SscRecord } catch { return Stop-Ssc "SSC cannot read its record $recordPath ($($_.Exception.Message)). Nothing was changed." }
+        $path = Get-SscVsCodeSettings
+        if ($Choice -eq 'off') {
+            if ($record.vscode) {
+                $outcome = Remove-SscVsCodeFont $record.vscode
+                if ($outcome -eq 'failed') { $global:LASTEXITCODE = 1; return }
+                if (-not $DryRun) { $record.vscode = $null; Save-SscRecord $record }
+            } else { Say "SSC has not changed VS Code's settings. Nothing to do." }
+            $global:LASTEXITCODE = 0
+            return
+        }
+        if (-not (Test-Path -LiteralPath (Split-Path -Parent $path) -PathType Container)) {
+            Say 'VS Code has no settings for this account (not installed, or never started). Nothing to do.'
+            $global:LASTEXITCODE = $(if ($Choice -eq 'on') { 1 } else { 0 })
+            return
+        }
+        $exists = Test-Path -LiteralPath $path -PathType Leaf
+        try {
+            $read = if ($exists) { Read-ProfileText $path } else { @{ Text = "{`n}`n"; Encoding = (New-Object Text.UTF8Encoding $false); Sha256 = '' } }
+            $raw = Get-SscVsCodeFont $read.Text
+        } catch {
+            Say "SSC cannot read VS Code's settings.json safely ($($_.Exception.Message)), so it changes nothing. $(Get-SscVsCodeManual)" Yellow
+            $global:LASTEXITCODE = 1
+            return
+        }
+        $ours = $record.vscode -and "$($record.vscode.settings)" -eq $path -and $raw -ceq "$($record.vscode.value)"
+        $font = if ($raw) { [string](ConvertFrom-Json -InputObject $raw) } else { '' }
+        if ($Choice -eq 'show') {
+            if (-not $raw) { Say "VS Code's terminal uses its default font, without SSC's prompt icons. To use MesloLGS NF: ssc vscode on" }
+            elseif ($ours) { Say "VS Code's terminal uses MesloLGS NF, set by SSC. To remove it: ssc vscode off" }
+            elseif (Test-SscNerdFont $raw) { Say "VS Code's terminal uses a Nerd Font already ($font). Nothing to do." }
+            else { Say "VS Code's terminal uses $font, your own choice, so SSC leaves it. For SSC's prompt icons: $(Get-SscVsCodeManual)" }
+            $global:LASTEXITCODE = 0
+            return
+        }
+        if ($raw) {
+            if (Test-SscNerdFont $raw) { Say "VS Code's terminal uses a Nerd Font already ($font). Nothing was changed."; $global:LASTEXITCODE = 0 }
+            else { Say "VS Code's terminal uses $font, your own choice, so SSC leaves it. $(Get-SscVsCodeManual)"; $global:LASTEXITCODE = 1 }
+            return
+        }
+        if (-not (Test-FontsPresent)) { return Stop-Ssc 'MesloLGS NF is not installed for this account, so SSC does not set it in VS Code. Run the SSC setup for PowerShell 7 first, which installs it.' }
+        if ($DryRun) { Say "  add MesloLGS NF to VS Code's terminal settings ($path)"; $global:LASTEXITCODE = 0; return }
+        try { Assert-ProfileNotLink $path } catch { return Stop-Ssc "$($_.Exception.Message) $(Get-SscVsCodeManual)" }
+        $text = Add-SscVsCodeFont $read.Text
+        $bytes = [byte[]](@($read.Encoding.GetPreamble()) + @($read.Encoding.GetBytes($text)))
+        New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
+        $before = Join-Path $stateFolder 'vscode-settings.before.json'
+        if ($exists) { Copy-Item -LiteralPath $path -Destination $before -Force }
+        # Recorded first, so -Restore finds it even after an interruption.
+        $record.vscode = @{ settings = $path; value = $vsCodeValue; after = (Get-Sha256Bytes $bytes); created = (-not $exists) }
+        Save-SscRecord $record
+        try { Write-ProfileText $path $text $read.Encoding $read.Sha256 }
+        catch {
+            $record.vscode = $null
+            Save-SscRecord $record
+            return Stop-Ssc "SSC could not change VS Code's settings.json ($($_.Exception.Message)). Nothing was changed."
+        }
+        Say "VS Code's terminal now uses MesloLGS NF: open a new terminal there. ssc vscode off removes it." Green
+        $global:LASTEXITCODE = 0
+    }
     function Restore-WindowsSetup([string]$Scope = 'all', [string]$Name) {
         $powershellOnly = $Scope -eq 'powershell'
         # terminal: only Windows Terminal's default profile, back to the one
@@ -2240,11 +2477,14 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             $global:LASTEXITCODE = 1
             return
         }
-        $left = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null; explorer = $null }
+        $left = @{ fonts = @(); profiles = @(); packages = @(); powershell = $null; terminal = $null; explorer = $null; vscode = $null }
         # What the scope leaves on purpose; not a failure.
-        $stay = @{ fonts = @(); profiles = @(); terminal = $null; packages = @(); powershell = $null; explorer = $null }
+        $stay = @{ fonts = @(); profiles = @(); terminal = $null; packages = @(); powershell = $null; explorer = $null; vscode = $null }
         # Explorer's Run with PowerShell 7 goes with the PowerShell 7 setup (#94).
         if ($terminalOnly -or $wslOnly) { $stay.explorer = $record.explorer; $record.explorer = $null }
+        # VS Code's terminal font (#109) serves PowerShell and Zsh alike: only
+        # a full restore (or ssc vscode off) takes it out.
+        if ($Scope -ne 'all') { $stay.vscode = $record.vscode; $record.vscode = $null }
         if ($terminalOnly) {
             if (-not $record.terminal) { Say "SSC has not changed Windows Terminal's default profile, so there is nothing to set back." }
             $stay.fonts = @($record.fonts)
@@ -2461,6 +2701,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             }
         }
         if ($record.explorer -and (Remove-SscExplorerVerb $record.explorer) -eq 'failed') { $left.explorer = $record.explorer }
+        if ($record.vscode -and (Remove-SscVsCodeFont $record.vscode) -eq 'failed') { $left.vscode = $record.vscode }
         if (-not $terminalOnly -and -not $wslOnly) {
             foreach ($marker in 'explorer-off', 'explorer-noexit-off') {
                 $path = Join-Path $stateFolder $marker
@@ -2516,6 +2757,7 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
             fonts = @($left.fonts) + @($stay.fonts); profiles = @($left.profiles) + @($stay.profiles); packages = @($stay.packages)
             powershell = $(if ($left.powershell) { $left.powershell } else { $stay.powershell }); terminal = $(if ($left.terminal) { $left.terminal } else { $stay.terminal })
             explorer = $(if ($left.explorer) { $left.explorer } else { $stay.explorer })
+            vscode = $(if ($left.vscode) { $left.vscode } else { $stay.vscode })
             installer = $record.installer; installerPending = $record.installerPending; installerPrevious = $record.installerPrevious
         }
         if (Test-RecordEmpty $left) {
@@ -3920,6 +4162,10 @@ python3 -c 'import json, os, pathlib, re; h=pathlib.Path.home(); d=pathlib.Path(
     if ($Explorer) {
         if ($Explorer -notin 'show', 'on', 'off', 'noexit-on', 'noexit-off') { return Stop-Ssc "-Explorer takes show, on, off, noexit-on or noexit-off, not $Explorer." }
         return Invoke-SscExplorer $Explorer
+    }
+    if ($VsCode) {
+        if ($VsCode -notin 'show', 'on', 'off') { return Stop-Ssc "-VsCode takes show, on or off, not $VsCode." }
+        return Invoke-SscVsCode $VsCode
     }
     if ($Restore) {
         # -Restore -Distribution NAME: only that distribution's Windows

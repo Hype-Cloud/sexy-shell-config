@@ -944,6 +944,37 @@ $SscTestResult.Help = @(ssc help explorer 6>&1 | ForEach-Object { "$_" }) -join 
         $run.Result.Help | Should -Match 'ssc explorer noexit on\|off'
     }
 
+    It 'ssc vscode runs get.ps1 -VsCode on Windows, the installer copy''s vscode_font.py elsewhere (#109)' {
+        $setup = New-TestSetup
+        New-Item -ItemType Directory -Force $setup.Data | Out-Null
+        Set-Content -LiteralPath (Join-Path $setup.Data 'version') 'v1.2.0'
+        if (-not $IsWindows) {
+            $installer = Join-Path $setup.Data 'installer'
+            New-Item -ItemType Directory -Force $installer | Out-Null
+            Set-Content -LiteralPath (Join-Path $installer 'vscode_font.py') -Value 'import sys; print("vscode_font", *sys.argv[1:])'
+            # The test's PATH has only its own folder: python3 is the real one.
+            $python = (Get-Command python3 -CommandType Application | Select-Object -First 1).Source
+            $shim = Join-Path $setup.Bin 'python3'
+            Set-Content -LiteralPath $shim -Value "#!/bin/sh`nexec '$python' `"`$@`""
+            & chmod +x $shim
+        }
+        $run = Invoke-Profile $setup -After @'
+$global:SscCalls = @()
+function global:Get-SscLocalInstaller([string]$Version) {
+    @{ Version = $Version; Text = 'param([string]$VsCode) $global:SscCalls += "vscode [$VsCode]"; $global:LASTEXITCODE = 0' }
+}
+foreach ($choice in @(@(), @('show'), @('on'), @('off'))) { $global:SscCalls += @(ssc vscode @choice | ForEach-Object { "$_" }) }
+foreach ($bad in @(@('On'), @('on', 'off'), @('maybe'))) { try { ssc vscode @bad 2>$null } catch { } }
+$SscTestResult.Calls = $global:SscCalls
+$SscTestResult.Help = @(ssc help vscode 6>&1 | ForEach-Object { "$_" }) -join ' '
+'@
+        $run.Errors | Should -BeNullOrEmpty
+        $expected = if ($IsWindows) { @('vscode [show]', 'vscode [show]', 'vscode [on]', 'vscode [off]') }
+        else { @('vscode_font show', 'vscode_font show', 'vscode_font on', 'vscode_font off') }
+        $run.Result.Calls | Should -Be $expected
+        $run.Result.Help | Should -Match 'ssc vscode on\|off'
+    }
+
     It 'asks [Y/n] for the restore asked for and [y/N] for more; Enter is yes only when typed (#107)' {
         $setup = New-TestSetup
         $run = Invoke-Profile $setup -After @'

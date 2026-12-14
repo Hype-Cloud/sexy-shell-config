@@ -474,6 +474,7 @@ _ssc_help() {
       "update notify;[on|off];;Turn the daily update check and its notice on or off" \
       "restore;;ssc-restore;Restore your original shell configuration" \
       ${${(M)_ssc_platform:#Darwin}:+"touch-id;[on|off];;Use Touch ID for sudo, or stop using it"} \
+      "vscode;[on|off];;MesloLGS NF in VS Code's terminal, for the prompt's icons" \
       "help;;;Show this list"; do
     command=${entry%%;*}; entry=${entry#*;}
     args=${entry%%;*}; entry=${entry#*;}
@@ -581,12 +582,18 @@ _ssc_help_topic() {
       purpose='Touch ID for sudo'
       rows=("$ns touch-id [status]" "Whether sudo accepts Touch ID."
             "$ns touch-id on|off" "Use Touch ID for sudo, or stop using it.") ;;
+    vscode)
+      purpose="VS Code's terminal font"
+      rows=("$ns vscode [show]" "Which font VS Code's integrated terminal uses."
+            "$ns vscode on|off" "Set MesloLGS NF there, only where no font is set (a font of your own stays), or remove what SSC set.")
+      [[ -z ${WSL_DISTRO_NAME-} ]] || rows+=(
+            "WSL" "VS Code draws its terminal on Windows: run ssc vscode in PowerShell on Windows.") ;;
     help)
       purpose="SSC's commands"
       rows=("$ns help" "The list of commands."
             "$ns help COMMAND" "Help for one command (also: $ns COMMAND help, or --help).") ;;
     *)
-      print -u2 -r -- "No help for $topic. Commands: tips, status, logo, aliases, edit, reload, shell, default-shell, update, restore${${(M)_ssc_platform:#Darwin}:+, touch-id}. All: $ns help"
+      print -u2 -r -- "No help for $topic. Commands: tips, status, logo, aliases, edit, reload, shell, default-shell, update, restore${${(M)_ssc_platform:#Darwin}:+, touch-id}, vscode. All: $ns help"
       return 2 ;;
   esac
   print -r -- ""

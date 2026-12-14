@@ -527,6 +527,7 @@ function global:Invoke-SscCommand {
         'update' { Invoke-SscUpdate @rest; break }
         'restore' { Invoke-SscRestore @rest; break }
         'touch-id' { Invoke-SscTouchId @rest; break }
+        'vscode' { Invoke-SscVsCode @rest; break }
         'install' {
             # Reserved: Stata users know `ssc install` for something else.
             Write-Error 'ssc install is not an SSC command. SSC is already installed; to update it, run: ssc update'
@@ -547,7 +548,7 @@ function global:Invoke-SscCommand {
 # The names SSC's own commands and shortcuts use: a WSL distribution of that
 # name is opened with ssc shell zsh NAME only (#94).
 $global:SscReservedNames = @('help', 'tips', 'aliases', 'status', 'logo', 'edit', 'reload', 'shell', 'default-shell', 'default',
-    'explorer', 'update', 'restore', 'touch-id', 'install', 'zsh', 'pwsh', 'ps', 'ssc', 'sexy-shell-config', 'admin', 'll', 'la', 'l',
+    'explorer', 'update', 'restore', 'touch-id', 'vscode', 'install', 'zsh', 'pwsh', 'ps', 'ssc', 'sexy-shell-config', 'admin', 'll', 'la', 'l',
     'docs', 'o', 'ec', 'gp', 'myip', 'wsl', 'bash', 'sh', 'cmd', 'powershell')
 
 function global:Get-SscWslShortcuts {
@@ -683,6 +684,7 @@ function global:Get-SscCommandRows {
         $rows += , @('ssc update notify [on|off]', 'Show or turn off the notice of a new release at startup', '')
     }
     if ($IsMacOS) { $rows += , @('ssc touch-id [on|off]', 'Use Touch ID for sudo, or stop using it', '') }
+    if ($unix -or $IsWindows) { $rows += , @('ssc vscode [on|off]', 'MesloLGS NF in VS Code''s terminal, for the prompt''s icons', '') }
     $rows
 }
 
@@ -841,10 +843,15 @@ function global:Show-SscHelpTopic([string]$Topic) {
             $rows = @(, @('ssc touch-id [status]', 'Whether sudo accepts Touch ID.')
                 , @('ssc touch-id on|off', 'Use Touch ID for sudo, or stop using it.'))
         }
+        'vscode' {
+            $purpose = 'VS Code''s terminal font'
+            $rows = @(, @('ssc vscode [show]', 'Which font VS Code''s integrated terminal uses.')
+                , @('ssc vscode on|off', 'Set MesloLGS NF there, only where no font is set (a font of your own stays), or remove what SSC set.'))
+        }
         'help' { $purpose = 'SSC''s commands'; $rows = @(, @('ssc help', 'The list of commands.')
                 , @('ssc help COMMAND', 'Help for one command (also: ssc COMMAND help, or --help).')) }
         default {
-            $topics = 'tips, status, logo, aliases, edit, reload, shell, default-shell, ' + $(if ($IsWindows) { 'explorer, ' } else { '' }) + 'update, restore' + $(if ($IsMacOS) { ', touch-id' } else { '' })
+            $topics = 'tips, status, logo, aliases, edit, reload, shell, default-shell, ' + $(if ($IsWindows) { 'explorer, ' } else { '' }) + 'update, restore' + $(if ($IsMacOS) { ', touch-id' } else { '' }) + ', vscode'
             Write-Error "No help for $Topic. Commands: $topics. All: ssc help"
             return
         }
@@ -2395,6 +2402,22 @@ function global:Invoke-SscTouchId {
         return
     }
     & /bin/sh $script $choice
+}
+
+function global:Invoke-SscVsCode {
+    # ssc vscode [show|on|off] (#109): MesloLGS NF in VS Code's integrated
+    # terminal, on request only, where no font is set. Windows: get.ps1
+    # -VsCode of the installed release (one record); macOS and Linux: the
+    # installer copy's vscode_font.py, as Zsh's ssc vscode.
+    $choice = if ($args.Count) { [string]$args[0] } else { 'show' }
+    if ($args.Count -gt 1 -or $choice -cnotin 'show', 'on', 'off') { Write-Error 'Usage: ssc vscode [show|on|off]'; return }
+    if ($IsWindows) { Invoke-SscWindowsInstaller (Get-SscInstalledVersion) @{ VsCode = $choice }; return }
+    $script = Join-Path (Get-SscInstaller) 'vscode_font.py'
+    if (-not (Test-Path -LiteralPath $script)) {
+        Write-Error 'SSC vscode: The SSC installer copy is missing. Run ssc update to repair it.'
+        return
+    }
+    & python3 -B -E -s $script $choice
 }
 
 # SSC's shortcuts, each defined only where its name is free: no alias,

@@ -219,6 +219,10 @@ never elevated itself, on Windows on x64 and ARM64.
   after the script. `ssc explorer off` and `ssc explorer noexit off` turn
   it or the open window off, also for later updates, and restoring removes
   it (#94).
+- `ssc vscode on` sets MesloLGS NF in VS Code's integrated terminal, so the
+  prompt's icons show there too (#109): one line in VS Code's user
+  `settings.json`, only where no font is set, never asked during
+  installation. `ssc vscode off` and a full restore take it out again.
 - In SSC's Zsh in WSL, `ssc pwsh win` or `ssc pwsh local` opens PowerShell 7
   on Windows or the one installed in the distribution for one switch, and
   `ssc pwsh --default [win|local]` / `--reset-default` chooses which one

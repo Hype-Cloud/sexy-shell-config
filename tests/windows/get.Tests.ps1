@@ -1823,6 +1823,117 @@ Describe 'Explorer Run with PowerShell 7 for .ps1 files (#94, simulated registry
     }
 }
 
+Describe 'VS Code terminal font, ssc vscode (#109, simulated folders)' {
+    BeforeEach {
+        $script:savedLocal = $env:LOCALAPPDATA
+        $script:savedRoaming = $env:APPDATA
+        $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $env:LOCALAPPDATA = Join-Path $root 'Local'
+        $env:APPDATA = Join-Path $root 'Roaming'
+        New-Item -ItemType Directory $env:LOCALAPPDATA | Out-Null
+        $script:stateFolder = Join-Path $env:LOCALAPPDATA 'Sexy Shell Config'
+        $script:recordPath = Join-Path $stateFolder 'windows.json'
+        $script:vsCodeKey = '"terminal.integrated.fontFamily"'
+        $script:vsCodeValue = '"MesloLGS NF"'
+        $script:DryRun = $false
+        $script:settings = Join-Path $env:APPDATA 'Code\User\settings.json'
+        Mock Write-Host { }
+        Mock Test-FontsPresent { $true }
+        function Set-Settings([string]$Text, [switch]$Bom) {
+            New-Item -ItemType Directory -Force (Split-Path -Parent $script:settings) | Out-Null
+            $encoding = New-Object Text.UTF8Encoding $Bom.IsPresent
+            [IO.File]::WriteAllBytes($script:settings, [byte[]](@($encoding.GetPreamble()) + @($encoding.GetBytes($Text))))
+        }
+        function Get-Settings { [IO.File]::ReadAllText($script:settings) }
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedLocal; $env:APPDATA = $script:savedRoaming }
+
+    It 'adds one line to settings with comments and a trailing comma, and off gives back the exact bytes' {
+        Set-Settings "{`r`n    // mine`r`n    `"editor.fontSize`": 14,`r`n    `"a`": [1, {`"b`": `"}`"}],`r`n}`r`n" -Bom
+        $before = [IO.File]::ReadAllBytes($settings)
+        Invoke-SscVsCode 'on'
+        $LASTEXITCODE | Should -Be 0
+        $after = [IO.File]::ReadAllBytes($settings)
+        $after[0..2] | Should -Be @(0xEF, 0xBB, 0xBF)
+        Get-Settings | Should -BeExactly "{`r`n    `"terminal.integrated.fontFamily`": `"MesloLGS NF`",`r`n    // mine`r`n    `"editor.fontSize`": 14,`r`n    `"a`": [1, {`"b`": `"}`"}],`r`n}`r`n"
+        (Read-SscRecord).vscode.value | Should -BeExactly '"MesloLGS NF"'
+        Invoke-SscVsCode 'show'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'uses MesloLGS NF, set by SSC' }
+        Invoke-SscVsCode 'off'
+        [IO.File]::ReadAllBytes($settings) | Should -Be $before
+        (Read-SscRecord).vscode | Should -BeNullOrEmpty
+    }
+    It 'removes only its line when the file changed since, and leaves a font changed since' {
+        Set-Settings "{`n    `"x`": true`n}`n"
+        Invoke-SscVsCode 'on'
+        Set-Settings ((Get-Settings) -replace '"x": true', '"x": false, "y": 1')
+        Invoke-SscVsCode 'off'
+        Get-Settings | Should -BeExactly "{`n    `"x`": false, `"y`": 1`n}`n"
+        Invoke-SscVsCode 'on'
+        Set-Settings ((Get-Settings) -replace 'MesloLGS NF', 'Consolas')
+        Invoke-SscVsCode 'off'
+        Get-Settings | Should -Match '"Consolas"'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "^Left: VS Code's terminal font changed after SSC set it" }
+        (Read-SscRecord).vscode | Should -BeNullOrEmpty
+    }
+    It 'keeps a font of your own (<Font>) and changes nothing' -ForEach @(
+        @{ Font = 'Consolas'; Code = 1; Text = 'your own choice' }
+        @{ Font = 'FiraCode Nerd Font, monospace'; Code = 0; Text = 'a Nerd Font already' }
+        @{ Font = 'Hack NFM'; Code = 0; Text = 'a Nerd Font already' }
+    ) {
+        Set-Settings "{ `"terminal.integrated.fontFamily`": `"$Font`" }"
+        $before = Get-Settings
+        Invoke-SscVsCode 'on'
+        $LASTEXITCODE | Should -Be $Code
+        Get-Settings | Should -BeExactly $before
+        (Read-SscRecord).vscode | Should -BeNullOrEmpty
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match $Text }
+    }
+    It 'changes nothing in a file it cannot read safely: <Case>' -ForEach @(
+        @{ Case = 'the key twice'; Text = '{"terminal.integrated.fontFamily": "a", "terminal.integrated.fontFamily": "b"}' }
+        @{ Case = 'not a string'; Text = '{"terminal.integrated.fontFamily": 1}' }
+        @{ Case = 'an open comment'; Text = '{ /* x' }
+        @{ Case = 'not an object'; Text = '[]' }
+        @{ Case = 'a missing comma'; Text = '{"a": 1 "b": 2}' }
+    ) {
+        Set-Settings $Text
+        Invoke-SscVsCode 'on'
+        $LASTEXITCODE | Should -Be 1
+        Get-Settings | Should -BeExactly $Text
+        (Read-SscRecord).vscode | Should -BeNullOrEmpty
+    }
+    It 'creates settings.json when VS Code has none yet, and off removes it again' {
+        New-Item -ItemType Directory -Force (Split-Path -Parent $settings) | Out-Null
+        Invoke-SscVsCode 'on'
+        Get-Settings | Should -BeExactly "{`n    `"terminal.integrated.fontFamily`": `"MesloLGS NF`"`n}`n"
+        Invoke-SscVsCode 'off'
+        Test-Path -LiteralPath $settings | Should -BeFalse
+    }
+    It 'goes with a full -Restore; -Restore -PowerShell keeps it' {
+        Mock Invoke-SscRemovalOffer { }
+        Mock Get-SscPackageNotes { @() }
+        Set-Settings '{"x": 1}'
+        Invoke-SscVsCode 'on'
+        Restore-WindowsSetup 'powershell'
+        Get-Settings | Should -Match 'MesloLGS NF'
+        (Read-SscRecord).vscode.value | Should -BeExactly '"MesloLGS NF"'
+        Restore-WindowsSetup 'all'
+        Get-Settings | Should -BeExactly '{"x": 1}'
+    }
+    It 'says nothing is to be done without VS Code, and asks for the fonts first' {
+        Invoke-SscVsCode 'show'
+        $LASTEXITCODE | Should -Be 0
+        Invoke-SscVsCode 'on'
+        $LASTEXITCODE | Should -Be 1
+        Test-Path -LiteralPath (Split-Path -Parent $settings) | Should -BeFalse
+        Mock Test-FontsPresent { $false }
+        Set-Settings '{}'
+        Invoke-SscVsCode 'on'
+        $LASTEXITCODE | Should -Be 1
+        Get-Settings | Should -BeExactly '{}'
+    }
+}
+
 Describe 'Scoped restore removes SSC''s Windows Terminal profiles (#107, simulated folders)' {
     BeforeEach {
         $script:savedAppData = $env:LOCALAPPDATA

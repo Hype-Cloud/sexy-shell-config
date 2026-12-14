@@ -306,6 +306,13 @@ beta.7 or beta.8.
 - [ ] **#108 default-shell picker.** `ssc default-shell zsh` (from Zsh in
   WSL and from PowerShell) with two Zsh profiles shows `Keep the current
   default (NAME)` with the real current default, never `(default)`.
+- [ ] **#109 `ssc vscode`.** With VS Code installed and started once: `ssc
+  vscode` names the font in use; `ssc vscode on` (PowerShell on Windows;
+  Zsh or PowerShell on a Mac) makes a new VS Code terminal and the
+  PowerShell extension's console show the prompt's icons; your other
+  settings and comments in settings.json unchanged; with a font of your own
+  set it changes nothing; `ssc vscode off` gives the file back as it was; in
+  WSL it only points to Windows.
 - [ ] **#109 PS label.** `ssc logo label off` hides PS in the PowerShell
   prompt at the next prompt and in new tabs; `ssc logo label on` brings it
   back; logo color/background unchanged either way.

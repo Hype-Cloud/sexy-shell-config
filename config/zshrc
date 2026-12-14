@@ -233,6 +233,7 @@ _ssc_command() {
     update) _ssc_update "$@" ;;
     restore) _ssc_restore "$@" ;;
     touch-id) _ssc_touch_id "$@" ;;
+    vscode) _ssc_vscode "$@" ;;
     shell)
       if [[ ${1-} == speed ]]; then shift; _ssc_speed "$@"; else _ssc_shell "$@"; fi ;;
     # #94: the short forms of ssc shell, where the bare name is taken.
@@ -1008,6 +1009,19 @@ _ssc_update() {
     return 0
   fi
   bash -c "$script" ssc-update --update
+}
+
+# ssc vscode [show|on|off] (#109): MesloLGS NF in VS Code's terminal, only
+# on request and only where no font is set; the installer copy's
+# vscode_font.py does the work (also on restore). Nothing at startup.
+_ssc_vscode() {
+  local script
+  _ssc_installer; script=$REPLY/vscode_font.py
+  if [[ ! -r $script ]]; then
+    print -u2 "SSC vscode: The SSC installer copy is missing. Run SSC's update to repair it."
+    return 1
+  fi
+  python3 -B -E -s "$script" "$@"
 }
 
 # ssc touch-id [status|on|off]: Touch ID for sudo on macOS, opt-in (issue #34).

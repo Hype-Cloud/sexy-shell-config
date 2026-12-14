@@ -16,6 +16,7 @@ and shell configuration.
   of the configuration before SSC as text, never running it (issue #10).
   `cleanup.py` records what SSC installs and prints the removal commands after
   a restore (issue #16).
+  `vscode_font.py` is `ssc vscode` on macOS and Linux (issue #109).
   `dependencies.json` holds every pin and package name `install.py` uses, and
   `dependencies.py` checks it strictly and observes what a computer has
   (issue #74). Change a pin or package name there only; tests compare the
