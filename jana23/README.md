@@ -51,7 +51,7 @@ Před předáním: otevři v debug režimu, dej **Reset postupu**, a pak Janě p
 | # | Dárek | Úkryt | Nápověda | Kód |
 |---|-------|-------|----------|-----|
 | 1 | Adaptér na SD kartu | trouba v kuchyni | Začni tam, kde se u mě věci pečou. Neboj, je vypnutá. Snad. | 3592 |
-| 2 | Koště (falešný dárek) | chodba | Kudy projde každý, kdo k nám přijde, ale nikdo se tam nezdrží? | 2003 |
+| 2 | Koště (falešný dárek) | chodba | Kam u nás odklízíme všechno, co zrovna překáží? A kde to pak taky zůstane. | 2003 |
 | 3 | SD karta | komoda | Ten kus nábytku, se kterým jsme se spolu tak nadřeli při stěhování. Zkus šuplíky. | 8264 |
 | 4 | Čokoláda (falešné finále) | lednice | Místo, kam chodíš o půlnoci, i když víš, že tam nic nového nepřibylo. Je tam zima. | 0941 |
 | 5 | Baterie do foťáku | pravý noční stolek | U postele jsou dva stolky. Ten levý tě nezajímá. | 6357 |
