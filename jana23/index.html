@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fbe3ea">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="JANA 23">
+<meta name="format-detection" content="telephone=no">
+<title>JANA 23</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%80%3C/text%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg1: #fde8ee;
+    --bg2: #fbd5e0;
+    --cream: #fff8f1;
+    --pink: #f49ab3;
+    --pink-deep: #e8648c;
+    --ink: #4a2e3b;
+    --muted: #9b7c88;
+    --line: #f3d9e1;
+    --radius: 28px;
+    --font: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: var(--font);
+    color: var(--ink);
+    background: linear-gradient(160deg, var(--bg1) 0%, var(--bg2) 100%) fixed;
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+    overflow-x: hidden;
+  }
+  .page {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding:
+      calc(env(safe-area-inset-top) + 18px)
+      calc(env(safe-area-inset-right) + 18px)
+      calc(env(safe-area-inset-bottom) + 22px)
+      calc(env(safe-area-inset-left) + 18px);
+    position: relative;
+    z-index: 1;
+  }
+  header.brand {
+    font-weight: 800;
+    letter-spacing: .22em;
+    font-size: 15px;
+    color: var(--pink-deep);
+    margin: 4px 0 18px;
+    display: flex; align-items: center; gap: .5em;
+  }
+  header.brand .h { font-size: 13px; animation: beat 2.4s ease-in-out infinite; display: inline-block; }
+  main#app { width: 100%; max-width: 440px; flex: 1; display: flex; flex-direction: column; justify-content: center; }
+
+  .card {
+    background: var(--cream);
+    border-radius: var(--radius);
+    padding: 30px 24px 26px;
+    box-shadow: 0 1px 0 #fff inset, 0 18px 40px -18px rgba(232, 100, 140, .45), 0 2px 8px rgba(232, 100, 140, .08);
+    text-align: center;
+    animation: cardIn .55s cubic-bezier(.2, .9, .3, 1.2) both;
+    position: relative;
+  }
+  .kicker {
+    display: inline-block;
+    font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--pink-deep);
+    background: #fde3eb;
+    padding: 6px 12px; border-radius: 999px;
+    margin-bottom: 16px;
+  }
+  h1 { font-size: 30px; line-height: 1.15; margin: 6px 0 12px; font-weight: 800; letter-spacing: -.01em; }
+  h2 { font-size: 24px; line-height: 1.2; margin: 4px 0 10px; font-weight: 800; }
+  p { font-size: 17px; line-height: 1.5; margin: 0 0 10px; }
+  .lead { font-size: 19px; }
+  .muted { color: var(--muted); font-size: 15px; }
+  .fine { color: var(--muted); font-size: 11px; margin-top: 22px; opacity: .85; letter-spacing: .02em; }
+  .quote { font-size: 21px; font-weight: 700; margin: 4px 0 12px; }
+
+  .illu { width: 150px; height: 150px; margin: 0 auto 10px; display: grid; place-items: center; }
+  .illu svg { width: 100%; height: 100%; overflow: visible; }
+  .illu .emoji { font-size: 92px; line-height: 1; }
+  .bob { animation: bob 3s ease-in-out infinite; }
+  .pop { animation: pop .7s cubic-bezier(.2, 1.4, .4, 1) both; }
+
+  .hint {
+    font-size: 21px; line-height: 1.45; font-weight: 600;
+    background: #fff; border: 1.5px dashed var(--line);
+    border-radius: 20px; padding: 22px 18px; margin: 4px 0 22px;
+    text-wrap: balance;
+  }
+  .label { font-size: 14px; color: var(--muted); margin-bottom: 10px; }
+
+  .code {
+    width: 100%;
+    font: 800 34px/1 var(--font);
+    letter-spacing: .5em; text-indent: .5em;
+    text-align: center;
+    color: var(--ink);
+    padding: 16px 10px;
+    border: 2px solid var(--line);
+    border-radius: 18px;
+    background: #fff;
+    outline: none;
+    -webkit-appearance: none; appearance: none;
+    transition: border-color .2s, box-shadow .2s;
+  }
+  .code::placeholder { color: #e9c9d4; }
+  .code:focus { border-color: var(--pink); box-shadow: 0 0 0 4px rgba(244, 154, 179, .25); }
+  .code.ok { border-color: #8fd3a8; box-shadow: 0 0 0 4px rgba(143, 211, 168, .3); }
+  .shake { animation: shake .45s; }
+  .err {
+    min-height: 24px; margin: 12px 0 0;
+    font-size: 15px; font-weight: 600; color: var(--pink-deep);
+  }
+  .err.show { animation: fadeUp .3s both; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: .4em;
+    width: 100%;
+    margin-top: 18px;
+    padding: 17px 22px;
+    font: 700 18px/1 var(--font);
+    color: #fff;
+    background: linear-gradient(180deg, #f58fac, var(--pink-deep));
+    border: 0; border-radius: 999px;
+    box-shadow: 0 10px 22px -10px rgba(232, 100, 140, .8);
+    cursor: pointer;
+    transition: transform .12s ease, box-shadow .12s ease;
+    touch-action: manipulation;
+  }
+  .btn:active { transform: scale(.97); box-shadow: 0 6px 14px -8px rgba(232, 100, 140, .8); }
+  .btn.ghost { background: transparent; color: var(--pink-deep); box-shadow: none; border: 2px solid var(--line); }
+  .later { opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity .8s, transform .8s; }
+  .later.show { opacity: 1; transform: none; pointer-events: auto; }
+
+  .big23 {
+    font-size: 120px; font-weight: 900; line-height: 1; margin: 0 0 6px;
+    background: linear-gradient(180deg, #f7a3bb, var(--pink-deep));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    cursor: pointer; user-select: none; -webkit-user-select: none;
+    animation: pop .9s cubic-bezier(.2, 1.4, .4, 1) both;
+  }
+  .inventory { list-style: none; padding: 0; margin: 18px 0 4px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .inventory li { background: #fff; border: 1.5px solid var(--line); border-radius: 999px; padding: 7px 12px; font-size: 14px; }
+
+  .coupon {
+    border: 2px dashed var(--pink); border-radius: 18px; padding: 16px; margin: 6px 0 14px;
+    background: repeating-linear-gradient(-45deg, #fff, #fff 10px, #fff4f7 10px, #fff4f7 20px);
+  }
+
+  /* floating background hearts */
+  .bg-hearts { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+  .bg-hearts span {
+    position: absolute; bottom: -40px; color: #f7b9ca; opacity: .55;
+    animation: floatUp linear infinite;
+  }
+  canvas#fx { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 50; }
+
+  @keyframes cardIn { from { opacity: 0; transform: translateY(18px) scale(.97); } to { opacity: 1; transform: none; } }
+  @keyframes bob { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-8px) rotate(2deg); } }
+  @keyframes pop { 0% { transform: scale(.3); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+  @keyframes beat { 0%, 100% { transform: scale(1); } 15% { transform: scale(1.25); } 30% { transform: scale(1); } }
+  @keyframes shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-10px); } 40% { transform: translateX(9px); } 60% { transform: translateX(-6px); } 80% { transform: translateX(4px); } }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes floatUp { from { transform: translateY(0) rotate(0); } to { transform: translateY(-115vh) rotate(40deg); } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bg-hearts, .bob, header.brand .h { animation: none !important; display: none; }
+  }
+
+  /* debug panel (rendered only with ?debug=1) */
+  #debug { position: fixed; z-index: 100; left: calc(env(safe-area-inset-left) + 10px); bottom: calc(env(safe-area-inset-bottom) + 10px); font: 13px/1.3 -apple-system, system-ui, sans-serif; }
+  #debug > button { border: 0; border-radius: 999px; padding: 10px 14px; background: #4a2e3b; color: #fff; font-weight: 700; }
+  #debug .panel { display: none; margin-bottom: 8px; background: #fff; border-radius: 14px; padding: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.2); max-height: 70vh; overflow: auto; width: min(340px, calc(100vw - 20px)); }
+  #debug.open .panel { display: block; }
+  #debug .row { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-bottom: 1px solid #f2e6ea; }
+  #debug .row b { flex: 1; }
+  #debug code { background: #fde3eb; padding: 2px 6px; border-radius: 6px; font-weight: 700; }
+  #debug .panel button { border: 1px solid #e5cdd5; background: #fff7f9; border-radius: 8px; padding: 5px 8px; font-size: 12px; }
+  #debug .tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="bg-hearts" id="bgHearts" aria-hidden="true"></div>
+<canvas id="fx" aria-hidden="true"></canvas>
+<div class="page">
+  <header class="brand"><span class="h">♥</span><span id="brandTitle">JANA 23</span><span class="h">♥</span></header>
+  <main id="app"></main>
+</div>
+
+<script>
+/* =====================================================================
+   KONFIGURACE – tady se mění všechno důležité
+   ---------------------------------------------------------------------
+   screen:    "found"       – běžný nalezený dárek
+              "fake"        – falešný dárek (gratulace, konfety)
+              "fakeFinale"  – tváří se jako konec hry, pokračování až po `delay` ms
+              "finale"      – hlavní dárek, tlačítko dál až po `delay` ms
+   animation: "none" | "confetti" | "hearts" | "party" (konfety + srdíčka)
+   icon:      emoji (např. "🍫") nebo "svg:broom" / "svg:camera" / "svg:sd" / "svg:adapter"
+   label:     volitelný nadpis nápovědy místo "Nápověda č. X"
+   ===================================================================== */
+const CONFIG = {
+  title: "JANA 23",
+  name: "Jani",
+  age: 23,
+  storageKey: "jana23-progress-v1",
+
+  gifts: [
+    {
+      name: "Adaptér na SD kartu",
+      code: "4817",
+      hint: "✏️ Zástupná nápověda 1 – sem napiš, kde je schovaný první dárek.",
+      screen: "found", animation: "confetti", icon: "svg:adapter",
+      title: "Adaptér na SD kartu",
+      text: "Divný dárek, že?",
+      note: "Neboj, jednou to bude dávat smysl. Možná.",
+      button: "Další nápověda",
+    },
+    {
+      name: "Koště",
+      code: "2093",
+      hint: "✏️ Zástupná nápověda 2 – sem napiš, kde je schované koště.",
+      screen: "fake", animation: "party", icon: "svg:broom",
+      kicker: "🏆 Gratulujeme!",
+      title: "Hlavní cena: koště",
+      text: "Získala jsi koště, aby se ti u mě líp uklízelo.",
+      finePrint: "Dárek nelze reklamovat.",
+      button: "Hledat dál",
+    },
+    {
+      name: "SD karta",
+      code: "7352",
+      hint: "✏️ Zástupná nápověda 3 – sem napiš, kde je schovaná SD karta.",
+      screen: "found", animation: "confetti", icon: "svg:sd",
+      title: "SD karta",
+      text: "Tak jo, teď už vážně.",
+      note: "Adaptér právě dostal smysl života.",
+      button: "Další nápověda",
+    },
+    {
+      name: "Čokoláda",
+      code: "0628",
+      hint: "✏️ Zástupná nápověda 4 – sem napiš, kde je schovaná čokoláda.",
+      screen: "fakeFinale", animation: "party", icon: "🍫", delay: 6000,
+      kicker: "🎉 Konec hry",
+      title: `Všechno nejlepší, Jani!`,
+      text: "Našla jsi čokoládu. Tím je hledání oficiálně u konce.",
+      note: "Děkujeme za účast. Můžeš zavřít aplikaci.",
+      laterText: "…nebo ne?",
+      button: "Pokračovat v hledání",
+    },
+    {
+      name: "Baterie do foťáku",
+      code: "5174",
+      hint: "✏️ Zástupná nápověda 5 – sem napiš, kde je schovaná baterie.",
+      screen: "found", animation: "confetti", icon: "🔋",
+      title: "Baterie",
+      text: "Možná už něco tušíš…",
+      note: "Ne, není do ovladače.",
+      button: "Další nápověda",
+    },
+    {
+      name: "Digitální foťák",
+      code: "9461",
+      hint: "✏️ Zástupná nápověda 6 – sem napiš, kde je schovaný foťák.",
+      screen: "finale", animation: "party", icon: "svg:camera", delay: 5000,
+      kicker: "📸 Hlavní dárek",
+      title: "Všechno nejlepší, Jani! ♡",
+      text: "Digitální foťák. Adaptér, karta i baterka teď konečně dávají smysl.",
+      note: "Koště pořád ne.",
+      button: "🔓 Odemčen bonusový obsah",
+    },
+    {
+      name: "Kupon na nabíječku",
+      code: "3806",
+      label: "🔓 Bonusový obsah",
+      hint: "✏️ Zástupná nápověda 7 – sem napiš, kde je schovaný kupon na nabíječku.",
+      screen: "found", animation: "confetti", icon: "🎟️",
+      kicker: "Bonusový obsah",
+      title: "Kupon na nabíječku",
+      coupon: "Nabíječka bude dostupná v nadcházející aktualizaci.",
+      note: "Do té doby šetři baterkou.",
+      button: "Dokončit",
+    },
+  ],
+
+  wrongCode: [
+    "Ne. Zkus to znova.",
+    "Tohle by neotevřelo ani lednici.",
+    "Skoro. Vlastně vůbec.",
+    "Kód nesouhlasí. Dárek se ti směje.",
+    "Hádání čísel není strategie.",
+    "Špatně. Ale to sebevědomí oceňuju.",
+    "Error 23: Jana se netrefila.",
+    "Zkus ten papírek otočit.",
+  ],
+  oldCode: "Tenhle dárek už máš. Hezký pokus.",
+  futureCode: "Tenhle kód patří jinému dárku. Nepředbíhej.",
+
+  intro: {
+    title: "Všechno nejlepší, Jani! 🎀",
+    text: "Tvůj dárek se někde schovává. Jen ho budeš muset najít…",
+    button: "Začít hledat",
+  },
+  final: {
+    title: "Všechno nejlepší, Jani! 🎀",
+    text: "Hra je u konce. Tentokrát doopravdy, ověřeno.",
+    note: "Žádné další papírky nehledej. Žádné nejsou. Asi.",
+  },
+};
+/* ==================== konec konfigurace ==================== */
+
+const SVGS = {
+  gift: `<svg viewBox="0 0 120 120"><ellipse cx="60" cy="112" rx="40" ry="5" fill="#f3c6d3" opacity=".6"/><rect x="18" y="52" width="84" height="56" rx="9" fill="#f7b6c8"/><rect x="12" y="38" width="96" height="20" rx="7" fill="#f49ab3"/><rect x="54" y="38" width="12" height="70" fill="#fff3e6"/><path d="M60 38c-8-20-36-24-32-6 3 9 18 8 32 6z" fill="#e8648c"/><path d="M60 38c8-20 36-24 32-6-3 9-18 8-32 6z" fill="#e8648c"/><circle cx="60" cy="37" r="6" fill="#f06f95"/><path d="M30 70l6 6M88 66l-5 5" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".6"/></svg>`,
+  broom: `<svg viewBox="0 0 120 140"><g transform="rotate(-20 60 72)"><rect x="56" y="2" width="9" height="84" rx="4.5" fill="#c98b5e"/><rect x="58" y="6" width="3" height="76" rx="1.5" fill="#dca57c"/><path d="M38 92h44l18 40q-40 10-80 0z" fill="#f6d77a"/><path d="M48 98l-10 32M56 98l-5 34M64 98l0 35M72 98l5 34M80 98l10 32" stroke="#e2b94e" stroke-width="2.2" stroke-linecap="round"/><rect x="36" y="80" width="49" height="15" rx="6" fill="#f49ab3"/><rect x="36" y="85" width="49" height="4" fill="#e8648c"/></g><g fill="#f6b8c9"><path d="M14 30l3 7 7 3-7 3-3 7-3-7-7-3 7-3z"/><path d="M104 18l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></g></svg>`,
+  camera: `<svg viewBox="0 0 140 112"><ellipse cx="70" cy="106" rx="52" ry="5" fill="#f3c6d3" opacity=".6"/><rect x="40" y="14" width="34" height="20" rx="6" fill="#e8648c"/><rect x="10" y="26" width="120" height="74" rx="16" fill="#f49ab3"/><rect x="10" y="44" width="120" height="8" fill="#ef87a5"/><rect x="100" y="18" width="20" height="12" rx="4" fill="#fff3e6"/><circle cx="70" cy="64" r="28" fill="#fff8f0"/><circle cx="70" cy="64" r="20" fill="#5b3a4a"/><circle cx="70" cy="64" r="10" fill="#8a5a70"/><circle cx="62" cy="56" r="5" fill="#fff" opacity=".85"/><circle cx="114" cy="40" r="5" fill="#fff3e6"/><circle cx="26" cy="38" r="3" fill="#fff3e6"/></svg>`,
+  sd: `<svg viewBox="0 0 100 120"><path d="M34 8h46a10 10 0 0 1 10 10v86a10 10 0 0 1-10 10H22a10 10 0 0 1-10-10V30z" fill="#7d6b8f"/><g fill="#f6d77a"><rect x="36" y="14" width="7" height="18" rx="2"/><rect x="47" y="14" width="7" height="18" rx="2"/><rect x="58" y="14" width="7" height="18" rx="2"/><rect x="69" y="14" width="7" height="18" rx="2"/></g><rect x="22" y="52" width="58" height="46" rx="8" fill="#f7b6c8"/><text x="51" y="82" font-family="system-ui,sans-serif" font-weight="800" font-size="18" text-anchor="middle" fill="#4a2e3b">SD</text></svg>`,
+  adapter: `<svg viewBox="0 0 100 120"><path d="M34 8h46a10 10 0 0 1 10 10v86a10 10 0 0 1-10 10H22a10 10 0 0 1-10-10V30z" fill="#3f3a44"/><g fill="#f6d77a"><rect x="36" y="14" width="7" height="18" rx="2"/><rect x="47" y="14" width="7" height="18" rx="2"/><rect x="58" y="14" width="7" height="18" rx="2"/><rect x="69" y="14" width="7" height="18" rx="2"/></g><rect x="26" y="96" width="48" height="6" rx="3" fill="#1f1b22"/><rect x="22" y="48" width="58" height="36" rx="8" fill="#f7b6c8"/><text x="51" y="72" font-family="system-ui,sans-serif" font-weight="800" font-size="22" text-anchor="middle" fill="#4a2e3b">?</text></svg>`,
+};
+
+const DEBUG = new URLSearchParams(location.search).get("debug") === "1";
+const app = document.getElementById("app");
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+document.getElementById("brandTitle").textContent = CONFIG.title;
+document.title = CONFIG.title;
+
+/* ---------- stav + localStorage ---------- */
+const DEFAULT_STATE = { started: false, i: 0, found: false, done: false };
+function load() {
+  try { return Object.assign({}, DEFAULT_STATE, JSON.parse(localStorage.getItem(CONFIG.storageKey)) || {}); }
+  catch (e) { return Object.assign({}, DEFAULT_STATE); }
+}
+let state = load();
+if (state.i >= CONFIG.gifts.length) state.i = CONFIG.gifts.length - 1;
+function setState(patch, fx = true) {
+  state = Object.assign({}, state, patch);
+  try { localStorage.setItem(CONFIG.storageKey, JSON.stringify(state)); } catch (e) {}
+  render(fx);
+}
+
+/* ---------- pomocné ---------- */
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const illu = (icon, cls = "pop") => {
+  const inner = icon && icon.startsWith("svg:") ? SVGS[icon.slice(4)] : `<span class="emoji">${esc(icon)}</span>`;
+  return `<div class="illu ${cls}">${inner}</div>`;
+};
+let timers = [];
+const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+let lastWrong = -1;
+
+/* ---------- obrazovky ---------- */
+function render(withFx = true) {
+  timers.forEach(clearTimeout); timers = [];
+  window.scrollTo(0, 0);
+  if (!state.started) return renderIntro();
+  if (state.done) return renderFinal(withFx);
+  const g = CONFIG.gifts[state.i];
+  if (state.found) return renderFound(g, withFx);
+  renderHint(g);
+}
+
+function renderIntro() {
+  const c = CONFIG.intro;
+  app.innerHTML = `<section class="card">
+    ${illu("svg:gift", "bob")}
+    <h1>${esc(c.title)}</h1>
+    <p class="lead">${esc(c.text)}</p>
+    <button class="btn" id="go">${esc(c.button)}</button>
+  </section>`;
+  app.querySelector("#go").onclick = () => setState({ started: true, i: 0, found: false, done: false });
+}
+
+function renderHint(g) {
+  const label = g.label || `Nápověda č. ${state.i + 1}`;
+  app.innerHTML = `<section class="card">
+    <span class="kicker">${esc(label)}</span>
+    <div class="hint">${esc(g.hint)}</div>
+    <div class="label">Našla jsi papírek s kódem?</div>
+    <form id="f" autocomplete="off" novalidate>
+      <input class="code" id="code" type="text" inputmode="numeric" pattern="[0-9]*"
+             maxlength="4" autocomplete="off" autocorrect="off" spellcheck="false"
+             placeholder="••••" aria-label="Čtyřmístný kód">
+      <div class="err" id="err" role="status" aria-live="polite"></div>
+      <button class="btn" type="submit">Ověřit kód</button>
+    </form>
+  </section>`;
+  const input = app.querySelector("#code"), err = app.querySelector("#err");
+  const check = () => {
+    const v = input.value.replace(/\D/g, "");
+    if (v.length < 4) return fail("Kód má čtyři číslice. Všechny čtyři.");
+    if (v === g.code) {
+      input.classList.add("ok"); input.blur();
+      return later(() => setState({ found: true }), 350);
+    }
+    const idx = CONFIG.gifts.findIndex(x => x.code === v);
+    if (idx > -1 && idx < state.i) return fail(CONFIG.oldCode);
+    if (idx > state.i) return fail(CONFIG.futureCode);
+    let n; do { n = Math.floor(Math.random() * CONFIG.wrongCode.length); } while (n === lastWrong && CONFIG.wrongCode.length > 1);
+    lastWrong = n;
+    fail(CONFIG.wrongCode[n]);
+  };
+  const fail = msg => {
+    err.textContent = msg;
+    err.classList.remove("show"); input.classList.remove("shake");
+    void input.offsetWidth;
+    err.classList.add("show"); input.classList.add("shake");
+    input.value = "";
+    if (navigator.vibrate) navigator.vibrate(60);
+  };
+  input.addEventListener("input", () => {
+    input.value = input.value.replace(/\D/g, "").slice(0, 4);
+    if (input.value.length === 4) check();
+  });
+  app.querySelector("#f").onsubmit = e => { e.preventDefault(); check(); };
+}
+
+function renderFound(g, withFx) {
+  const isLast = state.i === CONFIG.gifts.length - 1;
+  const delayed = g.screen === "fakeFinale" || g.screen === "finale";
+  const kicker = g.kicker || "Nalezeno ✓";
+  const bigTitle = g.screen === "finale" || g.screen === "fakeFinale";
+  app.innerHTML = `<section class="card">
+    <span class="kicker">${esc(kicker)}</span>
+    ${illu(g.icon)}
+    ${bigTitle ? `<h1>${esc(g.title)}</h1>` : `<h2>${esc(g.title)}</h2>`}
+    ${g.text ? `<p class="${bigTitle ? "lead" : "quote"}">${esc(g.text)}</p>` : ""}
+    ${g.coupon ? `<div class="coupon"><p class="quote" style="margin:0">${esc(g.coupon)}</p></div>` : ""}
+    ${g.note ? `<p class="muted">${esc(g.note)}</p>` : ""}
+    ${g.laterText ? `<p class="muted later" id="laterText" style="margin-top:18px">${esc(g.laterText)}</p>` : ""}
+    <button class="btn ${delayed ? "later" : ""} ${g.screen === "fakeFinale" ? "ghost" : ""}" id="next">${esc(g.button || "Pokračovat")}</button>
+    ${g.finePrint ? `<div class="fine">${esc(g.finePrint)}</div>` : ""}
+  </section>`;
+  if (withFx) celebrate(g.animation);
+  if (delayed) later(() => app.querySelectorAll(".later").forEach(el => el.classList.add("show")), g.delay || 5000);
+  app.querySelector("#next").onclick = () =>
+    isLast ? setState({ done: true }) : setState({ i: state.i + 1, found: false });
+}
+
+function renderFinal(withFx) {
+  const c = CONFIG.final;
+  const inv = CONFIG.gifts.map(g => `<li>${g.icon && !g.icon.startsWith("svg:") ? g.icon + " " : ""}${esc(g.name)}</li>`).join("");
+  app.innerHTML = `<section class="card">
+    <div class="big23" id="age" title="Ťukni">${CONFIG.age}</div>
+    <h1>${esc(c.title)}</h1>
+    <p class="lead">${esc(c.text)}</p>
+    <ul class="inventory" aria-label="Nalezené dárky">${inv}</ul>
+    <p class="fine">${esc(c.note)}</p>
+  </section>`;
+  app.querySelector("#age").onclick = () => celebrate("party");
+  if (withFx) celebrate("party");
+}
+
+/* ---------- konfety a srdíčka (canvas, bez knihoven) ---------- */
+const fx = (() => {
+  const cv = document.getElementById("fx"), ctx = cv.getContext("2d");
+  const COLORS = ["#f49ab3", "#e8648c", "#fbd3df", "#f6d77a", "#b9e3d0", "#c9b8f0", "#ffffff"];
+  let parts = [], running = false, W = 0, H = 0, dpr = 1;
+  const resize = () => {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  addEventListener("resize", resize); resize();
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const heart = s => {
+    ctx.beginPath();
+    ctx.moveTo(0, -s * 0.25);
+    ctx.bezierCurveTo(0, -s * 0.5, -s * 0.5, -s * 0.5, -s * 0.5, -s * 0.2);
+    ctx.bezierCurveTo(-s * 0.5, s * 0.05, -s * 0.15, s * 0.25, 0, s * 0.45);
+    ctx.bezierCurveTo(s * 0.15, s * 0.25, s * 0.5, s * 0.05, s * 0.5, -s * 0.2);
+    ctx.bezierCurveTo(s * 0.5, -s * 0.5, 0, -s * 0.5, 0, -s * 0.25);
+    ctx.fill();
+  };
+  function confetti(n) {
+    for (let k = 0; k < n; k++) {
+      const fromLeft = k % 2 === 0;
+      parts.push({
+        t: "c", x: fromLeft ? -10 : W + 10, y: H * rnd(0.45, 0.75),
+        vx: (fromLeft ? 1 : -1) * rnd(4, 11), vy: rnd(-15, -7),
+        w: rnd(6, 11), h: rnd(9, 15), r: rnd(0, 6.28), vr: rnd(-0.25, 0.25),
+        c: COLORS[k % COLORS.length], life: 0, max: rnd(160, 240), g: 0.28, drag: 0.985,
+      });
+    }
+  }
+  function rain(n) {
+    for (let k = 0; k < n; k++) parts.push({
+      t: Math.random() < 0.25 ? "h" : "c", x: rnd(0, W), y: rnd(-H * 0.6, -10),
+      vx: rnd(-1, 1), vy: rnd(1.5, 3.5), w: rnd(6, 10), h: rnd(9, 14), s: rnd(10, 18),
+      r: rnd(0, 6.28), vr: rnd(-0.15, 0.15), c: COLORS[k % COLORS.length], life: 0, max: 400, g: 0.03, drag: 0.995,
+    });
+  }
+  function hearts(n) {
+    for (let k = 0; k < n; k++) parts.push({
+      t: "h", x: rnd(0, W), y: H + rnd(10, 160), vx: 0, vy: rnd(-3.2, -1.6), s: rnd(12, 26),
+      r: rnd(-0.3, 0.3), vr: 0, sway: rnd(0, 6.28), c: ["#f49ab3", "#e8648c", "#f7b9ca"][k % 3],
+      life: 0, max: 420, g: -0.004, drag: 1,
+    });
+  }
+  function loop() {
+    ctx.clearRect(0, 0, W, H);
+    parts = parts.filter(p => p.life < p.max && p.y < H + 60 && p.y > -H);
+    for (const p of parts) {
+      p.life++; p.vx *= p.drag; p.vy = p.vy * p.drag + p.g;
+      if (p.sway !== undefined) { p.sway += 0.04; p.x += Math.sin(p.sway) * 0.8; }
+      p.x += p.vx; p.y += p.vy; p.r += p.vr;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (p.max - p.life) / 40);
+      ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.fillStyle = p.c;
+      if (p.t === "h") heart(p.s);
+      else { ctx.scale(1, Math.cos(p.life * 0.15 + p.r)); ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); }
+      ctx.restore();
+    }
+    if (parts.length) requestAnimationFrame(loop); else { running = false; ctx.clearRect(0, 0, W, H); }
+  }
+  const start = () => { if (!running) { running = true; requestAnimationFrame(loop); } };
+  return {
+    confetti: n => { confetti(n); start(); },
+    rain: n => { rain(n); start(); },
+    hearts: n => { hearts(n); start(); },
+  };
+})();
+
+function celebrate(kind) {
+  if (!kind || kind === "none") return;
+  const m = reduced ? 0.3 : 1;
+  if (kind === "confetti") { fx.confetti(90 * m); }
+  if (kind === "hearts") { fx.hearts(40 * m); }
+  if (kind === "party") {
+    fx.confetti(120 * m); fx.hearts(30 * m);
+    later(() => fx.rain(90 * m), 700);
+    later(() => fx.confetti(80 * m), 1800);
+  }
+}
+
+/* ---------- jemná srdíčka v pozadí ---------- */
+(() => {
+  if (reduced) return;
+  const box = document.getElementById("bgHearts");
+  for (let k = 0; k < 10; k++) {
+    const s = document.createElement("span");
+    s.textContent = "♥";
+    s.style.left = (k * 10 + Math.random() * 8) + "%";
+    s.style.fontSize = (10 + Math.random() * 16) + "px";
+    s.style.animationDuration = (14 + Math.random() * 14) + "s";
+    s.style.animationDelay = (-Math.random() * 26) + "s";
+    box.appendChild(s);
+  }
+})();
+
+/* ---------- testovací režim (?debug=1) ---------- */
+if (DEBUG) {
+  const d = document.createElement("div");
+  d.id = "debug";
+  const rows = CONFIG.gifts.map((g, i) => `<div class="row"><b>${i + 1}. ${esc(g.name)}</b><code>${g.code}</code>
+      <button data-i="${i}" data-f="0">Nápověda</button><button data-i="${i}" data-f="1">Nalezeno</button></div>`).join("");
+  d.innerHTML = `<div class="panel">${rows}
+    <div class="tools">
+      <button data-a="intro">Úvod</button><button data-a="prev">◀ Zpět</button><button data-a="next">Dál ▶</button>
+      <button data-a="final">Finále</button><button data-a="reset">Reset postupu</button>
+    </div></div><button id="dbgToggle">🛠 Debug</button>`;
+  document.body.appendChild(d);
+  // lineární seznam kroků pro Zpět/Dál
+  const steps = [{ started: false, i: 0, found: false, done: false }];
+  CONFIG.gifts.forEach((_, i) => steps.push({ started: true, i, found: false, done: false }, { started: true, i, found: true, done: false }));
+  steps.push({ started: true, i: CONFIG.gifts.length - 1, found: true, done: true });
+  const cur = () => steps.findIndex(s => s.started === state.started && s.done === state.done && (!s.started || s.done || (s.i === state.i && s.found === state.found)));
+  d.addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.id === "dbgToggle") return d.classList.toggle("open");
+    if (b.dataset.i !== undefined) return setState({ started: true, done: false, i: +b.dataset.i, found: b.dataset.f === "1" });
+    const a = b.dataset.a;
+    if (a === "intro") setState(steps[0]);
+    if (a === "final") setState(steps[steps.length - 1]);
+    if (a === "prev") setState(steps[Math.max(0, cur() - 1)]);
+    if (a === "next") setState(steps[Math.min(steps.length - 1, cur() + 1)]);
+    if (a === "reset" && confirm("Opravdu smazat postup?")) {
+      try { localStorage.removeItem(CONFIG.storageKey); } catch (_) {}
+      state = Object.assign({}, DEFAULT_STATE); render();
+    }
+  });
+}
+
+/* Po obnovení stránky neopakuj konfety, jen zobraz uloženou obrazovku. */
+render(false);
+</script>
+</body>
+</html>
