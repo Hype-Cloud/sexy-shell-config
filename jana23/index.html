@@ -159,6 +159,7 @@
   .inventory { list-style: none; padding: 0; margin: 18px 0 4px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
   .inventory li { background: #fff; border: 1.5px solid var(--line); border-radius: 999px; padding: 7px 12px; font-size: 14px; }
 
+  .reset { margin-top: 14px; border: 0; background: none; color: var(--muted); font: 600 13px var(--font); padding: 10px; opacity: .7; }
   .coupon {
     border: 2px dashed var(--pink); border-radius: 18px; padding: 16px; margin: 6px 0 14px;
     background: repeating-linear-gradient(-45deg, #fff, #fff 10px, #fff4f7 10px, #fff4f7 20px);
@@ -463,8 +464,15 @@ function renderFinal(withFx) {
     <p class="lead">${esc(c.text)}</p>
     <ul class="inventory" aria-label="Nalezené dárky">${inv}</ul>
     <p class="fine">${esc(c.note)}</p>
+    <button class="reset" id="reset">↺ Začít znovu</button>
   </section>`;
   app.querySelector("#age").onclick = () => celebrate("party");
+  const rb = app.querySelector("#reset");
+  rb.onclick = () => {
+    if (!rb.dataset.armed) { rb.dataset.armed = "1"; rb.textContent = "Opravdu smazat postup? Ťukni znovu."; return; }
+    try { localStorage.removeItem(CONFIG.storageKey); } catch (_) {}
+    state = Object.assign({}, DEFAULT_STATE); render();
+  };
   if (withFx) celebrate("party");
 }
 

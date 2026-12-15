@@ -43,6 +43,10 @@ ipconfig getifaddr en0
 Postup se ukládá v Safari (localStorage) pro danou adresu. Používej pořád stejnou adresu a nech
 server běžet celou dobu hry. Pokud se IP Macu změní, postup se „ztratí“ (dá se dohnat v debug režimu).
 
+## Reset postupu
+
+Na závěrečné obrazovce je dole nenápadné tlačítko **↺ Začít znovu** (ťuknout dvakrát) – smaže postup a vrátí hru na úvod.
+
 ## Testovací režim
 
 `http://<IP-Macu>:8000/?debug=1` – vlevo dole tlačítko 🛠 Debug: přehled kódů, skoky na libovolnou
