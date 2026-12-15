@@ -53,9 +53,9 @@ Před předáním: otevři v debug režimu, dej **Reset postupu**, a pak Janě p
 | 1 | Adaptér na SD kartu | trouba v kuchyni | Začni tam, kde se u mě věci pečou. Neboj, je vypnutá. Snad. | 3592 |
 | 2 | Koště (falešný dárek) | chodba | Kam u nás odklízíme všechno, co zrovna překáží? A kde to pak taky zůstane. | 2003 |
 | 3 | SD karta | komoda | Ten kus nábytku, se kterým jsme se spolu tak nadřeli při stěhování. Zkus šuplíky. | 8264 |
-| 4 | Čokoláda (falešné finále) | lednice | Místo, kam chodíš o půlnoci, i když víš, že tam nic nového nepřibylo. Je tam zima. | 0941 |
-| 5 | Baterie do foťáku | pravý noční stolek | U postele jsou dva stolky. Ten levý tě nezajímá. | 6357 |
-| 6 | Digitální foťák (hlavní dárek) | půda | Výš už to v tomhle bytě nejde. Možná se ti bude hodit baterka. Ta na svícení. | 1712 |
+| 4 | Čokoláda (falešné finále) | lednice | Místo, kde nikdy nic není. A to, co tam je, je stejně zkažené. | 0941 |
+| 5 | Baterie do foťáku | pravý noční stolek | U postele jsou dva stolky. Hledej v tom, co je víc spicy. | 6357 |
+| 6 | Digitální foťák (hlavní dárek) | půda | Výš už to v tomhle bytě nejde. Bez malé pomůcky se tam ale nedostaneš. | 1712 |
 | 7 | Kupon na nabíječku (bonus) | pod polštářem v posteli | Tam, kde dnešní den skončí. Než si lehneš, nadzvedni polštář. | 4078 |
 
 Papírek s kódem dej vždy přímo k dárku. Kupon schovej až ve chvíli, kdy Jana odejde z ložnice
