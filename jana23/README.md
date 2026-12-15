@@ -59,7 +59,7 @@ Před předáním: otevři v debug režimu, dej **Reset postupu**, a pak Janě p
 | 3 | SD karta | komoda | Ten kus nábytku, se kterým jsme se spolu tak nadřeli při stěhování. Zkus šuplíky. | 8264 |
 | 4 | Čokoláda (falešné finále) | lednice | Místo, kde nikdy nic není. A to, co tam je, je stejně zkažené. | 0941 |
 | 5 | Baterie do foťáku | pravý noční stolek | U postele jsou dva stolky. Hledej v tom, co je víc spicy. | 6357 |
-| 6 | Digitální foťák (hlavní dárek) | půda | Výš už to v tomhle bytě nejde. Bez malé pomůcky se tam ale nedostaneš. | 1712 |
+| 6 | Digitální foťák (hlavní dárek) | půda | Výš už to v tomhle bytě nejde. Bez velké pomůcky se tam ale nedostaneš. | 1712 |
 | 7 | Kupon na nabíječku (bonus, otevře závěr s fotkou) | pod polštářem v posteli | Tam, kde dnešní den skončí. Než si lehneš, nadzvedni polštář. | 4078 |
 
 Papírek s kódem dej vždy přímo k dárku. Kupon schovej až ve chvíli, kdy Jana odejde z ložnice
