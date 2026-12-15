@@ -7,7 +7,7 @@ Jeden soubor `index.html`, bez internetu a bez instalace čehokoli.
 Otevři `index.html` v textovém editoru a najdi blok `const CONFIG = { … }` na začátku `<script>`.
 U každého dárku v poli `gifts` uprav:
 
-- `hint` – nápověda k úkrytu (teď jsou tam zástupné texty „✏️ Zástupná nápověda…“, **všechny přepiš**),
+- `hint` – nápověda k úkrytu,
 - `code` – čtyřmístný kód na papírku (v uvozovkách, třeba `"0628"`),
 - `title`, `text`, `note`, `finePrint`, `button` – texty po nalezení,
 - `screen` / `animation` / `delay` – typ obrazovky a efekty (popis je v komentáři nad konfigurací).
@@ -46,14 +46,17 @@ etapu, Zpět/Dál a reset postupu. Bez `?debug=1` nic z toho vidět není.
 
 Před předáním: otevři v debug režimu, dej **Reset postupu**, a pak Janě pošli adresu **bez** `?debug=1`.
 
-## Dárky a kódy
+## Dárky, úkryty a kódy
 
-| # | Dárek | Kód |
-|---|-------|-----|
-| 1 | Adaptér na SD kartu | 4817 |
-| 2 | Koště (falešný dárek) | 2093 |
-| 3 | SD karta | 7352 |
-| 4 | Čokoláda (falešné finále) | 0628 |
-| 5 | Baterie do foťáku | 5174 |
-| 6 | Digitální foťák (hlavní dárek) | 9461 |
-| 7 | Kupon na nabíječku (bonus) | 3806 |
+| # | Dárek | Úkryt | Nápověda | Kód |
+|---|-------|-------|----------|-----|
+| 1 | Adaptér na SD kartu | trouba v kuchyni | Začni tam, kde se u mě věci pečou. Neboj, je vypnutá. Snad. | 3592 |
+| 2 | Koště (falešný dárek) | chodba | Kudy projde každý, kdo k nám přijde, ale nikdo se tam nezdrží? | 2003 |
+| 3 | SD karta | komoda | Ten kus nábytku, se kterým jsme se spolu tak nadřeli při stěhování. Zkus šuplíky. | 8264 |
+| 4 | Čokoláda (falešné finále) | lednice | Místo, kam chodíš o půlnoci, i když víš, že tam nic nového nepřibylo. Je tam zima. | 0941 |
+| 5 | Baterie do foťáku | pravý noční stolek | U postele jsou dva stolky. Ten levý tě nezajímá. | 6357 |
+| 6 | Digitální foťák (hlavní dárek) | půda | Výš už to v tomhle bytě nejde. Možná se ti bude hodit baterka. Ta na svícení. | 1712 |
+| 7 | Kupon na nabíječku (bonus) | pod polštářem v posteli | Tam, kde dnešní den skončí. Než si lehneš, nadzvedni polštář. | 4078 |
+
+Papírek s kódem dej vždy přímo k dárku. Kupon schovej až ve chvíli, kdy Jana odejde z ložnice
+(po baterii), ať ho nenajde dřív.
