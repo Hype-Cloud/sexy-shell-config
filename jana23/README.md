@@ -13,7 +13,7 @@ U každého dárku v poli `gifts` uprav:
 - `screen` / `animation` / `delay` – typ obrazovky a efekty (popis je v komentáři nad konfigurací).
 
 Poslední dárek (kupon, `screen: "final"`) po zadání kódu rovnou otevře závěrečnou obrazovku
-s velkou „23“, fotkou, textem o nabíječce a konfetami. Fotka je vložená přímo v `index.html`
+s velkou „23“, fotkou, přáním a konfetami. Fotka je vložená přímo v `index.html`
 (řádek `const FINAL_PHOTO = …`).
 
 Pořadí dárků = pořadí v poli `gifts`. Uložený postup je vázaný na `storageKey`; když ho změníš, hra začne od začátku.

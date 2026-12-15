@@ -211,7 +211,7 @@
    KONFIGURACE – tady se mění všechno důležité
    ---------------------------------------------------------------------
    screen:    "found"       – běžný nalezený dárek
-              "final"       – správný kód rovnou otevře závěrečnou obrazovku (fotka, 23, konfety)
+              "final"       – správný kód rovnou otevře závěrečnou obrazovku (23, fotka, konfety)
               "fake"        – falešný dárek (gratulace, konfety)
               "fakeFinale"  – tváří se jako konec hry, pokračování až po `delay` ms
               "finale"      – hlavní dárek, tlačítko dál až po `delay` ms
@@ -296,7 +296,6 @@ const CONFIG = {
       label: "🔓 Bonusový obsah",
       hint: "Tam, kde dnešní den skončí. Než si lehneš, nadzvedni polštář.",
       screen: "final", icon: "🎟️",
-      coupon: "Nabíječka bude dostupná v nadcházející aktualizaci.",
     },
   ],
 
@@ -454,13 +453,12 @@ function renderFound(g, withFx) {
 }
 
 function renderFinal(withFx) {
-  const c = CONFIG.final, last = CONFIG.gifts[CONFIG.gifts.length - 1];
+  const c = CONFIG.final;
   const inv = CONFIG.gifts.map(g => `<li>${g.icon && !g.icon.startsWith("svg:") ? g.icon + " " : ""}${esc(g.name)}</li>`).join("");
   app.innerHTML = `<section class="card">
     <div class="big23" id="age" title="Ťukni">${CONFIG.age}</div>
     ${c.photo ? `<img class="photo" src="${c.photo}" alt="">` : ""}
     <h1>${esc(c.title)}</h1>
-    ${last.coupon ? `<div class="coupon"><p class="quote" style="margin:0">🎟️ ${esc(last.coupon)}</p></div>` : ""}
     <p class="lead">${esc(c.text)}</p>
     <ul class="inventory" aria-label="Nalezené dárky">${inv}</ul>
     <p class="fine">${esc(c.note)}</p>
