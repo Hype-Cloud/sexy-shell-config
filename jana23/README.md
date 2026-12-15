@@ -1,4 +1,4 @@
-# JANA 23 – narozeninová hledačka
+# JANČA 23 – narozeninová hledačka
 
 Jeden soubor `index.html`, bez internetu a bez instalace čehokoli.
 
